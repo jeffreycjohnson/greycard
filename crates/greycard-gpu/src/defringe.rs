@@ -1,0 +1,548 @@
+//! The defringe on the GPU: `greycard_core::develop::defringe`, after
+//! RawTherapee's `PF_correct_RT` in `rtengine/PF_correct_RT.cc`,
+//! copyright 2008-2010 Emil Martinec, optimized by Ingo Weyrich,
+//! GPL-3.0-or-later. The same chroma, blur, threshold, hue windows and
+//! weighted average as the reference, in `defringe.wgsl`.
+//!
+//! A run is two passes and a sum between them. The first makes each
+//! pixel's squared chroma deviation and its windows' weight into two
+//! planes, and a sum of the deviations a workgroup; those sums are read
+//! back (700 KB at 45 MP) and added here in double, in order, for the
+//! frame's mean, which sets the threshold. The second replaces what
+//! clears it, a band of rows of about 64 MB at a time read back while
+//! the next is drawn, as the lens correction's are, and sums the stats
+//! a workgroup.
+//!
+//! The run holds the input (540 MB at 45 MP), the two planes (360 MB)
+//! and two bands; nothing is kept after it. The two agree with the
+//! reference to rounding, but the threshold is a cut: a pixel whose
+//! deviation sits within rounding of it can land on the other side
+//! here, and so can its hue at a window's edge. The tests bound both.
+
+use greycard_core::color::{LAB_TO_LMS, LMS_TO_LAB, Matrix3, Oklab};
+use greycard_core::develop::defringe::{DefringeOptions, DefringeStats, HueWindow, unmoved};
+use greycard_core::develop::dual::blur_kernel;
+use greycard_core::image::WorkingImage;
+use rayon::prelude::*;
+
+use crate::plumbing::{
+    PICTURE, PICTURE_OUT, STORAGE_BUFFER, Uniforms, groups, layout_at, pipeline, storage_texture,
+    uniform,
+};
+use crate::{Context, Error, Result};
+
+/// The shader's uniform, laid out as WGSL lays it out.
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct Params {
+    size: [u32; 2],
+    y0: u32,
+    taps: u32,
+    reach: u32,
+    threshold: f32,
+    mean: f32,
+    groups_x: u32,
+    kernel: [[f32; 4]; 4],
+    purple: [f32; 4],
+    green: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<Params>() == 128);
+
+/// Oklab's four matrices as the shader reads them, rows padded to four.
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct Color {
+    to_lms: [[f32; 4]; 3],
+    from_lms: [[f32; 4]; 3],
+    lms_to_lab: [[f32; 4]; 3],
+    lab_to_lms: [[f32; 4]; 3],
+}
+
+impl Color {
+    fn new() -> Self {
+        let rows = |m: Matrix3| m.map(|r| [r[0], r[1], r[2], 0.0]);
+        let ok = Oklab::for_working_space();
+        Self {
+            to_lms: rows(ok.to_lms),
+            from_lms: rows(ok.from_lms),
+            lms_to_lab: rows(LMS_TO_LAB),
+            lab_to_lms: rows(LAB_TO_LMS),
+        }
+    }
+}
+
+/// The shader's tile, and the workgroup's side.
+const TILE: u32 = 16;
+/// The most taps past the center the shader's tile holds: the blur at
+/// the slider's widest radius, 5, on a frame of one pixel a photosite.
+/// A merge's widest is more ([`Context::defringe`] declines it).
+const MAX_TAPS: usize = 15;
+
+/// The op's pipelines, built once per device.
+pub(crate) struct Pipelines {
+    deviation_layout: wgpu::BindGroupLayout,
+    apply_layout: wgpu::BindGroupLayout,
+    deviation: wgpu::ComputePipeline,
+    apply: wgpu::ComputePipeline,
+}
+
+impl Pipelines {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("defringe"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("defringe.wgsl").into()),
+        });
+        let deviation_layout = layout_at(
+            device,
+            "defringe deviation",
+            &[
+                (0, uniform(true)),
+                (1, uniform(false)),
+                (2, PICTURE),
+                (3, PICTURE_OUT),
+                (4, STORAGE_BUFFER),
+            ],
+        );
+        let apply_layout = layout_at(
+            device,
+            "defringe apply",
+            &[
+                (0, uniform(true)),
+                (1, uniform(false)),
+                (2, PICTURE),
+                (4, STORAGE_BUFFER),
+                (5, PICTURE),
+                (
+                    6,
+                    storage_texture(
+                        wgpu::TextureFormat::Rgba32Float,
+                        wgpu::StorageTextureAccess::WriteOnly,
+                    ),
+                ),
+            ],
+        );
+        let pipeline_layout = |label: &str, l: &wgpu::BindGroupLayout| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(l)],
+                ..Default::default()
+            })
+        };
+        let deviation_pl = pipeline_layout("defringe deviation", &deviation_layout);
+        let apply_pl = pipeline_layout("defringe apply", &apply_layout);
+        Self {
+            deviation: pipeline(device, &module, &deviation_pl, "deviation"),
+            apply: pipeline(device, &module, &apply_pl, "apply"),
+            deviation_layout,
+            apply_layout,
+        }
+    }
+}
+
+/// The bytes a band of output is drawn in, about.
+const BAND_BYTES: u32 = 64 << 20;
+
+impl Context {
+    /// [`greycard_core::develop::defringe::defringe`] on the GPU: the
+    /// picture uploaded, defringed and read back, with the reference's
+    /// stats. A picture wider or taller than the device takes is
+    /// [`Error::Unsupported`]; a device error is [`Error::Gpu`].
+    pub fn defringe(
+        &self,
+        image: &WorkingImage,
+        options: &DefringeOptions,
+    ) -> Result<(WorkingImage, DefringeStats)> {
+        self.defringe_in_bands(image, options, None)
+    }
+
+    /// [`Context::defringe`] drawn `band_rows` rows at a time (rounded
+    /// up to a whole tile) rather than about 64 MB: for the tests,
+    /// which check that the bands meet without a seam.
+    #[doc(hidden)]
+    pub fn defringe_in_bands(
+        &self,
+        image: &WorkingImage,
+        options: &DefringeOptions,
+        band_rows: Option<u32>,
+    ) -> Result<(WorkingImage, DefringeStats)> {
+        let (w, h) = self.fits(image.width, image.height)?;
+        if !options.fits(image.width, image.height) || !options.acts() {
+            return Ok((image.clone(), unmoved(options)));
+        }
+        let ran = self.scoped("defringing", || {
+            self.defringe_unscoped(image, options, w, h, band_rows)
+        })?;
+        match ran {
+            Some((data, stats)) => {
+                let out = WorkingImage::from_data(image.width, image.height, data)
+                    .map_err(|e| Error::ReadBack(e.to_string()))?;
+                Ok((out, stats))
+            }
+            None => Ok((image.clone(), unmoved(options))),
+        }
+    }
+
+    /// The run, or `None` where the frame has no chroma deviation to
+    /// measure against, which the reference leaves as it is.
+    fn defringe_unscoped(
+        &self,
+        image: &WorkingImage,
+        options: &DefringeOptions,
+        w: u32,
+        h: u32,
+        band_rows: Option<u32>,
+    ) -> Result<Option<(Vec<f32>, DefringeStats)>> {
+        let sigma = options.sigma();
+        let reach = options.window();
+        let taps = blur_kernel(sigma);
+        // A merge's radius is in the sensor's pixels (§796), so its
+        // widest blur reaches past the tile; the walk runs that one on
+        // the CPU, before anything is sent up.
+        if taps.len() > MAX_TAPS + 1 {
+            return Err(Error::Unsupported(format!(
+                "a defringe radius of {sigma} pixels, a blur wider than the tile"
+            )));
+        }
+        let mut kernel = [[0f32; 4]; 4];
+        for (i, k) in taps.iter().enumerate() {
+            kernel[i / 4][i % 4] = *k;
+        }
+        let window = |hw: &HueWindow| [hw.center, hw.width, hw.amount, 0.0];
+        let (gx, gy) = (groups(w, TILE), groups(h, TILE));
+        let params = Params {
+            size: [w, h],
+            taps: (taps.len() - 1) as u32,
+            reach: reach as u32,
+            groups_x: gx,
+            kernel,
+            purple: window(&options.purple),
+            green: window(&options.green),
+            ..Default::default()
+        };
+
+        let input = self.upload_unscoped(image, w, h)?;
+        let row = (w * 16).div_ceil(256) * 256;
+        let band = band_rows
+            .unwrap_or(BAND_BYTES / row)
+            .clamp(1, h)
+            .next_multiple_of(TILE);
+        let bands = h.div_ceil(band);
+        let uniforms = Uniforms::new(&self.device, "defringe params", u64::from(bands) * 2);
+        let color = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("defringe color"),
+            size: std::mem::size_of::<Color>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue
+            .write_buffer(&color, 0, bytemuck::bytes_of(&Color::new()));
+        let planes = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("defringe deviation and weight"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 2,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let sums = |label: &str, per: u64| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: u64::from(gx) * u64::from(gy) * per * 4,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        };
+        let deviation_sums = sums("defringe deviation sums", 1);
+        let apply_sums = sums("defringe stats sums", 4);
+        let array_view = |t: &wgpu::Texture| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        let src_view = array_view(&input.texture);
+        let planes_view = array_view(&planes);
+
+        // The deviations and the windows' weights, a band at a time.
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("defringe deviation"),
+            layout: &self.defringe.deviation_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: color.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&planes_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: deviation_sums.as_entire_binding(),
+                },
+            ],
+        });
+        for i in 0..bands {
+            let y0 = i * band;
+            let rows = band.min(h - y0);
+            let slot = uniforms.push(&self.queue, &Params { y0, ..params });
+            let mut encoder = self.encoder("defringe deviation");
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&self.defringe.deviation);
+                pass.set_bind_group(0, &bind, &[slot]);
+                pass.dispatch_workgroups(gx, groups(rows, TILE), 1);
+            }
+            self.queue.submit(Some(encoder.finish()));
+        }
+        // The frame's mean deviation, the workgroups' sums added in
+        // double in order, as the reference adds its own.
+        let n = f64::from(w) * f64::from(h);
+        let bytes = self.read_buffer(&deviation_sums, 0, deviation_sums.size())?;
+        let total: f64 = bytemuck::cast_slice::<u8, f32>(&bytes)
+            .iter()
+            .map(|&v| f64::from(v))
+            .sum();
+        let mean = (total / n) as f32;
+        if mean <= 0.0 || !mean.is_finite() {
+            return Ok(None);
+        }
+        let threshold = options.threshold_for(mean);
+        let params = Params {
+            threshold,
+            mean,
+            ..params
+        };
+
+        // The replacement, a band of rows at a time into a texture
+        // read back while the next is drawn.
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("defringe band"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: band.min(h),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let dst_view = target.create_view(&Default::default());
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("defringe apply"),
+            layout: &self.defringe.apply_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: color.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: apply_sums.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&planes_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&dst_view),
+                },
+            ],
+        });
+        let band_height = band.min(h);
+        // Two staging buffers, so a band is drawn and copied while the
+        // one before it is unpacked.
+        let staging: [wgpu::Buffer; 2] = std::array::from_fn(|_| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("defringe read back"),
+                size: u64::from(row) * u64::from(band_height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
+        let width = w as usize;
+        let mut out = vec![0f32; width * h as usize * 3];
+        let submit = |i: u32| {
+            let y0 = i * band;
+            let rows = band.min(h - y0);
+            let slot = uniforms.push(&self.queue, &Params { y0, ..params });
+            let mut encoder = self.encoder("defringe apply");
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&self.defringe.apply);
+                pass.set_bind_group(0, &bind, &[slot]);
+                pass.dispatch_workgroups(gx, groups(rows, TILE), 1);
+            }
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &target,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &staging[i as usize % 2],
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(row),
+                        rows_per_image: Some(rows),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: rows,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.queue.submit(Some(encoder.finish()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            staging[i as usize % 2]
+                .slice(..u64::from(row) * u64::from(rows))
+                .map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx.send(r);
+                });
+            rx
+        };
+        let mut pending = submit(0);
+        for i in 0..bands {
+            self.wait()?;
+            pending
+                .recv()
+                .map_err(|_| Error::ReadBack("the map callback never came".into()))?
+                .map_err(|e| Error::ReadBack(e.to_string()))?;
+            let next = (i + 1 < bands).then(|| submit(i + 1));
+            let y0 = (i * band) as usize;
+            let rows = band.min(h - i * band) as usize;
+            let buffer = &staging[i as usize % 2];
+            let slice = buffer.slice(..u64::from(row) * rows as u64);
+            let data = slice
+                .get_mapped_range()
+                .map_err(|e| Error::ReadBack(e.to_string()))?;
+            out[y0 * width * 3..(y0 + rows) * width * 3]
+                .par_chunks_mut(width * 3)
+                .zip(data.par_chunks(row as usize))
+                .for_each(|(dst, src)| {
+                    let src: &[f32] = bytemuck::cast_slice(&src[..width * 16]);
+                    for (o, px) in dst
+                        .as_chunks_mut::<3>()
+                        .0
+                        .iter_mut()
+                        .zip(src.as_chunks::<4>().0)
+                    {
+                        *o = [px[0], px[1], px[2]];
+                    }
+                });
+            drop(data);
+            buffer.unmap();
+            if let Some(rx) = next {
+                pending = rx;
+            }
+        }
+
+        // The stats, the workgroups' sums added in double in order.
+        let bytes = self.read_buffer(&apply_sums, 0, apply_sums.size())?;
+        let (over, moved, before, after) = bytemuck::cast_slice::<u8, f32>(&bytes)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .fold((0f64, 0f64, 0f64, 0f64), |t, s| {
+                (
+                    t.0 + f64::from(s[0]),
+                    t.1 + f64::from(s[1]),
+                    t.2 + f64::from(s[2]),
+                    t.3 + f64::from(s[3]),
+                )
+            });
+        let mean_of = |total: f64| {
+            if moved == 0.0 {
+                0.0
+            } else {
+                (total / moved) as f32
+            }
+        };
+        let stats = DefringeStats {
+            radius: sigma,
+            fraction: (moved / n) as f32,
+            over_threshold: (over / n) as f32,
+            mean_deviation: mean,
+            threshold,
+            window: reach,
+            chroma_before: mean_of(before),
+            chroma_after: mean_of(after),
+        };
+        Ok(Some((out, stats)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The shader parses and validates without a device.
+    #[test]
+    fn the_shader_parses_and_validates() {
+        let source = include_str!("defringe.wgsl");
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|e| panic!("defringe.wgsl:\n{}", e.emit_to_string(source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("defringe.wgsl: {e:?}"));
+    }
+
+    /// The uniforms sit where the WGSL puts them.
+    #[test]
+    fn the_params_are_laid_out_as_the_shader_reads_them() {
+        use super::{Color, Params};
+        use std::mem::{offset_of, size_of};
+        assert_eq!(offset_of!(Params, size), 0);
+        assert_eq!(offset_of!(Params, y0), 8);
+        assert_eq!(offset_of!(Params, taps), 12);
+        assert_eq!(offset_of!(Params, reach), 16);
+        assert_eq!(offset_of!(Params, threshold), 20);
+        assert_eq!(offset_of!(Params, mean), 24);
+        assert_eq!(offset_of!(Params, groups_x), 28);
+        assert_eq!(offset_of!(Params, kernel), 32);
+        assert_eq!(offset_of!(Params, purple), 96);
+        assert_eq!(offset_of!(Params, green), 112);
+        assert_eq!(size_of::<Color>(), 192);
+        assert_eq!(offset_of!(Color, from_lms), 48);
+        assert_eq!(offset_of!(Color, lms_to_lab), 96);
+        assert_eq!(offset_of!(Color, lab_to_lms), 144);
+    }
+
+    /// The widest radius's blur fits the shader's tile.
+    #[test]
+    fn the_widest_blur_fits_the_tile() {
+        use greycard_core::develop::defringe::MAX_RADIUS;
+        let taps = greycard_core::develop::dual::blur_kernel(MAX_RADIUS).len();
+        assert_eq!(taps, super::MAX_TAPS + 1);
+    }
+}

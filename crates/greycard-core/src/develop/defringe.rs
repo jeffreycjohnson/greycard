@@ -309,6 +309,42 @@ pub struct DefringeStats {
 /// The magic 33 of the reference's threshold scale.
 const THRESHOLD_SCALE: f32 = 33.0;
 
+impl DefringeOptions {
+    /// The half-width of the averaging window at the radius the pass
+    /// runs at ([`Self::sigma`]), in the picture's pixels: the window
+    /// is `2 * half - 1` across.
+    pub fn window(&self) -> usize {
+        (2.0 * self.sigma()).ceil() as usize + 1
+    }
+
+    /// Whether a picture this size holds the window whole, which the
+    /// pass needs to run at all.
+    pub fn fits(&self, width: usize, height: usize) -> bool {
+        let half = self.window();
+        width > 2 * half && height > 2 * half
+    }
+
+    /// The squared chroma deviation a pixel must beat, on a frame
+    /// whose mean deviation is `mean`.
+    pub fn threshold_for(&self, mean: f32) -> f32 {
+        5.0 * sq(self.threshold.max(0.0) / THRESHOLD_SCALE) * mean
+    }
+}
+
+/// What a pass that moved nothing reports, at `options`' radius.
+pub fn unmoved(options: &DefringeOptions) -> DefringeStats {
+    DefringeStats {
+        radius: options.sigma(),
+        fraction: 0.0,
+        over_threshold: 0.0,
+        mean_deviation: 0.0,
+        threshold: 0.0,
+        window: options.window(),
+        chroma_before: 0.0,
+        chroma_after: 0.0,
+    }
+}
+
 /// Neutralize fringing on `image`, in place. Lightness is untouched;
 /// only the chroma of pixels whose color departs from their
 /// neighborhood's by more than the threshold, in a direction one of
@@ -317,18 +353,9 @@ pub fn defringe(image: &mut WorkingImage, options: &DefringeOptions) -> Defringe
     let (width, height) = (image.width, image.height);
     let n = width * height;
     let sigma = options.sigma();
-    let half = (2.0 * sigma).ceil() as usize + 1;
-    let empty = DefringeStats {
-        radius: sigma,
-        fraction: 0.0,
-        over_threshold: 0.0,
-        mean_deviation: 0.0,
-        threshold: 0.0,
-        window: half,
-        chroma_before: 0.0,
-        chroma_after: 0.0,
-    };
-    if n == 0 || width < 2 * half + 1 || height < 2 * half + 1 || !options.acts() {
+    let half = options.window();
+    let empty = unmoved(options);
+    if n == 0 || !options.fits(width, height) || !options.acts() {
         return empty;
     }
 
@@ -376,7 +403,7 @@ pub fn defringe(image: &mut WorkingImage, options: &DefringeOptions) -> Defringe
         return empty;
     }
 
-    let threshold = 5.0 * sq(options.threshold.max(0.0) / THRESHOLD_SCALE) * mean;
+    let threshold = options.threshold_for(mean);
     // How much of the pass each pixel gets: none below the threshold,
     // none outside both windows, the window's amount inside it. Over
     // the `da` plane, which has said what it had to say by then. The

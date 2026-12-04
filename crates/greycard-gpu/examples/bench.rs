@@ -1,5 +1,5 @@
-//! Time the sharpen, the local contrast and the CA correction both
-//! ways on a raw, and say how far apart they land.
+//! Time the sharpen, the local contrast, the defringe and the CA
+//! correction both ways on a raw, and say how far apart they land.
 //!
 //!     cargo run --release -p greycard-gpu --example bench -- FILE.CR3 [runs] [iterations]
 //!
@@ -15,6 +15,7 @@
 use std::time::Instant;
 
 use greycard_core::develop::ca::{CaOptions, correct_ca};
+use greycard_core::develop::defringe::{DefringeOptions, defringe};
 use greycard_core::develop::local_contrast::{LocalContrastOptions, local_contrast};
 use greycard_core::develop::sharpen::{SharpenOptions, sharpen_with_mask};
 use greycard_core::develop::{DevelopSettings, develop, prepare};
@@ -221,6 +222,32 @@ fn main() -> anyhow::Result<()> {
         );
         println!("apart: {}", apart(&cpu.data, &gpu.data, 1e-4));
     }
+
+    // The defringe at its defaults, upload and read back included on
+    // the GPU, as the walk runs it on a picture in memory.
+    println!("defringe at its defaults:");
+    let options = DefringeOptions::default();
+    let mut cpu = image.clone();
+    for run in 0..runs {
+        cpu = image.clone();
+        let t = Instant::now();
+        let stats = defringe(&mut cpu, &options);
+        println!(
+            "cpu run {run}: {:.3} s {stats:?}",
+            t.elapsed().as_secs_f64()
+        );
+    }
+    let mut gpu = image.clone();
+    for run in 0..runs {
+        let t = Instant::now();
+        let (after, stats) = ctx.defringe(&image, &options)?;
+        println!(
+            "gpu run {run}: {:.3} s {stats:?}",
+            t.elapsed().as_secs_f64()
+        );
+        gpu = after;
+    }
+    println!("apart: {}", apart(&cpu.data, &gpu.data, 1e-4));
 
     // The CA correction, on the mosaic as `prepare` hands it over.
     let settings = DevelopSettings {

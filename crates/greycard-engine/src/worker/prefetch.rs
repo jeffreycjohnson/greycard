@@ -1074,7 +1074,7 @@ pub(super) fn prefetch(
         *p == Place::Gpu
             && matches!(
                 s,
-                Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_))
+                Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_) | Stage::Defringe(_))
             )
     });
     held.kept = kept;

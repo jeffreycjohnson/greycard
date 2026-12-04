@@ -1,0 +1,313 @@
+//! The GPU defringe against its CPU reference, on the same pictures.
+//!
+//! Without a GPU adapter each test says so and returns; it does not
+//! pass in silence. (`cargo test` shows the line with `--nocapture`.)
+
+use greycard_core::develop::defringe::{DefringeOptions, HueWindow, defringe, unmoved};
+use greycard_core::image::WorkingImage;
+use greycard_gpu::Context;
+
+fn context() -> Option<Context> {
+    match Context::own() {
+        Ok(c) => Some(c),
+        Err(e) => {
+            assert!(
+                std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                "the GPU defringe has nothing to run on ({e}) and GREYCARD_REQUIRE_GPU is set"
+            );
+            eprintln!("SKIPPED: the GPU defringe has nothing to run on ({e})");
+            println!("SKIPPED: the GPU defringe has nothing to run on ({e})");
+            None
+        }
+    }
+}
+
+/// A grey gradient with dark bars on it, each edge fringed: purple on
+/// the left of a bar, green on its right, as an axial aberration puts
+/// them; a red patch that is color and not a fringe; and a little
+/// noise, so the frame's mean deviation is not a few edges alone.
+fn scene(w: usize, h: usize) -> WorkingImage {
+    let mut image = WorkingImage::new(w, h);
+    let mut state = 0x6772_6579u64;
+    let mut noise = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        ((state >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.01
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let u = x as f32 / w as f32;
+            let grey = 0.3 + 0.5 * u;
+            let in_bar = (x / 24) % 3 == 1 && (y / 40) % 2 == 0;
+            let edge_left = (x % 72) >= 21 && (x % 72) < 24;
+            let edge_right = (x % 72) >= 48 && (x % 72) < 51;
+            let mut px = if in_bar { [0.03; 3] } else { [grey; 3] };
+            if (y / 40) % 2 == 0 && edge_left {
+                px = [0.45, 0.12, 0.6];
+            }
+            if (y / 40) % 2 == 0 && edge_right {
+                px = [0.25, 0.5, 0.08];
+            }
+            if x > w * 2 / 3 && y > h * 2 / 3 && x < w * 2 / 3 + 30 && y < h * 2 / 3 + 30 {
+                px = [0.7, 0.05, 0.05];
+            }
+            let k = (y * w + x) * 3;
+            for c in 0..3 {
+                image.data[k + c] = (px[c] + noise()).max(0.0);
+            }
+        }
+    }
+    image
+}
+
+/// How far a channel may be from the reference's and still be the
+/// same: the cube roots, divisions and atan2 are the device's, a few
+/// units in the last place, and a fused multiply and add moves a sum
+/// of up to 441 weighted taps by a few more.
+const TOLERANCE: f32 = 2e-5;
+
+/// The share of the pixels that may be further apart: the threshold
+/// and the windows' edges are cuts, and a pixel within rounding of
+/// one is on either side of it.
+const FLIPS: f64 = 2e-3;
+
+fn close(a: f32, b: f32, rel: f32) -> bool {
+    (a - b).abs() <= rel * a.abs().max(b.abs()).max(1e-12)
+}
+
+fn check(ctx: &Context, what: &str, image: &WorkingImage, options: &DefringeOptions) {
+    let mut cpu = image.clone();
+    let cpu_stats = defringe(&mut cpu, options);
+    let (gpu, gpu_stats) = ctx.defringe(image, options).expect("the GPU defringe");
+    assert_eq!((gpu.width, gpu.height), (cpu.width, cpu.height));
+    let n = cpu.width * cpu.height;
+    let mut apart = 0usize;
+    let mut worst = 0f32;
+    for (c, g) in cpu.data.chunks(3).zip(gpu.data.chunks(3)) {
+        let d = c
+            .iter()
+            .zip(g)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(!d.is_nan(), "{what}: a NaN");
+        if d > TOLERANCE {
+            apart += 1;
+        } else {
+            worst = worst.max(d);
+        }
+    }
+    println!(
+        "{what}: {apart} of {n} pixels past {TOLERANCE:e}, worst of the rest {worst:.2e}; \
+         moved {:.4} cpu {:.4} gpu",
+        cpu_stats.fraction, gpu_stats.fraction
+    );
+    assert!(
+        (apart as f64) <= FLIPS * n as f64,
+        "{what}: {apart} of {n} pixels apart"
+    );
+    assert_eq!(gpu_stats.radius, cpu_stats.radius, "{what}: radius");
+    assert_eq!(gpu_stats.window, cpu_stats.window, "{what}: window");
+    assert!(
+        close(gpu_stats.mean_deviation, cpu_stats.mean_deviation, 1e-4),
+        "{what}: mean {gpu_stats:?} {cpu_stats:?}"
+    );
+    assert!(
+        close(gpu_stats.threshold, cpu_stats.threshold, 1e-4),
+        "{what}: threshold {gpu_stats:?} {cpu_stats:?}"
+    );
+    let share = FLIPS as f32;
+    assert!(
+        (gpu_stats.fraction - cpu_stats.fraction).abs() <= share,
+        "{what}: fraction {gpu_stats:?} {cpu_stats:?}"
+    );
+    assert!(
+        (gpu_stats.over_threshold - cpu_stats.over_threshold).abs() <= share,
+        "{what}: over {gpu_stats:?} {cpu_stats:?}"
+    );
+    assert!(
+        close(gpu_stats.chroma_before, cpu_stats.chroma_before, 1e-2),
+        "{what}: before {gpu_stats:?} {cpu_stats:?}"
+    );
+    assert!(
+        close(gpu_stats.chroma_after, cpu_stats.chroma_after, 1e-2),
+        "{what}: after {gpu_stats:?} {cpu_stats:?}"
+    );
+}
+
+/// The defaults, and a picture that is no whole number of tiles.
+#[test]
+fn the_defaults_agree_with_the_reference() {
+    let Some(ctx) = context() else { return };
+    let image = scene(301, 203);
+    let options = DefringeOptions::default();
+    let mut cpu = image.clone();
+    let stats = defringe(&mut cpu, &options);
+    assert!(
+        stats.fraction > 0.01,
+        "the scene has fringes to move: {stats:?}"
+    );
+    check(&ctx, "defaults", &image, &options);
+}
+
+/// Every radius's blur and window, from the narrowest to the widest
+/// the tile holds.
+#[test]
+fn every_radius_agrees() {
+    let Some(ctx) = context() else { return };
+    let image = scene(257, 190);
+    for radius in [0.5, 1.0, 2.0, 3.3, 5.0] {
+        let options = DefringeOptions {
+            radius,
+            ..Default::default()
+        };
+        check(&ctx, &format!("radius {radius}"), &image, &options);
+    }
+}
+
+/// The windows' other settings: every hue, a window at part of its
+/// amount (the mix), one shut, and a threshold of zero.
+#[test]
+fn the_windows_and_the_threshold_agree() {
+    let Some(ctx) = context() else { return };
+    let image = scene(240, 176);
+    let cases = [
+        (
+            "every hue",
+            DefringeOptions {
+                purple: HueWindow::ALL_HUES,
+                green: HueWindow::NONE,
+                ..Default::default()
+            },
+        ),
+        (
+            "half the purple, no green",
+            DefringeOptions {
+                purple: HueWindow {
+                    amount: 0.5,
+                    ..DefringeOptions::default().purple
+                },
+                green: HueWindow::NONE,
+                ..Default::default()
+            },
+        ),
+        (
+            "threshold zero",
+            DefringeOptions {
+                threshold: 0.0,
+                ..Default::default()
+            },
+        ),
+        (
+            "threshold high",
+            DefringeOptions {
+                threshold: 60.0,
+                ..Default::default()
+            },
+        ),
+    ];
+    for (what, options) in cases {
+        check(&ctx, what, &image, &options);
+    }
+}
+
+/// The bands meet without a seam: drawn sixteen rows at a time, the
+/// picture is the one drawn whole, to the bit, and so are the stats.
+#[test]
+fn the_bands_meet_without_a_seam() {
+    let Some(ctx) = context() else { return };
+    let image = scene(200, 150);
+    let options = DefringeOptions::default();
+    let (whole, whole_stats) = ctx.defringe(&image, &options).expect("whole");
+    let (banded, banded_stats) = ctx
+        .defringe_in_bands(&image, &options, Some(16))
+        .expect("banded");
+    assert_eq!(whole_stats, banded_stats);
+    assert!(
+        whole.data == banded.data,
+        "the banded run differs from the whole one"
+    );
+}
+
+/// With both windows shut, or a picture too small for the window, the
+/// picture comes back as it went and the stats say nothing moved, as
+/// the reference's do.
+#[test]
+fn nothing_to_do_leaves_the_picture() {
+    let Some(ctx) = context() else { return };
+    let image = scene(64, 48);
+    let shut = DefringeOptions {
+        purple: HueWindow::NONE,
+        green: HueWindow::NONE,
+        ..Default::default()
+    };
+    let (out, stats) = ctx.defringe(&image, &shut).expect("shut");
+    assert!(out.data == image.data);
+    assert_eq!(stats, unmoved(&shut));
+
+    let tiny = scene(8, 8);
+    let (out, stats) = ctx
+        .defringe(&tiny, &DefringeOptions::default())
+        .expect("tiny");
+    assert!(out.data == tiny.data);
+    assert_eq!(stats, unmoved(&DefringeOptions::default()));
+}
+
+/// A flat grey: the blur's rounding leaves each side a deviation of a
+/// few units in the last place, which the two need not round alike,
+/// but whatever either moves stays grey.
+#[test]
+fn a_flat_grey_stays_grey() {
+    let Some(ctx) = context() else { return };
+    let mut flat = WorkingImage::new(40, 40);
+    flat.data.fill(0.4);
+    let (out, _) = ctx
+        .defringe(&flat, &DefringeOptions::default())
+        .expect("flat");
+    let worst = out
+        .data
+        .iter()
+        .map(|v| (v - 0.4).abs())
+        .fold(0f32, f32::max);
+    assert!(worst <= TOLERANCE, "{worst}");
+}
+
+/// A merge's radius is in the sensor's pixels (§796): at the default
+/// it runs at 1.574 or 2 times the picture's pixels and agrees with
+/// the reference, as does the widest that still fits the tile.
+#[test]
+fn a_merge_s_radius_agrees() {
+    let Some(ctx) = context() else { return };
+    let image = scene(257, 190);
+    for (radius, scale) in [(2.0, 1.574), (2.0, 2.0), (3.17, 1.574), (2.5, 2.0)] {
+        let options = DefringeOptions {
+            radius,
+            ..Default::default()
+        }
+        .at_pixels_per_site(scale);
+        check(
+            &ctx,
+            &format!("radius {radius} at {scale} pixels a photosite"),
+            &image,
+            &options,
+        );
+    }
+}
+
+/// A merge's widest radius reaches past the shader's tile: the GPU
+/// declines it as unsupported, before anything is sent up, and the
+/// walk runs the reference.
+#[test]
+fn a_merge_s_widest_radius_is_declined() {
+    let Some(ctx) = context() else { return };
+    let image = scene(257, 190);
+    let options = DefringeOptions {
+        radius: greycard_core::develop::defringe::MAX_RADIUS,
+        ..Default::default()
+    }
+    .at_pixels_per_site(1.574);
+    match ctx.defringe(&image, &options) {
+        Err(greycard_gpu::Error::Unsupported(_)) => {}
+        other => panic!("expected unsupported, got {:?}", other.map(|(_, s)| s)),
+    }
+}

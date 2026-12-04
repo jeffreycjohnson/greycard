@@ -13,7 +13,8 @@
 //!
 //! The ops so far: the capture sharpening ([`Context::sharpen`]), the
 //! lateral chromatic aberration correction ([`Context::correct_ca`]),
-//! the lens correction ([`Context::correct_lens`]), the local contrast
+//! the lens correction ([`Context::correct_lens`]), the defringe
+//! ([`Context::defringe`]), the local contrast
 //! ([`Context::local_contrast`]), the dehaze's block sums and apply
 //! ([`Context::dehaze_reduced`], [`Context::dehaze`]), its fit staying
 //! the reference's on the CPU, and the Bayer demosaics: AMaZE
@@ -41,6 +42,7 @@ macro_rules! with_halves {
 
 mod amaze;
 mod ca;
+mod defringe;
 mod dehaze;
 mod demosaic;
 mod lens;
@@ -322,6 +324,7 @@ pub struct Context {
     sharpen: sharpen::Pipelines,
     ca: ca::Pipelines,
     lens: lens::Pipelines,
+    defringe: defringe::Pipelines,
     local_contrast: local_contrast::Pipelines,
     dehaze: dehaze::Pipelines,
     /// The demosaics' pipelines, built on their first use: AMaZE's is
@@ -417,6 +420,9 @@ impl Context {
         let lens = scoped(&device, "building the lens correction's pipeline", || {
             Ok(lens::Pipelines::new(&device))
         })?;
+        let defringe = scoped(&device, "building the defringe's pipelines", || {
+            Ok(defringe::Pipelines::new(&device))
+        })?;
         let local_contrast = scoped(&device, "building the local contrast's pipelines", || {
             Ok(local_contrast::Pipelines::new(&device, keep))
         })?;
@@ -432,6 +438,7 @@ impl Context {
             sharpen,
             ca,
             lens,
+            defringe,
             local_contrast,
             dehaze,
             demosaic: OnceLock::new(),
@@ -506,7 +513,8 @@ impl Context {
     /// the local contrast's, up to five planes and its grid, about 950
     /// MB, kept on a discrete GPU only; the CA correction keeps
     /// nothing, its 812 MiB at 45 MP being made and dropped within a
-    /// run, and neither do the lens correction and the dehaze). For
+    /// run, and neither do the lens correction, the defringe and the
+    /// dehaze). For
     /// when the ops are switched off or the picture is closed; the
     /// next run makes them again.
     pub fn release(&self) {
