@@ -13,7 +13,8 @@
 //!
 //! The ops so far: the capture sharpening ([`Context::sharpen`]), the
 //! lateral chromatic aberration correction ([`Context::correct_ca`]),
-//! the lens correction ([`Context::correct_lens`]), the local contrast
+//! the lens correction ([`Context::correct_lens`]), the profiled
+//! denoise ([`Context::denoise_profiled`]), the local contrast
 //! ([`Context::local_contrast`]), the dehaze's block sums and apply
 //! ([`Context::dehaze_reduced`], [`Context::dehaze`]), its fit staying
 //! the reference's on the CPU, and the Bayer demosaics: AMaZE
@@ -43,6 +44,7 @@ mod amaze;
 mod ca;
 mod dehaze;
 mod demosaic;
+mod denoise;
 mod lens;
 mod local_contrast;
 mod plumbing;
@@ -316,6 +318,7 @@ pub struct Context {
     /// still runs every other op.
     demosaic: OnceLock<std::result::Result<demosaic::Pipelines, String>>,
     amaze: OnceLock<std::result::Result<amaze::Pipelines, String>>,
+    denoise: OnceLock<std::result::Result<denoise::Pipelines, String>>,
     /// At most this many rows a demosaic band, where not zero: for the
     /// tests ([`Context::limit_demosaic_bands`]).
     demosaic_rows: std::sync::atomic::AtomicUsize,
@@ -423,6 +426,7 @@ impl Context {
             dehaze,
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),
+            denoise: OnceLock::new(),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),
             demosaic_frame_rows: std::sync::atomic::AtomicUsize::new(0),
             amaze_dual_tile_rows: std::sync::atomic::AtomicUsize::new(0),
@@ -455,6 +459,20 @@ impl Context {
                 .map_err(|e| e.to_string())
             }),
             "building AMaZE's pipelines",
+        )
+    }
+
+    /// The denoise's pipelines, as [`Context::demosaic_pipelines`] are
+    /// built.
+    fn denoise_pipelines(&self) -> Result<&denoise::Pipelines> {
+        built(
+            self.denoise.get_or_init(|| {
+                scoped(&self.device, "building the denoise's pipelines", || {
+                    Ok(denoise::Pipelines::new(&self.device))
+                })
+                .map_err(|e| e.to_string())
+            }),
+            "building the denoise's pipelines",
         )
     }
 
@@ -626,32 +644,45 @@ impl Context {
     }
 
     fn upload_unscoped(&self, image: &WorkingImage, w: u32, h: u32) -> Result<Image> {
-        use rayon::prelude::*;
         // Read back as it is when nothing after the upload changed it.
-        let texture = picture_texture(
-            &self.device,
-            "developed, full floats",
-            (w, h),
+        self.upload_data(
+            &image.data,
+            w,
+            h,
             wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::COPY_SRC,
-        );
+        )
+    }
+
+    /// Interleaved RGB `w` by `h` into a picture texture of `usage`
+    /// (which takes copies in).
+    fn upload_data(
+        &self,
+        data: &[f32],
+        w: u32,
+        h: u32,
+        usage: wgpu::TextureUsages,
+    ) -> Result<Image> {
+        use rayon::prelude::*;
+        let texture = picture_texture(&self.device, "developed, full floats", (w, h), usage);
+        let (width, height) = (w as usize, h as usize);
         // A band of rows of one plane at a time, each submitted before
         // the next: the split into planes is a pass over the picture,
         // and the queue keeps every `write_texture`'s staging copy
         // until the next submit, so without the submits a 45 MP frame
         // would hold another 540 MB on the CPU and as much again in
         // staging while the copy waits.
-        let band = (32usize << 20).div_ceil(image.width * 4).max(1);
-        let mut plane = vec![0f32; image.width * band];
-        for y0 in (0..image.height).step_by(band) {
-            let rows = band.min(image.height - y0);
-            let src = &image.data[y0 * image.width * 3..(y0 + rows) * image.width * 3];
+        let band = (32usize << 20).div_ceil(width * 4).max(1);
+        let mut plane = vec![0f32; width * band];
+        for y0 in (0..height).step_by(band) {
+            let rows = band.min(height - y0);
+            let src = &data[y0 * width * 3..(y0 + rows) * width * 3];
             for layer in 0..PICTURE_LAYERS {
                 let c = layer as usize;
-                plane[..rows * image.width]
-                    .par_chunks_mut(image.width)
-                    .zip(src.par_chunks(image.width * 3))
+                plane[..rows * width]
+                    .par_chunks_mut(width)
+                    .zip(src.par_chunks(width * 3))
                     .for_each(|(out, row)| {
                         let (row, _) = row.as_chunks::<3>();
                         for (o, px) in out.iter_mut().zip(row) {
@@ -669,7 +700,7 @@ impl Context {
                         },
                         aspect: wgpu::TextureAspect::All,
                     },
-                    bytemuck::cast_slice(&plane[..rows * image.width]),
+                    bytemuck::cast_slice(&plane[..rows * width]),
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(w * 4),
@@ -697,17 +728,29 @@ impl Context {
     /// slider. A band of rows of one plane at a time, so no plane's
     /// copy is ever the whole picture's.
     pub fn download(&self, image: &Image) -> Result<WorkingImage> {
-        use rayon::prelude::*;
         let (w, h) = (image.width, image.height);
-        let band = ((64u32 << 20) / (w * 4)).max(1);
         let mut data = vec![0f32; w as usize * h as usize * 3];
+        self.download_into(&image.texture, w, h, &mut data)?;
+        WorkingImage::from_data(w as usize, h as usize, data)
+            .map_err(|e| Error::ReadBack(e.to_string()))
+    }
+
+    /// A picture texture `w` by `h` read back into interleaved RGB.
+    fn download_into(
+        &self,
+        texture: &wgpu::Texture,
+        w: u32,
+        h: u32,
+        data: &mut [f32],
+    ) -> Result<()> {
+        use rayon::prelude::*;
+        let band = ((64u32 << 20) / (w * 4)).max(1);
         for y0 in (0..h).step_by(band as usize) {
             let rows = band.min(h - y0);
             let out = &mut data[y0 as usize * w as usize * 3..][..rows as usize * w as usize * 3];
             for layer in 0..PICTURE_LAYERS {
                 let c = layer as usize;
-                let plane =
-                    self.read_texture_layer(&image.texture, layer, (0, y0), (w, rows), 4)?;
+                let plane = self.read_texture_layer(texture, layer, (0, y0), (w, rows), 4)?;
                 let plane: &[f32] = bytemuck::cast_slice(&plane);
                 out.par_chunks_mut(w as usize * 3)
                     .zip(plane.par_chunks(w as usize))
@@ -719,8 +762,7 @@ impl Context {
                     });
             }
         }
-        WorkingImage::from_data(w as usize, h as usize, data)
-            .map_err(|e| Error::ReadBack(e.to_string()))
+        Ok(())
     }
 
     /// Rows `y..y + rows` of a texture made by

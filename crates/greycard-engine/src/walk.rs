@@ -76,8 +76,9 @@ pub enum Place {
 
 /// Where each step of `steps` runs for `purpose`, with a device `lent`
 /// or not. Every walk with a device runs there the stages that work a
-/// picture in memory and hand it back (the CA, the demosaic, and the
-/// lens: [`Stage::in_memory_on_device`]): the viewport, the prefetch,
+/// picture in memory and hand it back (the CA, the demosaic, the
+/// profiled denoise, and the lens: [`Stage::in_memory_on_device`]): the
+/// viewport, the prefetch,
 /// and the export, so a base one makes is the base the others would,
 /// and the editor's export and the command line's are one picture on
 /// one machine. The viewport and the export also run there the Detail
@@ -2153,7 +2154,9 @@ fn attempt(
                 let ctx = gpu.as_ref().expect("a plan on the device has a context");
                 let inline = matches!(
                     step,
-                    Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_))
+                    Step::Op(
+                        Stage::Ca(_) | Stage::Demosaic(..) | Stage::Denoise(_) | Stage::Lens(_)
+                    )
                 );
                 let run = device_run(
                     steps,
@@ -2173,9 +2176,9 @@ fn attempt(
                     Err(greycard_gpu::Error::GaveWay) => {
                         return Err(Retry::Stop(Stopped::GaveWay(steps_name(steps, i))));
                     }
-                    // The CA, the demosaic, and the lens read a picture
-                    // still in hand: their run again on the CPU is the
-                    // stage itself.
+                    // The CA, the demosaic, the denoise, and the lens
+                    // read a picture still in hand: their run again on
+                    // the CPU is the stage itself.
                     Err(e) if inline => {
                         let Step::Op(stage) = step else {
                             unreachable!()
@@ -2284,18 +2287,24 @@ fn steps_name(steps: &Steps, i: usize) -> &'static str {
 /// after it the plan puts there, and the keeps between them.
 fn run_end(steps: &Steps, plan: &[Place], i: usize) -> usize {
     let mut end = i + 1;
-    // The CA, the demosaic, and the lens run on pictures in memory,
-    // one at a time.
+    // The CA, the demosaic, the denoise, and the lens run on pictures
+    // in memory, one at a time.
     if matches!(
         steps.steps[i],
-        Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_))
+        Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Denoise(_) | Stage::Lens(_))
     ) {
         return end;
     }
     while end < steps.steps.len() {
         match &steps.steps[end] {
             Step::Keep(_) => end += 1,
-            Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_) | Stage::Finish(_)) => {
+            Step::Op(
+                Stage::Ca(_)
+                | Stage::Demosaic(..)
+                | Stage::Denoise(_)
+                | Stage::Lens(_)
+                | Stage::Finish(_),
+            ) => {
                 break;
             }
             Step::Op(_) if plan[end] == Place::Gpu => end += 1,
@@ -2909,6 +2918,27 @@ fn device_run(
             walked
                 .seconds
                 .push(("demosaic on the GPU", started.elapsed().as_secs_f64()));
+            places.push(Place::Gpu);
+            return Ok(());
+        }
+        Step::Op(Stage::Denoise(options)) => {
+            let started = Instant::now();
+            let Buf::Camera { prepared, rgb } = &mut st.buf else {
+                unreachable!("the denoise is camera RGB's")
+            };
+            // A monochrome frame's one plane is the CPU's; a frame with
+            // no noise model is left as the CPU leaves it.
+            if prepared.monochrome {
+                return Err(greycard_gpu::Error::Unsupported(
+                    "a monochrome frame's denoise".into(),
+                ));
+            }
+            if let Some(model) = prepared.noise_model() {
+                ctx.denoise_profiled(rgb, prepared.width, prepared.height, &model, options)?;
+            }
+            walked
+                .seconds
+                .push(("denoise on the GPU", started.elapsed().as_secs_f64()));
             places.push(Place::Gpu);
             return Ok(());
         }
@@ -4178,6 +4208,55 @@ mod tests {
             &mut None,
         );
         assert!(picture(&export).data == picture(&reference).data);
+    }
+
+    /// The profiled denoise runs on a device that runs the demosaic: the
+    /// walk with it there is the walk with only it on the CPU, to the
+    /// denoise's rounding, and its step is marked as run there.
+    #[test]
+    fn the_profiled_denoise_runs_on_the_device() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let input = Input::Raw(frame_of(640, 480, [1.0, 1.0]));
+        let mut e = edit();
+        e.lens.defringe = false;
+        let purpose = Purpose::Export(Box::default());
+        let steps = stages::stages(&e, &purpose, &input.facts(0), None);
+        let at = steps
+            .steps
+            .iter()
+            .position(|s| matches!(s, Step::Op(Stage::Denoise(_))))
+            .expect("the edit denoises");
+        let on_device = plan(&steps, &purpose, true);
+        assert_eq!(on_device[at], Place::Gpu);
+        let mut on_cpu = on_device.clone();
+        on_cpu[at] = Place::Cpu;
+        let mut go = |places: &[Place]| {
+            walk(
+                &steps,
+                places,
+                &input,
+                &mut Kept::new(),
+                &mut NoModels,
+                &mut gpu,
+                &NoHold,
+            )
+            .expect("walks")
+        };
+        let device = go(&on_device);
+        let cpu = go(&on_cpu);
+        assert_eq!(device.places[at], Place::Gpu);
+        assert_eq!(cpu.places[at], Place::Cpu);
+        let (device, cpu) = (picture(&device), picture(&cpu));
+        let worst = cpu
+            .data
+            .iter()
+            .zip(&device.data)
+            .map(|(a, b)| (a - b).abs() / a.abs().max(1e-2))
+            .fold(0f32, f32::max);
+        println!("the walk's denoise on the device against the CPU: {worst:.3e} relative at worst");
+        assert!(worst <= 1e-4, "{worst:.3e}");
     }
 
     /// A demosaic the device declines falls back to the CPU's for the

@@ -649,23 +649,28 @@ impl PartialEq for ProfileRef {
 
 impl Stage {
     /// Whether the stage has a device version a plan can place on the
-    /// GPU: the CA, the lens when it moves a pixel, the local
-    /// contrast, the dehaze, and the sharpen.
+    /// GPU: the CA, the profiled denoise, the lens when it moves a
+    /// pixel, the local contrast, the dehaze, and the sharpen.
     pub fn device(&self) -> bool {
         match self {
-            Stage::Ca(_) | Stage::LocalContrast(_) | Stage::Dehaze(_) | Stage::Sharpen(..) => true,
+            Stage::Ca(_)
+            | Stage::Denoise(_)
+            | Stage::LocalContrast(_)
+            | Stage::Dehaze(_)
+            | Stage::Sharpen(..) => true,
             Stage::Lens(c) => c.iter().any(LensCorrection::moves),
             _ => false,
         }
     }
 
     /// Whether the stage has a device version that takes a picture in
-    /// memory and hands one back: the CA, the lens when it moves a
-    /// pixel, and a demosaic with a device version. Every walk with a
-    /// device runs these there ([`crate::walk::plan`]).
+    /// memory and hands one back: the CA, the profiled denoise, the lens
+    /// when it moves a pixel, and a demosaic with a device version.
+    /// Every walk with a device runs these there
+    /// ([`crate::walk::plan`]).
     pub fn in_memory_on_device(&self) -> bool {
         match self {
-            Stage::Ca(_) | Stage::Lens(_) => self.device(),
+            Stage::Ca(_) | Stage::Denoise(_) | Stage::Lens(_) => self.device(),
             _ => self.demosaics_on_device(),
         }
     }
@@ -2482,7 +2487,8 @@ mod tests {
     }
 
     /// An export lent a device runs there every stage with a device
-    /// version: its CA, demosaic, and lens, as the viewport does, and
+    /// version: its CA, demosaic, profiled denoise, and lens, as the
+    /// viewport does, and
     /// the Detail section, the dehaze, and the sharpen, whose run it
     /// reads back for its own finish on the CPU. Without a device
     /// (`--cpu`, or a machine with none) every step is the CPU's.
@@ -2510,6 +2516,7 @@ mod tests {
             [
                 "CA",
                 "demosaic",
+                "denoise",
                 "lens",
                 "local contrast",
                 "dehaze",
