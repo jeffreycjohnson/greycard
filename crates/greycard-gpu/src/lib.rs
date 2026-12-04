@@ -12,7 +12,8 @@
 //! sees wgpu; that boundary is this crate's reason to exist.
 //!
 //! The ops so far: the capture sharpening ([`Context::sharpen`]), the
-//! lateral chromatic aberration correction ([`Context::correct_ca`]),
+//! lateral chromatic aberration correction on Bayer and X-Trans
+//! ([`Context::correct_ca`]),
 //! the lens correction ([`Context::correct_lens`]), the local contrast
 //! ([`Context::local_contrast`]), the dehaze's block sums and apply
 //! ([`Context::dehaze_reduced`], [`Context::dehaze`]), its fit staying
@@ -41,6 +42,7 @@ macro_rules! with_halves {
 
 mod amaze;
 mod ca;
+mod ca_xtrans;
 mod dehaze;
 mod demosaic;
 mod lens;

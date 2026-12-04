@@ -62,7 +62,7 @@ use crate::{Context, Error, Result};
 /// The shader's uniform, laid out as WGSL lays it out.
 #[repr(C)]
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
-struct Params {
+pub(crate) struct Params {
     size: [u32; 2],
     half: [u32; 2],
     tiles: [u32; 2],
@@ -189,6 +189,9 @@ pub(crate) struct Pipelines {
     factors: wgpu::ComputePipeline,
     blur_lines: wgpu::ComputePipeline,
     apply_factors: wgpu::ComputePipeline,
+    /// The X-Trans correction's own kernels, which take the votes and
+    /// the guard's blur from these.
+    pub(crate) xtrans: crate::ca_xtrans::Pipelines,
 }
 
 impl Pipelines {
@@ -250,6 +253,7 @@ impl Pipelines {
             factors: pipeline(device, &module, &guard_pl, "factors"),
             blur_lines: pipeline(device, &module, &blur_pl, "blur_lines"),
             apply_factors: pipeline(device, &module, &guard_pl, "apply_factors"),
+            xtrans: crate::ca_xtrans::Pipelines::new(device, &guard_layout),
             pass_layout,
             guard_layout,
             blur_layout,
@@ -280,7 +284,7 @@ struct Work {
 }
 
 /// An `R32Float` plane.
-fn plane_texture(
+pub(crate) fn plane_texture(
     device: &wgpu::Device,
     label: &str,
     w: u32,
@@ -305,13 +309,13 @@ fn plane_texture(
 
 /// A mosaic that takes another's passes: its upload and its two
 /// corrected planes, alternating.
-struct Follower {
-    original: wgpu::Texture,
-    planes: [wgpu::Texture; 2],
+pub(crate) struct Follower {
+    pub(crate) original: wgpu::Texture,
+    pub(crate) planes: [wgpu::Texture; 2],
 }
 
 impl Follower {
-    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
         use wgpu::TextureUsages as U;
         let plane = |label: &str, usage: wgpu::TextureUsages| {
             plane_texture(device, label, width, height, usage)
@@ -426,12 +430,48 @@ fn coefficients_of(sums: &[f32]) -> Coefficients {
     coeff
 }
 
+/// The uniform for a mosaic of `width` by `height` in `tiles`, with
+/// the pattern's 2x2 colors and the guard's blur on half size planes.
+pub(crate) fn bayer_params(
+    width: u32,
+    height: u32,
+    tiles: [u32; 2],
+    pattern: &CfaPattern,
+) -> Params {
+    let color = |r: usize, c: usize| match pattern.color_at(r, c) {
+        CfaColor::Red => 0u32,
+        CfaColor::Green => 1,
+        _ => 2,
+    };
+    let half = [width.div_ceil(2), height.div_ceil(2)];
+    Params {
+        size: [width, height],
+        tiles,
+        colors: [color(0, 0), color(0, 1), color(1, 0), color(1, 1)],
+        ..blur_params(half, reference::SHIFT_BLUR_SIGMA)
+    }
+}
+
+/// The uniform for the guard's blur of factor planes of `size`: a
+/// Gaussian of `sigma` as the reference's three box blurs.
+pub(crate) fn blur_params(size: [u32; 2], sigma: f32) -> Params {
+    let radius = reference::box_radius(sigma);
+    Params {
+        half: size,
+        radius: radius as u32,
+        norm: 1.0 / (2 * radius + 1) as f32,
+        ..Default::default()
+    }
+}
+
 impl Context {
     /// [`greycard_core::develop::ca::correct_ca`] on the GPU: the same
     /// signature and contract, the mosaic uploaded, corrected and read
     /// back. The decisions (which tiles vote, the polynomial) are the
     /// reference's own functions on the sums read back; see the
-    /// module doc for what can differ.
+    /// module doc for what can differ. An X-Trans mosaic takes
+    /// `ca_xtrans.wgsl`'s stages, after the reference's
+    /// [`greycard_core::develop::ca_xtrans`].
     pub fn correct_ca(
         &self,
         samples: &[f32],
@@ -440,6 +480,9 @@ impl Context {
         pattern: &CfaPattern,
         options: &CaOptions,
     ) -> Result<(Vec<f32>, CaStats)> {
+        if pattern.is_xtrans() {
+            return self.correct_ca_xtrans(samples, None, (width, height), pattern, options);
+        }
         if !reference::is_bayer(pattern) {
             return Err(Error::Unsupported(format!(
                 "CA correction needs a 2x2 Bayer pattern, got {pattern}"
@@ -476,6 +519,10 @@ impl Context {
         pattern: &CfaPattern,
         options: &CaOptions,
     ) -> Result<(Vec<f32>, CaStats)> {
+        if pattern.is_xtrans() {
+            let size = (width, height);
+            return self.correct_ca_xtrans(measured, Some(samples), size, pattern, options);
+        }
         if !reference::is_bayer(pattern) {
             return Err(Error::Unsupported(format!(
                 "CA correction needs a 2x2 Bayer pattern, got {pattern}"
@@ -499,6 +546,7 @@ impl Context {
 
     /// The reference's `measure_votes` on the GPU: the first pass's
     /// votes, one a tile in row-major order, for a check tile by tile.
+    /// On X-Trans, the reference's `ca_xtrans::standin_votes`.
     pub fn ca_votes(
         &self,
         samples: &[f32],
@@ -506,6 +554,9 @@ impl Context {
         height: usize,
         pattern: &CfaPattern,
     ) -> Result<Vec<BlockVote>> {
+        if pattern.is_xtrans() {
+            return self.ca_votes_xtrans(samples, (width, height), pattern);
+        }
         Ok(self
             .ca_coefficients(samples, width, height, pattern)?
             .into_iter()
@@ -540,13 +591,13 @@ impl Context {
             let uniforms = Uniforms::new(&self.device, "ca params", 1);
             let base = self.ca_params(&work, pattern);
             let bind = self.ca_pass_group(&work, &uniforms, &work.original, &work.planes[0]);
-            self.measure_sums(&work, &bind, &uniforms, &base)
+            self.measure_sums((w, h), work.tiles, &work.sums, &bind, &uniforms, &base)
         })
     }
 
     /// [`Context::fits`] for the mosaic and for its green plane, which
     /// is padded by the border on every side.
-    fn ca_fits(&self, width: usize, height: usize) -> Result<(u32, u32)> {
+    pub(crate) fn ca_fits(&self, width: usize, height: usize) -> Result<(u32, u32)> {
         let (w, h) = self.fits(width, height)?;
         self.fits(
             width + 2 * reference::BORDER,
@@ -558,21 +609,7 @@ impl Context {
     /// The uniform every kernel reads: the sizes, the tile grid, the
     /// blur and the pattern's colors.
     fn ca_params(&self, work: &Work, pattern: &CfaPattern) -> Params {
-        let radius = reference::box_radius(reference::SHIFT_BLUR_SIGMA);
-        let color = |r: usize, c: usize| match pattern.color_at(r, c) {
-            CfaColor::Red => 0u32,
-            CfaColor::Green => 1,
-            _ => 2,
-        };
-        Params {
-            size: [work.width, work.height],
-            half: [work.width.div_ceil(2), work.height.div_ceil(2)],
-            tiles: work.tiles,
-            radius: radius as u32,
-            norm: 1.0 / (2 * radius + 1) as f32,
-            colors: [color(0, 0), color(0, 1), color(1, 0), color(1, 1)],
-            ..Default::default()
-        }
+        bayer_params(work.width, work.height, work.tiles, pattern)
     }
 
     /// The measure and resample kernels' bindings: the mosaic a pass
@@ -584,8 +621,22 @@ impl Context {
         cur: &wgpu::Texture,
         next: &wgpu::Texture,
     ) -> wgpu::BindGroup {
+        let planes = [cur, next, &work.green];
+        self.pass_group(uniforms, planes, &work.sums, &work.resample)
+    }
+
+    /// The measure and resample kernels' bindings: the mosaic a pass
+    /// reads, the plane it writes and the padded green; the sums, and
+    /// the tiles' resample parameters.
+    pub(crate) fn pass_group(
+        &self,
+        uniforms: &Uniforms,
+        [cur, next, green]: [&wgpu::Texture; 3],
+        sums: &wgpu::Buffer,
+        resample: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
-        let views = [view(cur), view(next), view(&work.green)];
+        let views = [view(cur), view(next), view(green)];
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ca pass"),
             layout: &self.ca.pass_layout,
@@ -599,11 +650,11 @@ impl Context {
                 entry(4, &views[2]),
                 wgpu::BindGroupEntry {
                     binding: 8,
-                    resource: work.sums.as_entire_binding(),
+                    resource: sums.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 9,
-                    resource: work.resample.as_entire_binding(),
+                    resource: resample.as_entire_binding(),
                 },
             ],
         })
@@ -618,24 +669,25 @@ impl Context {
         uniforms: &Uniforms,
         base: &Params,
     ) -> Result<Vec<BlockVote>> {
+        let size = (work.width, work.height);
         Ok(self
-            .measure_sums(work, bind, uniforms, base)?
+            .measure_sums(size, work.tiles, &work.sums, bind, uniforms, base)?
             .into_iter()
             .map(reference::vote_of)
             .collect())
     }
 
-    /// The green and the tiles' sums on the mosaic `bind` reads, read
-    /// back.
-    fn measure_sums(
+    /// The green and the tiles' sums on the `(w, h)` mosaic `bind`
+    /// reads, in `tiles`, read back from `sums`.
+    pub(crate) fn measure_sums(
         &self,
-        work: &Work,
+        (w, h): (u32, u32),
+        tiles: [u32; 2],
+        sums: &wgpu::Buffer,
         bind: &wgpu::BindGroup,
         uniforms: &Uniforms,
         base: &Params,
     ) -> Result<Vec<Coefficients>> {
-        let (w, h) = (work.width, work.height);
-        let tiles = work.tiles;
         let n_tiles = (tiles[0] * tiles[1]) as usize;
         let mut encoder = self.encoder("ca");
         {
@@ -647,7 +699,7 @@ impl Context {
             pass.dispatch_workgroups(tiles[0], tiles[1], 1);
         }
         self.queue.submit(Some(encoder.finish()));
-        let sums = self.read_buffer(&work.sums, 0, (n_tiles * 12 * 4) as u64)?;
+        let sums = self.read_buffer(sums, 0, (n_tiles * 12 * 4) as u64)?;
         let sums: &[f32] = bytemuck::cast_slice(&sums);
         Ok(sums
             .as_chunks::<12>()
@@ -683,30 +735,9 @@ impl Context {
         let base = self.ca_params(work, pattern);
         let iterations = options.iterations.max(1);
         let uniforms = Uniforms::new(&self.device, "ca params", 16 + 2 * iterations as u64);
-        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
-        // The guard's bindings: the upload, the corrected plane it
-        // multiplies in place, and the two color-shift factor planes.
         let guard_group = |corrected: &wgpu::Texture| {
-            let views = [
-                view(&work.original),
-                view(corrected),
-                view(&work.factor[0]),
-                view(&work.factor[1]),
-            ];
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("ca guard"),
-                layout: &p.guard_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniforms.binding(),
-                    },
-                    entry(1, &views[0]),
-                    entry(3, &views[1]),
-                    entry(5, &views[2]),
-                    entry(6, &views[3]),
-                ],
-            })
+            let [r, b] = &work.factor;
+            self.guard_group(&uniforms, [&work.original, corrected, r, b])
         };
         let tiles = work.tiles;
         let n_tiles = (tiles[0] * tiles[1]) as usize;
@@ -786,38 +817,7 @@ impl Context {
                 pass.set_bind_group(0, &bind, &[uniforms.push(&self.queue, &base)]);
                 pass.set_pipeline(&p.factors);
                 pass.dispatch_workgroups(groups(hw, 16), groups(hh, 16), 1);
-                // Three passes along the rows, then three down the
-                // columns, the reference's order: plane to scratch,
-                // scratch to plane, plane to scratch, and again with
-                // the axes swapped, ending in the plane.
-                let blur_group = |src: &wgpu::Texture, dst: &wgpu::Texture| {
-                    let views = [view(src), view(dst)];
-                    self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("ca blur"),
-                        layout: &p.blur_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: uniforms.binding(),
-                            },
-                            entry(10, &views[0]),
-                            entry(11, &views[1]),
-                        ],
-                    })
-                };
-                pass.set_pipeline(&p.blur_lines);
-                let axis_slots = [
-                    uniforms.push(&self.queue, &Params { axis: 0, ..base }),
-                    uniforms.push(&self.queue, &Params { axis: 1, ..base }),
-                ];
-                for factor in &work.factor {
-                    let ways = [blur_group(factor, &work.tmp), blur_group(&work.tmp, factor)];
-                    for (axis, from_tmp) in [(0, 0), (0, 1), (0, 0), (1, 1), (1, 0), (1, 1)] {
-                        let lines = if axis == 0 { hh } else { hw };
-                        pass.set_bind_group(0, &ways[from_tmp], &[axis_slots[axis]]);
-                        pass.dispatch_workgroups(groups(lines, 64), 1, 1);
-                    }
-                }
+                self.blur_factors(&mut pass, &uniforms, &base, &work.factor, &work.tmp);
                 // The factors multiply the follower when there is one:
                 // the measured mosaic's corrected plane is not read back.
                 let follow_guard = follower.as_ref().map(|f| guard_group(&f.planes[cur_i]));
@@ -834,6 +834,81 @@ impl Context {
             .map_or(&work.planes[cur_i], |f| &f.planes[cur_i]);
         let bytes = self.read_texture(out, 0, 0, w, h, 4)?;
         Ok((bytemuck::cast_slice(&bytes).to_vec(), stats))
+    }
+
+    /// The guard's bindings: the upload, the corrected plane it
+    /// multiplies in place, and the two color-shift factor planes.
+    pub(crate) fn guard_group(
+        &self,
+        uniforms: &Uniforms,
+        [original, corrected, factor_r, factor_b]: [&wgpu::Texture; 4],
+    ) -> wgpu::BindGroup {
+        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let views = [
+            view(original),
+            view(corrected),
+            view(factor_r),
+            view(factor_b),
+        ];
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ca guard"),
+            layout: &self.ca.guard_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.binding(),
+                },
+                entry(1, &views[0]),
+                entry(3, &views[1]),
+                entry(5, &views[2]),
+                entry(6, &views[3]),
+            ],
+        })
+    }
+
+    /// The guard's blur of both `factors` planes, `base.half` in size,
+    /// through the scratch plane `tmp`: three passes along the rows,
+    /// then three down the columns, the reference's order: plane to
+    /// scratch, scratch to plane, plane to scratch, and again with the
+    /// axes swapped, ending in the plane. Two uniform slots.
+    pub(crate) fn blur_factors(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        uniforms: &Uniforms,
+        base: &Params,
+        factors: &[wgpu::Texture; 2],
+        tmp: &wgpu::Texture,
+    ) {
+        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let blur_group = |src: &wgpu::Texture, dst: &wgpu::Texture| {
+            let views = [view(src), view(dst)];
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ca blur"),
+                layout: &self.ca.blur_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniforms.binding(),
+                    },
+                    entry(10, &views[0]),
+                    entry(11, &views[1]),
+                ],
+            })
+        };
+        let [hw, hh] = base.half;
+        pass.set_pipeline(&self.ca.blur_lines);
+        let axis_slots = [
+            uniforms.push(&self.queue, &Params { axis: 0, ..*base }),
+            uniforms.push(&self.queue, &Params { axis: 1, ..*base }),
+        ];
+        for factor in factors {
+            let ways = [blur_group(factor, tmp), blur_group(tmp, factor)];
+            for (axis, from_tmp) in [(0, 0), (0, 1), (0, 0), (1, 1), (1, 0), (1, 1)] {
+                let lines = if axis == 0 { hh } else { hw };
+                pass.set_bind_group(0, &ways[from_tmp], &[axis_slots[axis]]);
+                pass.dispatch_workgroups(groups(lines, 64), 1, 1);
+            }
+        }
     }
 
     /// The mosaic into its texture, a band of rows at a time and a

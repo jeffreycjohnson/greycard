@@ -74,13 +74,15 @@
 //!   and its blur's sigma is two thirds of the reference's, so that it
 //!   spans the same photosites.
 //!
-//! The GPU's correction is Bayer only: an X-Trans frame runs this one,
-//! on the CPU, in the viewport and the export alike.
+//! The GPU's correction (`greycard_gpu`'s `ca_xtrans.wgsl`) runs the
+//! same stages and takes from here what it does not make itself: the
+//! tiles' reads ([`Reads`]), whose weights are solved in double, and
+//! the fit.
 
 use rayon::prelude::*;
 
 use super::ca::{
-    CaFit, CaOptions, CaStats, EPS, Fit, MIN_SIDE, SHIFT_BLUR_SIGMA, SHIFT_LIMIT, STEP, fit_votes,
+    BlockVote, CaFit, CaOptions, CaStats, EPS, Fit, MIN_SIDE, SHIFT_BLUR_SIGMA, STEP, fit_votes,
     gaussian_blur_approx, measure_votes, origins, shift_factor,
 };
 use super::sites::{Phases, Tap, interpolation, planar_weights_kernel};
@@ -116,7 +118,7 @@ pub fn fit_ca(
         return Ok((current, fit));
     }
     let table = interpolation(pattern);
-    let colors = Colors::of(pattern);
+    let reads = Reads::new(pattern);
     let bayer = CfaPattern::rggb();
     let (down, across) = (origins(height).len(), origins(width).len());
     for it in 0..options.iterations.max(1) {
@@ -139,7 +141,7 @@ pub fn fit_ca(
         stats.corrected = true;
         stats.blocks = made.blocks;
         stats.order = made.order;
-        current = resample(&current, &green, width, height, &colors, &made);
+        current = resample(&current, &green, width, height, &reads, &made);
         fit.passes.push(made);
     }
     if options.avoid_color_shift && fit.stats.corrected {
@@ -166,15 +168,30 @@ pub fn apply_ca(
         return Ok(current);
     }
     let table = interpolation(pattern);
-    let colors = Colors::of(pattern);
+    let reads = Reads::new(pattern);
     for pass in &fit.passes {
         let green = green_plane(&current, width, height, pattern, &table);
-        current = resample(&current, &green, width, height, &colors, pass);
+        current = resample(&current, &green, width, height, &reads, pass);
     }
     if let Some(factors) = &fit.factors {
         apply_color_shift(&mut current, factors, width, pattern);
     }
     Ok(current)
+}
+
+/// The first pass's votes, one a tile in row-major order, as
+/// [`fit_ca`] measures them: [`super::ca::measure_votes`] on the
+/// stand-in Bayer mosaic. For checking another implementation's votes
+/// tile by tile. Shared.
+pub fn standin_votes(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+) -> Result<Vec<BlockVote>> {
+    check(samples, width, height, pattern)?;
+    let (_, standin) = planes(samples, width, height, pattern, &interpolation(pattern));
+    measure_votes(&standin, width, height, &CfaPattern::rggb())
 }
 
 /// An X-Trans mosaic of `width` by `height`, or the reason it is not
@@ -213,9 +230,18 @@ impl Colors {
     }
 }
 
-/// Color `c` at (`y`, `x`) by `taps`, its taps in the table, or by the
-/// bilinear demosaic's mean within two sites of an edge, where the taps
-/// would read past it.
+/// Color `c` at (`y`, `x`) by `taps`, its taps in the table, or by
+/// [`edge_mean`] within two sites of an edge, where the taps would read
+/// past it.
+///
+/// The weighted sum is taken from the first tap's sample, as that
+/// sample and the weighted differences from it (the weights sum to
+/// one), so a flat field reads back exactly: summed outright, weights
+/// whose sum is one only to rounding leave green an ulp off a clipped
+/// patch's level, of either sign, and the resample's overshoot guard
+/// turns that sign into half a correction. The GPU's sum, rounded
+/// otherwise, then read the patch's edge otherwise (the
+/// note `docs/notes/x-trans-ca-correction-on-the-gpu.md`).
 #[inline]
 fn estimate(
     samples: &[f32],
@@ -226,13 +252,59 @@ fn estimate(
     c: usize,
 ) -> f32 {
     if y < 2 || x < 2 || y + 2 >= height || x + 2 >= width {
-        return super::bilinear_pixel(samples, width, height, pattern, y, x)[c];
+        return edge_mean(samples, (width, height), pattern, (y, x), c);
     }
-    taps.iter()
-        .map(|&(dy, dx, w)| {
-            w * samples[(y as isize + dy) as usize * width + (x as isize + dx) as usize]
-        })
-        .sum()
+    let at = |dy: isize, dx: isize| {
+        samples[(y as isize + dy) as usize * width + (x as isize + dx) as usize]
+    };
+    let Some(&(y0, x0, _)) = taps.first() else {
+        return 0.0;
+    };
+    let anchor = at(y0, x0);
+    let mut sum = 0.0f32;
+    for &(dy, dx, w) in taps {
+        sum += w * (at(dy, dx) - anchor);
+    }
+    anchor + sum
+}
+
+/// Color `c` at (`y`, `x`) by the bilinear demosaic's sites
+/// ([`super::bilinear_pixel`]'s): the site's own sample; else the
+/// mean of the color's sites in the 3x3 round it; else in the 5x5;
+/// else zero. The mean is the first site's sample and the mean of the
+/// differences from it, so that equal samples read back exactly, as
+/// [`estimate`] has it: a quotient of their sum by their count is
+/// not that sample to the bit, and the GPU's quotient is not rounded
+/// as the CPU's is.
+fn edge_mean(
+    samples: &[f32],
+    (width, height): (usize, usize),
+    pattern: &CfaPattern,
+    (y, x): (usize, usize),
+    c: usize,
+) -> f32 {
+    let color = |yy: usize, xx: usize| pattern.color_at(yy, xx).rgb_index();
+    if color(y, x) == Some(c) {
+        return samples[y * width + x];
+    }
+    for radius in [1, 2] {
+        let (mut anchor, mut sum, mut count) = (None, 0.0f32, 0u32);
+        for ny in y.saturating_sub(radius)..=(y + radius).min(height - 1) {
+            for nx in x.saturating_sub(radius)..=(x + radius).min(width - 1) {
+                if (ny, nx) == (y, x) || color(ny, nx) != Some(c) {
+                    continue;
+                }
+                let s = samples[ny * width + nx];
+                let a = *anchor.get_or_insert(s);
+                sum += s - a;
+                count += 1;
+            }
+        }
+        if let Some(a) = anchor {
+            return a + sum / count as f32;
+        }
+    }
+    0.0
 }
 
 /// Green at every site, and the stand-in Bayer mosaic (RGGB from the
@@ -304,8 +376,13 @@ fn green_at(green: &[f32], width: usize, height: usize, y: f32, x: f32) -> f32 {
 
 /// More than the most sites a read takes: those of one color in the
 /// open square of side `2 * READ_RADIUS` round the point, four to six
-/// on X-Trans (a test holds every phase and shift to it).
-const MAX_TAPS: usize = 12;
+/// on X-Trans (a test holds every phase and shift to it). Shared.
+pub const MAX_TAPS: usize = 12;
+
+/// How far a read's sites reach from its site, either way: the
+/// square's half side and the largest shift, rounded up. A site this
+/// far from every edge reads no site past one. Shared.
+pub const READ_REACH: usize = 7;
 
 /// Half the side of the square of sites a read takes, and the radius of
 /// its tent.
@@ -315,8 +392,9 @@ const READ_RADIUS: f64 = 2.5;
 /// light came from: the sites of the site's color round the point, by
 /// their offsets from the site, and their weights; and the shift, so a
 /// site by the frame's edge can weigh its sites inside the frame anew.
-#[derive(Clone, Copy)]
-struct Read {
+/// Shared.
+#[derive(Debug, Clone, Copy)]
+pub struct Read {
     n: usize,
     taps: [(isize, isize, f32); MAX_TAPS],
     shift: [f64; 2],
@@ -338,8 +416,61 @@ impl Read {
         shift: [0.0; 2],
     };
 
-    fn taps(&self) -> &[(isize, isize, f32)] {
+    /// The sites read, by their offsets from the site (row, column),
+    /// and their weights; none at a green site.
+    pub fn taps(&self) -> &[(isize, isize, f32)] {
         &self.taps[..self.n]
+    }
+}
+
+/// The resample's reads on one pattern: each tile's, one for each site
+/// of the period, and the read a site by the frame's edge takes in its
+/// tile's place. What the GPU's resample takes from the CPU, made by
+/// the code this one runs. Shared.
+pub struct Reads(Colors);
+
+impl Reads {
+    pub fn new(pattern: &CfaPattern) -> Self {
+        Self(Colors::of(pattern))
+    }
+
+    /// A tile's reads by its shift (`[color][direction]`, red then
+    /// blue, as [`Fit::shift_at`] gives it), one for each site of the
+    /// period in row-major order; empty at the green sites.
+    pub fn tile(&self, shift: [[f64; 2]; 2]) -> [Read; 36] {
+        let colors = &self.0;
+        std::array::from_fn(|k| {
+            let (py, px) = (k / 6, k % 6);
+            match colors.at(py, px) {
+                0 => read_for(colors, (py, px), 0, shift[0], |_, _| true),
+                2 => read_for(colors, (py, px), 2, shift[1], |_, _| true),
+                _ => Read::NONE,
+            }
+        })
+    }
+
+    /// The read the site at (`y`, `x`) of a `width` by `height` frame
+    /// takes in place of its tile's `read`: none when every site of
+    /// that read is inside the frame, or when the sites inside do not
+    /// span a plane (the tile's read's sites inside are read then);
+    /// else those sites weighed exact on a plane anew, round the point
+    /// held inside the frame.
+    pub fn at_edge(
+        &self,
+        read: &Read,
+        (y, x): (usize, usize),
+        size: (usize, usize),
+    ) -> Option<Read> {
+        let site = Site { y, x, read };
+        if read
+            .taps()
+            .iter()
+            .all(|&(dy, dx, _)| site.inside((dy, dx), size))
+        {
+            return None;
+        }
+        let edge = site.edge_read(&self.0, size);
+        (edge.n > 0).then_some(edge)
     }
 }
 
@@ -365,7 +496,7 @@ fn read_for(
     keep: impl Fn(isize, isize) -> bool,
 ) -> Read {
     let [sv, sh] = shift;
-    let reach = (READ_RADIUS + SHIFT_LIMIT).ceil() as isize;
+    let reach = READ_REACH as isize;
     let (mut offsets, mut sites, mut kernel) = (Vec::new(), Vec::new(), Vec::new());
     for dy in -reach..=reach {
         for dx in -reach..=reach {
@@ -406,9 +537,10 @@ fn resample(
     green: &[f32],
     width: usize,
     height: usize,
-    colors: &Colors,
+    reads: &Reads,
     fit: &Fit,
 ) -> Vec<f32> {
+    let colors = &reads.0;
     // The shift of each tile's interior, `[color][direction]`: a row's
     // block is its index over the interior plus one, as the fit counts
     // them.
@@ -444,18 +576,8 @@ fn resample(
     out.par_chunks_mut(width * STEP)
         .enumerate()
         .for_each(|(band, rows)| {
-            let reads: Vec<[Read; 36]> = (0..across)
-                .map(|h| {
-                    let tile = shifts[band * across + h];
-                    std::array::from_fn(|k| {
-                        let (py, px) = (k / 6, k % 6);
-                        match colors.at(py, px) {
-                            0 => read_for(colors, (py, px), 0, tile[0], |_, _| true),
-                            2 => read_for(colors, (py, px), 2, tile[1], |_, _| true),
-                            _ => Read::NONE,
-                        }
-                    })
-                })
+            let tiles: Vec<[Read; 36]> = (0..across)
+                .map(|h| reads.tile(shifts[band * across + h]))
                 .collect();
             for (r, row) in rows.chunks_mut(width).enumerate() {
                 let y = band * STEP + r;
@@ -464,10 +586,10 @@ fn resample(
                     if color == 1 {
                         continue;
                     }
-                    let read = &reads[x / STEP][(y % 6) * 6 + x % 6];
+                    let read = &tiles[x / STEP][(y % 6) * 6 + x % 6];
                     let site = Site { y, x, read };
                     *value = site
-                        .resample(samples, green, &shifted, colors, (width, height))
+                        .resample(samples, green, &shifted, reads, (width, height))
                         .max(0.0);
                 }
             }
@@ -516,7 +638,7 @@ impl Site<'_> {
         samples: &[f32],
         green: &[f32],
         shifted: &[(f32, f32)],
-        colors: &Colors,
+        reads: &Reads,
         (width, height): (usize, usize),
     ) -> f32 {
         let i = self.y * width + self.x;
@@ -529,18 +651,8 @@ impl Site<'_> {
         // weights scaled to one below, unless they held less than half
         // the weight.
         let size = (width, height);
-        let edge;
-        let mut read = self.read;
-        if !read
-            .taps()
-            .iter()
-            .all(|&(dy, dx, _)| self.inside((dy, dx), size))
-        {
-            edge = self.edge_read(colors, size);
-            if edge.n > 0 {
-                read = &edge;
-            }
-        }
+        let edge = reads.at_edge(self.read, (self.y, self.x), size);
+        let read = edge.as_ref().unwrap_or(self.read);
         // (weight, color difference, green there) of each site of the
         // read inside the frame.
         let mut taps = [(0.0f32, 0.0f32, 0.0f32); MAX_TAPS];
@@ -677,6 +789,7 @@ fn apply_color_shift(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::develop::ca::SHIFT_LIMIT;
     use crate::develop::ca::tests::{sample, texture};
     use crate::raw::CfaColor;
 
@@ -902,6 +1015,13 @@ mod tests {
         assert!(checked * 10 >= dropped * 8, "{checked} of {dropped}");
     }
 
+    /// The reach the reads are searched over, and the GPU's edge band
+    /// sized by, is the square's half side and the largest shift.
+    #[test]
+    fn the_read_reach_is_the_square_and_the_largest_shift() {
+        assert_eq!(READ_REACH as f64, (READ_RADIUS + SHIFT_LIMIT).ceil());
+    }
+
     /// With no shift the read is the site's own color difference, as
     /// Bayer's bilinear read is: a fit that finds nothing moves nothing.
     #[test]
@@ -1005,6 +1125,27 @@ mod tests {
                     let g = green[y * w + x];
                     assert!((g - plane(y, x)).abs() < 1e-5, "green ({y}, {x})");
                 }
+            }
+        }
+    }
+
+    /// A flat field's green and stand-in are its level to the bit, at
+    /// every site and every edge: a clipped patch leaves the resample's
+    /// guards no ulp to decide by, here or on the GPU.
+    #[test]
+    fn a_flat_field_reads_back_to_the_bit() {
+        let (w, h) = (31, 26);
+        for (dx, dy) in PHASES {
+            let p = CfaPattern::xtrans().shifted(dx, dy);
+            for level in [0.9f32, 1.0, 0.123_456_7] {
+                let samples = vec![level; w * h];
+                let (green, standin) = planes(&samples, w, h, &p, &interpolation(&p));
+                assert!(
+                    green
+                        .iter()
+                        .chain(&standin)
+                        .all(|v| v.to_bits() == level.to_bits())
+                );
             }
         }
     }
