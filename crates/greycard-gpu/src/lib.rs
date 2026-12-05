@@ -465,23 +465,14 @@ impl Context {
         )
     }
 
-    /// The defringe's pipelines, as [`Context::demosaic_pipelines`]
-    /// are built.
+    /// The defringe's pipelines, built the first time they are asked
+    /// for ([`build_once`]).
     fn defringe_pipelines(&self) -> Result<&defringe::Pipelines> {
-        built(
-            self.defringe.get_or_init(|| {
-                let started = std::time::Instant::now();
-                let made = scoped(&self.device, "building the defringe's pipelines", || {
-                    Ok(defringe::Pipelines::new(&self.device))
-                })
-                .map_err(|e| e.to_string());
-                log::debug!(
-                    "the defringe's pipelines built in {:.0} ms",
-                    started.elapsed().as_secs_f64() * 1e3
-                );
-                made
-            }),
+        build_once(
+            &self.defringe,
+            &self.device,
             "building the defringe's pipelines",
+            || defringe::Pipelines::new(&self.device),
         )
     }
 
@@ -1009,6 +1000,35 @@ fn scoped<T>(
             error: error.to_string(),
         }),
         (result, None) => result,
+    }
+}
+
+/// Pipelines built the first time they are asked for into `cell`.
+/// A build the device refused is [`Error::Gpu`] that once, for the
+/// caller to say so, and [`Error::Unsupported`] on every ask after: the
+/// op declines to the CPU as it does for a picture it does not take,
+/// rather than as a fault of the device on each run.
+fn build_once<'a, T>(
+    cell: &'a OnceLock<std::result::Result<T, String>>,
+    device: &wgpu::Device,
+    what: &'static str,
+    make: impl FnOnce() -> T,
+) -> Result<&'a T> {
+    let mut fresh = false;
+    let made = cell.get_or_init(|| {
+        fresh = true;
+        let started = std::time::Instant::now();
+        let made = scoped(device, what, || Ok(make())).map_err(|e| e.to_string());
+        log::debug!("{what}: {:.0} ms", started.elapsed().as_secs_f64() * 1e3);
+        made
+    });
+    match made {
+        Ok(pipelines) => Ok(pipelines),
+        Err(error) if fresh => Err(Error::Gpu {
+            what,
+            error: error.clone(),
+        }),
+        Err(error) => Err(Error::Unsupported(format!("{what} failed before: {error}"))),
     }
 }
 

@@ -519,3 +519,45 @@ fn a_run_gives_way_between_its_submissions() {
         .expect("a whole run");
     assert!(run.submits > 3);
 }
+
+/// Pipelines the device will not build (two uniform buffers in a stage
+/// where it takes one, a limit no other op meets) are a device error
+/// the first run, for the caller to say once, and a decline after, so
+/// the caller does not take each run for a fault of the device.
+#[test]
+fn pipelines_that_will_not_build_decline_after_the_first_run() {
+    let Some(adapter) = pollster::block_on(
+        greycard_gpu::instance()
+            .request_adapter(&greycard_gpu::wgpu::RequestAdapterOptions::default()),
+    )
+    .ok() else {
+        context();
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &greycard_gpu::wgpu::DeviceDescriptor {
+            label: Some("defringe build test"),
+            required_limits: greycard_gpu::wgpu::Limits {
+                max_uniform_buffers_per_shader_stage: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ))
+    .expect("a device");
+    let ctx = Context::from_device(&device, &queue).expect("a context, the defringe aside");
+    let image = scene(64, 48);
+    let options = DefringeOptions::default();
+    match ctx.defringe(&image, &options) {
+        Err(greycard_gpu::Error::Gpu { .. }) => {}
+        other => panic!("the first run: {:?}", other.map(|(_, s)| s)),
+    }
+    for _ in 0..2 {
+        match ctx.defringe(&image, &options) {
+            Err(greycard_gpu::Error::Unsupported(why)) => assert!(why.contains("before"), "{why}"),
+            other => panic!("a run after: {:?}", other.map(|(_, s)| s)),
+        }
+    }
+    let up = ctx.upload(&image).expect("the device still works");
+    assert_eq!(ctx.download(&up).expect("and reads back").data, image.data);
+}
