@@ -3380,9 +3380,7 @@ msgstr "Synchroniser les paramètres"
 
 #: crates/greycard-slint/ui/panel/sync-sheet.slint
 #, fuzzy
-msgid ""
-"Retouch never copies; camera profiles only to the same camera. A part copied "
-"alone leaves the rest of its section as each frame has it."
+msgid "Retouch never copies; camera profiles only to the same camera."
 msgstr ""
 "Le recadrage et la retouche ne sont jamais copiés ; les profils d'appareil "
 "ne le sont que vers le même appareil. Copier un seul réglage laisse le reste "
@@ -6321,10 +6319,8 @@ msgstr "{first} et {last}"
 
 #. Status line: a Best or Fast fill whose window is past the
 #. remove's largest, made by Patch's model instead.
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid ""
-"developing... {name} is too large for the remove, so Patch is at work on it"
+msgid "developing... {name} is too large for remove, using Patch instead"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -6362,7 +6358,6 @@ msgstr "image"
 msgid "the engine's denoise until the model is fetched"
 msgstr "réduction du bruit intégrée en attendant le modèle"
 
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
 #, fuzzy
 msgid "learned denoise failed"
@@ -6384,7 +6379,7 @@ msgstr[1] ""
 msgid "{name} left as it was: the remove needs a GPU"
 msgstr "aucune modification de {name} : la suppression nécessite un GPU"
 
-#. WORDING PENDING the user's approval. Why is the log's.
+#. Why is the log's.
 #: crates/greycard-ui/src/panel/deliver.rs
 #, fuzzy
 msgid "{name} left as it was: the fill model failed"
@@ -6589,8 +6584,8 @@ msgstr "Global"
 
 #: crates/greycard-ui/src/panel/edit_in.rs crates/greycard-ui/src/rows.rs
 #, fuzzy
-msgid "it was not sent"
-msgid_plural "they were not sent"
+msgid "not sent"
+msgid_plural "not sent"
 msgstr[0] " — non sélectionné"
 msgstr[1] " — non sélectionné"
 
@@ -6617,11 +6612,11 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-msgid "what {app} writes is not watched: too many raws"
+msgid "{app} output not watched: too many raws"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-msgid "what {app} writes is not watched: too many folders"
+msgid "{app} output not watched: too many folders"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs

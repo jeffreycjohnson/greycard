@@ -3322,9 +3322,7 @@ msgid "Sync settings"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/sync-sheet.slint
-msgid ""
-"Retouch never copies; camera profiles only to the same camera. A part copied "
-"alone leaves the rest of its section as each frame has it."
+msgid "Retouch never copies; camera profiles only to the same camera."
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/sync-sheet.slint
@@ -6057,10 +6055,8 @@ msgstr ""
 
 #. Status line: a Best or Fast fill whose window is past the
 #. remove's largest, made by Patch's model instead.
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid ""
-"developing... {name} is too large for the remove, so Patch is at work on it"
+msgid "developing... {name} is too large for remove, using Patch instead"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -6098,7 +6094,6 @@ msgstr ""
 msgid "the engine's denoise until the model is fetched"
 msgstr ""
 
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "learned denoise failed"
 msgstr ""
@@ -6117,7 +6112,7 @@ msgstr[1] ""
 msgid "{name} left as it was: the remove needs a GPU"
 msgstr ""
 
-#. WORDING PENDING the user's approval. Why is the log's.
+#. Why is the log's.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} left as it was: the fill model failed"
 msgstr ""
@@ -6317,8 +6312,8 @@ msgid "Global"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs crates/greycard-ui/src/rows.rs
-msgid "it was not sent"
-msgid_plural "they were not sent"
+msgid "not sent"
+msgid_plural "not sent"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -6343,11 +6338,11 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-msgid "what {app} writes is not watched: too many raws"
+msgid "{app} output not watched: too many raws"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-msgid "what {app} writes is not watched: too many folders"
+msgid "{app} output not watched: too many folders"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs

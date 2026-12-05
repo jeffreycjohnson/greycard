@@ -780,7 +780,7 @@ fn the_fill_models_word_counts_what_is_ahead() {
     said("Fill 4", 0, 1, generation, true);
     assert_eq!(
         app.get_status(),
-        "developing... Fill 4 is too large for the remove, so Patch is at work on it"
+        "developing... Fill 4 is too large for remove, using Patch instead"
     );
     crate::STATE.with(|s| *s.borrow_mut() = None);
 }

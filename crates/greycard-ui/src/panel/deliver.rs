@@ -145,9 +145,8 @@ pub(crate) fn filling_words(name: &str, made: usize, of: usize, lesser: bool) ->
     if lesser {
         // Status line: a Best or Fast fill whose window is past the
         // remove's largest, made by Patch's model instead.
-        // WORDING PENDING the user's approval.
         tr!(
-            "developing... {name} is too large for the remove, so Patch is at work on it",
+            "developing... {name} is too large for remove, using Patch instead",
             name = name
         )
     } else if of > 1 {
@@ -594,7 +593,6 @@ pub(crate) fn show_learned_unavailable(app: &App) {
 pub(crate) fn learned_missed(learned: &LearnedReport) -> String {
     match learned {
         LearnedReport::Missing(_) | LearnedReport::Failed(_) => {
-            // WORDING PENDING the user's approval.
             tr!("learned: failed to run")
         }
         LearnedReport::Unavailable(why) if *why != greycard_engine::stages::OFF_CARD => {
@@ -999,7 +997,6 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     } else {
                         tracing::debug!("learned denoiser failed: {message}; the engine's denoise");
                     }
-                    // WORDING PENDING the user's approval.
                     without.push(tr!("learned denoise failed"));
                 }
                 LearnedReport::Unavailable(why) => {
@@ -1083,7 +1080,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 if fills.short.iter().any(|(n, ..)| n == name) {
                     continue;
                 }
-                // WORDING PENDING the user's approval. Why is the log's.
+                // Why is the log's.
                 without.push(tr!(
                     "{name} left as it was: the fill model failed",
                     name = name
