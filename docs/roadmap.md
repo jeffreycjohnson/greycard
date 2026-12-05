@@ -378,12 +378,23 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] HEIC on a Mac (branch `heic-mac`)
-- [ ] The fill's memory on a Mac (branch `fill-memory-mac`)
+- [ ] HEIC on a Mac: a cut file refused (branch `heic-mac-fix`), run
+      on a Mac
+- [ ] The fill's memory on a Mac: the give-back before the next
+      develop (branch `fill-memory-mac-fix`), run on a Mac
+- [ ] The profiled denoise on the GPU (PR 397): its give-way, then
+      the real card
+- [ ] The outside fixes waiting on review (PRs 402 to 416, 427)
 - [ ] A hand run on Windows: DX12 has not drawn §806's shader
       variants
-- [ ] The strings still owed a sign-off
+- [ ] One string still owed a sign-off: the learned denoise off
+      this graphics card
+- [ ] The gates green on the last landing
 - [ ] The fuzz lockfile and the version bumped together
+
+In if ready by the cut, else 0.15.0: HEIC by libheif on Linux and
+Windows (branch `heif-libheif`; wants a Fuji file), and X-Trans CA
+on the GPU (PR 400, with process 7).
 
 
 ### Speed
