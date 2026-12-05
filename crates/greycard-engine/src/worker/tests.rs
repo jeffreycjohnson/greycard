@@ -1254,7 +1254,8 @@ fn a_gpu_error_in_the_lens_falls_back_and_an_unsupported_size_keeps_the_context(
 /// run the 400x320's 25 tiles across; one whose textures stop at 256
 /// a side cannot hold it. On a picture that is not a raw, with the
 /// sharpen off, so the defringe is the one op on the device; on a
-/// device that can, it runs there.
+/// device that can, it runs there. The context kept then defringes a
+/// picture small enough for it, as the reference does.
 #[test]
 fn a_gpu_error_in_the_defringe_falls_back_and_keeps_the_context() {
     use greycard_gpu::wgpu::Limits;
@@ -1300,6 +1301,29 @@ fn a_gpu_error_in_the_defringe_falls_back_and_keeps_the_context() {
         assert!(!b.on_gpu, "{limits:?}");
         assert_eq!(b.image.data, cpu.image.data, "{limits:?}");
         assert!(gpu.is_some(), "the context is kept: {limits:?}");
+        // And the context kept still works: a picture it can take is
+        // defringed on it, as the reference does.
+        let small = picture_input(&develop_turned(
+            &Arc::new(aberrated_frame(200, 160)),
+            &quiet,
+            0,
+            &mut None,
+        ));
+        let mut reference = None;
+        develop_picture(&small, &edit, &mut reference, &mut None);
+        let reference = reference.expect("a base");
+        let mut base = None;
+        develop_picture(&small, &edit, &mut base, &mut gpu);
+        let b = base.expect("a base");
+        assert!(b.on_gpu, "on the kept context: {limits:?}");
+        let apart = b
+            .image
+            .data
+            .iter()
+            .zip(&reference.image.data)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(apart < 1e-4, "{apart} from the reference: {limits:?}");
     }
 }
 
