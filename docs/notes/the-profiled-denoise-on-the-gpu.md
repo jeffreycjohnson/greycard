@@ -72,7 +72,7 @@ CPU's fallback the picture it started from.
 The reference sums a patch with running sums, adds a tile's variance in
 double, and takes the means' offsets in its own order; these sum
 directly in single precision. On synthetic frames of 333x251, 640x480
-and 90x70 (the last too small for the wavelets) every method is the
+and 90x70 (the last of only three wavelet scales) every method is the
 reference's to 4.4e-6 at most. On real frames, demosaicked as the
 develop does and denoised with the default options:
 

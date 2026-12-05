@@ -58,7 +58,6 @@ struct Params {
     tiles: [u32; 2],
     grid_base: u32,
     first: u32,
-    next_size: [u32; 2],
     /// The frame's rows the dispatch works, from the first to before
     /// the second.
     rows: [u32; 2],
@@ -68,6 +67,8 @@ struct Params {
     dst_y0: u32,
     /// The frame's rows the sums hold, the first their first.
     acc_rows: [u32; 2],
+    /// WGSL rounds the struct up to its vec4's alignment.
+    pad: [u32; 2],
 }
 
 const _: () = assert!(std::mem::size_of::<Params>() == 144);
@@ -969,11 +970,59 @@ mod tests {
         assert_eq!(offset_of!(Params, tiles), 96);
         assert_eq!(offset_of!(Params, grid_base), 104);
         assert_eq!(offset_of!(Params, first), 108);
-        assert_eq!(offset_of!(Params, next_size), 112);
-        assert_eq!(offset_of!(Params, rows), 120);
-        assert_eq!(offset_of!(Params, src_y0), 128);
-        assert_eq!(offset_of!(Params, dst_y0), 132);
-        assert_eq!(offset_of!(Params, acc_rows), 136);
+        assert_eq!(offset_of!(Params, rows), 112);
+        assert_eq!(offset_of!(Params, src_y0), 120);
+        assert_eq!(offset_of!(Params, dst_y0), 124);
+        assert_eq!(offset_of!(Params, acc_rows), 128);
+        // And the shader's members are these, where these are, in a
+        // struct the same size.
+        let source = include_str!("denoise.wgsl");
+        let module = naga::front::wgsl::parse_str(source).expect("the shader parses");
+        let mut layouter = naga::proc::Layouter::default();
+        layouter
+            .update(module.to_ctx())
+            .expect("the shader lays out");
+        let (handle, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Params"))
+            .expect("the shader's Params");
+        let naga::TypeInner::Struct { members, .. } = &ty.inner else {
+            panic!("Params is a struct");
+        };
+        let shader: Vec<(&str, u32)> = members
+            .iter()
+            .map(|m| (m.name.as_deref().unwrap_or(""), m.offset))
+            .collect();
+        let host = [
+            ("size", offset_of!(Params, size)),
+            ("mode", offset_of!(Params, mode)),
+            ("mult", offset_of!(Params, mult)),
+            ("vst_a", offset_of!(Params, vst_a)),
+            ("vst_s0", offset_of!(Params, vst_s0)),
+            ("gain", offset_of!(Params, gain)),
+            ("noise", offset_of!(Params, noise)),
+            ("floor", offset_of!(Params, floor)),
+            ("inv_sigma2", offset_of!(Params, inv_sigma2)),
+            ("norm", offset_of!(Params, norm)),
+            ("center", offset_of!(Params, center)),
+            ("search", offset_of!(Params, search)),
+            ("radius", offset_of!(Params, radius)),
+            ("tile", offset_of!(Params, tile)),
+            ("tiles", offset_of!(Params, tiles)),
+            ("grid_base", offset_of!(Params, grid_base)),
+            ("first", offset_of!(Params, first)),
+            ("rows", offset_of!(Params, rows)),
+            ("src_y0", offset_of!(Params, src_y0)),
+            ("dst_y0", offset_of!(Params, dst_y0)),
+            ("acc_rows", offset_of!(Params, acc_rows)),
+        ]
+        .map(|(name, at)| (name, at as u32));
+        assert_eq!(shader, host);
+        assert_eq!(
+            layouter[handle].size as usize,
+            std::mem::size_of::<Params>()
+        );
     }
 
     /// The means' default tile holds the reference's default window.

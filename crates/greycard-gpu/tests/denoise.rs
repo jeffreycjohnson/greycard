@@ -100,7 +100,7 @@ fn options(method: DenoiseMethod) -> DenoiseOptions {
 }
 
 /// Every method, on frames with partial tiles at the right and the
-/// bottom and one too small for the wavelets, is the reference's to
+/// bottom and one of only three wavelet scales, is the reference's to
 /// rounding: a weight's last bits can differ (the reference sums its
 /// patches with running sums and its tiles' variances in double).
 /// On an RX 9070 XT the largest difference is 4.4e-6; none may reach
@@ -141,7 +141,8 @@ fn the_denoise_matches_the_reference() {
 }
 
 /// A fixed strength and no chroma boost go through as the reference
-/// takes them; a strength of nothing leaves the picture as it was.
+/// takes them, to 1e-5 (3.6e-6 on lavapipe); a strength of nothing
+/// leaves the picture as it was.
 #[test]
 fn the_options_reach_the_device() {
     let Some(ctx) = context() else {
@@ -166,7 +167,7 @@ fn the_options_reach_the_device() {
         ctx.denoise_profiled(&mut gpu, w, h, &model(), &o, &DenoiseTerms::default())
             .unwrap();
         let (worst, share) = apart(&cpu, &gpu, 1e-4);
-        assert!(worst < 1e-2 && share < 1e-3, "{o:?}: {worst}, {share}");
+        assert!(worst < 1e-5 && share == 0.0, "{o:?}: {worst}, {share}");
     }
     let mut gpu = input.clone();
     let off = DenoiseOptions {

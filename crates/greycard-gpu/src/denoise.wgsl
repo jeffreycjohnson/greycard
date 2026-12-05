@@ -35,7 +35,6 @@ struct Params {
     tiles: vec2<u32>,
     grid_base: u32,
     first: u32,
-    next_size: vec2<u32>,
     rows: vec2<u32>,
     src_y0: u32,
     dst_y0: u32,
