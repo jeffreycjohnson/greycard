@@ -649,52 +649,63 @@ impl Context {
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::COPY_SRC,
         );
-        // A band of rows of one plane at a time, each submitted before
-        // the next: the split into planes is a pass over the picture,
-        // and the queue keeps every `write_texture`'s staging copy
-        // until the next submit, so without the submits a 45 MP frame
-        // would hold another 540 MB on the CPU and as much again in
-        // staging while the copy waits.
-        let band = (32usize << 20).div_ceil(image.width * 4).max(1);
-        let mut plane = vec![0f32; image.width * band];
-        for y0 in (0..image.height).step_by(band) {
-            let rows = band.min(image.height - y0);
-            let src = &image.data[y0 * image.width * 3..(y0 + rows) * image.width * 3];
-            for layer in 0..PICTURE_LAYERS {
-                let c = layer as usize;
-                plane[..rows * image.width]
-                    .par_chunks_mut(image.width)
-                    .zip(src.par_chunks(image.width * 3))
-                    .for_each(|(out, row)| {
-                        let (row, _) = row.as_chunks::<3>();
-                        for (o, px) in out.iter_mut().zip(row) {
-                            *o = px[c];
-                        }
-                    });
-                self.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: y0 as u32,
-                            z: layer,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    bytemuck::cast_slice(&plane[..rows * image.width]),
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(w * 4),
-                        rows_per_image: Some(rows as u32),
-                    },
-                    wgpu::Extent3d {
-                        width: w,
-                        height: rows as u32,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                self.queue.submit([]);
+        // A band of rows at a time, its three planes split out of the
+        // picture in one pass into two staging buffers made once and
+        // taken in turn: the CPU splits a band while the GPU copies the
+        // one before it, and no more than two bands' staging is ever
+        // held, where `write_texture` made a fresh copy of each.
+        let layout = Bands::new(w, h);
+        let pitch = layout.pitch as usize / 4;
+        let staging: [wgpu::Buffer; 2] = std::array::from_fn(|_| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("upload"),
+                size: layout.bytes(layout.rows),
+                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            })
+        });
+        let mut mapping: [Option<Mapping>; 2] = [None, None];
+        let mut host = vec![0f32; layout.bytes(layout.rows) as usize / 4];
+        let width = image.width;
+        for (k, (y0, rows)) in layout.bands().enumerate() {
+            let src = &image.data[y0 as usize * width * 3..][..rows as usize * width * 3];
+            let host = &mut host[..layout.bytes(rows) as usize / 4];
+            let (r, g, b) = planes_mut(host, pitch * rows as usize);
+            r.par_chunks_mut(pitch)
+                .zip(g.par_chunks_mut(pitch))
+                .zip(b.par_chunks_mut(pitch))
+                .zip(src.par_chunks(width * 3))
+                .for_each(|(((r, g), b), row)| {
+                    let (row, _) = row.as_chunks::<3>();
+                    for (i, px) in row.iter().enumerate() {
+                        r[i] = px[0];
+                        g[i] = px[1];
+                        b[i] = px[2];
+                    }
+                });
+            let buffer = &staging[k % 2];
+            if let Some(mapping) = mapping[k % 2].take() {
+                mapping.wait(self)?;
+            }
+            let bytes = layout.bytes(rows);
+            buffer
+                .slice(..bytes)
+                .get_mapped_range_mut()
+                .map_err(|e| Error::Gpu {
+                    what: "uploading the picture",
+                    error: e.to_string(),
+                })?
+                .copy_from_slice(bytemuck::cast_slice(host));
+            buffer.unmap();
+            let mut encoder = self.encoder("upload");
+            encoder.copy_buffer_to_texture(
+                layout.buffer_copy(buffer, rows),
+                layout.texture_copy(&texture, y0),
+                layout.extent(rows),
+            );
+            let index = self.queue.submit(Some(encoder.finish()));
+            if k + 2 < layout.count() {
+                mapping[k % 2] = Some(Mapping::new(buffer, wgpu::MapMode::Write, index));
             }
         }
         Ok(Image {
@@ -707,30 +718,69 @@ impl Context {
 
     /// A picture on the GPU read back as a working image: for an
     /// export's finish on the CPU, the CLI, and the tests, not a
-    /// slider. A band of rows of one plane at a time, so no plane's
-    /// copy is ever the whole picture's.
+    /// slider. A band of rows at a time, its three planes in one copy,
+    /// into two staging buffers taken in turn: the GPU copies a band
+    /// while the CPU weaves the one before it back into pixels, straight
+    /// from the mapped staging.
     pub fn download(&self, image: &Image) -> Result<WorkingImage> {
+        self.scoped("reading back", || self.download_unscoped(image))
+    }
+
+    fn download_unscoped(&self, image: &Image) -> Result<WorkingImage> {
         use rayon::prelude::*;
         let (w, h) = (image.width, image.height);
-        let band = ((64u32 << 20) / (w * 4)).max(1);
-        let mut data = vec![0f32; w as usize * h as usize * 3];
-        for y0 in (0..h).step_by(band as usize) {
-            let rows = band.min(h - y0);
-            let out = &mut data[y0 as usize * w as usize * 3..][..rows as usize * w as usize * 3];
-            for layer in 0..PICTURE_LAYERS {
-                let c = layer as usize;
-                let plane =
-                    self.read_texture_layer(&image.texture, layer, (0, y0), (w, rows), 4)?;
-                let plane: &[f32] = bytemuck::cast_slice(&plane);
-                out.par_chunks_mut(w as usize * 3)
-                    .zip(plane.par_chunks(w as usize))
-                    .for_each(|(out, row)| {
-                        let (out, _) = out.as_chunks_mut::<3>();
-                        for (o, v) in out.iter_mut().zip(row) {
-                            o[c] = *v;
-                        }
-                    });
+        let layout = Bands::new(w, h);
+        let pitch = layout.pitch as usize / 4;
+        let staging: [wgpu::Buffer; 2] = std::array::from_fn(|_| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("read back"),
+                size: layout.bytes(layout.rows),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
+        let bands: Vec<(u32, u32)> = layout.bands().collect();
+        let submit = |k: usize| {
+            let (y0, rows) = bands[k];
+            let buffer = &staging[k % 2];
+            let mut encoder = self.encoder("read back");
+            encoder.copy_texture_to_buffer(
+                layout.texture_copy(&image.texture, y0),
+                layout.buffer_copy(buffer, rows),
+                layout.extent(rows),
+            );
+            let index = self.queue.submit(Some(encoder.finish()));
+            Mapping::new(buffer, wgpu::MapMode::Read, index)
+        };
+        let row = w as usize * 3;
+        let mut data = vec![0f32; row * h as usize];
+        let mut pending = Some(submit(0));
+        for (k, &(y0, rows)) in bands.iter().enumerate() {
+            if let Some(mapping) = pending.take() {
+                mapping.wait(self)?;
             }
+            pending = (k + 1 < bands.len()).then(|| submit(k + 1));
+            let buffer = &staging[k % 2];
+            let view = buffer
+                .slice(..layout.bytes(rows))
+                .get_mapped_range()
+                .map_err(|e| Error::ReadBack(e.to_string()))?;
+            let planes: &[f32] = bytemuck::cast_slice(&view);
+            let (r, rest) = planes.split_at(pitch * rows as usize);
+            let (g, b) = rest.split_at(pitch * rows as usize);
+            data[y0 as usize * row..][..rows as usize * row]
+                .par_chunks_mut(row)
+                .zip(r.par_chunks(pitch))
+                .zip(g.par_chunks(pitch))
+                .zip(b.par_chunks(pitch))
+                .for_each(|(((out, r), g), b)| {
+                    let (out, _) = out.as_chunks_mut::<3>();
+                    for (i, o) in out.iter_mut().enumerate() {
+                        *o = [r[i], g[i], b[i]];
+                    }
+                });
+            drop(view);
+            buffer.unmap();
         }
         WorkingImage::from_data(w as usize, h as usize, data)
             .map_err(|e| Error::ReadBack(e.to_string()))
@@ -974,6 +1024,137 @@ fn scoped<T>(
             error: error.to_string(),
         }),
         (result, None) => result,
+    }
+}
+
+/// A picture in full floats as its upload and read back stage it, a
+/// band of rows at a time: the band's three planes one after the other,
+/// each row padded to the 256 bytes a copy between a buffer and a
+/// texture takes, so that one copy moves all three.
+#[derive(Clone, Copy)]
+struct Bands {
+    width: u32,
+    height: u32,
+    /// Bytes a row of a plane takes in staging.
+    pitch: u32,
+    /// Rows a band.
+    rows: u32,
+}
+
+impl Bands {
+    /// About what a band's staging holds: enough that a copy's fixed
+    /// cost is small beside it, small enough that the upload's split
+    /// stays in the CPU's cache. Measured on an RX 9070 XT, 4 to 96
+    /// MB: 16 was best both ways, 96 a third slower up.
+    const BYTES: u32 = 16 << 20;
+
+    fn new(width: u32, height: u32) -> Self {
+        let pitch = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let rows = (Self::BYTES / (pitch * PICTURE_LAYERS)).clamp(1, height.max(1));
+        Self {
+            width,
+            height,
+            pitch,
+            rows,
+        }
+    }
+
+    /// The staging bytes of a band of `rows` rows.
+    fn bytes(&self, rows: u32) -> u64 {
+        self.pitch as u64 * rows as u64 * PICTURE_LAYERS as u64
+    }
+
+    fn count(&self) -> usize {
+        self.height.div_ceil(self.rows) as usize
+    }
+
+    /// Each band's first row and its rows.
+    fn bands(&self) -> impl Iterator<Item = (u32, u32)> + use<> {
+        let (height, rows) = (self.height, self.rows);
+        (0..height)
+            .step_by(rows as usize)
+            .map(move |y0| (y0, rows.min(height - y0)))
+    }
+
+    fn buffer_copy<'a>(
+        &self,
+        buffer: &'a wgpu::Buffer,
+        rows: u32,
+    ) -> wgpu::TexelCopyBufferInfo<'a> {
+        wgpu::TexelCopyBufferInfo {
+            buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.pitch),
+                rows_per_image: Some(rows),
+            },
+        }
+    }
+
+    fn texture_copy<'a>(
+        &self,
+        texture: &'a wgpu::Texture,
+        y0: u32,
+    ) -> wgpu::TexelCopyTextureInfo<'a> {
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d { x: 0, y: y0, z: 0 },
+            aspect: wgpu::TextureAspect::All,
+        }
+    }
+
+    fn extent(&self, rows: u32) -> wgpu::Extent3d {
+        wgpu::Extent3d {
+            width: self.width,
+            height: rows,
+            depth_or_array_layers: PICTURE_LAYERS,
+        }
+    }
+}
+
+/// A band's three planes in a host buffer laid out as [`Bands`] lays
+/// out staging, `plane` floats each.
+fn planes_mut(host: &mut [f32], plane: usize) -> (&mut [f32], &mut [f32], &mut [f32]) {
+    let (r, rest) = host.split_at_mut(plane);
+    let (g, b) = rest.split_at_mut(plane);
+    (r, g, b)
+}
+
+/// A staging buffer's map asked for after the submission that uses it,
+/// to be waited on when the buffer is next wanted.
+struct Mapping {
+    mapped: std::sync::mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
+    after: wgpu::SubmissionIndex,
+}
+
+impl Mapping {
+    fn new(buffer: &wgpu::Buffer, mode: wgpu::MapMode, after: wgpu::SubmissionIndex) -> Self {
+        let (tx, mapped) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(mode, move |r| {
+            let _ = tx.send(r);
+        });
+        Self { mapped, after }
+    }
+
+    /// Wait for the submission the buffer was in, not for any after
+    /// it, and then for the map.
+    fn wait(self, ctx: &Context) -> Result<()> {
+        ctx.wait_for(self.after)?;
+        let mapped = match self.mapped.try_recv() {
+            Ok(mapped) => mapped,
+            Err(_) => {
+                ctx.wait()?;
+                self.mapped
+                    .recv()
+                    .map_err(|_| Error::ReadBack("the map callback never came".into()))?
+            }
+        };
+        mapped.map_err(|e| Error::Gpu {
+            what: "mapping a staging buffer",
+            error: e.to_string(),
+        })
     }
 }
 
