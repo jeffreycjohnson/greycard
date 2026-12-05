@@ -74,6 +74,16 @@ pub enum Place {
     Gpu,
 }
 
+/// Whether a base walked at `places` ran any of its in-memory device
+/// stages ([`Stage::in_memory_on_device`]: the CA, the demosaic, the
+/// profiled denoise, the lens) on the device, which a base keeps
+/// (`FrameKept::on_gpu`) for the samples' log and the tests to say.
+pub fn base_on_device(steps: &Steps, places: &[Place]) -> bool {
+    steps.steps.iter().zip(places).any(|(s, p)| {
+        *p == Place::Gpu && matches!(s, Step::Op(stage) if stage.in_memory_on_device())
+    })
+}
+
 /// Where each step of `steps` runs for `purpose`, with a device `lent`
 /// or not. Every walk with a device runs there the stages that work a
 /// picture in memory and hand it back (the CA, the demosaic, the
@@ -4322,6 +4332,48 @@ mod tests {
         assert_eq!(failed.places[later], Place::Gpu, "the rest stays there");
         let cpu = go(&on_cpu, &mut gpu);
         assert!(picture(&failed).data == picture(&cpu).data);
+    }
+
+    /// A base whose denoise alone ran on the device ran there, as one
+    /// whose CA, demosaic, or lens did; one whose only stage there was
+    /// past the base, or none, did not.
+    #[test]
+    fn a_base_with_the_denoise_on_the_device_says_so() {
+        let input = Input::Raw(frame_of(64, 48, [1.0, 1.0]));
+        let mut e = edit();
+        e.lens.defringe = false;
+        let purpose = Purpose::Export(Box::default());
+        let steps = stages::stages(&e, &purpose, &input.facts(0), None);
+        let on_device = plan(&steps, &purpose, true);
+        let at = |find: &dyn Fn(&Stage) -> bool| {
+            steps
+                .steps
+                .iter()
+                .position(|s| matches!(s, Step::Op(stage) if find(stage)))
+                .expect("the stage")
+        };
+        let denoise = at(&|s| matches!(s, Stage::Denoise(_)));
+        let alone = |i: usize| {
+            let mut places = vec![Place::Cpu; steps.steps.len()];
+            places[i] = on_device[i];
+            places
+        };
+        assert!(base_on_device(&steps, &alone(denoise)));
+        assert!(base_on_device(
+            &steps,
+            &alone(at(&|s| matches!(s, Stage::Demosaic(..))))
+        ));
+        let past = (denoise + 1..steps.steps.len())
+            .find(|&i| {
+                on_device[i] == Place::Gpu
+                    && !matches!(&steps.steps[i], Step::Op(s) if s.in_memory_on_device())
+            })
+            .expect("a stage past the base on the device");
+        assert!(!base_on_device(&steps, &alone(past)));
+        assert!(!base_on_device(
+            &steps,
+            &vec![Place::Cpu; steps.steps.len()]
+        ));
     }
 
     /// A denoise asks the card for its working set before it makes
