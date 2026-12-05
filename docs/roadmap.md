@@ -12,6 +12,11 @@ the reasoning lives in `docs/notes.md`.
       Black & White, a look table, and masks; skipping Light, the
       point curves, or Black & White clears it. Real frames stay
       within a level. Find the stage on a Mac
+- [ ] The GPU AMaZE is not the same twice on a real card: on an RTX
+      5070 Ti two runs of one build match on 1035 of 1698 outputs,
+      the differences at x mod 128 in 32 to 63, within the tests'
+      tolerance; bit-exact on the software device. Look for a race
+      or an unset read at the tile columns
 - [ ] A Mac's tagged window (§816), not yet run: System on an sRGB
       display, and a window moved to a second display
 - [ ] A Mac window closed full screen with no folder to reopen comes
