@@ -708,7 +708,11 @@ ask for first.
       new words (§639)
 - [ ] A DNG's own embedded hue map and look table on the embedded
       route, which reads the matrices only (§639); a Pixel 9's own
-      render stays 9 to 13 ΔE00 from its preview without it (§808)
+      render stays 9 to 13 ΔE00 from its preview without it (§808).
+      With it, a DNG's tone curve offered where the file has no gain
+      table, and a GainMap in OpcodeList3 applied after the demosaic:
+      Adobe-converted drone DNGs open flat and green without the
+      three (issue 422)
 - [ ] An Adobe lens profile's off-center optic and its green-channel
       and tangential chromatic terms, unmapped in §497 (a center field
       in core's LensCorrection first)
@@ -1032,7 +1036,8 @@ brackets and the panorama to shoot for testing are in
       per-frame learned denoiser offered in the action and the command
       line; the measurement on a real tripod bracket
 - [ ] Phase 2's leftovers (§530): a merge in strips so the 100 MP cap
-      can go (a 20-frame handheld set is refused only after its walk);
+      can go (a 20-frame handheld set is refused only after its walk;
+      two shifted 61 MP frames are refused, issue 417);
       a sphere; the uncropped canvas; the learned denoise on by default
       once the store offers the tier; the lock check against a merge
       started in the same microseconds
@@ -1687,6 +1692,12 @@ clears or a tester asks for it.
       paths, so `immich upload` (or any other tool, a Flickr uploader
       among them: issue 265) takes the developed picture; the destination folder for a watched library is the
       pool's naming-and-destination item. Waits on the XMP check (§195)
+- [ ] Edit in handing a raw-taking app a raw we cannot read, an
+      unknown camera's: the hand-over needs no decode (PR 322's
+      thread)
+- [ ] An export's encode and write timed in the log beside the
+      develop's stages: about a second a frame at 45 MP is unsaid
+      (issue 425)
 - [ ] Edit in, the rest of it (§499, §577): the edited TIFF's watch
       kept while the file is listed rather than an hour; what a raw
       tool writes back (PR 323) in the guide; a DNG any app writes
@@ -2244,7 +2255,8 @@ clears or a tester asks for it.
       guide (issue 155)
 - [ ] The Library's roots in name order, or an order to choose: they
       stand in the order added, which reads as disorder to someone
-      who added each shoot as its own root (issue 154)
+      who added each shoot as its own root (issue 154, discussion
+      59)
 - [ ] `.greycard` off the name of an export written beside its raw
       (issue 116, 2026-11-10). Today the tag is also what keeps
       `IMG_0001.jpg` from being paired with `IMG_0001.CR3` as the
@@ -2323,6 +2335,14 @@ clears or a tester asks for it.
       label is cut short (issue 127; §642: three French labels are cut
       at the default panel width); the labels' one width, with a cap,
       landed in §672
+- [ ] A preset previewed while the pointer rests on its row, as a
+      look is (§327); a preset needs a develop where a look swaps a
+      table (issue 419)
+- [ ] A mark on the presets the edit now matches, every section a
+      preset carries equal to the frame's, so several may show
+      (issue 424); and a key for Reset to Original (issue 423)
+- [ ] The `.gcp` preset format written down in the guide: it is
+      plain JSON, and nothing says so (issue 420)
 - [ ] Presets given more room on the left: a tab of its own or a
       list dragged taller, judged after the left pane's rework (issue
       133, 2026-11-12)
