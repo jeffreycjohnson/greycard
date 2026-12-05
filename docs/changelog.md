@@ -171,6 +171,9 @@ design note behind it.
   to §815)!
 - The AMaZE demosaic on the graphics card is about a third faster again. Thanks to @alanqchen (PR 396,
   [§818](https://github.com/jessolmstead/greycard/blob/master/docs/notes/818-the-gpu-amaze-in-fewer-passes.md))!
+- Defringe runs on the graphics card: a 45 MP frame's takes about 0.2 s, so an edit with it on
+  develops faster. Thanks to @jeffreycjohnson (PR 399,
+  [§819](https://github.com/jessolmstead/greycard/blob/master/docs/notes/819-the-defringe-on-the-gpu.md))!
 - A slider's frame runs only the code its edit uses, so a plain edit draws faster, most at 1:1
   ([§806](https://github.com/jessolmstead/greycard/blob/master/docs/notes/806-a-shader-for-the-kind-of-edit.md), issue 372).
 - While a slider or a brush moves, prefetches, saved thumbnails, and other frames' previews wait,
@@ -197,6 +200,8 @@ design note behind it.
 
 ### Fixes
 
+- On Windows, the learned denoise's cache keeps the answers used most recently, not those
+  written last. Thanks to @jcl4e (PR 407)!
 - On a Mac with a wide-gamut display, the picture in the window matches its export, and the
   interface keeps its colors (issue 376,
   [§816](https://github.com/jessolmstead/greycard/blob/master/docs/notes/816-a-macs-window-tagged-with-the-monitors-space.md)).

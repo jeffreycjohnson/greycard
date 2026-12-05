@@ -830,3 +830,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§816. A Mac's window tagged with the monitor's space](notes/816-a-macs-window-tagged-with-the-monitors-space.md) (2026-12-05)
 - [§817. Overwrite if changed](notes/817-overwrite-if-changed.md) (2026-12-05)
 - [§818. The GPU AMaZE in fewer passes](notes/818-the-gpu-amaze-in-fewer-passes.md) (2026-12-05)
+- [§819. The defringe on the GPU](notes/819-the-defringe-on-the-gpu.md) (2026-12-05)

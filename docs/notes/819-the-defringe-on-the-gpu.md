@@ -1,4 +1,4 @@
-# The defringe on the GPU
+# §819. The defringe on the GPU (2026-12-05)
 
 The defringe (§74, its hue windows §121) ran on the CPU on every
 machine. It sits between the lens correction, which runs on the device,
