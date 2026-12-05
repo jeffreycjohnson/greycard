@@ -2188,14 +2188,18 @@ fn attempt(
                                 log::info!("the {} on the CPU: {why}", stage.name());
                             }
                             // The demosaic's working set is made for
-                            // its run and is the largest of any op's: a
-                            // card too small for it says so with an
-                            // error of its own, which is the picture's
-                            // and not the device's.
+                            // its run and is the largest of any op's,
+                            // and the denoise's is made for its run
+                            // too: a card too small for either says so
+                            // with an error of its own, which is the
+                            // picture's and not the device's.
                             e @ greycard_gpu::Error::Gpu { .. }
-                                if matches!(stage, Stage::Demosaic(..)) =>
+                                if matches!(stage, Stage::Demosaic(..) | Stage::Denoise(_)) =>
                             {
-                                log::warn!("the GPU's demosaic: {e}; the CPU's for this frame");
+                                log::warn!(
+                                    "the GPU's {}: {e}; the CPU's for this frame",
+                                    stage.name()
+                                );
                                 ctx.release();
                             }
                             e if keeps_device(hold, &e) => {
@@ -4257,6 +4261,53 @@ mod tests {
             .fold(0f32, f32::max);
         println!("the walk's denoise on the device against the CPU: {worst:.3e} relative at worst");
         assert!(worst <= 1e-4, "{worst:.3e}");
+    }
+
+    /// A denoise the card fails for its working set (out of memory,
+    /// here as a test asks) is the CPU's for the frame: the walk goes
+    /// on with the device kept and the stages after it still there, and
+    /// its picture is the walk's with only the denoise on the CPU.
+    #[test]
+    fn a_denoise_the_card_fails_is_the_cpu_s_and_keeps_the_device() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let input = Input::Raw(frame_of(640, 480, [1.0, 1.0]));
+        let mut e = edit();
+        e.lens.defringe = false;
+        let purpose = Purpose::Export(Box::default());
+        let steps = stages::stages(&e, &purpose, &input.facts(0), None);
+        let at = steps
+            .steps
+            .iter()
+            .position(|s| matches!(s, Step::Op(Stage::Denoise(_))))
+            .expect("the edit denoises");
+        let on_device = plan(&steps, &purpose, true);
+        assert_eq!(on_device[at], Place::Gpu);
+        let later = (at + 1..steps.steps.len())
+            .find(|&i| on_device[i] == Place::Gpu)
+            .expect("a stage after the denoise on the device");
+        let mut on_cpu = on_device.clone();
+        on_cpu[at] = Place::Cpu;
+        let go = |places: &[Place], gpu: &mut Option<greycard_gpu::Context>| {
+            walk(
+                &steps,
+                places,
+                &input,
+                &mut Kept::new(),
+                &mut NoModels,
+                gpu,
+                &NoHold,
+            )
+            .expect("the develop goes on")
+        };
+        gpu.as_ref().unwrap().fail_next_denoise();
+        let failed = go(&on_device, &mut gpu);
+        assert!(gpu.is_some(), "the device is kept");
+        assert_eq!(failed.places[at], Place::Cpu);
+        assert_eq!(failed.places[later], Place::Gpu, "the rest stays there");
+        let cpu = go(&on_cpu, &mut gpu);
+        assert!(picture(&failed).data == picture(&cpu).data);
     }
 
     /// A demosaic the device declines falls back to the CPU's for the

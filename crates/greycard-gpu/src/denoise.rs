@@ -191,6 +191,15 @@ fn means_fit(plan: &Plan) -> std::result::Result<(), String> {
 }
 
 impl Context {
+    /// Make the next denoise fail with [`Error::Gpu`] once it has begun,
+    /// as a card out of memory for its working set fails it: for a test
+    /// of what a walk does then.
+    #[doc(hidden)]
+    pub fn fail_next_denoise(&self) {
+        self.denoise_fails
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// [`greycard_core::develop::denoise::denoise_profiled`] on the
     /// GPU: interleaved RGB `width` by `height` uploaded, denoised by the
     /// reference's [`Plan`] and read back into a buffer of its own,
@@ -220,6 +229,15 @@ impl Context {
         means_fit(&plan).map_err(Error::Unsupported)?;
         let pipelines = self.denoise_pipelines()?;
         let out = self.scoped("denoising", || {
+            if self
+                .denoise_fails
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+            {
+                return Err(Error::Gpu {
+                    what: "denoising",
+                    error: "out of memory, as a test asked".into(),
+                });
+            }
             self.denoise_unscoped(pipelines, rgb, w, h, &plan)
         })?;
         *rgb = out;

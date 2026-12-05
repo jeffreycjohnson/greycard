@@ -343,6 +343,9 @@ pub struct Context {
     /// where not zero: for the tests
     /// ([`Context::limit_amaze_dual_batches`]).
     amaze_dual_tile_rows: std::sync::atomic::AtomicUsize,
+    /// The next denoise fails as a card out of memory fails it, where
+    /// set: for the tests ([`Context::fail_next_denoise`]).
+    denoise_fails: AtomicBool,
     /// The bytes the demosaics have sent up and read back since
     /// [`Context::take_demosaic_traffic`] last took them: for the
     /// ignored timing test.
@@ -443,6 +446,7 @@ impl Context {
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),
             demosaic_frame_rows: std::sync::atomic::AtomicUsize::new(0),
             amaze_dual_tile_rows: std::sync::atomic::AtomicUsize::new(0),
+            denoise_fails: AtomicBool::new(false),
             demosaic_traffic: Default::default(),
             lost: Arc::new(AtomicBool::new(false)),
         })
