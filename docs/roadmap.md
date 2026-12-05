@@ -1591,7 +1591,8 @@ clears or a tester asks for it.
       blue around each site as Markesteijn's first step does, at a
       cost the correction can carry, then the vote again (the
       stand-in's 0.77 under-read; a gain and votes on the sites were
-      both measured and not kept)
+      both measured and not kept); a GPU version if the CPU's 0.65 s
+      becomes what a develop waits on
 - [ ] The noise estimate on a frame of texture with no flat area, on
       any mosaic (§331)
 - [ ] The X-Trans demosaic blended with a plain one where the picture

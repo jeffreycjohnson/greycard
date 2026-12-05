@@ -197,10 +197,6 @@ design note behind it.
 - An import no longer reads each whole raw off the card to learn it is
   already imported: a frame already here now costs milliseconds, not
   most of a second (issue 317).
-- Fujifilm X-Trans frames correct chromatic aberration on the GPU, as
-  other cameras' do: about three times quicker on a 24 MP frame, and
-  the CPU free for the rest of the develop meanwhile
-  ([note](https://github.com/jessolmstead/greycard/blob/master/docs/notes/x-trans-ca-correction-on-the-gpu.md)).
 
 ### Fixes
 

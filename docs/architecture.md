@@ -131,7 +131,7 @@ must give, and the list is made from its `Facts`.
 | Step | What | Crate and code | Device twin and its test |
 |---|---|---|---|
 | `Prepare` | Levels, crop, the DNG's mosaic opcodes (gain maps, bad-pixel lists), hot pixels, the noise measured, white balance as gains in camera space, and highlight reconstruction | core, `develop::prepare_with` (`develop/gain_map.rs`, `develop/bad_pixels.rs`, `develop/hotpixels.rs`, `develop/highlights.rs`) | none |
-| `Ca` | Lateral chromatic aberration on the mosaic | core, `develop/ca.rs` (X-Trans: `develop/ca_xtrans.rs`) | `ca.wgsl` (X-Trans: `ca_xtrans.wgsl` with `ca.wgsl`'s votes and blur); `crates/greycard-gpu/tests/ca.rs` and `ca_xtrans.rs` |
+| `Ca` | Lateral chromatic aberration on the mosaic | core, `develop/ca.rs` | `ca.wgsl`; `crates/greycard-gpu/tests/ca.rs` |
 | `Demosaic` | Mosaic to camera RGB | core, `demosaic_prepared` (`rcd.rs`, `amaze.rs`, `vng4.rs`, `xtrans.rs`, `dual.rs`) | `amaze.wgsl`, `rcd.wgsl`, `vng4.wgsl`, `dual.wgsl` (Bayer; X-Trans stays on the CPU); `crates/greycard-gpu/tests/amaze.rs` and `demosaic.rs` |
 | `Bin` | In place of the demosaic, for the reduced develop | core, `develop/reduced.rs` | none |
 | `Learned` | In place of the demosaic: the learned denoiser's network and a plain demosaic beside it | ai, through the walk's `Models` (`worker/base.rs`) | ONNX Runtime's own providers |
