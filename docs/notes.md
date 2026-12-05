@@ -828,3 +828,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§814. The dehaze block sums unrolled on the GPU](notes/814-the-dehaze-block-sums-unrolled.md) (2026-12-05)
 - [§815. VNG4 inline and two bands in flight on the GPU](notes/815-vng4-inline-and-two-bands-in-flight.md) (2026-12-05)
 - [§816. A Mac's window tagged with the monitor's space](notes/816-a-macs-window-tagged-with-the-monitors-space.md) (2026-12-05)
+- [§817. Overwrite if changed](notes/817-overwrite-if-changed.md) (2026-12-05)
+- [§818. The GPU AMaZE in fewer passes](notes/818-the-gpu-amaze-in-fewer-passes.md) (2026-12-05)

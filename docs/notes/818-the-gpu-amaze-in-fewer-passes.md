@@ -1,4 +1,4 @@
-# GPU AMaZE lazy zeroing, pass 3 block-walking, pass fusion, and pipelining
+# §818. The GPU AMaZE in fewer passes (2026-12-05)
 
 GPU AMaZE demosaicing (`greycard-gpu/src/amaze.rs`, `amaze.wgsl`)
 previously zeroed all 27 scratch planes up front in `init` (~17 GB of

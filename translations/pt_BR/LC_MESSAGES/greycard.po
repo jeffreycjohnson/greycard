@@ -1343,6 +1343,16 @@ msgid "Overwrite"
 msgstr "Sobrescrever"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "If it exists, more options"
+msgstr "Se existir"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "Overwrite if changed"
+msgstr "Sobrescrever"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "Pular"
 

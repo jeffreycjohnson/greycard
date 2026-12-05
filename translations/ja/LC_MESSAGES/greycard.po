@@ -1335,6 +1335,16 @@ msgid "Overwrite"
 msgstr "上書き"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "If it exists, more options"
+msgstr "既存の場合"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "Overwrite if changed"
+msgstr "上書き"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "スキップ"
 

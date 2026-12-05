@@ -83,6 +83,9 @@ design note behind it.
 
 ### Export
 
+- **If it exists** gains **Overwrite if changed**: an export passes over files already current
+  and rewrites its own stale ones. Thanks to @Binogulus (issue 293, PR 338,
+  [§817](https://github.com/jessolmstead/greycard/blob/master/docs/notes/817-overwrite-if-changed.md))!
 - An export with **Metadata** at **All** or **No edit** carries the frame's star rating and color label,
   as `xmp:Rating` and `xmp:Label` (issue 373).
 - An export of a Nikon raw keeps the capture time's zone when the camera
@@ -166,6 +169,8 @@ design note behind it.
   faster, with the same output. Thanks to @alanqchen (PRs 390 to 395,
   [§811](https://github.com/jessolmstead/greycard/blob/master/docs/notes/811-the-capture-sharpens-iteration-in-one-pass.md)
   to §815)!
+- The AMaZE demosaic on the graphics card is about a third faster again. Thanks to @alanqchen (PR 396,
+  [§818](https://github.com/jessolmstead/greycard/blob/master/docs/notes/818-the-gpu-amaze-in-fewer-passes.md))!
 - A slider's frame runs only the code its edit uses, so a plain edit draws faster, most at 1:1
   ([§806](https://github.com/jessolmstead/greycard/blob/master/docs/notes/806-a-shader-for-the-kind-of-edit.md), issue 372).
 - While a slider or a brush moves, prefetches, saved thumbnails, and other frames' previews wait,

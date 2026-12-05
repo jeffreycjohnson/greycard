@@ -1348,6 +1348,16 @@ msgid "Overwrite"
 msgstr "Overschrijven"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "If it exists, more options"
+msgstr "Bestaat al"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "Overwrite if changed"
+msgstr "Overschrijven"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "Overslaan"
 

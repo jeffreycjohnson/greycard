@@ -1826,9 +1826,9 @@ clears or a tester asks for it.
       yet edited, in place of the camera's JPEG (discussion 385)
 - [ ] A lens named by hand for a frame whose file names none, a
       manual lens, written as the export's LensModel (issue 343)
-- [ ] An export's "If it exists" gains Overwrite if changed, skipping
-      a frame not changed since its last export, as darktable has it
-      (issue 293, PR 338). With the Name's folders (§792) the Name
+- [ ] The grid's Exported mark telling a stale export from a current
+      one, or a filter for it, now that a record knows (§817)
+- [ ] With the Name's folders (§792) the Name
       wants the date's parts as tokens, `{yyyy}`, `{mm}`, and `{dd}`
       as the import has them, for a year and month tree (issue 297)
 - [ ] A new frame read off the card once at import: its probe maps
