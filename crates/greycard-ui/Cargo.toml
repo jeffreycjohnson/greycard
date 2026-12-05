@@ -112,6 +112,9 @@ i-slint-core = { version = "1.19", default-features = false }
 # Slint's own list of the generic families its text asks for, which
 # `i18n::face` mirrors and a test holds it to.
 i-slint-common = { version = "1.19", features = ["shared-fontique"] }
+# The renderer the window ships with, our vendored copy, for the test
+# of the interface's re-encoding a Mac sets (`layer_space`).
+i-slint-renderer-femtovg = { version = "=1.19.0", default-features = false }
 # The render crate's test helpers, which these tests share (a camera
 # profile, a scratch folder's removal, a watermark picture).
 greycard-render = { path = "../greycard-render", features = ["testing"] }
@@ -182,3 +185,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFPreferences", "CFString"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDirectDisplay", "CGDisplayConfiguration", "CGError"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphics", "NSScreen"] }
+# The window's Metal layer tagged with the monitor's space
+# (`layer_space`). wgpu-hal already carries it on the Mac.
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-graphics"] }
+# The interface re-encoded for that space as it is drawn: Slint's
+# femtovg renderer, our vendored copy (`vendor/README.md`), which Slint
+# already carries.
+i-slint-renderer-femtovg = { version = "=1.19.0", default-features = false }

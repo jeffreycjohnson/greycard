@@ -31,6 +31,8 @@ mod gpu_errors;
 mod gpu_lost;
 mod headless;
 mod keys;
+#[cfg(target_os = "macos")]
+mod layer_space;
 mod library;
 mod lightbox;
 #[cfg(test)]

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 // Changed by greycard on 2026-11-29: `draw_glyph_run` draws each glyph run from a whole-pixel
 // origin, as a half-pixel one made femtovg's nearest-sampled atlas drop or double glyph rows.
+// Changed by greycard on 2026-12-04: `to_femtovg_color` and `draw_cached_pixmap` re-encode what
+// they draw when the interface's colors are (`interface_colors`).
 
 // cSpell: ignore blitting
 use std::cell::RefCell;
@@ -848,6 +850,8 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
             let mut cached_image = None;
             update_fn(&mut |width: u32, height: u32, data: &[u8]| {
                 use rgb::FromSlice;
+                let reencoded = crate::interface_colors::premultiplied(data);
+                let data = reencoded.as_deref().unwrap_or(data);
                 let img = imgref::Img::new(data.as_rgba(), width as usize, height as usize);
                 if let Ok(image_id) =
                     canvas.borrow_mut().create_image(img, femtovg::ImageFlags::PREMULTIPLIED)
@@ -1791,5 +1795,7 @@ fn to_femtovg_stops(
 }
 
 pub fn to_femtovg_color(col: &Color) -> femtovg::Color {
-    femtovg::Color::rgba(col.red(), col.green(), col.blue(), col.alpha())
+    let [r, g, b, a] =
+        crate::interface_colors::color([col.red(), col.green(), col.blue(), col.alpha()]);
+    femtovg::Color::rgba(r, g, b, a)
 }

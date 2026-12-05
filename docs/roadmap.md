@@ -12,6 +12,8 @@ the reasoning lives in `docs/notes.md`.
       Black & White, a look table, and masks; skipping Light, the
       point curves, or Black & White clears it. Real frames stay
       within a level. Find the stage on a Mac
+- [ ] A Mac's tagged window (§816), not yet run: System on an sRGB
+      display, and a window moved to a second display
 - [ ] A Mac window closed full screen with no folder to reopen comes
       back windowed: the open dialog and the full-screen restore
       fire together
@@ -371,8 +373,6 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] The Mac's window color fix (issue 376; branch
-      `mac-layer-space`)
 - [ ] HEIC on a Mac (branch `heic-mac`)
 - [ ] The fill's memory on a Mac (branch `fill-memory-mac`)
 - [ ] A hand run on Windows: DX12 has not drawn §806's shader

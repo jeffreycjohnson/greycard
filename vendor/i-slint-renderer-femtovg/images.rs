@@ -1,5 +1,7 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+// Changed by greycard on 2026-12-04: `Texture::new_from_image` re-encodes a pixel buffer before
+// its upload when the interface's colors are (`interface_colors`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -226,6 +228,7 @@ impl<R: femtovg::Renderer + TextureImporter> Texture<R> {
                 } else {
                     buffer
                 };
+                let buffer = crate::interface_colors::buffer(&buffer).unwrap_or(buffer);
                 let (image_source, flags) = image_buffer_to_image_source(&buffer)?;
                 canvas.borrow_mut().create_image(image_source, image_flags | flags).unwrap()
             }
