@@ -221,6 +221,8 @@ enum Command {
 fn main() -> std::process::ExitCode {
     // The off-card record keys on the build, its commit too.
     greycard_ai::runtime::set_build_label(greycard_version::KEY);
+    // So is an export's fingerprint.
+    greycard_engine::fingerprint::set_build(greycard_version::KEY);
     let code = match run() {
         Ok(code) => code,
         Err(e) => {

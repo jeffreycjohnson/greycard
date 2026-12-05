@@ -207,6 +207,7 @@ fn edit_in_past_the_window_opens_all_apps() {
                 seconds: 1.0,
                 note: None,
                 left_out: Vec::new(),
+                proof: Default::default(),
             },
         },
     );

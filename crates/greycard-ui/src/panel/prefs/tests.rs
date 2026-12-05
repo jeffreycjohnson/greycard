@@ -338,7 +338,14 @@ fn an_export_landing_after_the_flip_leaves_no_lens_step() {
         assert!(!st.develop.edit.lens.enabled);
         let written = dir.join("out").join("DSC_0000.jpg");
         crate::panel::history::record_export(
-            &mut st, &app, &files[0], &rendered, None, &written, None,
+            &mut st,
+            &app,
+            &files[0],
+            &rendered,
+            None,
+            &written,
+            None,
+            Default::default(),
         );
         assert!(st.sidecars[0].line.recorded(), "the export's root");
         assert!(st.sidecars[0].current().lens.enabled, "as rendered");
@@ -438,7 +445,14 @@ fn export_lands_over_a_pending_move(name: &str, flip: bool) {
         let mut st = state.borrow_mut();
         let written = dir.join("out").join("DSC_0000.jpg");
         crate::panel::history::record_export(
-            &mut st, &app, &files[0], &rendered, None, &written, None,
+            &mut st,
+            &app,
+            &files[0],
+            &rendered,
+            None,
+            &written,
+            None,
+            Default::default(),
         );
         // The event loop's turn before the save's.
         crate::panel::history::show_settled_pending(&mut st, &app, &worker);

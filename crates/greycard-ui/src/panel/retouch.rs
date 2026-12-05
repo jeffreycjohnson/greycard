@@ -34,7 +34,6 @@ pub(crate) fn card_short(need: u64, have: u64) -> String {
 /// What the window says of a removal refused for memory greycard itself
 /// holds, not another program's nor the card's size (issue 310): `need`
 /// and the card's free memory, `have`, bytes, to a tenth of a GiB.
-/// WORDING PENDING the user's approval.
 pub(crate) fn card_short_ours(need: u64, have: u64) -> String {
     let gib = |b: u64| format!("{:.1}", b as f64 / (1u64 << 30) as f64);
     // A card short of the generative remove by what greycard's own
@@ -51,7 +50,6 @@ pub(crate) fn card_short_ours(need: u64, have: u64) -> String {
 /// size it may run at, judged from its window before the walk (issue
 /// 310): no free figure, since freeing memory would not help; the
 /// figures are the log's.
-/// WORDING PENDING the user's approval.
 pub(crate) fn card_too_large() -> String {
     // A removal too large for the card whatever is closed or freed;
     // Patch still works.

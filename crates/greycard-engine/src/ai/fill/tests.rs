@@ -248,7 +248,7 @@ fn a_failed_fill_is_not_run_again() {
         &bigger_region,
         &image,
         bigger_window,
-        Engine::Lama,
+        (Engine::Lama, false),
         vec![0.5; bigger_region.width * bigger_region.height * 3],
     );
     let mut later = image.clone();

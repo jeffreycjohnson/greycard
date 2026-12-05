@@ -178,7 +178,7 @@ fn a_fill_comes_back_from_disk() {
         &region,
         &image,
         window,
-        Engine::Remove,
+        (Engine::Remove, false),
         made.clone(),
     );
     for orphan in &orphans {
@@ -266,7 +266,7 @@ fn a_fill_comes_back_from_disk() {
     write_fill(
         &path,
         FILL_VERSION_HASHED,
-        Engine::Remove,
+        (Engine::Remove, false),
         size,
         window,
         dims,
@@ -281,7 +281,7 @@ fn a_fill_comes_back_from_disk() {
     write_fill(
         &path,
         FILL_VERSION - 1,
-        Engine::Remove,
+        (Engine::Remove, false),
         size,
         window,
         dims,
@@ -290,6 +290,29 @@ fn a_fill_comes_back_from_disk() {
     );
     ai.forget(Some(file.clone()));
     assert!(!ai.fill_kept(&patch, &region, &image));
+
+    // A removal made below its size for the card's memory is said so in
+    // its slot, and whatever takes it, from disk or from memory, is told;
+    // one made at its size is not.
+    for lesser in [true, false] {
+        ai.keep_fill(
+            &patch,
+            &region,
+            &image,
+            window,
+            (Engine::Remove, lesser),
+            kept.clone(),
+        );
+        ai.forget(Some(file.clone()));
+        ai.take_stepped_down();
+        let mut take = || {
+            ai.fill_or_run(&patch, &region, &image, |_| false, &mut |_, _| {})
+                .expect("kept");
+            ai.take_stepped_down()
+        };
+        assert_eq!(take(), lesser, "read from disk");
+        assert_eq!(take(), lesser, "read from memory");
+    }
 
     // A failure is not kept on disk.
     ai.remember_failure(
@@ -352,12 +375,26 @@ fn a_crop_over_a_fills_window_hides_it_and_keys_the_fill() {
     assert!(plain.iter().any(|&p| p > 0.0));
 
     let made = |v: f32| vec![v; region.width * region.height * 3];
-    ai.keep_fill(&patch, &region, &image, window, Engine::Remove, made(0.1));
+    ai.keep_fill(
+        &patch,
+        &region,
+        &image,
+        window,
+        (Engine::Remove, false),
+        made(0.1),
+    );
     assert!(ai.fill_kept(&patch, &region, &image));
     // Under the crop that hides the window's edge: not this fill.
     ai.set_shown(near);
     assert!(!ai.fill_kept(&patch, &region, &image));
-    ai.keep_fill(&patch, &region, &image, window, Engine::Remove, made(0.2));
+    ai.keep_fill(
+        &patch,
+        &region,
+        &image,
+        window,
+        (Engine::Remove, false),
+        made(0.2),
+    );
     assert!(ai.fill_kept(&patch, &region, &image));
     // Another crop hiding other pixels of it: not that one either.
     ai.set_shown(crop([0.0, 0.0, 0.97, 1.0]));
@@ -428,7 +465,14 @@ fn a_fill_is_served_on_a_print_within_the_tolerance() {
     let size = (image.width, image.height);
     let path = ai.fill_path(&patch, &region, size, window).unwrap();
     let data = vec![0.4; region.width * region.height * 3];
-    ai.keep_fill(&patch, &region, &image, window, Engine::Remove, data);
+    ai.keep_fill(
+        &patch,
+        &region,
+        &image,
+        window,
+        (Engine::Remove, false),
+        data,
+    );
     // The pixels do not name the slot.
     let other = scaled(&image, 1.5);
     assert_eq!(ai.fill_path(&patch, &region, size, window), Some(path));
@@ -606,7 +650,7 @@ fn a_slot_keeps_its_bases_fills_in_turn() {
             &region,
             &bases[i],
             window,
-            Engine::Remove,
+            (Engine::Remove, false),
             vec![0.1 * (i + 1) as f32; cells],
         );
         // Apart in time, so the oldest is told.
@@ -735,7 +779,7 @@ fn a_reduced_develop_reads_a_fill_kept() {
             .fill_read_only(&patch, &small_region, &small, 2, full, None)
             .is_none()
     );
-    let kept = ai.keep_fill(&patch, &region, &big, window, Engine::Remove, fill);
+    let kept = ai.keep_fill(&patch, &region, &big, window, (Engine::Remove, false), fill);
     for factor in [2, 4] {
         let small = reduced_by(&big, factor);
         let small_region = patch.region(small.width, small.height).unwrap();
@@ -817,7 +861,7 @@ fn a_reduced_develop_reads_a_fill_kept_under_its_crop() {
     );
     ai.set_shown(shown);
     let made = vec![0.6; region.width * region.height * 3];
-    ai.keep_fill(&patch, &region, &big, window, Engine::Remove, made);
+    ai.keep_fill(&patch, &region, &big, window, (Engine::Remove, false), made);
     let reader = ai.fill_reader(&file).expect("on disk");
     let small = reduced_by(&big, 2);
     let small_region = patch.region(small.width, small.height).unwrap();

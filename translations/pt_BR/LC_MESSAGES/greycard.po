@@ -385,13 +385,14 @@ msgstr "prévia da câmera"
 #. A thumbnail's tip and badge: making the picture from the edit failed
 #: crates/greycard-slint/ui/controls.slint
 #, fuzzy
-msgid "The edit's picture could not be made"
-msgstr "o início dele não pôde ser lido"
+msgid "Couldn't render the edit"
+msgstr "Não foi possível acessar o GitHub"
 
 #. A thumbnail's tip and badge: the picture from the edit is on its way
 #: crates/greycard-slint/ui/controls.slint
-msgid "The edit's picture is being made"
-msgstr ""
+#, fuzzy
+msgid "Updating to show the edit..."
+msgstr "Não faz parte da edição."
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/controls.slint
@@ -1340,6 +1341,16 @@ msgstr "Numerar"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Overwrite"
+msgstr "Sobrescrever"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "If it exists, more options"
+msgstr "Se existir"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+msgid "Overwrite if changed"
 msgstr "Sobrescrever"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
@@ -3358,9 +3369,7 @@ msgstr "Sincronizar configurações"
 
 #: crates/greycard-slint/ui/panel/sync-sheet.slint
 #, fuzzy
-msgid ""
-"Retouch never copies; camera profiles only to the same camera. A part copied "
-"alone leaves the rest of its section as each frame has it."
+msgid "Retouch never copies; camera profiles only to the same camera."
 msgstr ""
 "Corte e retoque nunca são copiados; perfis de câmera só para a mesma câmera. "
 "Uma parte copiada sozinha deixa o resto da seção como cada foto já tem."
@@ -6229,10 +6238,8 @@ msgstr "{first} e {last}"
 
 #. Status line: a Best or Fast fill whose window is past the
 #. remove's largest, made by Patch's model instead.
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid ""
-"developing... {name} is too large for the remove, so Patch is at work on it"
+msgid "developing... {name} is too large for remove, using Patch instead"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/deliver.rs
@@ -6271,7 +6278,6 @@ msgstr "imagem"
 msgid "the engine's denoise until the model is fetched"
 msgstr "a redução de ruído própria até o modelo ser baixado"
 
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
 #, fuzzy
 msgid "learned denoise failed"
@@ -6292,7 +6298,7 @@ msgstr[1] ""
 msgid "{name} left as it was: the remove needs a GPU"
 msgstr "{name} ficou como estava: a remoção precisa de uma GPU"
 
-#. WORDING PENDING the user's approval. Why is the log's.
+#. Why is the log's.
 #: crates/greycard-ui/src/panel/deliver.rs
 #, fuzzy
 msgid "{name} left as it was: the fill model failed"
@@ -6494,8 +6500,8 @@ msgstr "Global"
 
 #: crates/greycard-ui/src/panel/edit_in.rs crates/greycard-ui/src/rows.rs
 #, fuzzy
-msgid "it was not sent"
-msgid_plural "they were not sent"
+msgid "not sent"
+msgid_plural "not sent"
 msgstr[0] " — não escolhido"
 msgstr[1] " — não escolhido"
 
@@ -6522,11 +6528,11 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-msgid "what {app} writes is not watched: too many raws"
+msgid "{app} output not watched: too many raws"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-msgid "what {app} writes is not watched: too many folders"
+msgid "{app} output not watched: too many folders"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
@@ -9407,6 +9413,10 @@ msgstr "Verificando..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "a página da versão está aberta no navegador: {url}"
+
+#, fuzzy
+#~ msgid "The edit's picture could not be made"
+#~ msgstr "o início dele não pôde ser lido"
 
 #~ msgid "INTERFACE"
 #~ msgstr "INTERFACE"

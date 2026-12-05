@@ -1443,7 +1443,8 @@ fn fetch_lenses(queue: &Arc<(Mutex<Queue>, Condvar)>, deliver: &dyn Fn(Outcome))
     match loaded {
         Ok(db) => {
             let (lock, cv) = &**queue;
-            lock.lock().expect("worker queue").lenses = Some(db);
+            let name = crate::edited_pictures::lens_database_named(&store.dir());
+            lock.lock().expect("worker queue").lenses = Some((db, name));
             cv.notify_one();
             // The index's keys are made under the new name from here,
             // before the window asks it to clear the old ones.

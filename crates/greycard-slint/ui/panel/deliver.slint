@@ -526,7 +526,12 @@ export component ExportSheet inherits Rectangle {
                         HorizontalLayout {
                             spacing: Theme.space-2;
                             if-it-exists-words := Text { accessible-role: none; text: @tr("If it exists"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                            Segmented { name: if-it-exists-words.text; options: ["Increment", "Overwrite", "Skip"]; labels: [@tr("Increment"), @tr("Overwrite"), @tr("Skip")]; current <=> root.export-on-exists; }
+                            Segmented { name: if-it-exists-words.text; options: ["Increment", "Overwrite"]; labels: [@tr("Increment"), @tr("Overwrite")]; current <=> root.export-on-exists; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Rectangle { width: root.label-column; }
+                            Segmented { name: @tr("If it exists, more options"); options: ["Overwrite if changed", "Skip"]; labels: [@tr("Overwrite if changed"), @tr("Skip")]; current <=> root.export-on-exists; }
                         }
                         HorizontalLayout {
                             spacing: Theme.space-2;

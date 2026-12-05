@@ -17,6 +17,9 @@ use lcms2::{
 
 use greycard_render::export::{Output, Space};
 
+mod reencode;
+pub use reencode::Reencode;
+
 /// Points per axis; 33 is the usual compromise of size and smoothness
 /// for a display transform.
 pub const LUT_SIZE: usize = 33;

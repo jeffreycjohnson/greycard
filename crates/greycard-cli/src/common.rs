@@ -8,10 +8,21 @@ use greycard_core::color::{CAT, WORKING_SPACE};
 use greycard_core::output::OnExists;
 use greycard_core::{RawFrame, RgbSpace, WorkingImage, decode};
 
-/// A policy named on the command line.
+/// A policy named on the command line for commands without export
+/// records (`develop`, `stack`, `merge`): refuses `OverwriteIfChanged`.
 pub(crate) fn on_exists_named(name: &str) -> Result<OnExists, String> {
-    OnExists::from_name(name)
-        .ok_or_else(|| format!("want increment, overwrite or skip, not {name}"))
+    match OnExists::from_name(name) {
+        Some(policy) if policy != OnExists::OverwriteIfChanged => Ok(policy),
+        _ => Err(format!("want increment, overwrite, or skip, not {name}")),
+    }
+}
+
+/// A policy named on the command line for `export`, which knows each
+/// frame's export records.
+pub(crate) fn export_on_exists_named(name: &str) -> Result<OnExists, String> {
+    OnExists::from_name(name).ok_or_else(|| {
+        format!("want increment, overwrite, overwrite-if-changed, or skip, not {name}")
+    })
 }
 
 /// The denoiser tiers, for a message to name.

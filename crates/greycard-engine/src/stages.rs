@@ -650,11 +650,13 @@ impl PartialEq for ProfileRef {
 impl Stage {
     /// Whether the stage has a device version a plan can place on the
     /// GPU: the CA, the profiled denoise, the lens when it moves a
-    /// pixel, the local contrast, the dehaze, and the sharpen.
+    /// pixel, the defringe, the local contrast, the dehaze, and the
+    /// sharpen.
     pub fn device(&self) -> bool {
         match self {
             Stage::Ca(_)
             | Stage::Denoise(_)
+            | Stage::Defringe(_)
             | Stage::LocalContrast(_)
             | Stage::Dehaze(_)
             | Stage::Sharpen(..) => true,
@@ -665,12 +667,12 @@ impl Stage {
 
     /// Whether the stage has a device version that takes a picture in
     /// memory and hands one back: the CA, the profiled denoise, the lens
-    /// when it moves a pixel, and a demosaic with a device version.
-    /// Every walk with a device runs these there
+    /// when it moves a pixel, the defringe, and a demosaic with a device
+    /// version. Every walk with a device runs these there
     /// ([`crate::walk::plan`]).
     pub fn in_memory_on_device(&self) -> bool {
         match self {
-            Stage::Ca(_) | Stage::Denoise(_) | Stage::Lens(_) => self.device(),
+            Stage::Ca(_) | Stage::Denoise(_) | Stage::Lens(_) | Stage::Defringe(_) => self.device(),
             _ => self.demosaics_on_device(),
         }
     }
@@ -2487,10 +2489,10 @@ mod tests {
     }
 
     /// An export lent a device runs there every stage with a device
-    /// version: its CA, demosaic, profiled denoise, and lens, as the
-    /// viewport does, and
-    /// the Detail section, the dehaze, and the sharpen, whose run it
-    /// reads back for its own finish on the CPU. Without a device
+    /// version: its CA, demosaic, profiled denoise, lens, and defringe,
+    /// as the viewport does, and the Detail section, the dehaze, and the
+    /// sharpen, whose run it reads back for its own finish on the CPU.
+    /// Without a device
     /// (`--cpu`, or a machine with none) every step is the CPU's.
     #[test]
     fn an_export_lent_a_device_runs_every_device_stage_there() {
@@ -2518,12 +2520,13 @@ mod tests {
                 "demosaic",
                 "denoise",
                 "lens",
+                "defringe",
                 "local contrast",
                 "dehaze",
                 "sharpen"
             ]
         );
-        // The viewport's own puts the same three there.
+        // The viewport's own puts the same four there.
         let viewport = stages(&edit, &Purpose::Viewport, &raw(0), None);
         let in_memory = |s: &Steps, p: &[Place]| {
             s.steps
@@ -2533,14 +2536,19 @@ mod tests {
                     **p == Place::Gpu
                         && matches!(
                             s,
-                            Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_))
+                            Step::Op(
+                                Stage::Ca(_)
+                                    | Stage::Demosaic(..)
+                                    | Stage::Lens(_)
+                                    | Stage::Defringe(_)
+                            )
                         )
                 })
                 .count()
         };
         assert_eq!(
             in_memory(&viewport, &plan(&viewport, &Purpose::Viewport, true)),
-            3
+            4
         );
         assert!(
             plan(&steps, &export(), false)

@@ -1185,9 +1185,69 @@ pub struct Exported {
     /// When it was written, seconds since the Unix epoch.
     #[serde(default, deserialize_with = "meta::loose")]
     pub at: u64,
+    /// The fingerprint of everything the export made the file from
+    /// (`greycard_engine::fingerprint`); none when it went without
+    /// something the edit names, so no later export takes it as current.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::loose"
+    )]
+    pub fingerprint: Option<String>,
+    /// The size in bytes of the file written: the cheap check before
+    /// [`Self::hash`].
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::loose"
+    )]
+    pub bytes: Option<u64>,
+    /// BLAKE3 of the bytes written, in hex: whether the file there now
+    /// is the one this export wrote. A record without it never lets an
+    /// export pass the file over.
+    ///
+    /// These three are the sidecar's alone, under no level: a build from
+    /// before them reads the record without them and drops them at its
+    /// next save, and the record then proves nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::loose"
+    )]
+    pub hash: Option<String>,
 }
 
 impl Exported {
+    /// Whether `other` is this export as another copy of the sidecar
+    /// keeps it: the same file, preset, and time, with the proofs above
+    /// the same wherever both copies have them. A build from before the
+    /// proofs drops them, and its copy is still this export.
+    pub fn is(&self, other: &Exported) -> bool {
+        fn agree<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
+            a.is_none() || b.is_none() || a == b
+        }
+        self.file == other.file
+            && self.preset == other.preset
+            && self.at == other.at
+            && agree(&self.fingerprint, &other.fingerprint)
+            && agree(&self.bytes, &other.bytes)
+            && agree(&self.hash, &other.hash)
+    }
+
+    /// The proofs `other` ([`Self::is`] this export) has and this copy
+    /// lost.
+    pub fn take_proofs(&mut self, other: &Exported) {
+        if self.fingerprint.is_none() {
+            self.fingerprint.clone_from(&other.fingerprint);
+        }
+        if self.bytes.is_none() {
+            self.bytes = other.bytes;
+        }
+        if self.hash.is_none() {
+            self.hash.clone_from(&other.hash);
+        }
+    }
+
     /// The file's name, without its folder.
     pub fn file_name(&self) -> &str {
         Path::new(&self.file)
@@ -2535,6 +2595,41 @@ impl Line {
         }
     }
 
+    fn all_exports(&self) -> impl Iterator<Item = &Exported> {
+        self.history
+            .iter()
+            .flat_map(|s| s.exports.iter())
+            .chain(self.current_exports.iter())
+            .chain(self.redo.iter().flat_map(|s| s.exports.iter()))
+            .chain(self.last_export.iter())
+    }
+
+    /// Every export record on this line whose `file` names `path`, in
+    /// no order: which of them wrote the file there is the hash's to say
+    /// ([`Exported::hash`]), never the time, as two machines' clocks may
+    /// disagree. The file names are compared first, so a record of
+    /// another file costs no look at the disk; two paths of one name
+    /// spelled otherwise are resolved, `path` once.
+    pub fn exports_for_path<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> impl Iterator<Item = &'a Exported> + 'a {
+        let resolved = std::cell::OnceCell::new();
+        self.all_exports().filter(move |e| {
+            let file = Path::new(&e.file);
+            if file.file_name() != path.file_name() {
+                return false;
+            }
+            if file == path {
+                return true;
+            }
+            let Some(path) = resolved.get_or_init(|| path.canonicalize().ok()) else {
+                return false;
+            };
+            file.canonicalize().is_ok_and(|f| f == *path)
+        })
+    }
+
     /// The state at `index` among [`Self::states`], oldest first.
     pub fn state(&self, index: usize) -> Option<&Edit> {
         self.state_and_label(index).map(|(edit, _)| edit)
@@ -3745,6 +3840,9 @@ mod tests {
             file: "/out/IMG_0001.jpg".into(),
             preset: Some("Web".into()),
             at: 1_790_000_000,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         let mut sidecar = Sidecar::default();
         sidecar.record(exposed(1.0));
@@ -3791,6 +3889,9 @@ mod tests {
                 file: "a.jpg".into(),
                 preset: None,
                 at: 0,
+                fingerprint: None,
+                bytes: None,
+                hash: None,
             }]
         );
     }
@@ -3817,6 +3918,9 @@ mod tests {
             file: "/out/IMG_0001.jpg".into(),
             preset: None,
             at: 30,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         assert!(sidecar.record_export(&exposed(1.0), web.clone()));
         let without = serde_json::to_value(&sidecar).unwrap();
@@ -4548,6 +4652,9 @@ mod tests {
             file: "out.jpg".into(),
             preset: None,
             at: 1,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         assert!(s.record_export(&edit, out));
         assert!(rest(&mut s, flip_lens));

@@ -17,6 +17,9 @@ enum Made {
         start: Instant,
         note: Option<String>,
         left_out: Vec<String>,
+        /// A run made less than it asks for, for the card's memory
+        /// ([`Ai::take_stepped_down`]): the file gets no fingerprint.
+        stepped: bool,
     },
 }
 
@@ -111,10 +114,17 @@ pub(super) fn run(
         }
         Err(e) => tracing::warn!("no model store: {e}"),
     }
-    let mut lenses: Option<Arc<greycard_lens::Database>> = greycard_lens::Store::user()
-        .ok()
-        .and_then(|s| s.load())
-        .map(|(db, _)| Arc::new(db));
+    // The database held, and its name as the develop key says it, from
+    // the folder it was loaded from: what an export's fingerprint says.
+    let (mut lenses, mut lens_name): (Option<Arc<greycard_lens::Database>>, Option<String>) =
+        greycard_lens::Store::user()
+            .ok()
+            .and_then(|s| s.load())
+            .map(|(db, dir)| {
+                let name = crate::edited_pictures::lens_database_named(&dir);
+                (Some(Arc::new(db)), Some(name))
+            })
+            .unwrap_or_default();
     set_lenses(lenses.clone());
     // The Adobe lens profiles listed ahead, off this thread, so an open
     // lists them from the listing held and never waits on the walk.
@@ -335,8 +345,9 @@ pub(super) fn run(
                     q = lock.lock().expect("worker queue");
                     continue;
                 }
-                if let Some(db) = q.lenses.take() {
+                if let Some((db, name)) = q.lenses.take() {
                     lenses = Some(db);
+                    lens_name = Some(name);
                     set_lenses(lenses.clone());
                     edited.set_lenses(crate::edited_pictures::lens_database());
                     forget_bases(&mut base, &mut shelf, gpu.as_ref());
@@ -1000,12 +1011,15 @@ pub(super) fn run(
             let mut rendered = frame.edit.clone();
             let label = crate::queue::label(&frame);
             let finished = set.is_last(index);
+            // Taken before the walk reads anything it names: a file
+            // that changes after is then a fingerprint that differs.
+            let print = crate::fingerprint::of(&set, &frame, lens_name.as_deref());
             let mut work = || {
                 // The name the policy chose, which the status line says:
                 // the one written, not the one asked for; taken once a
                 // set before this one has its files on the disk.
                 writer.wait_for_names(&set);
-                let resolved = crate::queue::resolve(&set, &frame);
+                let resolved = crate::queue::resolve(&set, &frame, &print);
                 deliver(Outcome::SetFrameStarted {
                     set: set.clone(),
                     index,
@@ -1039,6 +1053,11 @@ pub(super) fn run(
                         ai.free_memory_by_test = free_by_test_at;
                     }
                     ai.set_card_release(release);
+                    // A step-down an earlier job met is not this try's.
+                    ai.take_stepped_down();
+                    if let Some(o) = set_ai.as_mut() {
+                        o.take_stepped_down();
+                    }
                     let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let note = resolved.note();
                         let Some(path) = resolved.path().map(std::path::Path::to_path_buf) else {
@@ -1126,6 +1145,8 @@ pub(super) fn run(
                                 start,
                                 note,
                                 left_out,
+                                stepped: ai.take_stepped_down()
+                                    | set_ai.as_mut().is_some_and(Ai::take_stepped_down),
                             },
                             // Stopped by the set's cancel: nothing written,
                             // and the folder made for it gone again.
@@ -1269,6 +1290,7 @@ pub(super) fn run(
                     start,
                     note,
                     left_out,
+                    stepped,
                 } => {
                     let held = unwritten.held();
                     let reserve = super::writer::reserve(
@@ -1295,12 +1317,23 @@ pub(super) fn run(
                             (held + reserve) >> 20
                         );
                     }
+                    // A file written without something its edit names, or
+                    // with a run made less for the card's memory, gets no
+                    // fingerprint: no later export can take it for current.
+                    let fingerprint = (left_out.is_empty() && !stepped).then_some(print);
                     let work: super::writer::Work = Box::new(move || match unwritten.write() {
-                        Ok(()) => crate::queue::Done::Exported {
+                        // What the record will know the file by, hashed as
+                        // it was written.
+                        Ok((bytes, hash)) => crate::queue::Done::Exported {
                             path,
                             seconds: start.elapsed().as_secs_f64(),
                             note,
                             left_out,
+                            proof: crate::queue::Proof {
+                                fingerprint,
+                                bytes: Some(bytes),
+                                hash: Some(hash),
+                            },
                         },
                         Err(message) => crate::queue::Done::Failed { message },
                     });

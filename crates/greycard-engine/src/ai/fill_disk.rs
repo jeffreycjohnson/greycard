@@ -27,7 +27,7 @@ impl Ai {
         let read = read_slot(&path, size, window, dims, |stored| {
             prints_agree(stored, print, PRINT_TOLERANCE, Compare::Every)
         });
-        let Some((engine, stored, data)) = read else {
+        let Some(((engine, lesser), stored, data)) = read else {
             return false;
         };
         tracing::info!(
@@ -39,7 +39,7 @@ impl Ai {
         let hidden = self.hidden_key(window, size);
         self.fills.insert(
             (patch.id, patch.seed),
-            (patch.clone(), window, hidden, stored, engine, data),
+            (patch.clone(), window, hidden, stored, engine, lesser, data),
         );
         true
     }
@@ -110,7 +110,7 @@ impl Ai {
         region: &Region,
         image: &WorkingImage,
         window: Window,
-        engine: Engine,
+        made: (Engine, bool),
         mut data: Vec<f32>,
     ) -> Vec<f32> {
         for v in &mut data {
@@ -122,7 +122,7 @@ impl Ai {
             self.let_go_of_earlier(patch, region, size, window);
             write_slot(
                 &path,
-                engine,
+                made,
                 size,
                 window,
                 (region.width, region.height),
@@ -133,7 +133,15 @@ impl Ai {
         let hidden = self.hidden_key(window, size);
         self.fills.insert(
             (patch.id, patch.seed),
-            (patch.clone(), window, hidden, print, engine, data.clone()),
+            (
+                patch.clone(),
+                window,
+                hidden,
+                print,
+                made.0,
+                made.1,
+                data.clone(),
+            ),
         );
         data
     }
@@ -478,7 +486,7 @@ fn reduced_print(
 fn write_fill(
     path: &Path,
     version: u8,
-    engine: Engine,
+    made: (Engine, bool),
     size: (usize, usize),
     window: Window,
     region: (usize, usize),
@@ -493,7 +501,7 @@ fn write_fill(
         }
         let mut out = std::io::BufWriter::new(std::fs::File::create(&part)?);
         out.write_all(FILL_MAGIC)?;
-        out.write_all(&[version, engine_byte(engine)])?;
+        out.write_all(&[version, engine_byte(made)])?;
         for n in fill_numbers(size, window, region) {
             out.write_all(&u32::try_from(n)?.to_le_bytes())?;
         }
@@ -543,7 +551,7 @@ fn read_slot(
     window: Window,
     region: (usize, usize),
     takes: impl Fn(&[[u16; 3]]) -> bool,
-) -> Option<(Engine, WindowPrint, Vec<f32>)> {
+) -> Option<((Engine, bool), WindowPrint, Vec<f32>)> {
     let mut files: Vec<_> = slot_files(slot)
         .into_iter()
         .filter_map(|f| {
@@ -562,7 +570,7 @@ fn read_slot(
 /// else over the oldest. True when it was written.
 fn write_slot(
     slot: &Path,
-    engine: Engine,
+    made: (Engine, bool),
     size: (usize, usize),
     window: Window,
     region: (usize, usize),
@@ -578,19 +586,19 @@ fn write_slot(
         });
         same
     };
-    let made = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified()).ok();
+    let modified = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified()).ok();
     let Some(target) = files
         .iter()
         .find(|f| same(f))
         .or_else(|| files.iter().find(|f| !f.exists()))
-        .or_else(|| files.iter().min_by_key(|f| made(f)))
+        .or_else(|| files.iter().min_by_key(|f| modified(f)))
     else {
         return false;
     };
     write_fill(
         target,
         FILL_VERSION,
-        engine,
+        made,
         size,
         window,
         region,
@@ -602,7 +610,8 @@ fn write_slot(
 /// A fill kept on disk, if the file is there and was written at
 /// `version` for a picture of `size`, `window` and a region of
 /// `region`'s size, and `takes` its print (none before version 5): the
-/// engine that made it, the print, and the values.
+/// engine that made it and whether below its size ([`engine_byte`]), the
+/// print, and the values.
 fn read_fill(
     path: &Path,
     version: u8,
@@ -610,7 +619,7 @@ fn read_fill(
     window: Window,
     region: (usize, usize),
     takes: impl FnOnce(&[[u16; 3]]) -> bool,
-) -> Option<(Engine, WindowPrint, Vec<f32>)> {
+) -> Option<((Engine, bool), WindowPrint, Vec<f32>)> {
     use std::io::Read;
     // The header and the print first: a slot of another version or
     // picture is not read through on every develop.
@@ -623,8 +632,9 @@ fn read_fill(
         return None;
     }
     let engine = match e {
-        0 => Engine::Lama,
-        1 => Engine::Remove,
+        0 => (Engine::Lama, false),
+        1 => (Engine::Remove, true),
+        2 => (Engine::Remove, false),
         _ => return None,
     };
     let numbers = fill_numbers(size, window, region);
@@ -975,10 +985,16 @@ fn fill_numbers(size: (usize, usize), window: Window, region: (usize, usize)) ->
     ]
 }
 
-fn engine_byte(engine: Engine) -> u8 {
+/// The engine's byte in a fill's header: a removal made at its size is
+/// 2, and 1 is one made below it for the card's memory, or by a build
+/// that did not say, which is taken as below it: a fill is never
+/// taken for a full one it may not be. An older build reads 2 as
+/// another version's and makes the fill again.
+fn engine_byte((engine, lesser): (Engine, bool)) -> u8 {
     match engine {
         Engine::Lama => 0,
-        Engine::Remove => 1,
+        Engine::Remove if lesser => 1,
+        Engine::Remove => 2,
     }
 }
 

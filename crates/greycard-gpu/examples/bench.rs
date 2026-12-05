@@ -1,5 +1,5 @@
-//! Time the sharpen, the local contrast and the CA correction both
-//! ways on a raw, and say how far apart they land.
+//! Time the sharpen, the local contrast, the defringe and the CA
+//! correction both ways on a raw, and say how far apart they land.
 //!
 //!     cargo run --release -p greycard-gpu --example bench -- FILE.CR3 [runs] [iterations]
 //!
@@ -15,6 +15,7 @@
 use std::time::Instant;
 
 use greycard_core::develop::ca::{CaOptions, correct_ca};
+use greycard_core::develop::defringe::{DefringeOptions, defringe};
 use greycard_core::develop::local_contrast::{LocalContrastOptions, local_contrast};
 use greycard_core::develop::sharpen::{SharpenOptions, sharpen_with_mask};
 use greycard_core::develop::{DevelopSettings, develop, prepare};
@@ -219,6 +220,51 @@ fn main() -> anyhow::Result<()> {
             "gpu with upload and read back: {:.3} s",
             t.elapsed().as_secs_f64()
         );
+        println!("apart: {}", apart(&cpu.data, &gpu.data, 1e-4));
+    }
+
+    // The defringe at its defaults and at its costliest (the widest
+    // window, every pixel past the threshold), upload and read back
+    // included on the GPU, as the walk runs it on a picture in memory,
+    // with the submissions the budget split it into and the longest.
+    let costliest = DefringeOptions {
+        radius: 5.0,
+        threshold: 0.0,
+        ..Default::default()
+    };
+    for (what, options) in [
+        ("its defaults", DefringeOptions::default()),
+        ("radius 5, threshold 0", costliest),
+    ] {
+        println!("defringe at {what}:");
+        let mut cpu = image.clone();
+        for run in 0..runs {
+            cpu = image.clone();
+            let t = Instant::now();
+            let stats = defringe(&mut cpu, &options);
+            println!(
+                "cpu run {run}: {:.3} s {stats:?}",
+                t.elapsed().as_secs_f64()
+            );
+        }
+        let mut gpu = image.clone();
+        for run in 0..runs {
+            let t = Instant::now();
+            let (after, stats, split) = ctx.defringe_run(
+                &image,
+                &options,
+                None,
+                (greycard_gpu::SUBMIT_BUDGET, &|| false),
+            )?;
+            println!(
+                "gpu run {run}: {:.3} s, {} submissions, the longest {:.0} ms, {:.0} MB held {stats:?}",
+                t.elapsed().as_secs_f64(),
+                split.submits,
+                split.longest.as_secs_f64() * 1e3,
+                split.held as f64 / 1e6
+            );
+            gpu = after;
+        }
         println!("apart: {}", apart(&cpu.data, &gpu.data, 1e-4));
     }
 

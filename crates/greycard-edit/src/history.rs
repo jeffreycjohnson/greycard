@@ -1408,6 +1408,9 @@ mod tests {
             file: file.into(),
             preset: preset.map(str::to_string),
             at,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         }
     }
 

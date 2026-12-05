@@ -962,6 +962,17 @@ impl Sidecar {
         self.line.record_export(edit, exported)
     }
 
+    /// [`Line::exports_for_path`] on `version` (none for version 0).
+    pub fn exports_for<'a>(
+        &'a self,
+        version: Option<&str>,
+        path: &'a Path,
+    ) -> impl Iterator<Item = &'a Exported> + 'a {
+        self.line(version)
+            .into_iter()
+            .flat_map(move |line| line.exports_for_path(path))
+    }
+
     /// [`Line::record_handed`] on version 0.
     pub fn record_handed(&mut self, edit: &Edit, handed: HandedOver) -> bool {
         self.line.record_handed(edit, handed)
@@ -2923,6 +2934,9 @@ mod before_versions {
                 file: "/shoot/IMG_0001.jpg".into(),
                 preset: Some("Web".into()),
                 at: 1_700_000_200,
+                fingerprint: None,
+                bytes: None,
+                hash: None,
             },
         );
         s.record_as(exposed(1.5), Some("Sync from IMG_0002.CR3".into()));
@@ -2932,6 +2946,9 @@ mod before_versions {
                 file: "/shoot/IMG_0001-1.jpg".into(),
                 preset: None,
                 at: 1_700_000_300,
+                fingerprint: None,
+                bytes: None,
+                hash: None,
             },
         );
         s.meta.rating = 3;

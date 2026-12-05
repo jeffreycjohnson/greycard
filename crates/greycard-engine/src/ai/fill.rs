@@ -30,9 +30,18 @@ pub enum NoFill {
 
 /// A fill made: the patch, window and engine it was made for, what
 /// the crop hid of the window ([`crate::shown::fingerprint`]), the
-/// print of the picture under the window ([`window_print`]), and the
+/// print of the picture under the window ([`window_print`]), whether
+/// it is a removal made below its size for the card's memory, and the
 /// region's values.
-pub(super) type FillMade = (Patch, Window, Option<u64>, WindowPrint, Engine, Vec<f32>);
+pub(super) type FillMade = (
+    Patch,
+    Window,
+    Option<u64>,
+    WindowPrint,
+    Engine,
+    bool,
+    Vec<f32>,
+);
 
 /// A fill that failed: the patch and window it was asked for, what the
 /// crop hid of the window ([`crate::shown::fingerprint`]), and why.
@@ -676,17 +685,17 @@ impl Ai {
         window: Window,
         size: (usize, usize),
         print: &[[u16; 3]],
-    ) -> Option<(Vec<f32>, Engine)> {
+    ) -> Option<(Vec<f32>, Engine, bool)> {
         let hidden = self.hidden_key(window, size);
         self.fills
             .get(&(patch.id, patch.seed))
-            .filter(|(p, w, k, pr, _, _)| {
+            .filter(|(p, w, k, pr, ..)| {
                 same_fill(p, patch)
                     && *w == window
                     && *k == hidden
                     && prints_agree(pr, print, PRINT_TOLERANCE, Compare::Every)
             })
-            .map(|(_, _, _, _, engine, data)| (data.clone(), *engine))
+            .map(|(_, _, _, _, engine, lesser, data)| (data.clone(), *engine, *lesser))
     }
 
     /// The fill in memory that stands in for the patch's while it is
@@ -705,7 +714,7 @@ impl Ai {
         let print = window_print(image, region, window);
         self.fills
             .get(&(patch.id, patch.seed))
-            .filter(|(p, w, k, pr, _, _)| {
+            .filter(|(p, w, k, pr, ..)| {
                 same_fill(p, patch)
                     && *w == window
                     && *k != hidden
@@ -811,13 +820,17 @@ impl Ai {
         let (window, depth) = self.window_of(patch, region, image);
         let print = window_print(image, region, window);
         let size = (image.width, image.height);
-        if let Some(kept) = self.fill_in_memory(patch, window, size, &print) {
-            return Ok(kept);
+        // A kept removal made below its size is a step-down for whatever
+        // takes it, as when it was made ([`Ai::take_stepped_down`]).
+        if let Some((data, engine, lesser)) = self.fill_in_memory(patch, window, size, &print) {
+            self.stepped_down |= lesser;
+            return Ok((data, engine));
         }
         if self.fill_from_disk(patch, region, size, window, &print)
-            && let Some(kept) = self.fill_in_memory(patch, window, size, &print)
+            && let Some((data, engine, lesser)) = self.fill_in_memory(patch, window, size, &print)
         {
-            return Ok(kept);
+            self.stepped_down |= lesser;
+            return Ok((data, engine));
         }
         if let Some(why) = self.failed_before(patch, region, image) {
             return Err(NoFill::Failed(why));
@@ -900,6 +913,13 @@ impl Ai {
         } else {
             greycard_ai::remove::MAX
         };
+        // Below the size its window asks, a removal is less than another
+        // card would make: so said wherever it is kept. A fill not held
+        // to the card runs at the largest.
+        let lesser = side
+            < greycard_ai::remove::run_size(window.width, window.height)
+                .unwrap_or(greycard_ai::remove::MAX);
+        self.stepped_down |= lesser;
         self.refused.remove(&patch.id);
         self.short_at_1024.remove(&patch.id);
         self.due_at_512.remove(&patch.id);
@@ -912,7 +932,7 @@ impl Ai {
                 return Err(NoFill::Failed("the model would not load".into()));
             }
             let data = vec![v; region.width * region.height * 3];
-            let data = self.keep_fill(patch, region, image, window, engine, data);
+            let data = self.keep_fill(patch, region, image, window, (engine, lesser), data);
             return Ok((data, engine));
         }
         let store = self.store.clone().expect("a store, asked above");
@@ -1180,7 +1200,7 @@ impl Ai {
                 r.widths[1]
             );
         }
-        let out = self.keep_fill(patch, region, image, window, engine, out);
+        let out = self.keep_fill(patch, region, image, window, (engine, lesser), out);
         Ok((out, engine))
     }
 }

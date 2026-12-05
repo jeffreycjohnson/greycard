@@ -338,6 +338,12 @@ impl<'a> WorkerModels<'a> {
 }
 
 impl WorkerModels<'_> {
+    /// A picture an earlier walk kept, with a removal made below its
+    /// size in it, taken ([`Ai::step_down`]).
+    pub(super) fn step_down(&mut self) {
+        self.ai.step_down();
+    }
+
     /// What the card keeps from the picture shown ([`Ai::card_shorts`]).
     pub(super) fn card_shorts(
         &self,
@@ -487,6 +493,10 @@ impl crate::walk::Models for WorkerModels<'_> {
 
     fn shown(&mut self, shown: Option<&crate::shown::Shown>) {
         self.ai.set_shown(shown.copied());
+    }
+
+    fn stepped_down(&mut self) -> bool {
+        self.ai.take_stepped_down()
     }
 
     // Only for a fill still to come: one failed or refused is said so,

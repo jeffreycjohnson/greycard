@@ -13,8 +13,9 @@
 //!
 //! The ops so far: the capture sharpening ([`Context::sharpen`]), the
 //! lateral chromatic aberration correction ([`Context::correct_ca`]),
-//! the lens correction ([`Context::correct_lens`]), the profiled
-//! denoise ([`Context::denoise_profiled`]), the local contrast
+//! the lens correction ([`Context::correct_lens`]), the defringe
+//! ([`Context::defringe`]), the profiled denoise
+//! ([`Context::denoise_profiled`]), the local contrast
 //! ([`Context::local_contrast`]), the dehaze's block sums and apply
 //! ([`Context::dehaze_reduced`], [`Context::dehaze`]), its fit staying
 //! the reference's on the CPU, and the Bayer demosaics: AMaZE
@@ -42,6 +43,7 @@ macro_rules! with_halves {
 
 mod amaze;
 mod ca;
+mod defringe;
 mod dehaze;
 mod demosaic;
 mod denoise;
@@ -325,6 +327,10 @@ pub struct Context {
     sharpen: sharpen::Pipelines,
     ca: ca::Pipelines,
     lens: lens::Pipelines,
+    /// The defringe's pipelines, built on their first use, on the
+    /// worker's thread and not at the context's making: an edit
+    /// without the defringe never pays for them.
+    defringe: OnceLock<std::result::Result<defringe::Pipelines, String>>,
     local_contrast: local_contrast::Pipelines,
     dehaze: dehaze::Pipelines,
     /// The demosaics' pipelines, built on their first use: AMaZE's is
@@ -444,6 +450,7 @@ impl Context {
             sharpen,
             ca,
             lens,
+            defringe: OnceLock::new(),
             local_contrast,
             dehaze,
             demosaic: OnceLock::new(),
@@ -460,44 +467,53 @@ impl Context {
         })
     }
 
-    /// The demosaics' pipelines, built the first time one is asked for;
-    /// a build the device refused is [`Error::Gpu`] then and after.
+    /// The demosaics' pipelines, built the first time one is asked for
+    /// ([`build_once`]).
     fn demosaic_pipelines(&self) -> Result<&demosaic::Pipelines> {
-        built(
-            self.demosaic.get_or_init(|| {
-                scoped(&self.device, "building the demosaic's pipelines", || {
-                    Ok(demosaic::Pipelines::new(&self.device))
-                })
-                .map_err(|e| e.to_string())
-            }),
+        build_once(
+            &self.demosaic,
+            &self.device,
             "building the demosaic's pipelines",
+            || demosaic::Pipelines::new(&self.device),
         )
+    }
+
+    /// The defringe's pipelines, built the first time they are asked
+    /// for ([`build_once`]).
+    fn defringe_pipelines(&self) -> Result<&defringe::Pipelines> {
+        build_once(
+            &self.defringe,
+            &self.device,
+            "building the defringe's pipelines",
+            || defringe::Pipelines::new(&self.device),
+        )
+    }
+
+    /// Whether the defringe's pipelines have been built, or tried: for
+    /// the tests, which check that a context is made without them.
+    #[doc(hidden)]
+    pub fn defringe_built(&self) -> bool {
+        self.defringe.get().is_some()
     }
 
     /// AMaZE's pipelines, as [`Context::demosaic_pipelines`] are built.
     fn amaze_pipelines(&self) -> Result<&amaze::Pipelines> {
-        built(
-            self.amaze.get_or_init(|| {
-                scoped(&self.device, "building AMaZE's pipelines", || {
-                    Ok(amaze::Pipelines::new(&self.device))
-                })
-                .map_err(|e| e.to_string())
-            }),
+        build_once(
+            &self.amaze,
+            &self.device,
             "building AMaZE's pipelines",
+            || amaze::Pipelines::new(&self.device),
         )
     }
 
     /// The denoise's pipelines, as [`Context::demosaic_pipelines`] are
     /// built.
     fn denoise_pipelines(&self) -> Result<&denoise::Pipelines> {
-        built(
-            self.denoise.get_or_init(|| {
-                scoped(&self.device, "building the denoise's pipelines", || {
-                    Ok(denoise::Pipelines::new(&self.device))
-                })
-                .map_err(|e| e.to_string())
-            }),
+        build_once(
+            &self.denoise,
+            &self.device,
             "building the denoise's pipelines",
+            || denoise::Pipelines::new(&self.device),
         )
     }
 
@@ -536,7 +552,8 @@ impl Context {
     /// the local contrast's, up to five planes and its grid, about 950
     /// MB, kept on a discrete GPU only; the CA correction keeps
     /// nothing, its 812 MiB at 45 MP being made and dropped within a
-    /// run, and neither do the lens correction and the dehaze). For
+    /// run, and neither do the lens correction, the defringe and the
+    /// dehaze). For
     /// when the ops are switched off or the picture is closed; the
     /// next run makes them again.
     pub fn release(&self) {
@@ -1040,15 +1057,33 @@ fn scoped<T>(
     }
 }
 
-/// Pipelines built once, or why they could not be.
-fn built<'a, T>(
-    pipelines: &'a std::result::Result<T, String>,
+/// Pipelines built the first time they are asked for into `cell`.
+/// A build the device refused is [`Error::Gpu`] that once, for the
+/// caller to say so, and [`Error::Unsupported`] on every ask after: the
+/// op declines to the CPU as it does for a picture it does not take,
+/// rather than as a fault of the device on each run.
+fn build_once<'a, T>(
+    cell: &'a OnceLock<std::result::Result<T, String>>,
+    device: &wgpu::Device,
     what: &'static str,
+    make: impl FnOnce() -> T,
 ) -> Result<&'a T> {
-    pipelines.as_ref().map_err(|error| Error::Gpu {
-        what,
-        error: error.clone(),
-    })
+    let mut fresh = false;
+    let made = cell.get_or_init(|| {
+        fresh = true;
+        let started = std::time::Instant::now();
+        let made = scoped(device, what, || Ok(make())).map_err(|e| e.to_string());
+        log::debug!("{what}: {:.0} ms", started.elapsed().as_secs_f64() * 1e3);
+        made
+    });
+    match made {
+        Ok(pipelines) => Ok(pipelines),
+        Err(error) if fresh => Err(Error::Gpu {
+            what,
+            error: error.clone(),
+        }),
+        Err(error) => Err(Error::Unsupported(format!("{what} failed before: {error}"))),
+    }
 }
 
 /// Lets one op's kept working set go and says its bytes.

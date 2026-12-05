@@ -1318,6 +1318,7 @@ fn an_export_record_reaches_a_frame_that_became_a_stand_in() {
             None,
             &dir.join("y.jpg"),
             None,
+            Default::default(),
         );
         assert!(
             !st.from_row[1].read,

@@ -2127,7 +2127,7 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
         app.get_view_height().max(1) as u32,
     );
     let scale_factor = app.window().scale_factor();
-    let canvas = render::canvas_rgb(app.get_canvas_choice());
+    let canvas = crate::panel::startup::canvas_of(app);
     let Some(selected) = st.current else {
         return;
     };

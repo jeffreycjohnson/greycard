@@ -331,6 +331,14 @@ pub struct Ai {
     /// them after it was given back and the engine let go of what it
     /// could ([`Ai::mask_room`]). Cleared with the shorts.
     mask_cpu: bool,
+    /// A removal below its size for the card's memory, made or taken
+    /// from the fills kept, since this was last taken
+    /// ([`Ai::take_stepped_down`]). An export with one is recorded with
+    /// no fingerprint: a card with the room would make another file. The
+    /// learned denoiser at a smaller tile is not one: its answer is the
+    /// same (`DENOISE_SMALLER_TILES`); nor is a learned mask on the CPU,
+    /// the same model at the same size.
+    stepped_down: bool,
     /// Which of the learned masks' sessions were loaded on the CPU for
     /// the card's memory: dropped when the card has the room again, so
     /// the next load is the card's. Set at each load, cleared where the
@@ -489,6 +497,7 @@ impl Ai {
             card_release: None,
             on_cpu: None,
             mask_cpu: false,
+            stepped_down: false,
             cpu_chosen: CpuChosen::default(),
             cpu_fallback: false,
             patience: None,

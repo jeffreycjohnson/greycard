@@ -95,6 +95,9 @@ fn an_export_from_the_start_records_the_seeded_start_as_the_root() {
         file: "/out/a.jpg".into(),
         preset: None,
         at: 7,
+        fingerprint: None,
+        bytes: None,
+        hash: None,
     };
     assert!(s.record_export(&edit, exported.clone()));
     assert!(s.line.recorded());

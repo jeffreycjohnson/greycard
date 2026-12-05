@@ -112,6 +112,7 @@ fn a_step_on_a_newer_build_s_frame_is_refused_and_said() {
             None,
             &dir.join("out.jpg"),
             None,
+            Default::default(),
         );
         assert!(
             st.sidecars[0].current_exports.is_empty(),

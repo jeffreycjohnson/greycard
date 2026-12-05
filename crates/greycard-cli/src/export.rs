@@ -40,9 +40,9 @@ pub(crate) struct ExportArgs {
     /// The long edge in pixels, over the sheet's size; never enlarges
     #[arg(long, value_name = "PX")]
     long_edge: Option<u32>,
-    /// What a file there already gets: increment, overwrite or skip;
-    /// without it, the sheet's choice
-    #[arg(long, value_name = "WHAT", value_parser = crate::common::on_exists_named)]
+    /// What a file there already gets: increment, overwrite,
+    /// overwrite-if-changed, or skip; without it, the sheet's choice
+    #[arg(long, value_name = "WHAT", value_parser = crate::common::export_on_exists_named)]
     on_exists: Option<OnExists>,
     /// Export this version of each frame, by its name, rather than the
     /// file's own edit
@@ -205,5 +205,17 @@ mod tests {
         ]);
         assert_eq!(req.author.as_deref(), Some("Zoë Ångström"));
         assert_eq!(req.copyright.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn overwrite_if_changed_is_accepted_by_export_and_refused_by_other_commands() {
+        let req = request(&["a.CR3", "out.jpg", "--on-exists", "overwrite-if-changed"]);
+        assert_eq!(req.on_exists, Some(OnExists::OverwriteIfChanged));
+        assert!(crate::common::on_exists_named("overwrite-if-changed").is_err());
+        assert!(crate::common::on_exists_named("overwrite if changed").is_err());
+        assert_eq!(
+            crate::common::on_exists_named("overwrite").ok(),
+            Some(OnExists::Overwrite)
+        );
     }
 }
