@@ -372,7 +372,8 @@ pub(super) fn build(
 /// on a handful of pixels: a value on a rounding edge lands a level
 /// either side. So a byte may differ by one level, and one byte in a
 /// hundred at most; a part left out or put in wrongly moves far more
-/// than that.
+/// than that. The wide mean held in its texture against the mean worked
+/// out per pixel (§802) meets the same rounding on Metal.
 #[cfg(test)]
 pub(crate) fn assert_the_same_picture(drawn: &[u8], full: &[u8], what: &str) {
     assert_eq!(drawn.len(), full.len(), "{what}: another size");
@@ -386,7 +387,7 @@ pub(crate) fn assert_the_same_picture(drawn: &[u8], full: &[u8], what: &str) {
     }
     assert!(
         worst <= 1 && differ * 100 <= drawn.len(),
-        "{what} differs from the full shader's in {differ} of {} bytes, by {worst} levels at most",
+        "{what}: {differ} of {} bytes differ, by {worst} levels at most",
         drawn.len()
     );
 }

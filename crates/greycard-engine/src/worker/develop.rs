@@ -674,7 +674,7 @@ fn develop_with(
         *p == Place::Gpu
             && matches!(
                 s,
-                Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_))
+                Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_) | Stage::Defringe(_))
             )
     });
     // A develop with a device lent that came back in memory ran

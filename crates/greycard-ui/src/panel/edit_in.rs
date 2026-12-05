@@ -685,7 +685,7 @@ fn hand_raws(
 ) {
     let name = chosen.name.as_str();
     let one = 1;
-    let not_sent = tr!("it was not sent" | "they were not sent" % one);
+    let not_sent = tr!("not sent" | "not sent" % one);
     let Some((_, _, frames, _)) =
         crate::panel::deliver::pressed_frames_as(state, app, pressed, frames, &not_sent)
     else {
@@ -1184,11 +1184,8 @@ fn await_results(app: &App, edit_in: &EditIn) {
 fn refused_words(why: crate::tool_results::Refused, app: &str) -> String {
     use crate::tool_results::Refused;
     match why {
-        Refused::TooManyRaws => tr!("what {app} writes is not watched: too many raws", app = app),
-        Refused::TooManyFolders => tr!(
-            "what {app} writes is not watched: too many folders",
-            app = app
-        ),
+        Refused::TooManyRaws => tr!("{app} output not watched: too many raws", app = app),
+        Refused::TooManyFolders => tr!("{app} output not watched: too many folders", app = app),
     }
 }
 

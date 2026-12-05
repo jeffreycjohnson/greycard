@@ -1,5 +1,7 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+// Changed by greycard on 2026-12-04: the `interface_colors` module, and the caches emptied at a
+// frame after its re-encoding changed.
 
 #![doc = include_str!("README.md")]
 #![doc(html_logo_url = "https://slint.dev/logo/slint-logo-square-light.svg")]
@@ -35,6 +37,8 @@ use self::itemrenderer::CanvasRc;
 
 mod font_cache;
 mod images;
+mod interface_colors;
+pub use interface_colors::{Reencode, Reencoder, set_interface_colors, take_spent};
 mod itemrenderer;
 #[cfg(feature = "opengl")]
 pub mod opengl;
@@ -131,6 +135,8 @@ pub struct FemtoVGRenderer<B: GraphicsBackend> {
     text_layout_cache: sharedparley::TextLayoutCache,
     rendering_metrics_collector: RefCell<Option<Rc<RenderingMetricsCollector>>>,
     rendering_first_time: Cell<bool>,
+    /// The `interface_colors` generation the caches were made under.
+    interface_colors_seen: Cell<u64>,
     // Last field, so that it's dropped last and for example the OpenGL context exists and is current when destroying the FemtoVG canvas
     graphics_backend: B,
 }
@@ -149,6 +155,7 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
             text_layout_cache: Default::default(),
             rendering_metrics_collector: Default::default(),
             rendering_first_time: Cell::new(true),
+            interface_colors_seen: Cell::new(interface_colors::generation()),
             graphics_backend,
         }
     }
@@ -263,6 +270,15 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
                 self.graphics_cache.clear_cache_if_scale_factor_changed(window);
                 self.layer_cache.clear_cache_if_scale_factor_changed(window);
                 self.box_shadow_cache.clear_cache_if_scale_factor_changed(window);
+                // After the notifier, where the re-encoding is set for this frame: what was
+                // made under another is drawn again.
+                let generation = interface_colors::generation();
+                if self.interface_colors_seen.replace(generation) != generation {
+                    self.graphics_cache.clear_all();
+                    self.layer_cache.clear_all();
+                    self.texture_cache.borrow_mut().clear();
+                    self.box_shadow_cache.clear();
+                }
 
                 let mut item_renderer = self::itemrenderer::GLItemRenderer::new(
                     &canvas,
@@ -484,6 +500,7 @@ impl<B: GraphicsBackend> FemtoVGRendererExt for FemtoVGRenderer<B> {
             text_layout_cache: Default::default(),
             rendering_metrics_collector: Default::default(),
             rendering_first_time: Cell::new(true),
+            interface_colors_seen: Cell::new(interface_colors::generation()),
             graphics_backend: B::new_suspended(),
         }
     }

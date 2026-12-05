@@ -467,10 +467,21 @@ fn lacks_nothing(a: &Line, b: &Line) -> bool {
         .all(|(id, records)| {
             records.is_empty()
                 || b_records.get(&id).is_some_and(|theirs| {
-                    records.exports.iter().all(|r| theirs.exports.contains(r))
+                    records
+                        .exports
+                        .iter()
+                        .all(|r| theirs.exports.iter().any(|t| covers(t, r)))
                         && records.handed.iter().all(|r| theirs.handed.contains(r))
                 })
         })
+}
+
+/// Whether `t` is the export `r` with every proof `r` has.
+fn covers(t: &Exported, r: &Exported) -> bool {
+    t.is(r)
+        && (r.fingerprint.is_none() || t.fingerprint.is_some())
+        && (r.bytes.is_none() || t.bytes.is_some())
+        && (r.hash.is_none() || t.hash.is_some())
 }
 
 /// A state's records: the exports made from it, and the hand-overs of
@@ -515,11 +526,14 @@ impl KeptRecords {
     }
 }
 
-/// `records` added to a state's own, each once.
+/// `records` added to a state's own, each once: an export one copy
+/// keeps without the proofs a build from before them dropped is the
+/// same export, and keeps the proofs the other copy has.
 fn add_records(exports: &mut Vec<Exported>, handed: &mut Vec<HandedOver>, records: Records<'_>) {
     for e in records.exports {
-        if !exports.contains(e) {
-            exports.push(e.clone());
+        match exports.iter_mut().find(|kept| kept.is(e)) {
+            Some(kept) => kept.take_proofs(e),
+            None => exports.push(e.clone()),
         }
     }
     for h in records.handed {
@@ -1125,6 +1139,11 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
         joined.clear_undo = None;
         joined.clear_redo = None;
         joined.last_export = match (&newer.last_export, &older.last_export) {
+            (Some(a), Some(b)) if a.is(b) => {
+                let mut kept = a.clone();
+                kept.take_proofs(b);
+                Some(kept)
+            }
             (Some(a), Some(b)) => Some(if a.at >= b.at { a } else { b }.clone()),
             (a, b) => a.clone().or_else(|| b.clone()),
         };
@@ -1599,6 +1618,11 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
         // The later of the two exports: the frame was exported on
         // either side, whichever state it was.
         last_export: match (&newer.last_export, &older.last_export) {
+            (Some(a), Some(b)) if a.is(b) => {
+                let mut kept = a.clone();
+                kept.take_proofs(b);
+                Some(kept)
+            }
             (Some(a), Some(b)) => Some(if a.at >= b.at { a } else { b }.clone()),
             (a, b) => a.clone().or_else(|| b.clone()),
         },
@@ -3065,6 +3089,9 @@ mod simulation {
                         file: format!("/out/{host}-v{n}.jpg"),
                         preset: None,
                         at,
+                        fingerprint: None,
+                        bytes: None,
+                        hash: None,
                     },
                 );
             }
@@ -3175,6 +3202,9 @@ mod simulation {
                                         file: format!("/out/{host}-{files}.jpg"),
                                         preset: None,
                                         at,
+                                        fingerprint: None,
+                                        bytes: None,
+                                        hash: None,
                                     },
                                 );
                             }
@@ -4315,6 +4345,9 @@ mod tests {
             file: file.into(),
             preset: None,
             at,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         a.record_export(&shared, record("/out/desk.jpg", 1));
         a.record(exposed(2.0));
@@ -4334,6 +4367,47 @@ mod tests {
         );
         assert_eq!(files(&j.history[3].exports), ["/out/desk2.jpg"]);
         assert!(j.current_exports.is_empty());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// An export a build from before the proofs saved again, its
+    /// fingerprint, size, and hash dropped, is the same export as this
+    /// build's copy of it: joined, it is one record with the proofs,
+    /// whichever copy is the newer, and the history shows it once.
+    #[test]
+    fn an_export_an_older_build_saved_joins_as_one_with_its_proofs() {
+        let dir = scratch("export-proofs");
+        let (mut a, mut b, local, archive) = backed_up(&dir);
+        let shared = a.current.clone();
+        let proved = Exported {
+            file: "/out/a.jpg".into(),
+            preset: Some("Web".into()),
+            at: 7,
+            fingerprint: Some("f".into()),
+            bytes: Some(10),
+            hash: Some("h".into()),
+        };
+        let dropped = Exported {
+            fingerprint: None,
+            bytes: None,
+            hash: None,
+            ..proved.clone()
+        };
+        a.record_export(&shared, proved.clone());
+        b.record_export(&shared, dropped);
+        b.record(exposed(2.0));
+        save(&mut a, &local, 200, "desk");
+        save(&mut b, &archive, 300, "laptop");
+        for j in [join(&a, &b), join(&b, &a)] {
+            let all: Vec<&Exported> = j
+                .history
+                .iter()
+                .flat_map(|s| s.exports.iter())
+                .chain(j.current_exports.iter())
+                .collect();
+            assert_eq!(all, [&proved], "one record, with its proofs");
+            assert_eq!(j.last_export.as_ref(), Some(&proved));
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -4508,6 +4582,9 @@ mod tests {
             file: "/out/a.jpg".into(),
             preset: None,
             at: 1,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         l.record_export(&l.current.clone(), record.clone());
         a.record(exposed(2.0));
@@ -4989,6 +5066,9 @@ mod tests {
                         file: "/out/desk.jpg".into(),
                         preset: None,
                         at: 1,
+                        fingerprint: None,
+                        bytes: None,
+                        hash: None,
                     },
                 );
             }
@@ -5048,6 +5128,9 @@ mod tests {
                         file: "/out/desk-mid.jpg".into(),
                         preset: None,
                         at: 1,
+                        fingerprint: None,
+                        bytes: None,
+                        hash: None,
                     },
                 );
             }
@@ -5118,6 +5201,9 @@ mod tests {
                 file: "/out/laptop-e8.jpg".into(),
                 preset: None,
                 at: 1,
+                fingerprint: None,
+                bytes: None,
+                hash: None,
             },
         );
         lp.record(exposed(-3.0));
@@ -5277,6 +5363,9 @@ mod tests {
                         file: "/out/desk-n1.jpg".into(),
                         preset: None,
                         at: 1,
+                        fingerprint: None,
+                        bytes: None,
+                        hash: None,
                     },
                 );
             }
@@ -5342,6 +5431,9 @@ mod tests {
                     file: "/out/laptop-e8.jpg".into(),
                     preset: None,
                     at: 1,
+                    fingerprint: None,
+                    bytes: None,
+                    hash: None,
                 },
             );
             lp.record(exposed(-3.0));
@@ -5645,6 +5737,9 @@ mod tests {
                 file: "/out/on-x.jpg".into(),
                 preset: None,
                 at: 1,
+                fingerprint: None,
+                bytes: None,
+                hash: None,
             },
         );
         s.record(exposed(78.0));

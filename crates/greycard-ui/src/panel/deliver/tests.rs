@@ -780,7 +780,7 @@ fn the_fill_models_word_counts_what_is_ahead() {
     said("Fill 4", 0, 1, generation, true);
     assert_eq!(
         app.get_status(),
-        "developing... Fill 4 is too large for the remove, so Patch is at work on it"
+        "developing... Fill 4 is too large for remove, using Patch instead"
     );
     crate::STATE.with(|s| *s.borrow_mut() = None);
 }
@@ -1886,6 +1886,150 @@ fn overwrite_asks_about_a_version_s_file() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// Overwrite if changed asks before writing over any file but the one
+/// the frame's newest record proves it wrote: one rewritten since by
+/// another program, one whose record holds no hash (a build from before
+/// it, or one that dropped it), and one nobody recorded are all asked
+/// about. The one that is ours goes to the worker, which hashes it
+/// before it passes it over or writes over it.
+#[test]
+fn overwrite_if_changed_asks_about_every_file_not_proved_ours() {
+    let dir = crate::testing::scratch_dir("overwrite-if-changed-ui");
+    std::fs::create_dir_all(dir.join("export")).unwrap();
+    let files: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join(format!("IMG_000{i}.CR3")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, b"").unwrap();
+    }
+    let outs: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join("export").join(format!("IMG_000{i}.jpg")))
+        .collect();
+    for out in &outs {
+        std::fs::write(out, b"as-written").unwrap();
+    }
+    let app = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    app.set_export_subfolder("export".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    {
+        let mut st = state.borrow_mut();
+        let (bytes, hash) = queue::hash_file(&outs[0]).unwrap();
+        let proof = queue::Proof {
+            fingerprint: Some("then".into()),
+            bytes: Some(bytes),
+            hash: Some(hash),
+        };
+        for (i, proof) in [
+            proof.clone(),
+            proof.clone(),
+            queue::Proof {
+                hash: None,
+                ..proof
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let edit = st.sidecars[i].current().clone();
+            st.sidecars[i].record_export(&edit, proof.record(&outs[i], None, 1_800_000_000));
+        }
+    }
+    // Another program's since, of another size.
+    std::fs::write(&outs[1], b"edited elsewhere").unwrap();
+
+    app.invoke_select(0);
+    app.invoke_export();
+    assert!(!app.get_overwrite_open(), "the frame's own file");
+    assert!(state.borrow().work.exporting.is_some());
+    state.borrow_mut().work.exporting = None;
+
+    for _ in 1..4 {
+        app.invoke_step(1, true);
+    }
+    app.invoke_export();
+    assert!(app.get_overwrite_open());
+    let listed: Vec<String> = app
+        .get_overwrite_files()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    let asked: Vec<String> = outs[1..].iter().map(|p| p.display().to_string()).collect();
+    assert_eq!(listed, asked);
+    // Overwrite keeps the policy: the frame's own file is still passed
+    // over when current.
+    app.invoke_overwrite_answered(2);
+    let confirmed = state
+        .borrow()
+        .work
+        .exporting
+        .clone()
+        .expect("export started after confirmation");
+    assert_eq!(confirmed.on_exists, export::OnExists::OverwriteIfChanged);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Keep both under Overwrite if changed, with three frames' own current
+/// files and one stranger's: only the stranger's file, which the sheet
+/// named, is written beside; the set keeps its policy, so the frames'
+/// own files are passed over, not doubled.
+#[test]
+fn keep_both_under_overwrite_if_changed_writes_beside_only_what_was_named() {
+    let dir = crate::testing::scratch_dir("keep-both-if-changed");
+    std::fs::create_dir_all(dir.join("export")).unwrap();
+    let files: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join(format!("IMG_000{i}.CR3")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, b"").unwrap();
+    }
+    let outs: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join("export").join(format!("IMG_000{i}.jpg")))
+        .collect();
+    for out in &outs {
+        std::fs::write(out, b"as-written").unwrap();
+    }
+    let app = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    app.set_export_subfolder("export".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    {
+        let mut st = state.borrow_mut();
+        let (bytes, hash) = queue::hash_file(&outs[0]).unwrap();
+        let proof = queue::Proof {
+            fingerprint: Some("current".into()),
+            bytes: Some(bytes),
+            hash: Some(hash),
+        };
+        for (i, out) in outs.iter().enumerate().take(3) {
+            let edit = st.sidecars[i].current().clone();
+            st.sidecars[i].record_export(&edit, proof.clone().record(out, None, 1_800_000_000));
+        }
+    }
+    app.invoke_select(0);
+    for _ in 1..4 {
+        app.invoke_step(1, true);
+    }
+    app.invoke_export();
+    assert!(app.get_overwrite_open());
+    let listed: Vec<String> = app
+        .get_overwrite_files()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    assert_eq!(listed, vec![outs[3].display().to_string()]);
+    app.invoke_overwrite_answered(1);
+    let set = state
+        .borrow()
+        .work
+        .exporting
+        .clone()
+        .expect("export started after Keep both");
+    assert_eq!(set.on_exists, export::OnExists::OverwriteIfChanged);
+    assert_eq!(set.beside, vec![outs[3].clone()]);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// `{date}` and `{camera}` come from the index's row and read
 /// nothing from a file it holds; a file it does not hold is read
 /// once while the sheet is up, however often the line asks.
@@ -2252,6 +2396,7 @@ fn a_set_of_one_ends_on_the_file_s_own_line() {
             seconds: 1.25,
             note: Some(note.into()),
             left_out: left_out.clone(),
+            proof: Default::default(),
         }),
     );
     let tally = queue::Tally {
@@ -2374,6 +2519,7 @@ fn an_end_that_says_more_than_success_holds_the_card() {
         seconds: 1.0,
         note: note.map(str::to_string),
         left_out: left_out.iter().map(|s| s.to_string()).collect(),
+        proof: Default::default(),
     };
     let tally = |exported, skipped, failed: usize, parts| queue::Tally {
         exported,
@@ -4459,6 +4605,7 @@ fn written(index: usize) -> queue::Done {
         seconds: 0.5,
         note: None,
         left_out: Vec::new(),
+        proof: Default::default(),
     }
 }
 

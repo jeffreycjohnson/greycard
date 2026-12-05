@@ -42,6 +42,12 @@ pub struct Frame {
     /// A raw with no sidecar yet: its learned-denoiser blend is seeded
     /// from its ISO, as its first open would.
     pub seed_blend: bool,
+    /// Under [`OnExists::OverwriteIfChanged`], what the frame's newest
+    /// record for `out` says it wrote there, when the file there is
+    /// that size ([`ours`]): the worker hashes the file before it passes
+    /// it over or writes over it unasked. None for a file nobody
+    /// recorded, which the window asked about.
+    pub ours: Option<Ours>,
     /// The name asked for; the policy may write another beside it.
     pub out: PathBuf,
     /// When naming the set moved `out` off a file already on disk
@@ -71,6 +77,8 @@ pub enum Done {
         /// look not in the look directory, a learned model not
         /// downloaded or failing.
         left_out: Vec<String>,
+        /// What the frame's record knows the file by.
+        proof: Proof,
     },
     /// A file of that name was there and the policy said leave it.
     Skipped {
@@ -110,6 +118,14 @@ pub struct Set {
     /// The export preset the sheet was when the set began, for each
     /// frame's history; none when the sheet was not one as saved.
     pub preset: Option<String>,
+    /// The files the overwrite sheet named and was answered Keep both
+    /// for: each written beside what is there, as Increment writes,
+    /// while the set's other frames keep its policy ([`resolve`]).
+    pub beside: Vec<PathBuf>,
+    /// What every frame's fingerprint takes from the set, made by the
+    /// worker as it takes the set's first frame
+    /// ([`crate::fingerprint::of`]).
+    pub(crate) print: std::sync::OnceLock<String>,
     pub started: std::time::Instant,
     canceled: Stop,
     tally: Mutex<Tally>,
@@ -129,6 +145,8 @@ impl Set {
             settings,
             on_exists,
             preset: None,
+            beside: Vec::new(),
+            print: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
             canceled: Stop::new(),
             tally: Mutex::new(Tally::default()),
@@ -144,6 +162,12 @@ impl Set {
     /// no folder of its own.
     pub fn with_sub(self, sub: Option<PathBuf>) -> Self {
         Self { sub, ..self }
+    }
+
+    /// The set, the files `beside` names written beside what is there
+    /// ([`Set::beside`]).
+    pub fn with_beside(self, beside: Vec<PathBuf>) -> Self {
+        Self { beside, ..self }
     }
 
     /// Where the frames go, for the status line and the log: "to
@@ -218,12 +242,134 @@ pub fn label_of(source: &Path, version: Option<&Version>) -> String {
     }
 }
 
+/// What a frame's records for its file say was written there
+/// ([`greycard_edit::Exported`]), those of the size the file is now:
+/// each file's hash, and the fingerprint of what made it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ours {
+    pub bytes: u64,
+    pub written: Vec<Written>,
+}
+
+/// One record's file: its hash, and the fingerprint of what made it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    pub hash: String,
+    pub fingerprint: Option<String>,
+}
+
+impl Ours {
+    /// The records whose file is the one at `path` now, by its size
+    /// and then its bytes' hash, the file read once: none for a file of
+    /// another size, one that will not read, or one no record wrote.
+    pub fn holding(&self, path: &Path) -> Option<Vec<&Written>> {
+        if !sized(path, self.bytes) {
+            return None;
+        }
+        let (_, hash) = hash_file(path).ok()?;
+        let held: Vec<_> = self.written.iter().filter(|w| w.hash == hash).collect();
+        (!held.is_empty()).then_some(held)
+    }
+}
+
+fn sized(path: &Path, bytes: u64) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes)
+}
+
+/// [`Ours`] of `sidecar`'s `version` (none for the file's own line) for
+/// the file `out`: its records there with a size and a hash, those of
+/// the size the file is now, any of them, whatever its time. Only the
+/// size is looked at here, for the window's thread; [`resolve`] hashes
+/// the file on the worker's. The window asks before writing over any
+/// file this is none for, and a set sends it on each frame, so the two
+/// take one answer.
+pub fn ours(sidecar: &greycard_edit::Sidecar, version: Option<&str>, out: &Path) -> Option<Ours> {
+    let bytes = std::fs::metadata(out).ok().filter(|m| m.is_file())?.len();
+    // The line's last export is also its state's: one record, once.
+    let mut written: Vec<Written> = Vec::new();
+    for r in sidecar.exports_for(version, out) {
+        if let (Some(b), Some(hash)) = (r.bytes, &r.hash)
+            && b == bytes
+        {
+            let w = Written {
+                hash: hash.clone(),
+                fingerprint: r.fingerprint.clone(),
+            };
+            if !written.contains(&w) {
+                written.push(w);
+            }
+        }
+    }
+    (!written.is_empty()).then_some(Ours { bytes, written })
+}
+
+/// What an export's record knows its file by: the fingerprint of what
+/// made it, none when it went without something the edit names; and
+/// the size and BLAKE3 of the bytes written, hashed as they went to
+/// the disk (`export::write_seen`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Proof {
+    pub fingerprint: Option<String>,
+    pub bytes: Option<u64>,
+    pub hash: Option<String>,
+}
+
+impl Proof {
+    /// The record of the file `path`, written under `preset` at `at`.
+    pub fn record(self, path: &Path, preset: Option<String>, at: u64) -> greycard_edit::Exported {
+        greycard_edit::Exported {
+            file: path.to_string_lossy().into_owned(),
+            preset,
+            at,
+            fingerprint: self.fingerprint,
+            bytes: self.bytes,
+            hash: self.hash,
+        }
+    }
+}
+
+/// The size of the file at `path` and the BLAKE3 of its bytes, in hex.
+pub fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
+    let mut hasher = blake3::Hasher::new();
+    let bytes = std::io::copy(&mut std::fs::File::open(path)?, &mut hasher)?;
+    Ok((bytes, hasher.finalize().to_hex().to_string()))
+}
+
 /// What the set's policy makes of frame's name at the moment of
 /// writing, with a name [`named`] moved off a file on disk told as
 /// the policy tells a name taken then: the file was there already and
 /// this one is written beside it.
-pub fn resolve(set: &Set, frame: &Frame) -> Resolved {
-    let resolved = set.on_exists.resolve(&frame.out);
+///
+/// Under [`OnExists::OverwriteIfChanged`] a file there is passed over
+/// only when a record of the frame's wrote it ([`Ours`], by its hash)
+/// with `fingerprint`, this export's; one a record wrote otherwise,
+/// an earlier state's, is written over in place. One no record wrote
+/// is another's put there since, which nobody was asked about: written
+/// beside, as Increment writes, never over and never passed over.
+pub fn resolve(set: &Set, frame: &Frame, fingerprint: &str) -> Resolved {
+    // Keep both, answered for this file.
+    let policy = if set.beside.contains(&frame.out) {
+        OnExists::Increment
+    } else {
+        set.on_exists
+    };
+    let resolved = match (policy, &frame.ours) {
+        (OnExists::OverwriteIfChanged, Some(ours)) if frame.out.exists() => {
+            if let Some(held) = ours.holding(&frame.out) {
+                let current = held
+                    .iter()
+                    .any(|w| w.fingerprint.as_deref() == Some(fingerprint));
+                policy.resolve_for(&frame.out, current)
+            } else {
+                tracing::info!(
+                    "{}: not the file its record wrote; written beside it",
+                    frame.out.display()
+                );
+                OnExists::Increment.resolve(&frame.out)
+            }
+        }
+        (policy, _) => policy.resolve(&frame.out),
+    };
     match (resolved, &frame.moved_from) {
         (Resolved::Free(path), Some(asked)) => Resolved::Renamed {
             path,
@@ -539,6 +685,7 @@ mod tests {
                     seconds: 0.1,
                     note: None,
                     left_out: Vec::new(),
+                    proof: Default::default(),
                 }
             });
             results.push(done);
@@ -578,6 +725,7 @@ mod tests {
                         seconds: 0.0,
                         note: None,
                         left_out: Vec::new(),
+                        proof: Default::default(),
                     }
                 }
             });
@@ -919,10 +1067,11 @@ mod tests {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: dir.join("X-1.jpg"),
             moved_from: Some(dir.join("X.jpg")),
         };
-        let told = resolve(&set, &frame);
+        let told = resolve(&set, &frame, "");
         assert_eq!(
             told.note().as_deref(),
             Some("X.jpg was there already: wrote X-1.jpg")
@@ -931,7 +1080,7 @@ mod tests {
             moved_from: None,
             ..frame
         };
-        assert_eq!(resolve(&set, &plain).note(), None);
+        assert_eq!(resolve(&set, &plain, "").note(), None);
         crate::testing::remove_dir_retry(&dir);
     }
 
@@ -1138,5 +1287,215 @@ mod tests {
             Path::new("/out\\2026\\Canon"),
             Path::new("/out/2026/Canon")
         ));
+    }
+
+    /// A frame of `source` to `out` under Overwrite if changed, with
+    /// what its records say they wrote there.
+    fn changed_frame(source: &Path, out: &Path, ours: Option<Ours>) -> Frame {
+        Frame {
+            source: source.to_path_buf(),
+            edit: Edit::default(),
+            version: None,
+            turn: 0,
+            time_shift: 0,
+            said: Default::default(),
+            seed_blend: false,
+            ours,
+            out: out.to_path_buf(),
+            moved_from: None,
+        }
+    }
+
+    fn record(out: &Path, at: u64, fingerprint: &str) -> greycard_edit::Exported {
+        let (bytes, hash) = hash_file(out).unwrap();
+        Proof {
+            fingerprint: Some(fingerprint.into()),
+            bytes: Some(bytes),
+            hash: Some(hash),
+        }
+        .record(out, None, at)
+    }
+
+    /// A file is passed over only when its bytes hash as a record of the
+    /// frame's says it wrote them and that record's fingerprint is this
+    /// export's. Another file of the same size there is not ours:
+    /// written beside, never passed over and never written over unasked.
+    #[test]
+    fn a_file_is_passed_over_only_when_its_bytes_are_the_record_s() {
+        let dir = crate::testing::scratch_dir("if-changed-hash");
+        let out = dir.join("IMG_0001.jpg");
+        std::fs::write(&out, b"ours-ours!").unwrap();
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        s.record_export(&edit, record(&out, 200, "current"));
+        let set = Set::new(
+            1,
+            Some(dir.clone()),
+            Settings::default(),
+            OnExists::OverwriteIfChanged,
+        );
+        let ours = super::ours(&s, None, &out);
+        assert!(ours.is_some(), "its size is the record's");
+        let frame = changed_frame(&dir.join("IMG_0001.CR3"), &out, ours);
+        assert_eq!(
+            resolve(&set, &frame, "current"),
+            Resolved::Skipped(out.clone())
+        );
+        assert_eq!(
+            resolve(&set, &frame, "edited since"),
+            Resolved::Replaced(out.clone())
+        );
+        std::fs::write(&out, b"theirs!!!!").unwrap();
+        for print in ["current", "edited since"] {
+            assert_eq!(
+                resolve(&set, &frame, print),
+                Resolved::Renamed {
+                    path: dir.join("IMG_0001-1.jpg"),
+                    asked: out.clone()
+                },
+                "a stranger of the same size, {print}"
+            );
+        }
+        std::fs::remove_file(&out).unwrap();
+        assert_eq!(
+            resolve(&set, &frame, "current"),
+            Resolved::Free(out.clone())
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A record proves the file only with a size and a hash, and only
+    /// while the file is that size; a record names the file by its path,
+    /// and every one of them is asked.
+    #[test]
+    fn ours_needs_a_record_s_size_and_hash() {
+        let dir = crate::testing::scratch_dir("if-changed-ours");
+        let out = dir.join("IMG_0001.jpg");
+        let other = dir.join("web").join("IMG_0001.jpg");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&out, b"1234567890").unwrap();
+        std::fs::write(&other, b"1234567890").unwrap();
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        // A record from before the hash, or from a build that dropped
+        // it, proves nothing.
+        let unproved = greycard_edit::Exported {
+            hash: None,
+            ..record(&out, 100, "f")
+        };
+        s.record_export(&edit, unproved);
+        assert_eq!(super::ours(&s, None, &out), None);
+        s.record_export(&edit, record(&out, 200, "f"));
+        let ours = super::ours(&s, None, &out).expect("proved");
+        assert_eq!(ours.written.len(), 1);
+        assert_eq!(ours.written[0].fingerprint.as_deref(), Some("f"));
+        assert_eq!(super::ours(&s, None, &other), None, "another path");
+        std::fs::write(&out, b"1234").unwrap();
+        assert_eq!(super::ours(&s, None, &out), None, "cut short");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Two machines whose clocks disagree: the record the later export
+    /// left has the earlier time. The file is the one whose hash it is,
+    /// whatever the times: passed over for its fingerprint, written over
+    /// in place for the other, never beside.
+    #[test]
+    fn a_skewed_clock_takes_the_record_the_file_hashes_as() {
+        let dir = crate::testing::scratch_dir("if-changed-clocks");
+        let out = dir.join("IMG_0001.jpg");
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        // The desk, its clock ahead, exported first.
+        std::fs::write(&out, b"desk-made!").unwrap();
+        s.record_export(&edit, record(&out, 300, "desk"));
+        // The laptop, its clock behind, wrote over it after.
+        std::fs::write(&out, b"laptop-now").unwrap();
+        s.record_export(&edit, record(&out, 200, "laptop"));
+        let set = Set::new(
+            1,
+            Some(dir.clone()),
+            Settings::default(),
+            OnExists::OverwriteIfChanged,
+        );
+        let frame = changed_frame(&dir.join("IMG_0001.CR3"), &out, super::ours(&s, None, &out));
+        assert_eq!(
+            resolve(&set, &frame, "laptop"),
+            Resolved::Skipped(out.clone())
+        );
+        assert_eq!(
+            resolve(&set, &frame, "desk"),
+            Resolved::Replaced(out.clone())
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Keep both, answered for the file the sheet named: that file is
+    /// written beside what is there, while the set's own current file
+    /// is still passed over under its policy.
+    #[test]
+    fn keep_both_writes_beside_only_the_files_it_was_answered_for() {
+        let dir = crate::testing::scratch_dir("if-changed-beside");
+        let (mine, stranger) = (dir.join("IMG_0001.jpg"), dir.join("IMG_0002.jpg"));
+        std::fs::write(&mine, b"ours-ours!").unwrap();
+        std::fs::write(&stranger, b"theirs").unwrap();
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        s.record_export(&edit, record(&mine, 200, "current"));
+        let set = Set::new(
+            2,
+            Some(dir.clone()),
+            Settings::default(),
+            OnExists::OverwriteIfChanged,
+        )
+        .with_beside(vec![stranger.clone()]);
+        let source = dir.join("IMG_0001.CR3");
+        let ours = changed_frame(&source, &mine, super::ours(&s, None, &mine));
+        assert_eq!(
+            resolve(&set, &ours, "current"),
+            Resolved::Skipped(mine.clone())
+        );
+        let theirs = changed_frame(&source, &stranger, None);
+        assert_eq!(
+            resolve(&set, &theirs, "current"),
+            Resolved::Renamed {
+                path: dir.join("IMG_0002-1.jpg"),
+                asked: stranger.clone()
+            }
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Our own export at the path, edited since, with a later record of
+    /// another version's file there before it (two versions to one
+    /// name): the file is the older record's, so it is written over in
+    /// place, never doubled beside itself, and passed over while the
+    /// edit is that record's.
+    #[test]
+    fn our_older_file_edited_since_is_written_over_in_place() {
+        let dir = crate::testing::scratch_dir("if-changed-older");
+        let out = dir.join("IMG_0001.jpg");
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        std::fs::write(&out, b"the other!").unwrap();
+        let theirs = record(&out, 300, "the other version");
+        std::fs::write(&out, b"ours, then").unwrap();
+        s.record_export(&edit, record(&out, 100, "then"));
+        s.record_export(&edit, theirs);
+        let set = Set::new(
+            1,
+            Some(dir.clone()),
+            Settings::default(),
+            OnExists::OverwriteIfChanged,
+        );
+        let frame = changed_frame(&dir.join("IMG_0001.CR3"), &out, super::ours(&s, None, &out));
+        assert_eq!(
+            resolve(&set, &frame, "edited since"),
+            Resolved::Replaced(out.clone())
+        );
+        assert_eq!(
+            resolve(&set, &frame, "then"),
+            Resolved::Skipped(out.clone())
+        );
+        crate::testing::remove_dir_retry(&dir);
     }
 }

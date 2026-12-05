@@ -461,7 +461,7 @@ pub fn lens_database() -> Option<String> {
 }
 
 /// [`lens_database`] for the database in `dir`.
-fn lens_database_named(dir: &std::path::Path) -> String {
+pub(crate) fn lens_database_named(dir: &std::path::Path) -> String {
     let made = std::fs::read_to_string(dir.join("timestamp.txt")).unwrap_or_default();
     format!(
         "{} {} matching {}",

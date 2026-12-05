@@ -83,6 +83,9 @@ design note behind it.
 
 ### Export
 
+- **If it exists** gains **Overwrite if changed**: an export passes over files already current
+  and rewrites its own stale ones. Thanks to @Binogulus (issue 293, PR 338,
+  [§817](https://github.com/jessolmstead/greycard/blob/master/docs/notes/817-overwrite-if-changed.md))!
 - An export with **Metadata** at **All** or **No edit** carries the frame's star rating and color label,
   as `xmp:Rating` and `xmp:Label` (issue 373).
 - An export of a Nikon raw keeps the capture time's zone when the camera
@@ -96,7 +99,7 @@ design note behind it.
   (discussion 59).
 - A frame keeps a caption and a location (sublocation, city, state or
   province, country) in the Metadata panel, written into its exports
-  (issue 106).
+  with its title (issue 106).
 - A file's name can carry the time it was taken: `%H`, `%M`, and `%S`
   in `{date:...}`, for exports and imports. Thanks to @tfl (PR 249,
   issue 223)!
@@ -162,6 +165,15 @@ design note behind it.
 
 ### Speed
 
+- On the graphics card, capture sharpening, CA correction, dehaze, and the demosaic run
+  faster, with the same output. Thanks to @alanqchen (PRs 390 to 395,
+  [§811](https://github.com/jessolmstead/greycard/blob/master/docs/notes/811-the-capture-sharpens-iteration-in-one-pass.md)
+  to §815)!
+- The AMaZE demosaic on the graphics card is about a third faster again. Thanks to @alanqchen (PR 396,
+  [§818](https://github.com/jessolmstead/greycard/blob/master/docs/notes/818-the-gpu-amaze-in-fewer-passes.md))!
+- Defringe runs on the graphics card: a 45 MP frame's takes about 0.2 s, so an edit with it on
+  develops faster. Thanks to @jeffreycjohnson (PR 399,
+  [§819](https://github.com/jessolmstead/greycard/blob/master/docs/notes/819-the-defringe-on-the-gpu.md))!
 - A slider's frame runs only the code its edit uses, so a plain edit draws faster, most at 1:1
   ([§806](https://github.com/jessolmstead/greycard/blob/master/docs/notes/806-a-shader-for-the-kind-of-edit.md), issue 372).
 - While a slider or a brush moves, prefetches, saved thumbnails, and other frames' previews wait,
@@ -192,6 +204,15 @@ design note behind it.
 
 ### Fixes
 
+- On Windows, the learned denoise's cache keeps the answers used most recently, not those
+  written last. Thanks to @jcl4e (PR 407)!
+- On a Mac with a wide-gamut display, the picture in the window matches its export, and the
+  interface keeps its colors (issue 376,
+  [§816](https://github.com/jessolmstead/greycard/blob/master/docs/notes/816-a-macs-window-tagged-with-the-monitors-space.md)).
+- A folder added to the library while an import is still copying into it has all its
+  subfolders indexed, as does an import onto a share (issue 398).
+- A folder added to the library is walked at once, ahead of the launch's walks, so its
+  subfolders no longer wait minutes on a slow disk (issue 398).
 - Switching frames no longer makes the last frame's AI masks on the new one, drops the new
   frame's cached masks, or blanks the masks of the picture still shown.
 - With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, no longer in

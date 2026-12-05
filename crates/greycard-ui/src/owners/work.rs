@@ -48,6 +48,12 @@ pub(crate) struct Work {
     /// A set that would write over files that are there, held while
     /// the overwrite sheet asks; `export_choosing` is up meanwhile.
     pub(crate) export_pending: Option<crate::panel::deliver::Pending>,
+    /// The policy that opened the overwrite sheet (`Overwrite` or
+    /// `OverwriteIfChanged`), restored when the user confirms overwrite.
+    pub(crate) export_pending_policy: greycard_render::export::OnExists,
+    /// The files the overwrite sheet names, for a Keep both under
+    /// Overwrite if changed (`deliver::overwrite_answered`).
+    pub(crate) export_pending_there: Vec<std::path::PathBuf>,
     /// The sets waiting to be exported, oldest first, as
     /// `export-queue.json` keeps them.
     pub(crate) export_queue: Vec<export_queue::Entry>,

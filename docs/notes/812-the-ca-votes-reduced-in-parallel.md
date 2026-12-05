@@ -1,4 +1,6 @@
-# Parallel GPU CA vote reductions and unrolled factor blur
+# §812. The CA votes reduced in parallel on the GPU (2026-12-05)
+
+PR 391, by @alanqchen.
 
 In GPU lateral chromatic aberration correction (`greycard-gpu/src/ca.rs`),
 two kernels accounted for most of the runtime: `vote`, which accumulated

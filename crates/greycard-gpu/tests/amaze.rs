@@ -202,7 +202,13 @@ fn synthetic_mosaics_match_the_reference() {
     // Sizes that cut the last row and column of tiles short, one that
     // does not, and one under a tile's interior (128) and just over the
     // size that falls back to bilinear (34).
-    for (w, h) in [(300usize, 270usize), (256, 256), (420, 333), (40, 37)] {
+    for (w, h) in [
+        (300usize, 270usize),
+        (256, 256),
+        (420, 333),
+        (129, 129),
+        (40, 37),
+    ] {
         for name in ["RGGB", "BGGR", "GRBG", "GBRG"] {
             let pattern = bayer(name);
             for (scene, samples) in scenes(w, h, &pattern) {
@@ -265,7 +271,7 @@ fn the_border_ring_is_the_reference_s_to_the_bit() {
     };
     for name in ["RGGB", "BGGR", "GRBG", "GBRG"] {
         let pattern = bayer(name);
-        for (w, h) in [(41, 37), (301, 270)] {
+        for (w, h) in [(41, 37), (129, 129), (301, 270)] {
             for (scene, samples) in scenes(w, h, &pattern) {
                 let mut want = vec![0f32; w * h * 3];
                 fill_border(&mut want, &samples, w, h, &pattern);

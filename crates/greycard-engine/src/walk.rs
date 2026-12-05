@@ -76,11 +76,11 @@ pub enum Place {
 
 /// Where each step of `steps` runs for `purpose`, with a device `lent`
 /// or not. Every walk with a device runs there the stages that work a
-/// picture in memory and hand it back (the CA, the demosaic, and the
-/// lens: [`Stage::in_memory_on_device`]): the viewport, the prefetch,
-/// and the export, so a base one makes is the base the others would,
-/// and the editor's export and the command line's are one picture on
-/// one machine. The viewport and the export also run there the Detail
+/// picture in memory and hand it back (the CA, the demosaic, the lens,
+/// and the defringe: [`Stage::in_memory_on_device`]): the viewport, the
+/// prefetch, and the export, so a base one makes is the base the others
+/// would, and the editor's export and the command line's are one
+/// picture on one machine. The viewport and the export also run there the Detail
 /// section, the dehaze, and the sharpen ([`Stage::device`]): the
 /// viewport's run ends at its half-float texture and its shader, the
 /// export's in full floats read back for the CPU's finish. The reduced
@@ -188,6 +188,10 @@ pub struct Meta {
     /// one (`RawFrame::own_render`): what the finish renders with when
     /// the edit asks for that render (`ProfileTone::of`).
     pub own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
+    /// A removal made below its size for the card's memory is in the
+    /// picture ([`Models::stepped_down`]): carried with it, so an export
+    /// that starts past the retouch still knows.
+    pub stepped_down: bool,
 }
 
 impl Meta {
@@ -208,6 +212,7 @@ impl Meta {
             range_shift: None,
             eight_bit: false,
             own_curve: None,
+            stepped_down: false,
         }
     }
 
@@ -466,6 +471,12 @@ pub trait Models {
     /// Whether a fill left unmade in `retouch` could be made now.
     fn could_fill_more(&mut self, retouch: &Retouch, picture: &WorkingImage) -> bool;
 
+    /// Whether a fill made or served since this was last asked is a
+    /// removal made below its size for the card's memory, taken.
+    fn stepped_down(&mut self) -> bool {
+        false
+    }
+
     /// The retouch is about to ask for its fills, over `picture`: a
     /// chance to count what is ahead before the first is asked.
     fn fills_ahead(&mut self, _retouch: &Retouch, _picture: &WorkingImage) {}
@@ -557,9 +568,10 @@ pub trait Hold {
         false
     }
 
-    /// How long one of the sharpen's submissions may run: the
-    /// default's, or a walk nobody waits on (the settle) a short one,
-    /// so the window's frames queued behind it are drawn on time.
+    /// How long one of the sharpen's or the defringe's submissions may
+    /// run: the default's, or a walk nobody waits on (the settle) a
+    /// short one, so the window's frames queued behind it are drawn on
+    /// time.
     fn budget(&self) -> std::time::Duration {
         greycard_gpu::SUBMIT_BUDGET
     }
@@ -1919,6 +1931,7 @@ fn start(
                     .own_render()
                     .then(|| frame.dng.tone_curve.clone())
                     .flatten(),
+                stepped_down: false,
             },
         ),
         Input::Picture { image, meta } => (
@@ -1938,6 +1951,7 @@ fn start(
                 range_shift: None,
                 eight_bit: meta.bits == 8,
                 own_curve: None,
+                stepped_down: false,
             },
         ),
     };
@@ -2013,6 +2027,8 @@ fn attempt(
         {
             return Err(failed(format!("failed at the {name}, as a test has it")));
         }
+        // What the step before put in the picture, before a keep holds it.
+        st.meta.stepped_down |= models.stepped_down();
         match step {
             Step::Keep(keep) => {
                 places.push(Place::Cpu);
@@ -2153,7 +2169,9 @@ fn attempt(
                 let ctx = gpu.as_ref().expect("a plan on the device has a context");
                 let inline = matches!(
                     step,
-                    Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_))
+                    Step::Op(
+                        Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_) | Stage::Defringe(_)
+                    )
                 );
                 let run = device_run(
                     steps,
@@ -2173,9 +2191,9 @@ fn attempt(
                     Err(greycard_gpu::Error::GaveWay) => {
                         return Err(Retry::Stop(Stopped::GaveWay(steps_name(steps, i))));
                     }
-                    // The CA, the demosaic, and the lens read a picture
-                    // still in hand: their run again on the CPU is the
-                    // stage itself.
+                    // The CA, the demosaic, the lens, and the defringe
+                    // read a picture still in hand: their run again on
+                    // the CPU is the stage itself.
                     Err(e) if inline => {
                         let Step::Op(stage) = step else {
                             unreachable!()
@@ -2185,14 +2203,18 @@ fn attempt(
                                 log::info!("the {} on the CPU: {why}", stage.name());
                             }
                             // The demosaic's working set is made for
-                            // its run and is the largest of any op's: a
-                            // card too small for it says so with an
-                            // error of its own, which is the picture's
-                            // and not the device's.
+                            // its run and is the largest of any op's,
+                            // and the defringe's is made for its run
+                            // too: a card too small for either says so
+                            // with an error of its own, which is the
+                            // picture's and not the device's.
                             e @ greycard_gpu::Error::Gpu { .. }
-                                if matches!(stage, Stage::Demosaic(..)) =>
+                                if matches!(stage, Stage::Demosaic(..) | Stage::Defringe(_)) =>
                             {
-                                log::warn!("the GPU's demosaic: {e}; the CPU's for this frame");
+                                log::warn!(
+                                    "the GPU's {}: {e}; the CPU's for this frame",
+                                    stage.name()
+                                );
                                 ctx.release();
                             }
                             e if keeps_device(hold, &e) => {
@@ -2267,6 +2289,7 @@ fn attempt(
     }
     walked.unmade = st.retouch.as_ref().map(|a| a.unmade.clone());
     walked.buf = st.buf;
+    st.meta.stepped_down |= models.stepped_down();
     walked.meta = st.meta;
     walked.taps = st.taps;
     walked.places = places;
@@ -2284,18 +2307,24 @@ fn steps_name(steps: &Steps, i: usize) -> &'static str {
 /// after it the plan puts there, and the keeps between them.
 fn run_end(steps: &Steps, plan: &[Place], i: usize) -> usize {
     let mut end = i + 1;
-    // The CA, the demosaic, and the lens run on pictures in memory,
-    // one at a time.
+    // The CA, the demosaic, the lens, and the defringe run on
+    // pictures in memory, one at a time.
     if matches!(
         steps.steps[i],
-        Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_))
+        Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_) | Stage::Defringe(_))
     ) {
         return end;
     }
     while end < steps.steps.len() {
         match &steps.steps[end] {
             Step::Keep(_) => end += 1,
-            Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_) | Stage::Finish(_)) => {
+            Step::Op(
+                Stage::Ca(_)
+                | Stage::Demosaic(..)
+                | Stage::Lens(_)
+                | Stage::Defringe(_)
+                | Stage::Finish(_),
+            ) => {
                 break;
             }
             Step::Op(_) if plan[end] == Place::Gpu => end += 1,
@@ -2934,6 +2963,25 @@ fn device_run(
             walked
                 .seconds
                 .push(("lens", started.elapsed().as_secs_f64()));
+            places.push(Place::Gpu);
+            return Ok(());
+        }
+        Step::Op(stage @ Stage::Defringe(options)) => {
+            let started = Instant::now();
+            let Buf::Working(input) = &st.buf else {
+                return Err(greycard_gpu::Error::Unsupported(
+                    "a defringe of a picture not in memory".into(),
+                ));
+            };
+            let (image, _) = ctx.defringe_within(
+                input,
+                options,
+                (hold.budget(), &|| hold.give_way_inside(stage)),
+            )?;
+            st.buf = Buf::Working(Arc::new(image));
+            walked
+                .seconds
+                .push(("defringe", started.elapsed().as_secs_f64()));
             places.push(Place::Gpu);
             return Ok(());
         }

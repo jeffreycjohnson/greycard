@@ -262,6 +262,7 @@ fn edit_in_exports_beside_the_raw_and_hands_the_file_over() {
                     seconds: 1.5,
                     note: None,
                     left_out: Vec::new(),
+                    proof: Default::default(),
                 },
             },
         );
@@ -483,6 +484,7 @@ fn edit_in_as(s: &Setup, i: usize, write: &dyn Fn(&Path)) -> PathBuf {
                 seconds: 1.0,
                 note: None,
                 left_out: Vec::new(),
+                proof: Default::default(),
             },
         },
     );
@@ -1762,6 +1764,7 @@ fn a_tiff_app_takes_its_arguments_at_the_press() {
                 seconds: 1.0,
                 note: None,
                 left_out: Vec::new(),
+                proof: Default::default(),
             },
         },
     );
@@ -2228,7 +2231,7 @@ fn a_refused_hand_over_says_the_raw_was_not_sent() {
     assert!(LAUNCHED.with(|l| l.borrow().is_empty()));
     let status = app.get_status().to_string();
     assert!(
-        status.starts_with("the panel is not ") && status.ends_with(" own yet: it was not sent"),
+        status.starts_with("the panel is not ") && status.ends_with(" own yet: not sent"),
         "{status}"
     );
     let key = state.borrow().key_of(0).unwrap();
@@ -2243,8 +2246,8 @@ fn a_refused_hand_over_says_the_raw_was_not_sent() {
     let send = crate::rows::Request::Send("pureraw".into());
     assert_eq!(send.the(), "1 raw for pureraw");
     assert_eq!(send.counted(2), "2 raws for pureraw");
-    assert_eq!(send.not_applied(1), "it was not sent");
-    assert_eq!(send.not_applied(2), "they were not sent");
+    assert_eq!(send.not_applied(1), "not sent");
+    assert_eq!(send.not_applied(2), "not sent");
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -2428,6 +2431,7 @@ fn an_export_is_noted_as_written_here() {
                 seconds: 1.0,
                 note: None,
                 left_out: Vec::new(),
+                proof: Default::default(),
             },
         },
     );

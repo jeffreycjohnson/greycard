@@ -112,13 +112,13 @@ fn the_frame_on_screen_deleted_while_a_read_is_out_goes_at_the_next() {
 }
 
 /// The watchers asked for, taken out of the queue.
-fn builds() -> Vec<Plan> {
+pub(super) fn builds() -> Vec<Plan> {
     BUILDS.with(|b| b.borrow_mut().drain(..).collect())
 }
 
 /// Say what a root is on: a network mount's type, or none for a
 /// local disk, whatever the temporary directory is really on.
-fn on(root: &Path, fs: Option<&str>) {
+pub(super) fn on(root: &Path, fs: Option<&str>) {
     REMOTE.with(|r| {
         r.borrow_mut()
             .insert(root.to_path_buf(), fs.map(str::to_owned))
@@ -726,4 +726,551 @@ fn a_root_back_keeps_the_network_roots_timer() {
     assert!(build_in_place(&mut state.borrow_mut(), plan));
     assert_ne!(started(&state), first, "started over");
     leave(&state, &dir);
+}
+
+/// The indexer's words handed to the window as the event loop would
+/// (its first, `Opened`, only taken: the tests' window reads the index
+/// in place), until it has nothing in hand or owed.
+pub(super) fn settle(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Rc<Worker>,
+    rx: &std::sync::mpsc::Receiver<crate::library::Told>,
+) {
+    settle_noting(state, app, worker, rx, &mut Vec::new());
+}
+
+/// [`settle`], with the paths of the passes in the background noted in
+/// the order their reports landed.
+fn settle_noting(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Rc<Worker>,
+    rx: &std::sync::mpsc::Receiver<crate::library::Told>,
+    landed: &mut Vec<PathBuf>,
+) {
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut hand = |told: crate::library::Told| {
+        if let crate::library::Told::Background { path, .. } = &told {
+            landed.push(path.clone());
+        }
+        if !matches!(told, crate::library::Told::Opened(_)) {
+            crate::library::told(app, told);
+        }
+    };
+    loop {
+        while let Ok(told) = rx.try_recv() {
+            hand(told);
+        }
+        land_sent(state, app, worker);
+        let busy = state
+            .borrow()
+            .views
+            .index
+            .as_ref()
+            .is_some_and(|i| i.busy(&HashSet::new(), &[]));
+        if !busy {
+            // A word said as it went idle.
+            if let Ok(told) = rx.recv_timeout(Duration::from_millis(100)) {
+                hand(told);
+                continue;
+            }
+            return;
+        }
+        assert!(Instant::now() < until, "the indexer settles");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A window over no folder with an indexer of its own on a library in
+/// `dir`, its words on the channel and handed over by [`settle`], the
+/// index read in place.
+pub(super) fn indexed_window(dir: &Path) -> IndexedWindow {
+    indexed_window_with(dir, crate::library::Guard::default())
+}
+
+pub(super) type IndexedWindow = (
+    App,
+    Rc<Shared>,
+    Rc<Worker>,
+    std::sync::mpsc::Receiver<crate::library::Told>,
+);
+
+/// [`indexed_window`] with the indexer's passes under `guard`.
+fn indexed_window_with(dir: &Path, guard: crate::library::Guard) -> IndexedWindow {
+    let db = dir.join("data").join("library.sqlite");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let indexer = crate::library::Indexer::start_with(
+        db.clone(),
+        move |told| {
+            let _ = tx.send(told);
+        },
+        guard,
+    )
+    .expect("the indexer starts");
+    let app = window(0);
+    let (state, worker) = state_for(&app, Vec::new());
+    crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    state.borrow_mut().views.index = Some(indexer);
+    settle(&state, &app, &worker, &rx);
+    {
+        let mut st = state.borrow_mut();
+        st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+        st.views.sort = crate::sort::Kept::by_name();
+    }
+    (app, state, worker, rx)
+}
+
+/// [`indexed_window`]'s window let go, its scratch folder with it.
+pub(super) fn leave_indexed(state: Rc<Shared>, worker: Rc<Worker>, dir: &Path) {
+    {
+        let mut st = state.borrow_mut();
+        st.views.library.watcher = None;
+        st.views.library.poll = None;
+        if let Some(indexer) = st.views.index.take() {
+            indexer.stop(Duration::from_secs(20));
+        }
+    }
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+    drop(worker);
+    crate::testing::remove_scratch(state, dir);
+}
+
+fn tree_names(app: &App) -> Vec<String> {
+    use slint::Model;
+    app.get_folder_tree()
+        .iter()
+        .map(|r| r.name.to_string())
+        .collect()
+}
+
+/// Issue 398's gap: a root added while files still arrive under it (an
+/// import running into it). Its watcher is built off the window's
+/// thread, and a folder written after the root's walk had passed and
+/// before the watcher was up was seen by neither, until the next launch.
+/// The root is walked again once the watcher is up, so whatever landed
+/// before then is walked, and whatever lands after is the watcher's.
+#[test]
+fn a_folder_written_before_an_added_roots_watcher_is_up_is_indexed() {
+    let dir = scratch("added-then-written");
+    let root = dir.join("photos");
+    std::fs::create_dir_all(&root).unwrap();
+    frames(&root, &["a.tif"]);
+    on(&root, None);
+    let (app, state, worker, rx) = indexed_window(&dir);
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    // Whatever the indexer was asked meanwhile is done: the watcher's
+    // build is still out.
+    settle(&state, &app, &worker, &rx);
+    let later = root.join("later");
+    std::fs::create_dir_all(&later).unwrap();
+    frames(&later, &["b.tif", "c.tif"]);
+    let plan = builds().pop().expect("a watcher asked for");
+    assert!(build_in_place(&mut state.borrow_mut(), plan));
+    assert_eq!(watched(&state.borrow()), std::slice::from_ref(&root));
+    settle(&state, &app, &worker, &rx);
+    assert_eq!(state.borrow().views.library.counts, [3]);
+    open_view(&state, &app, &worker, View::Roots(Some(root.clone())));
+    land_sent(&state, &app, &worker);
+    assert_eq!(tree_names(&app), ["photos", "later"]);
+    leave_indexed(state, worker, &dir);
+}
+
+/// An import into folders under a root with no watcher over it (a share,
+/// passed over by its timer minutes later, or a root whose watch could
+/// not start): every folder it wrote to is passed over when it ends,
+/// whether the user stayed, and the main one is opened, or went to
+/// another folder while it ran, and none is.
+#[test]
+fn an_import_under_a_root_with_no_watcher_has_its_frames_indexed() {
+    let dir = scratch("import-unwatched");
+    let root = dir.join("photos");
+    std::fs::create_dir_all(&root).unwrap();
+    let (app, state, worker, rx) = indexed_window(&dir);
+    state.borrow_mut().views.library.roots.add(&root).unwrap();
+    let opts = crate::import::Options {
+        source: dir.join("card"),
+        destination: root.clone(),
+        subfolder: "{folder}".into(),
+        name: "{name}".into(),
+        preset: None,
+        backup: None,
+        library: None,
+        verify: false,
+        placement: None,
+        profiles: Vec::new(),
+    };
+    let import = |folders: &[(&str, &[&str])], stayed: bool| {
+        let mut report = crate::import::Report::default();
+        for (folder, names) in folders {
+            let at = root.join(folder);
+            std::fs::create_dir_all(&at).unwrap();
+            frames(&at, names);
+            report.frames += names.len();
+            report.folders.push((at, names.len()));
+        }
+        let landed: Vec<PathBuf> = report.folders.iter().map(|(f, _)| f.clone()).collect();
+        // Where the browser was when it began: here, or not.
+        state.borrow_mut().import.folder_at_start = (!stayed).then(|| dir.join("elsewhere"));
+        crate::panel::import::finished(&state, &app, &opts, report, &landed);
+        land_sent(&state, &app, &worker);
+        settle(&state, &app, &worker, &rx);
+    };
+    let under = |folder: &str| {
+        let st = state.borrow();
+        let reader = st.views.index_reader.as_ref().unwrap();
+        reader.count_under(&root.join(folder)).unwrap()
+    };
+    import(&[("day", &["a.tif", "b.tif"]), ("more", &["c.tif"])], false);
+    assert_eq!((under("day"), under("more")), (2, 1), "went elsewhere");
+    import(&[("next", &["d.tif", "e.tif"]), ("last", &["f.tif"])], true);
+    assert_eq!(
+        state.borrow().files.first().and_then(|f| f.parent()),
+        Some(root.join("next").as_path()),
+        "the main folder opened"
+    );
+    assert_eq!((under("next"), under("last")), (2, 1), "stayed");
+    leave_indexed(state, worker, &dir);
+}
+
+/// An added root is walked whether or not its watcher's build ever
+/// lands: the build watches every root again, and one whose watch hangs
+/// would hold a walk that waited on it for the session.
+#[test]
+fn an_added_root_is_walked_when_its_watcher_never_lands() {
+    let dir = scratch("added-unbuilt");
+    let root = dir.join("photos");
+    std::fs::create_dir_all(root.join("day")).unwrap();
+    frames(&root, &["a.tif"]);
+    frames(&root.join("day"), &["b.tif", "c.tif"]);
+    let (app, state, worker, rx) = indexed_window(&dir);
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    assert_eq!(builds().len(), 1, "the build still out");
+    assert_eq!(state.borrow().views.library.counts, [3]);
+    leave_indexed(state, worker, &dir);
+}
+
+/// A root added, and then no thread to be had for the next watcher's
+/// build (a remove's): the added root is walked again at once, not left
+/// waiting on a build that will never land.
+#[test]
+fn an_added_roots_second_walk_is_not_lost_with_a_build_never_sent() {
+    let dir = scratch("added-no-thread");
+    let (root, other) = (dir.join("photos"), dir.join("other"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    frames(&root, &["a.tif"]);
+    let (app, state, worker, rx) = indexed_window(&dir);
+    state.borrow_mut().views.library.roots.add(&other).unwrap();
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    builds();
+    let later = root.join("later");
+    std::fs::create_dir_all(&later).unwrap();
+    frames(&later, &["b.tif"]);
+    NO_BUILD_THREAD.with(|n| *n.borrow_mut() = true);
+    remove(&state, &app, &worker, &other);
+    NO_BUILD_THREAD.with(|n| *n.borrow_mut() = false);
+    assert!(builds().is_empty());
+    assert!(state.borrow().views.library.walk_after_watch.is_empty());
+    settle(&state, &app, &worker, &rx);
+    assert_eq!(state.borrow().views.library.counts, [2]);
+    leave_indexed(state, worker, &dir);
+}
+
+/// The folder an import opens, left while the window's pass over it is
+/// still reading: that pass is dropped with the folder, and the import's
+/// own pass over every folder it wrote to has the frames indexed.
+#[test]
+fn an_imports_folder_left_mid_pass_has_its_frames_indexed() {
+    use std::sync::atomic::AtomicBool;
+    let dir = scratch("import-left");
+    let root = dir.join("photos");
+    let next = root.join("next");
+    std::fs::create_dir_all(&next).unwrap();
+    // More than the library's batch of 50, so the window's pass stops
+    // with some unread.
+    let names: Vec<String> = (0..52).map(|i| format!("f{i:03}.tif")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    frames(&next, &names);
+    let elsewhere = dir.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    frames(&elsewhere, &["x.tif"]);
+    // The window's pass held at its first file in `next` until the user
+    // has left the folder.
+    let (reached, at) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (reached, released) = (Mutex::new(reached), Mutex::new(released));
+    let held = AtomicBool::new(false);
+    let in_next = next.clone();
+    let guard = crate::library::Guard {
+        each_file: Some(Arc::new(move |file: &Path| {
+            if file.starts_with(&in_next) && !held.swap(true, Ordering::SeqCst) {
+                let _ = reached.lock().unwrap().send(());
+                let _ = released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(20));
+            }
+        })),
+        ..crate::library::Guard::default()
+    };
+    let (app, state, worker, rx) = indexed_window_with(&dir, guard);
+    state.borrow_mut().views.library.roots.add(&root).unwrap();
+    let opts = crate::import::Options {
+        source: dir.join("card"),
+        destination: root.clone(),
+        subfolder: "{folder}".into(),
+        name: "{name}".into(),
+        preset: None,
+        backup: None,
+        library: None,
+        verify: false,
+        placement: None,
+        profiles: Vec::new(),
+    };
+    let report = crate::import::Report {
+        frames: names.len(),
+        folders: vec![(next.clone(), names.len())],
+        ..Default::default()
+    };
+    state.borrow_mut().import.folder_at_start = None;
+    crate::panel::import::finished(&state, &app, &opts, report, std::slice::from_ref(&next));
+    land_sent(&state, &app, &worker);
+    at.recv_timeout(Duration::from_secs(20))
+        .expect("the window's pass under way");
+    crate::panel::browser::open_folder(&state, &app, &worker, &elsewhere);
+    land_sent(&state, &app, &worker);
+    release.send(()).unwrap();
+    settle(&state, &app, &worker, &rx);
+    let count = {
+        let st = state.borrow();
+        let reader = st.views.index_reader.as_ref().unwrap();
+        reader.count_under(&next).unwrap()
+    };
+    assert_eq!(count, names.len());
+    leave_indexed(state, worker, &dir);
+}
+
+/// Three roots launched, each of two folders of more than a batch (so a
+/// walk under way has a batch's end to give way at), the first's walk
+/// held at its first file until `release`; every file that walk looks
+/// at noted in `seen`.
+struct HeldLaunch {
+    dir: PathBuf,
+    pictures: PathBuf,
+    launched: Vec<PathBuf>,
+    app: App,
+    state: Rc<Shared>,
+    worker: Rc<Worker>,
+    rx: std::sync::mpsc::Receiver<crate::library::Told>,
+    release: std::sync::mpsc::Sender<()>,
+    seen: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+fn held_launch(what: &str) -> HeldLaunch {
+    use std::sync::atomic::AtomicBool;
+    let dir = scratch(what);
+    let pictures = dir.join("Pictures");
+    let launched: Vec<PathBuf> = (0..3).map(|i| pictures.join(format!("r{i}"))).collect();
+    for (i, root) in launched.iter().enumerate() {
+        for (j, folder) in [root.clone(), root.join("a")].iter().enumerate() {
+            std::fs::create_dir_all(folder).unwrap();
+            for k in 0..60u16 {
+                let seed = 1000 + 200 * i as u16 + 100 * j as u16 + k;
+                write_frame(&folder.join(format!("f{k:03}.tif")), &R6, seed);
+            }
+        }
+        on(root, None);
+    }
+    let (reached, at) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (reached, released) = (Mutex::new(reached), Mutex::new(released));
+    let held = AtomicBool::new(false);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (first, noted) = (launched[0].clone(), seen.clone());
+    let guard = crate::library::Guard {
+        each_file: Some(Arc::new(move |file: &Path| {
+            if !file.starts_with(&first) {
+                return;
+            }
+            noted.lock().unwrap().push(file.to_path_buf());
+            if !held.swap(true, Ordering::SeqCst) {
+                let _ = reached.lock().unwrap().send(());
+                let _ = released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(20));
+            }
+        })),
+        ..crate::library::Guard::default()
+    };
+    let (app, state, worker, rx) = indexed_window_with(&dir, guard);
+    for root in &launched {
+        state.borrow_mut().views.library.roots.add(root).unwrap();
+    }
+    if let Some(indexer) = &state.borrow().views.index {
+        indexer.launch(launched.clone(), Vec::new());
+    }
+    at.recv_timeout(Duration::from_secs(20))
+        .expect("the first launch walk under way");
+    HeldLaunch {
+        dir,
+        pictures,
+        launched,
+        app,
+        state,
+        worker,
+        rx,
+        release,
+        seen,
+    }
+}
+
+/// A folder of one frame with three folders of one frame each under it,
+/// on a local disk, as the reporter's: the folders under it to look for.
+fn folder_with_folders(at: &Path, seed: u16) -> Vec<PathBuf> {
+    std::fs::create_dir_all(at).unwrap();
+    write_frame(&at.join("a.tif"), &R5, seed);
+    let subs: Vec<PathBuf> = ["2019", "birds", "garden"]
+        .iter()
+        .map(|s| at.join(s))
+        .collect();
+    for (i, sub) in subs.iter().enumerate() {
+        std::fs::create_dir_all(sub).unwrap();
+        write_frame(&sub.join("b.tif"), &R5, seed + 1 + i as u16);
+    }
+    on(at, None);
+    subs
+}
+
+impl HeldLaunch {
+    /// `folder` added from the pane; with `watched`, its watcher up a
+    /// moment later, as a local disk's is, which walks it again; else
+    /// that build still out.
+    fn add(&self, folder: &Path, watched: bool) {
+        add(&self.state, &self.app, &self.worker, folder);
+        land_sent(&self.state, &self.app, &self.worker);
+        for plan in builds() {
+            if watched {
+                build_in_place(&mut self.state.borrow_mut(), plan);
+            }
+        }
+    }
+
+    /// The held walk let go, and the passes' reports in the order they
+    /// landed once the indexer is idle.
+    fn release(&self) -> Vec<PathBuf> {
+        self.release.send(()).unwrap();
+        let mut landed = Vec::new();
+        settle_noting(&self.state, &self.app, &self.worker, &self.rx, &mut landed);
+        landed
+    }
+
+    fn count_under(&self, folder: &Path) -> usize {
+        let st = self.state.borrow();
+        let reader = st.views.index_reader.as_ref().unwrap();
+        reader.count_under(folder).unwrap()
+    }
+
+    fn leave(self) {
+        builds();
+        leave_indexed(self.state, self.worker, &self.dir);
+    }
+}
+
+/// Whether each of `added` landed before every launch walk.
+fn added_first(landed: &[PathBuf], added: &[&Path], launched: &[PathBuf]) -> bool {
+    let first_of = |p: &Path| landed.iter().position(|l| l == p);
+    added.iter().all(|a| {
+        first_of(a).is_some_and(|a| launched.iter().all(|r| first_of(r).is_some_and(|r| a < r)))
+    })
+}
+
+/// Issue 398 as reported: a folder added while the launch's walks are
+/// still going, on a library whose walks take minutes on their disk. Its
+/// walk, folders under it and all, goes before the launch walks still
+/// waiting, and the walk under way gives way to it; behind them, the
+/// folders under it were missing from the tree for minutes. Whether or
+/// not its watcher is up by then, which walks it again.
+#[test]
+fn a_root_added_while_the_launch_walks_is_walked_first() {
+    for watched in [false, true] {
+        let held = held_launch("added-during-launch");
+        let added = held.pictures.join("yard");
+        let subs = folder_with_folders(&added, 90);
+        held.add(&added, watched);
+        let landed = held.release();
+        let under: Vec<usize> = subs.iter().map(|s| held.count_under(s)).collect();
+        let first = added_first(&landed, &[&added], &held.launched);
+        held.leave();
+        assert_eq!(under, [1, 1, 1], "watched {watched}");
+        assert!(first, "watched {watched}: {landed:?}");
+    }
+}
+
+/// Two folders added a moment apart while a launch walk is under way:
+/// each counted until the indexer takes it up, so the walk under way
+/// gives way to both, and both are walked before the launch's.
+#[test]
+fn two_roots_added_together_are_both_walked_first() {
+    let held = held_launch("two-added");
+    let (yard, pond) = (held.pictures.join("yard"), held.pictures.join("pond"));
+    folder_with_folders(&yard, 90);
+    folder_with_folders(&pond, 95);
+    held.add(&yard, false);
+    held.add(&pond, false);
+    let waiting = held
+        .state
+        .borrow()
+        .views
+        .index
+        .as_ref()
+        .unwrap()
+        .adds_waiting();
+    let landed = held.release();
+    let after = held
+        .state
+        .borrow()
+        .views
+        .index
+        .as_ref()
+        .unwrap()
+        .adds_waiting();
+    let first = added_first(&landed, &[&yard, &pond], &held.launched);
+    let under = (held.count_under(&yard), held.count_under(&pond));
+    held.leave();
+    assert_eq!((waiting, after), (2, 0));
+    assert!(first, "{landed:?}");
+    assert_eq!(under, (4, 4));
+}
+
+/// A launch walk stopped partway for a root added, its own root then
+/// taken out: dropped with its kept walk, not walked again from its root
+/// and dropped only after.
+#[test]
+fn a_launch_walk_stopped_for_an_add_goes_with_its_root() {
+    let held = held_launch("stopped-then-removed");
+    let added = held.pictures.join("yard");
+    folder_with_folders(&added, 90);
+    held.add(&added, false);
+    remove(&held.state, &held.app, &held.worker, &held.launched[0]);
+    let landed = held.release();
+    let seen = held.seen.lock().unwrap().clone();
+    let gone = held.launched[0].clone();
+    held.leave();
+    let mut once = seen.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(
+        once.len(),
+        seen.len(),
+        "a file of the root taken out looked at twice"
+    );
+    assert!(seen.len() < 120, "the stopped walk went on: {}", seen.len());
+    assert!(!landed.contains(&gone), "{landed:?}");
 }

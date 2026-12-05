@@ -2578,6 +2578,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 export_gathered: _,
                 export_one_line: _,
                 export_pending: _,
+                export_pending_policy: _,
+                export_pending_there: _,
                 export_queue: _,
                 queue_run: _,
                 export_presets: _,

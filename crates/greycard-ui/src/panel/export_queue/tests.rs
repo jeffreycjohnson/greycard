@@ -80,6 +80,7 @@ fn exported(path: &str) -> queue::Done {
         seconds: 1.0,
         note: None,
         left_out: Vec::new(),
+        proof: Default::default(),
     }
 }
 

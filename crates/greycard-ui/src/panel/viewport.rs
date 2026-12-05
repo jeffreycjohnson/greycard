@@ -1857,10 +1857,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_proofing(true);
             });
         });
-        // The monitor's profile: a change is a table and a frame.
+        // The monitor's profile: a change is a table and a frame, and on
+        // a Mac the interface's re-encoding before that frame's clear.
         let app_weak = app.as_weak();
+        #[cfg(target_os = "macos")]
+        let state_here = state.clone();
         app.on_display_changed(move || {
             if let Some(app) = app_weak.upgrade() {
+                #[cfg(target_os = "macos")]
+                crate::layer_space::prepare(&app, &state_here.borrow().develop.monitors);
                 app.window().request_redraw();
             }
         });
@@ -1873,6 +1878,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             choose_icc(&app, tr!("Monitor profile"), current, |app, path| {
                 app.set_display_file(path.to_string_lossy().as_ref().into());
                 app.set_display_profile(FILE.into());
+                #[cfg(target_os = "macos")]
+                app.invoke_display_changed();
             });
         });
         // The canvas's color: a frame, the Rectangle behind the

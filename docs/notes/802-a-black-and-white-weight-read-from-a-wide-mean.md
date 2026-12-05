@@ -47,8 +47,10 @@ on any slider, so it is drawn once into a half-float texture when both
 have held for 250 ms, and a drag reads one texel a pixel. The band
 within the taps' reach of the frame's edge, and every frame until the
 mean is held, is worked out per pixel, to the same half float, so the
-two paths draw the same bytes; a test holds them to that across a
-crop, a turn, a mirror, a straighten, a perspective, and reductions.
+two paths draw the same bytes on lavapipe and on an NVIDIA card; on
+Metal a few bytes of a frame land a level apart. A test holds them to
+a level, and to one byte in a hundred, across a crop, a turn, a
+mirror, a straighten, a perspective, and reductions.
 The texture is 360 MB at 45 megapixels, exists only while Black &
 White is on, goes with the lend, and an allocation refused falls back
 to the per-pixel path. On lavapipe a frame with Black & White on costs

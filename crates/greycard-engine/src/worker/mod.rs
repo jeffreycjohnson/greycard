@@ -834,8 +834,9 @@ impl Queue {
 #[derive(Default)]
 struct Queue {
     /// A lens database fetched since the worker read its own, for it
-    /// to take up before its next develop.
-    lenses: Option<Arc<greycard_lens::Database>>,
+    /// to take up before its next develop, with its name
+    /// ([`crate::edited_pictures::lens_database`]).
+    lenses: Option<(Arc<greycard_lens::Database>, String)>,
     /// The open frame's body and shot, for the window to have the
     /// profile folder looked at again behind it.
     lens_look: Option<engine::LensLook>,

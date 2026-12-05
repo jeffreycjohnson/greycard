@@ -1495,6 +1495,19 @@ impl Ai {
         std::mem::take(&mut self.fill_short)
     }
 
+    /// Whether a removal was made below its size for the card's memory,
+    /// or one so made was taken from the fills kept, since this was last
+    /// asked, taken.
+    pub fn take_stepped_down(&mut self) -> bool {
+        std::mem::take(&mut self.stepped_down)
+    }
+
+    /// A picture an earlier walk kept, with a removal made below its
+    /// size in it, taken by this job: as [`Ai::take_stepped_down`] says.
+    pub fn step_down(&mut self) {
+        self.stepped_down = true;
+    }
+
     /// Whether a learned mask was refused for the card's memory since
     /// the shorts were cleared, taken: the worker gives the card back
     /// across its models.
@@ -1663,6 +1676,7 @@ impl Ai {
             card_release: _,
             on_cpu: _,
             mask_cpu: _,
+            stepped_down: _,
             cpu_chosen,
             cpu_fallback: _,
             patience: _,
@@ -1785,6 +1799,7 @@ impl Ai {
             card_release: _,
             on_cpu: _,
             mask_cpu: _,
+            stepped_down: _,
             cpu_chosen: _,
             cpu_fallback: _,
             patience: _,

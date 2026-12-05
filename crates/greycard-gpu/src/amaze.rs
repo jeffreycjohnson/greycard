@@ -12,12 +12,12 @@
 //! tile, a row of tiles at a time (more when the picture is narrow),
 //! and the batch's interior comes back as a band of whole picture rows.
 //! The planes are spread over four storage bindings so none passes the
-//! default 128 MB a binding: 2.8 MB a tile in all, 130 MB a row of
-//! tiles at 6000 pixels across. The ceiling, the outer ring of three
-//! pixels (bilinear, as the reference's), and frames too small for a
+//! default 128 MB a binding: 24 planes per tile (2.5 MB a tile in all,
+//! 116 MB a row of tiles at 6000 pixels across). The ceiling, the outer ring of
+//! three pixels (bilinear, as the reference's), and frames too small for a
 //! tile are the reference's own functions on the CPU; the ring goes up
-//! packed and a last pass writes it into each band, so the result on
-//! the device is whole and the AMaZE dual blends into it there.
+//! packed and `output` substitutes it directly as each band is written, so
+//! the result on the device is whole and the AMaZE dual blends into it there.
 //!
 //! Every buffer is made for a call and reused across its batches, as
 //! the other ops here do: about 400 MB on the device at 45 MP. A
@@ -52,23 +52,24 @@ struct Params {
 const _: () = assert!(std::mem::size_of::<Params>() == 48);
 
 /// The planes the shader keeps a tile, and how many share a binding.
-const PLANES: u64 = 27;
-const PER_BINDING: u64 = 7;
+const PLANES: u64 = 24;
+const PER_BINDING: u64 = 6;
 const BINDINGS: u64 = PLANES.div_ceil(PER_BINDING);
 /// Floats a tile's plane.
 const CELLS: u64 = (TS * TS) as u64;
 /// The tile interior's side, the step between tiles.
 const STEP: usize = TS - 2 * MARGIN;
 
+/// Number of threads per workgroup for `choose` (must match `WALKERS` in `amaze.wgsl`).
+const WALKERS: u32 = 16;
+
 /// The kernels in the order they run, and the shape of their dispatch.
-const KERNELS: [(&str, Shape); 19] = [
+const KERNELS: [(&str, Shape); 16] = [
     ("init", Shape::Cells),
     ("gradients", Shape::Cells),
     ("differences", Shape::Cells),
-    ("choose", Shape::Lines),
-    ("disagreement", Shape::Cells),
+    ("choose", Shape::Walks),
     ("weights", Shape::Cells),
-    ("nyquist_test", Shape::Cells),
     ("nyquist_majority", Shape::Cells),
     ("nyquist_area", Shape::Cells),
     ("green_at_chroma", Shape::Tiles),
@@ -80,19 +81,17 @@ const KERNELS: [(&str, Shape); 19] = [
     ("green_again", Shape::Cells),
     ("other_chroma", Shape::Cells),
     ("output", Shape::Cells),
-    ("border", Shape::Band),
 ];
 
 #[derive(Clone, Copy)]
 enum Shape {
     /// A thread a cell, 16x16 groups, z the tile.
     Cells,
-    /// A thread a row (group x 0) or a column (group x 1), y the tile.
-    Lines,
+    /// Row/column walkers for `choose`, `WALKERS` threads per workgroup:
+    /// `wid.x` is `2 * group` for rows and `2 * group + 1` for columns; `wid.y` is the tile.
+    Walks,
     /// A workgroup a tile.
     Tiles,
-    /// A thread a pixel of the batch's band, 16x16 groups.
-    Band,
 }
 
 /// The op's pipelines, built once per device.
@@ -103,9 +102,10 @@ pub(crate) struct Pipelines {
 
 impl Pipelines {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let source = source();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("amaze"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("amaze.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let layout = layout(
             device,
@@ -133,6 +133,96 @@ impl Pipelines {
             .collect();
         Self { layout, kernels }
     }
+}
+
+/// Cells processed per block in `choose`'s `walk` loop: preloaded together,
+/// evaluated sequentially in registers, and stored together to hide memory latency.
+const WALK_BLOCK: usize = 8;
+
+/// Returns the AMaZE WGSL source with the unrolled `walk` block injected.
+fn source() -> String {
+    let (head, tail) = include_str!("amaze.wgsl")
+        .split_once("//#walk_blocks")
+        .expect("amaze.wgsl missing //#walk_blocks placeholder");
+    format!("{head}{}{tail}", walk_blocks(WALK_BLOCK))
+}
+
+/// Generates an unrolled block loop body for `walk` processing `cells` steps
+/// at a time. Each step depends only on the rewritten value two steps back
+/// (kept in registers), so all lookahead loads can be issued before the compute
+/// chain and all writes after, cutting per-cell memory stalls to one per block.
+fn walk_blocks(cells: usize) -> String {
+    use std::fmt::Write;
+    assert!(
+        cells >= 2 && cells.is_multiple_of(2),
+        "walk block size must be even so CFA green parity alternates cleanly"
+    );
+    let mut out = String::new();
+    let mut line = |text: String| writeln!(out, "        {text}").expect("writing to a string");
+    let was = |t: usize| match t {
+        0 => "d_0".to_string(),
+        1 => "d_1".to_string(),
+        t => format!("d{t}"),
+    };
+    let alt = |t: isize| match t {
+        -2 => "a_m2".to_string(),
+        -1 => "a_m1".to_string(),
+        0 => "a_0".to_string(),
+        1 => "a_1".to_string(),
+        t => format!("a{t}"),
+    };
+    let cfa = |t: isize| match t {
+        -1 => "s_m1".to_string(),
+        0 => "s_0".to_string(),
+        t => format!("s{t}"),
+    };
+    let now = |t: isize| match t {
+        -2 => "d_m2".to_string(),
+        -1 => "d_m1".to_string(),
+        t => format!("out{t}"),
+    };
+    for t in 2..cells + 2 {
+        line(format!("let d{t} = s0[cd + o + {t}u * step];"));
+        line(format!("let a{t} = s1[alt + o + {t}u * step];"));
+    }
+    for t in 1..=cells {
+        line(format!("let s{t} = s0[cfa + o + {t}u * step];"));
+    }
+    for k in 0..cells as isize {
+        let green = if k % 2 == 0 { "green" } else { "!green" };
+        line(format!(
+            "let out{k} = chosen({}, {}, {}, {}, {}, {}, {green}, {}, {}, {});",
+            now(k - 2),
+            was(k as usize),
+            was(k as usize + 2),
+            alt(k - 2),
+            alt(k),
+            alt(k + 2),
+            cfa(k),
+            cfa(k - 1),
+            cfa(k + 1),
+        ));
+    }
+    for k in 0..cells {
+        line(format!("s0[cd + o + {k}u * step] = out{k};"));
+    }
+    let n = cells as isize;
+    for (name, value) in [
+        ("d_m2", now(n - 2)),
+        ("d_m1", now(n - 1)),
+        ("d_0", was(cells)),
+        ("d_1", was(cells + 1)),
+        ("a_m2", alt(n - 2)),
+        ("a_m1", alt(n - 1)),
+        ("a_0", alt(n)),
+        ("a_1", alt(n + 1)),
+        ("s_m1", cfa(n - 1)),
+        ("s_0", cfa(n)),
+    ] {
+        line(format!("{name} = {value};"));
+    }
+    line(format!("o += {cells}u * step;"));
+    format!("    for (; j + {cells} <= n; j += {cells}) {{\n{out}    }}")
 }
 
 /// The bytes of planes a binding may hold in a batch, about: one row
@@ -315,7 +405,9 @@ impl Context {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        self.upload_mosaic(&mosaic, samples, w, h);
+        // Upload mosaic rows incrementally ahead of the first batch that reads
+        // them so the GPU starts executing batch 0 while later rows upload.
+        let uploaded = std::cell::Cell::new(0usize);
         self.count_demosaic_traffic(false, (samples.len() * 4 + ring.len() * 4) as u64);
         let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -325,10 +417,9 @@ impl Context {
                 mapped_at_creation: false,
             })
         };
-        // Each binding sized for the planes it holds: the last has six.
         let planes: Vec<wgpu::Buffer> = (0..BINDINGS)
             .map(|k| {
-                let held = (PLANES - k * PER_BINDING).min(PER_BINDING);
+                let held = PER_BINDING.min(PLANES - k * PER_BINDING);
                 buffer(
                     "amaze planes",
                     max_tiles * held * CELLS * 4,
@@ -409,6 +500,13 @@ impl Context {
         let submit = |b: usize| {
             let tiles = (per_batch.min(down - b * per_batch) as u64 * across) as u32;
             let (y0, rows) = rows_of(b);
+            // Each batch reads up to `MARGIN` rows past its interior (top/bottom
+            // reflections stay within rows already uploaded).
+            let reach = (y0 + rows + MARGIN).min(height);
+            if uploaded.get() < reach {
+                self.upload_mosaic_rows(&mosaic, samples, w, uploaded.get(), reach);
+                uploaded.set(reach);
+            }
             let slot = uniforms.push(
                 &self.queue,
                 &Params {
@@ -427,11 +525,10 @@ impl Context {
                     pass.set_pipeline(kernel);
                     match shape {
                         Shape::Cells => pass.dispatch_workgroups(cells, cells, tiles),
-                        Shape::Lines => pass.dispatch_workgroups(2, tiles, 1),
-                        Shape::Tiles => pass.dispatch_workgroups(tiles, 1, 1),
-                        Shape::Band => {
-                            pass.dispatch_workgroups(groups(w, 16), groups(rows as u32, 16), 1)
+                        Shape::Walks => {
+                            pass.dispatch_workgroups(2 * groups(TS as u32, WALKERS), tiles, 1)
                         }
+                        Shape::Tiles => pass.dispatch_workgroups(tiles, 1, 1),
                     }
                 }
             }
@@ -444,14 +541,14 @@ impl Context {
                 return None;
             }
             encoder.copy_buffer_to_buffer(&band, 0, &staging[b % 2], 0, bytes);
-            self.queue.submit(Some(encoder.finish()));
+            let submitted = self.queue.submit(Some(encoder.finish()));
             let (tx, rx) = std::sync::mpsc::channel();
             staging[b % 2]
                 .slice(..bytes)
                 .map_async(wgpu::MapMode::Read, move |r| {
                     let _ = tx.send(r);
                 });
-            Some(rx)
+            Some((submitted, rx))
         };
         if !read_back {
             // The result stays on the device; what comes after is
@@ -466,14 +563,30 @@ impl Context {
             return Ok(None);
         }
         let mut out = vec![0f32; width * height * 3];
-        let mut pending = submit(0).expect("read back");
+        // Keep two batches in flight so the next batch's mosaic upload and
+        // command encoding overlap with GPU execution of the current batch.
+        let mut pending = std::collections::VecDeque::with_capacity(2);
+        for b in 0..2.min(batches) {
+            pending.push_back(submit(b).expect("read back"));
+        }
         for b in 0..batches {
-            self.wait()?;
-            pending
-                .recv()
-                .map_err(|_| Error::ReadBack("the map callback never came".into()))?
-                .map_err(|e| Error::ReadBack(e.to_string()))?;
-            let next = (b + 1 < batches).then(|| submit(b + 1).expect("read back"));
+            let (submitted, landed) = pending.pop_front().expect("batch in flight");
+            self.wait_for(submitted)?;
+            let mapped = match landed.try_recv() {
+                Ok(mapped) => mapped,
+                // The submission finished, but its map callback has not been
+                // dispatched yet; one full drain poll delivers it.
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.wait()?;
+                    landed
+                        .try_recv()
+                        .map_err(|_| Error::ReadBack("the map callback never came".into()))?
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err(Error::ReadBack("the map callback never came".into()));
+                }
+            };
+            mapped.map_err(|e| Error::ReadBack(e.to_string()))?;
             let (y0, rows) = rows_of(b);
             let bytes = rows as u64 * u64::from(w) * 12;
             let buffer = &staging[b % 2];
@@ -481,12 +594,14 @@ impl Context {
                 .slice(..bytes)
                 .get_mapped_range()
                 .map_err(|e| Error::ReadBack(e.to_string()))?;
-            out[y0 * width * 3..(y0 + rows) * width * 3]
-                .copy_from_slice(bytemuck::cast_slice(&data));
+            crate::demosaic::copy_back(
+                &mut out[y0 * width * 3..(y0 + rows) * width * 3],
+                bytemuck::cast_slice(&data),
+            );
             drop(data);
             buffer.unmap();
-            if let Some(rx) = next {
-                pending = rx;
+            if b + 2 < batches {
+                pending.push_back(submit(b + 2).expect("read back"));
             }
         }
         self.count_demosaic_traffic(true, (out.len() * 4) as u64);
@@ -499,9 +614,9 @@ mod tests {
     /// The shader parses and validates without a device.
     #[test]
     fn the_shader_parses_and_validates() {
-        let source = include_str!("amaze.wgsl");
-        let module = naga::front::wgsl::parse_str(source)
-            .unwrap_or_else(|e| panic!("amaze.wgsl:\n{}", e.emit_to_string(source)));
+        let source = super::source();
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("amaze.wgsl:\n{}", e.emit_to_string(&source)));
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
@@ -532,8 +647,8 @@ mod tests {
     #[test]
     fn the_shader_lays_out_the_planes_as_the_host_sizes_them() {
         use super::{CELLS, MARGIN, PER_BINDING, PLANES, STEP, TS};
-        let source = include_str!("amaze.wgsl");
-        let module = naga::front::wgsl::parse_str(source).expect("amaze.wgsl parses");
+        let source = super::source();
+        let module = naga::front::wgsl::parse_str(&source).expect("amaze.wgsl parses");
         let at = |name| constant(&module, name);
         assert_eq!(at("TS"), TS as i64);
         assert_eq!(at("MARGIN"), MARGIN as i64);
@@ -541,6 +656,7 @@ mod tests {
         assert_eq!(at("CELLS"), CELLS as i64);
         assert_eq!(at("PLANES"), PLANES as i64);
         assert_eq!(at("PER_BINDING"), PER_BINDING as i64);
+        assert_eq!(at("WALKERS"), i64::from(super::WALKERS));
         let names = [
             "CFA",
             "GREEN",
@@ -551,7 +667,6 @@ mod tests {
             "HCD",
             "VCDALT",
             "HCDALT",
-            "CDDIFFSQ",
             "HVWT",
             "DGRB0",
             "DGRB1",
@@ -559,8 +674,6 @@ mod tests {
             "DGINTH",
             "DGRB2H",
             "DGRB2V",
-            "DELP",
-            "DELM",
             "DGRBSQ1P",
             "DGRBSQ1M",
             "RBM",
@@ -574,12 +687,21 @@ mod tests {
         planes.sort_unstable();
         planes.dedup();
         assert_eq!(planes.len(), names.len(), "two planes share an index");
+        assert_eq!(planes.len() as u64, PLANES);
         assert!(
             planes.iter().all(|&p| (0..PLANES as i64).contains(&p)),
             "a plane index past the {PLANES} the host makes room for: {planes:?}"
         );
         // Four bindings in the layout: the planes must fit them.
         assert!(PLANES.div_ceil(PER_BINDING) <= 4);
+        // `choose` and `output` bind `s0` directly for CFA/GREEN/VCD/HCD and
+        // `s1` for VCDALT/HCDALT.
+        for name in ["CFA", "GREEN", "VCD", "HCD"] {
+            assert_eq!(at(name) / PER_BINDING as i64, 0, "{name}");
+        }
+        for name in ["VCDALT", "HCDALT"] {
+            assert_eq!(at(name) / PER_BINDING as i64, 1, "{name}");
+        }
     }
 
     /// The uniform sits where the WGSL puts it.

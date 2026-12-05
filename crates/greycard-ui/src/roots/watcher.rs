@@ -80,6 +80,51 @@ pub(crate) fn watch_again(st: &mut State, app: &App) {
     watch_keeping(st, app, true);
 }
 
+/// Roots added to the library: walked at once, watched, and walked again
+/// once the watcher over them is up ([`take_built`]). A file written
+/// under one after its first walk had passed its folder and before its
+/// watch began (an import still running into it) was seen by neither
+/// until the next launch (issue 398); the second walk, after the watch
+/// began, finds it, and costs a stat a file for the rest. The first walk
+/// never waits on the build, which watches every root again: a large
+/// archive's watch, or a root whose watch hangs, would hold it.
+pub(crate) fn watch_then_walk(st: &mut State, app: &App, roots: Vec<PathBuf>) {
+    if let Some(indexer) = &st.views.index {
+        indexer.added(roots.clone());
+        for root in roots {
+            if !st.views.library.walk_after_watch.contains(&root) {
+                st.views.library.walk_after_watch.push(root);
+            }
+        }
+    }
+    watch(st, app);
+}
+
+/// The roots added since the last watcher build, walked again: those
+/// still in the library. A tree pass, not a launch's, so the window
+/// counts no launch pass done for it.
+fn walk_waiting(st: &mut State) {
+    let waiting = std::mem::take(&mut st.views.library.walk_after_watch);
+    let changes: Vec<greycard_library::Change> = waiting
+        .into_iter()
+        .filter(|r| st.views.library.roots.list().contains(r))
+        .map(greycard_library::Change::Tree)
+        .collect();
+    if changes.is_empty() {
+        return;
+    }
+    if let Some(indexer) = &st.views.index {
+        tracing::info!(
+            "library: {} root(s) added, walked again now they are watched",
+            changes.len()
+        );
+        indexer.asker().changes(changes);
+    }
+}
+
+/// A watcher build asked for, to land in [`take_built`]; when none can
+/// be sent, the roots added since the last are walked again now, there
+/// being no build to wait for.
 fn watch_keeping(st: &mut State, app: &App, keep_poll: bool) {
     st.views.library.watch_token += 1;
     let Some(indexer) = &st.views.index else {
@@ -92,7 +137,9 @@ fn watch_keeping(st: &mut State, app: &App, keep_poll: bool) {
         asker: Some(indexer.asker()),
         keep_poll,
     };
-    send_build(app, plan);
+    if !send_build(app, plan) {
+        walk_waiting(st);
+    }
 }
 
 /// What a watcher's build is asked, taken from the window's state when
@@ -487,6 +534,8 @@ pub(crate) fn take_built(st: &mut State, built: Built) -> bool {
     if !kept {
         restart_poll(st);
     }
+    // Watched now: the roots added since the last build walked again.
+    walk_waiting(st);
     true
 }
 
@@ -565,9 +614,13 @@ fn send_build(app: &App, plan: Plan) -> bool {
 }
 
 /// In a test a build is queued, and the test runs and takes it: there
-/// is no event loop to land it on.
+/// is no event loop to land it on. None is, as no thread could be had,
+/// while the test says so (`tests::NO_BUILD_THREAD`).
 #[cfg(test)]
 fn send_build(_app: &App, plan: Plan) -> bool {
+    if tests::NO_BUILD_THREAD.with(|n| *n.borrow()) {
+        return false;
+    }
     tests::BUILDS.with(|b| b.borrow_mut().push(plan));
     true
 }

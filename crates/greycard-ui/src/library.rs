@@ -101,10 +101,13 @@ enum Ask {
     /// The launch pass: each root's tree, one after another, in the
     /// background of everything else; with the network mounts below
     /// them that their walks leave out, as the same look found them, so
-    /// the two never arrive apart.
+    /// the two never arrive apart. Roots just `added` to the library go
+    /// ahead of the launch's walks instead, and the walk under way gives
+    /// way to them.
     Roots {
         roots: Vec<PathBuf>,
         left_out: Vec<PathBuf>,
+        added: bool,
     },
     /// What the watcher saw change under the roots, in the
     /// background too, but ahead of the launch pass.
@@ -287,6 +290,9 @@ pub(crate) struct Indexer {
     /// A folder the window opened is waiting: a pass in the
     /// background stops at its next batch for it.
     folders_waiting: Arc<AtomicBool>,
+    /// Roots added to the library and not yet taken up, as asked: a
+    /// pass in the background stops at its next batch for them.
+    added_waiting: Arc<AtomicUsize>,
     /// What the thread has in hand: see [`Busy`].
     busy: Arc<Busy>,
     /// What the passes are told of the editor's sidecars: see
@@ -476,6 +482,7 @@ impl Indexer {
         let wanted = Arc::new(AtomicU64::new(0));
         let files_waiting = Arc::new(AtomicUsize::new(0));
         let folders_waiting = Arc::new(AtomicBool::new(false));
+        let added_waiting = Arc::new(AtomicUsize::new(0));
         let busy = Arc::new(Busy::default());
         let lightroom = Arc::new(Mutex::new(None));
         let (score, nudged) = mpsc::channel();
@@ -483,6 +490,7 @@ impl Indexer {
             wanted: wanted.clone(),
             files: files_waiting.clone(),
             folders: folders_waiting.clone(),
+            added: added_waiting.clone(),
             busy: busy.clone(),
             lightroom: lightroom.clone(),
             score,
@@ -507,6 +515,7 @@ impl Indexer {
             wanted,
             files_waiting,
             folders_waiting,
+            added_waiting,
             busy,
             lightroom,
             thread,
@@ -539,6 +548,7 @@ impl Indexer {
 
     /// The launch pass over the roots, in this order, behind every
     /// folder the window asks for and every save.
+    #[cfg(test)]
     pub(crate) fn roots(&self, roots: Vec<PathBuf>) {
         self.launch(roots, Vec::new());
     }
@@ -546,7 +556,35 @@ impl Indexer {
     /// [`Indexer::roots`], with the network mounts below them that their
     /// walks leave out, in the one ask.
     pub(crate) fn launch(&self, roots: Vec<PathBuf>, left_out: Vec<PathBuf>) {
-        self.ask(Ask::Roots { roots, left_out });
+        self.ask(Ask::Roots {
+            roots,
+            left_out,
+            added: false,
+        });
+    }
+
+    /// Roots just added to the library, walked ahead of the launch's
+    /// walks still waiting, the one under way stopping for them at its
+    /// next batch and taken up after. Behind them, on a library whose
+    /// launch walks take minutes, a folder added was minutes without
+    /// the folders under it (issue 398).
+    pub(crate) fn added(&self, roots: Vec<PathBuf>) {
+        // Counted, as the saves are: one add taken up while another is
+        // on its way does not let the walk under way off for the other.
+        self.added_waiting.fetch_add(1, Ordering::SeqCst);
+        if !self.ask(Ask::Roots {
+            roots,
+            left_out: Vec::new(),
+            added: true,
+        }) {
+            self.added_waiting.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The adds not yet taken up by the indexer's thread.
+    #[cfg(test)]
+    pub(crate) fn adds_waiting(&self) -> usize {
+        self.added_waiting.load(Ordering::SeqCst)
     }
 
     /// The network mounts below the local roots, which their walks
@@ -735,6 +773,8 @@ struct Waits {
     files: Arc<AtomicUsize>,
     /// A folder pass asked for and not yet taken up.
     folders: Arc<AtomicBool>,
+    /// A root added and not yet taken up.
+    added: Arc<AtomicUsize>,
     /// What the thread has in hand, for the window.
     busy: Arc<Busy>,
     /// Where a pass writes the sidecar of a raw whose Lightroom develop
@@ -804,15 +844,25 @@ fn queue(background: &mut VecDeque<Background>, job: Background) {
         return;
     }
     match job {
-        Background::Change(_) => {
-            let at = background
-                .iter()
-                .position(|b| matches!(b, Background::Root(_) | Background::Poll(_)))
-                .unwrap_or(background.len());
-            background.insert(at, job);
-        }
+        Background::Change(_) => background.insert(ahead_of_walks(background), job),
         Background::Root(_) | Background::Poll(_) => background.push_back(job),
     }
+}
+
+/// A root just added: its walk ahead of the launch's walks and the
+/// timer's ticks, behind the watcher's passes, moved up if it was
+/// already waiting.
+fn queue_ahead(background: &mut VecDeque<Background>, job: Background) {
+    background.retain(|b| *b != job);
+    background.insert(ahead_of_walks(background), job);
+}
+
+/// Where the first walk of a whole root waits: a launch's or a tick's.
+fn ahead_of_walks(background: &VecDeque<Background>) -> usize {
+    background
+        .iter()
+        .position(|b| matches!(b, Background::Root(_) | Background::Poll(_)))
+        .unwrap_or(background.len())
 }
 
 /// The timer's tick over a root on a network mount: a tree pass over
@@ -1781,6 +1831,10 @@ fn serve(
                     // waits, and a walk kept for it is not taken up by the
                     // next pass over it, added again: that one looks and
                     // begins anew.
+                    // Nor is one queued: a launch walk stopped partway for a
+                    // root added would otherwise be walked again from its
+                    // root, its kept walk gone, and dropped only after.
+                    background.retain(|b| !b.path().starts_with(&root));
                     parked.retain(|p| !p.job.path().starts_with(&root));
                     walks.retain(|d, _| !d.starts_with(&root));
                     stalls.clear(&root);
@@ -1812,7 +1866,11 @@ fn serve(
                 Ask::Roots {
                     roots,
                     left_out: more,
+                    added,
                 } => {
+                    if added {
+                        waits.added.fetch_sub(1, Ordering::SeqCst);
+                    }
                     // Added to what is left out, not put in its place: a
                     // launch's look from a build since overtaken knows
                     // less than the newer build's `LeftOut`, never more
@@ -1834,7 +1892,11 @@ fn serve(
                         retries.answered(&root);
                         // Added again, or a root above or below one taken out.
                         removed.retain(|r| !r.starts_with(&root) && !root.starts_with(r));
-                        queue(&mut background, Background::Root(root));
+                        if added {
+                            queue_ahead(&mut background, Background::Root(root));
+                        } else {
+                            queue(&mut background, Background::Root(root));
+                        }
                     }
                 }
                 Ask::Changes(changes) => {
@@ -2082,6 +2144,7 @@ fn serve(
                     waits.wanted.load(Ordering::SeqCst) == LEAVING
                         || waits.files.load(Ordering::SeqCst) > 0
                         || waits.folders.load(Ordering::SeqCst)
+                        || waits.added.load(Ordering::SeqCst) > 0
                 };
                 // A long pass says now and then that it has written rows,
                 // so a view of the roots fills in while a large root is

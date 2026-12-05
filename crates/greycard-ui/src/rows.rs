@@ -600,7 +600,7 @@ impl Request {
             Request::Export => {
                 tr!("the export was not applied to it" | "the export was not applied to them" % n)
             }
-            Request::Send(_) => tr!("it was not sent" | "they were not sent" % n),
+            Request::Send(_) => tr!("not sent" | "not sent" % n),
             Request::Queue => {
                 tr!("the queue was not applied to it" | "the queue was not applied to them" % n)
             }

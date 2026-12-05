@@ -1301,6 +1301,9 @@ fn exported(file: &str, at: u64) -> crate::Exported {
         file: file.into(),
         preset: None,
         at,
+        fingerprint: None,
+        bytes: None,
+        hash: None,
     }
 }
 

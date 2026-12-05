@@ -44,6 +44,7 @@ fn run_fake_set(
                 time_shift: 0,
                 said: Default::default(),
                 seed_blend: false,
+                ours: None,
                 moved_from: None,
                 out: dir.join("out").join(format!("{n}.jpg")),
             }
@@ -1245,6 +1246,179 @@ fn a_gpu_error_in_the_lens_falls_back_and_an_unsupported_size_keeps_the_context(
         assert_eq!(b.image.data, cpu.image.data, "{limits:?}");
         assert_eq!(gpu.is_none(), device_error, "{limits:?}");
     }
+}
+
+/// A device error in the defringe (a card too small for its working
+/// set says so as an error of its own) falls back to the reference
+/// for that frame and keeps the context, as a picture the device
+/// cannot hold does. A device allowed 20 workgroups a dimension cannot
+/// run the 400x320's 25 tiles across; one whose textures stop at 256
+/// a side cannot hold it. On a picture that is not a raw, with the
+/// sharpen off, so the defringe is the one op on the device; on a
+/// device that can, it runs there. The context kept then defringes a
+/// picture small enough for it, as the reference does.
+#[test]
+fn a_gpu_error_in_the_defringe_falls_back_and_keeps_the_context() {
+    use greycard_gpu::wgpu::Limits;
+    let Some(own) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe fallback check");
+        return;
+    };
+    let frame = Arc::new(aberrated_frame(400, 320));
+    let mut quiet = Edit::default();
+    quiet.sharpen.enabled = false;
+    let input = picture_input(&develop_turned(&frame, &quiet, 0, &mut None));
+    let mut edit = quiet.clone();
+    edit.lens.enabled = true;
+    edit.lens.defringe = true;
+    edit.lens.defringe_threshold = 0.0;
+    let mut cpu = None;
+    develop_picture(&input, &edit, &mut cpu, &mut None);
+    let cpu = cpu.expect("a base");
+
+    let mut gpu = Some(own);
+    let mut base = None;
+    develop_picture(&input, &edit, &mut base, &mut gpu);
+    assert!(base.expect("a base").on_gpu, "the defringe on the device");
+
+    for limits in [
+        Limits {
+            max_compute_workgroups_per_dimension: 20,
+            ..Limits::default()
+        },
+        Limits {
+            max_texture_dimension_2d: 256,
+            ..Limits::default()
+        },
+    ] {
+        let Some(ctx) = context_with(limits.clone()) else {
+            skipped("the defringe fallback check");
+            return;
+        };
+        let mut gpu = Some(ctx);
+        let mut base = None;
+        develop_picture(&input, &edit, &mut base, &mut gpu);
+        let b = base.expect("a base");
+        assert!(!b.on_gpu, "{limits:?}");
+        assert_eq!(b.image.data, cpu.image.data, "{limits:?}");
+        assert!(gpu.is_some(), "the context is kept: {limits:?}");
+        // And the context kept still works: a picture it can take is
+        // defringed on it, as the reference does.
+        let small = picture_input(&develop_turned(
+            &Arc::new(aberrated_frame(200, 160)),
+            &quiet,
+            0,
+            &mut None,
+        ));
+        let mut reference = None;
+        develop_picture(&small, &edit, &mut reference, &mut None);
+        let reference = reference.expect("a base");
+        let mut base = None;
+        develop_picture(&small, &edit, &mut base, &mut gpu);
+        let b = base.expect("a base");
+        assert!(b.on_gpu, "on the kept context: {limits:?}");
+        let apart = b
+            .image
+            .data
+            .iter()
+            .zip(&reference.image.data)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(apart < 1e-4, "{apart} from the reference: {limits:?}");
+    }
+}
+
+/// The defringe on the device asks the card for no room, as the CA and
+/// the lens do not: its run is under the figure for a base in the
+/// making ([`crate::memory::COST`]). What it holds on the device is
+/// the picture's upload, 12 a pixel, and bands of a fixed size; with
+/// the picture it reads back into memory, 12 more, it is under the
+/// figure on unified memory from 12 MP, and its memory's share under
+/// the discrete card's at any size. Measured at two sizes past a band,
+/// the difference giving the rate and the rest the fixed part.
+#[test]
+fn the_gpu_defringe_is_under_the_making_figure() {
+    use crate::memory::COST;
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe's memory check");
+        return;
+    };
+    let held = |w: usize, h: usize| {
+        let mut image = greycard_core::image::WorkingImage::new(w, h);
+        for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let t = ((i * 7 + i / w * 13) % 17) as f32 / 170.0;
+            px.copy_from_slice(&[0.4 + t, 0.4, 0.4 - t]);
+        }
+        let options = greycard_core::develop::defringe::DefringeOptions::default();
+        let (_, _, run) = ctx
+            .defringe_run(
+                &image,
+                &options,
+                None,
+                (greycard_gpu::SUBMIT_BUDGET, &|| false),
+            )
+            .expect("a run");
+        run.held as f64
+    };
+    let (w, h0, h1) = (4096, 1536, 3072);
+    let (small, large) = (held(w, h0), held(w, h1));
+    let rate = (large - small) / (w * (h1 - h0)) as f64;
+    let fixed = small - rate * (w * h0) as f64;
+    println!(
+        "the defringe holds {rate:.2} B a pixel and {:.0} MB",
+        fixed / 1e6
+    );
+    assert!(rate < 12.5, "{rate} a pixel on the device");
+    assert!(fixed < 256e6, "{fixed} bytes whatever the size");
+    let at = |mp: f64| rate + fixed / (mp * 1e6) + 12.0;
+    assert!(
+        at(12.0) < COST.making_unified as f64,
+        "{} at 12 MP",
+        at(12.0)
+    );
+    assert!(12.0 < COST.making_memory as f64);
+}
+
+/// A walk told to give way inside the defringe on the device stops
+/// there, between its submissions, as it does inside the sharpen, and
+/// says so.
+#[test]
+fn a_walk_gives_way_inside_the_gpu_defringe() {
+    use crate::stages::{Purpose, Stage, stages};
+    use crate::walk::{Hold, Kept, NoModels, Stopped, plan, walk};
+    struct Inside(std::cell::Cell<usize>);
+    impl Hold for Inside {
+        fn give_way_inside(&self, stage: &Stage) -> bool {
+            assert!(matches!(stage, Stage::Defringe(_)), "{}", stage.name());
+            self.0.set(self.0.get() + 1);
+            true
+        }
+    }
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe's give-way");
+        return;
+    };
+    let frame = Arc::new(aberrated_frame(400, 320));
+    let mut edit = Edit::default();
+    edit.sharpen.enabled = false;
+    let input = picture_input(&develop_turned(&frame, &edit, 0, &mut None)).walked();
+    edit.lens.enabled = true;
+    edit.lens.defringe = true;
+    let mut steps = stages(&edit, &Purpose::Viewport, &input.facts(0), None);
+    steps.steps.truncate(steps.at(Keep::Base).unwrap() + 1);
+    let places = plan(&steps, &Purpose::Viewport, true);
+    let hold = Inside(std::cell::Cell::new(0));
+    let stopped = walk(
+        &steps,
+        &places,
+        &input,
+        &mut Kept::new(),
+        &mut NoModels,
+        &mut Some(ctx),
+        &hold,
+    );
+    assert!(matches!(stopped, Err(Stopped::GaveWay("defringe"))));
+    assert_eq!(hold.0.get(), 1);
 }
 
 /// The Detail section on the GPU: a move runs the local contrast
@@ -7717,6 +7891,7 @@ fn a_set_short_by_the_engines_own_sets_waits_for_nothing() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: dir.join(format!("waits-none-{i}.jpg")),
             moved_from: None,
         }
@@ -7790,6 +7965,7 @@ fn a_set_short_of_the_card_waits_once() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: dir.join(format!("waits-once-{i}.jpg")),
             moved_from: None,
         }
@@ -8135,6 +8311,7 @@ fn a_set_short_of_the_card_gives_it_back_once() {
         time_shift: 0,
         said: Default::default(),
         seed_blend: false,
+        ours: None,
         out: dir.join(format!("short-set-{i}.jpg")),
         moved_from: None,
     };
@@ -8156,7 +8333,8 @@ fn a_set_short_of_the_card_gives_it_back_once() {
 /// A set of two frames, each with a big removal the card is short of
 /// at 1024 and nothing to give back: the first frame is refused at 1024
 /// after its tries and tried again, where it runs at 512; the second,
-/// its set met short, falls to 512 at once. Both are written.
+/// its set met short, falls to 512 at once. Both are written, and with
+/// no fingerprint: a card with the room would make other files.
 #[test]
 fn a_set_short_of_1024_alone_is_written_at_512() {
     const GIB: u64 = 1 << 30;
@@ -8165,8 +8343,11 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
     let tx = Mutex::new(tx);
     let worker = Worker::new(move |o| {
         if let Outcome::SetFrameDone { done, .. } = o {
-            let failed = matches!(done, crate::queue::Done::Failed { .. });
-            tx.lock().unwrap().send(failed).unwrap();
+            let printed = match &done {
+                crate::queue::Done::Exported { proof, .. } => Some(proof.fingerprint.is_some()),
+                _ => None,
+            };
+            tx.lock().unwrap().send(printed).unwrap();
         }
     });
     worker.fill_by_test(0.9);
@@ -8197,6 +8378,7 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         time_shift: 0,
         said: Default::default(),
         seed_blend: false,
+        ours: None,
         out: dir.join(format!("short-set-big-{i}.jpg")),
         moved_from: None,
     };
@@ -8205,10 +8387,10 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         frames: vec![frame(0), frame(1)],
     });
     for i in 0..2 {
-        let failed = rx
+        let printed = rx
             .recv_timeout(std::time::Duration::from_secs(120))
             .expect("a frame done");
-        assert!(!failed, "frame {i} written at 512");
+        assert_eq!(printed, Some(false), "frame {i} written at 512, unprinted");
     }
     worker.stop();
     crate::testing::remove_dir_retry(&dir);
@@ -8269,6 +8451,7 @@ fn a_canceled_set_is_not_tried_again_at_512() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: dir.join("short-set-cancel.jpg"),
             moved_from: None,
         }],
@@ -10170,6 +10353,7 @@ fn a_set_queued_behind_another_sees_its_last_file() {
             time_shift: 0,
             said: Default::default(),
             seed_blend: false,
+            ours: None,
             out: out.clone(),
             moved_from: None,
         };
@@ -10211,6 +10395,112 @@ fn a_set_queued_behind_another_sees_its_last_file() {
     }
 }
 
+/// Overwrite if changed on the worker: a frame's file is recorded by
+/// its size, its bytes' hash, and the fingerprint of what made it; the
+/// same frame again passes it over; a label changed since writes it
+/// again; a file of the same size put there since is written beside;
+/// and a frame written without a look its edit names is recorded with
+/// no fingerprint, so no export after takes it for current.
+#[test]
+fn overwrite_if_changed_passes_over_only_its_own_current_file() {
+    use crate::queue::{Done, Ours, Proof};
+    let (dir, paths) = dngs("if-changed", &["frame.dng"], 320, 240);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let worker = Worker::new(move |o| {
+        if let Outcome::SetFrameDone { done, .. } = o {
+            tx.lock().unwrap().send(done).unwrap();
+        }
+    });
+    let out = dir.join("out.jpg");
+    let frame = |edit: Edit, meta: &greycard_edit::Meta, ours: Option<Ours>| crate::queue::Frame {
+        source: paths[0].clone(),
+        edit,
+        version: None,
+        turn: 0,
+        time_shift: 0,
+        said: Box::new(greycard_render::export::said_of(meta)),
+        seed_blend: false,
+        ours,
+        out: out.clone(),
+        moved_from: None,
+    };
+    let export = |frame: crate::queue::Frame| {
+        let set = Arc::new(crate::queue::Set::new(
+            1,
+            None,
+            greycard_render::export::Settings::default(),
+            greycard_render::export::OnExists::OverwriteIfChanged,
+        ));
+        worker.send(Job::ExportSet {
+            set,
+            frames: vec![frame],
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the worker answers")
+    };
+    let ours_of = |proof: &Proof| Ours {
+        bytes: proof.bytes.unwrap(),
+        written: vec![crate::queue::Written {
+            hash: proof.hash.clone().unwrap(),
+            fingerprint: proof.fingerprint.clone(),
+        }],
+    };
+    let meta = greycard_edit::Meta::default();
+
+    let first = export(frame(Edit::default(), &meta, None));
+    let Done::Exported { path, proof, .. } = &first else {
+        panic!("{first:?}")
+    };
+    assert_eq!(*path, out);
+    assert!(proof.fingerprint.is_some(), "nothing left out: {proof:?}");
+    let (bytes, hash) = crate::queue::hash_file(&out).unwrap();
+    assert_eq!(
+        (proof.bytes, proof.hash.as_ref()),
+        (Some(bytes), Some(&hash))
+    );
+    let ours = ours_of(proof);
+
+    let again = export(frame(Edit::default(), &meta, Some(ours.clone())));
+    assert_eq!(again, Done::Skipped { path: out.clone() });
+
+    let labeled = greycard_edit::Meta {
+        label: greycard_edit::meta::Label::Red,
+        ..meta.clone()
+    };
+    let relabeled = export(frame(Edit::default(), &labeled, Some(ours.clone())));
+    let Done::Exported { path, proof, .. } = &relabeled else {
+        panic!("{relabeled:?}")
+    };
+    assert_eq!(*path, out, "written over: it was ours");
+    let ours = ours_of(proof);
+
+    let theirs = vec![0x5au8; ours.bytes as usize];
+    std::fs::write(&out, &theirs).unwrap();
+    let beside = export(frame(Edit::default(), &labeled, Some(ours.clone())));
+    let Done::Exported { path, .. } = &beside else {
+        panic!("{beside:?}")
+    };
+    assert_ne!(*path, out, "a stranger of our size is written beside");
+    assert_eq!(std::fs::read(&out).unwrap(), theirs, "and left as it was");
+
+    let mut wants = Edit::default();
+    wants.look_lut.lut = greycard_edit::look::LutChoice::Named("Nowhere here".into());
+    wants.look_lut.strength = 1.0;
+    let without = export(frame(wants, &labeled, None));
+    let Done::Exported {
+        left_out, proof, ..
+    } = &without
+    else {
+        panic!("{without:?}")
+    };
+    assert!(!left_out.is_empty(), "the look is not here");
+    assert_eq!(proof.fingerprint, None, "{proof:?}");
+    assert!(proof.hash.is_some());
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A set's frames are written on the writer's thread, said from there,
 /// where the machine has room for a frame beside the next develop; with
 /// too little free, or nothing read of it, each is written and said on
@@ -10245,6 +10535,7 @@ fn a_set_s_frames_are_written_beside_the_next_develop_with_room() {
                 time_shift: 0,
                 said: Default::default(),
                 seed_blend: false,
+                ours: None,
                 out: dir.join(format!("beside-{i}.jpg")),
                 moved_from: None,
             })

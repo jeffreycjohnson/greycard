@@ -7,6 +7,25 @@ the reasoning lives in `docs/notes.md`.
 
 ## Bugs
 
+- [ ] On Metal the window parts from the CPU by up to 33 levels at one
+      to five pixels of the parity sweep's small frames, each with
+      Black & White, a look table, and masks; skipping Light, the
+      point curves, or Black & White clears it. Real frames stay
+      within a level. Find the stage on a Mac
+- [ ] The GPU AMaZE is not the same twice on a real card: on an RTX
+      5070 Ti two runs of one build match on 1035 of 1698 outputs,
+      the differences at x mod 128 in 32 to 63, within the tests'
+      tolerance; bit-exact on the software device. Look for a race
+      or an unset read at the tile columns
+- [ ] A Mac's tagged window (§816), not yet run: System on an sRGB
+      display, and a window moved to a second display
+- [ ] A Mac window closed full screen with no folder to reopen comes
+      back windowed: the open dialog and the full-screen restore
+      fire together
+- [ ] On a Mac at 105% scale a glyph of a centered label sits a pixel
+      off its row (`text_pixel_grid`), drawn with the system's face
+- [ ] CI's Mac leg requires no GPU, so the viewport's tests have
+      never run on Metal there
 - [ ] Homebrew's cask (homebrew-cask, `greycard`) reads each release:
       the DMGs' names, the app's name, and the minimum macOS are its
       contract, and a raised minimum needs the cask edited by hand.
@@ -359,12 +378,23 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] The Mac's window color fix, hand-tested, then landed (issue
-      376; branch `mac-layer-space`)
-- [ ] A hand run on a Mac and on Windows: Metal and DX12 have not
-      drawn §806's shader variants
-- [ ] The strings still owed a sign-off
+- [ ] HEIC on a Mac: a cut file refused (branch `heic-mac-fix`), run
+      on a Mac
+- [ ] The fill's memory on a Mac: the give-back before the next
+      develop (branch `fill-memory-mac-fix`), run on a Mac
+- [ ] The profiled denoise on the GPU (PR 397): its give-way, then
+      the real card
+- [ ] The outside fixes waiting on review (PRs 402 to 416, 427)
+- [ ] A hand run on Windows: DX12 has not drawn §806's shader
+      variants
+- [ ] One string still owed a sign-off: the learned denoise off
+      this graphics card
+- [ ] The gates green on the last landing
 - [ ] The fuzz lockfile and the version bumped together
+
+In if ready by the cut, else 0.15.0: HEIC by libheif on Linux and
+Windows (branch `heif-libheif`; wants a Fuji file), and X-Trans CA
+on the GPU (PR 400, with process 7).
 
 
 ### Speed
@@ -689,7 +719,11 @@ ask for first.
       new words (§639)
 - [ ] A DNG's own embedded hue map and look table on the embedded
       route, which reads the matrices only (§639); a Pixel 9's own
-      render stays 9 to 13 ΔE00 from its preview without it (§808)
+      render stays 9 to 13 ΔE00 from its preview without it (§808).
+      With it, a DNG's tone curve offered where the file has no gain
+      table, and a GainMap in OpcodeList3 applied after the demosaic:
+      Adobe-converted drone DNGs open flat and green without the
+      three (issue 422)
 - [ ] An Adobe lens profile's off-center optic and its green-channel
       and tangential chromatic terms, unmapped in §497 (a center field
       in core's LensCorrection first)
@@ -1013,7 +1047,8 @@ brackets and the panorama to shoot for testing are in
       per-frame learned denoiser offered in the action and the command
       line; the measurement on a real tripod bracket
 - [ ] Phase 2's leftovers (§530): a merge in strips so the 100 MP cap
-      can go (a 20-frame handheld set is refused only after its walk);
+      can go (a 20-frame handheld set is refused only after its walk;
+      two shifted 61 MP frames are refused, issue 417);
       a sphere; the uncropped canvas; the learned denoise on by default
       once the store offers the tier; the lock check against a merge
       started in the same microseconds
@@ -1112,7 +1147,7 @@ clears or a tester asks for it.
 - [ ] A CJK region's typeface for a user whose window is in another
       language (from the system's locale), and in the watermark's
       own font collection (§727)
-- [ ] The draft catalogs (de, es, it, ja, ko, nl, pl, pt_BR, zh_CN,
+- [ ] The draft catalogs (de, es, it, ja, ko, pl, pt_BR, zh_CN,
       zh_TW) read by native speakers; each has its glossary and the
       choices most in doubt listed for the reader. Spanish first in
       doubt: "sección" for a section of the develop panel, where a
@@ -1667,6 +1702,12 @@ clears or a tester asks for it.
       paths, so `immich upload` (or any other tool, a Flickr uploader
       among them: issue 265) takes the developed picture; the destination folder for a watched library is the
       pool's naming-and-destination item. Waits on the XMP check (§195)
+- [ ] Edit in handing a raw-taking app a raw we cannot read, an
+      unknown camera's: the hand-over needs no decode (PR 322's
+      thread)
+- [ ] An export's encode and write timed in the log beside the
+      develop's stages: about a second a frame at 45 MP is unsaid
+      (issue 425)
 - [ ] Edit in, the rest of it (§499, §577): the edited TIFF's watch
       kept while the file is listed rather than an hour; what a raw
       tool writes back (PR 323) in the guide; a DNG any app writes
@@ -1731,7 +1772,8 @@ clears or a tester asks for it.
 - [ ] The crop frame easier to take hold of: an edge is grabbed along
       its whole length today, but a tester found only the corners
       (reddit, 2026-11-14); measure the edges' reach, widen it, and
-      show the resize cursor over it
+      show the resize cursor over it; the corners too, which
+      answer only within 10 px, fiddly on a trackpad (issue 401)
 - [ ] Level quicker to reach in the crop: a key for it, and a drag
       with a modifier or the right button that draws the ruler
       without the button first (reddit, 2026-11-14)
@@ -1784,13 +1826,30 @@ clears or a tester asks for it.
       20.04 on Wayland); how it was installed and started not yet
       known
 - [ ] A `{lens}` token and other EXIF fields in an export's and an
-      import's names, and the file's date chosen over the capture
-      date (issue 382)
+      import's names, the camera's model alone, the last digits of
+      the camera's file name, and the file's date chosen over the
+      capture date (issue 382)
+- [ ] A second pass over the roots once the launch's watch is up, and
+      over a root back from a lost disk; a watch that fails to start
+      retried, not only logged (after issue 398)
+- [ ] The grid header's filters chosen by the user, so one never
+      used takes no room (discussion 59)
+- [ ] A setting for which lens source From the file prefers, lensfun
+      or an LCP (issue 386)
+- [ ] A key that steps frames while a slider or the crop holds the
+      arrows (issue 387)
+- [ ] The export's Folder row offers the frame's own folder again
+      once a folder was chosen (issue 389)
+- [ ] A DNG that carries the edit to another program (issue 352)
+- [ ] A quick region for the scopes on any tab, no mask made, with a
+      key to turn it on and off (discussion 59)
+- [ ] A setting to show our own develop in the grid for a frame not
+      yet edited, in place of the camera's JPEG (discussion 385)
 - [ ] A lens named by hand for a frame whose file names none, a
       manual lens, written as the export's LensModel (issue 343)
-- [ ] An export's "If it exists" gains Overwrite if changed, skipping
-      a frame not changed since its last export, as darktable has it
-      (issue 293, PR 338). With the Name's folders (§792) the Name
+- [ ] The grid's Exported mark telling a stale export from a current
+      one, or a filter for it, now that a record knows (§817)
+- [ ] With the Name's folders (§792) the Name
       wants the date's parts as tokens, `{yyyy}`, `{mm}`, and `{dd}`
       as the import has them, for a year and month tree (issue 297)
 - [ ] A new frame read off the card once at import: its probe maps
@@ -2206,7 +2265,8 @@ clears or a tester asks for it.
       guide (issue 155)
 - [ ] The Library's roots in name order, or an order to choose: they
       stand in the order added, which reads as disorder to someone
-      who added each shoot as its own root (issue 154)
+      who added each shoot as its own root (issue 154, discussion
+      59)
 - [ ] `.greycard` off the name of an export written beside its raw
       (issue 116, 2026-11-10). Today the tag is also what keeps
       `IMG_0001.jpg` from being paired with `IMG_0001.CR3` as the
@@ -2285,6 +2345,14 @@ clears or a tester asks for it.
       label is cut short (issue 127; §642: three French labels are cut
       at the default panel width); the labels' one width, with a cap,
       landed in §672
+- [ ] A preset previewed while the pointer rests on its row, as a
+      look is (§327); a preset needs a develop where a look swaps a
+      table (issue 419)
+- [ ] A mark on the presets the edit now matches, every section a
+      preset carries equal to the frame's, so several may show
+      (issue 424); and a key for Reset to Original (issue 423)
+- [ ] The `.gcp` preset format written down in the guide: it is
+      plain JSON, and nothing says so (issue 420)
 - [ ] Presets given more room on the left: a tab of its own or a
       list dragged taller, judged after the left pane's rework (issue
       133, 2026-11-12)

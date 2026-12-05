@@ -145,9 +145,8 @@ pub(crate) fn filling_words(name: &str, made: usize, of: usize, lesser: bool) ->
     if lesser {
         // Status line: a Best or Fast fill whose window is past the
         // remove's largest, made by Patch's model instead.
-        // WORDING PENDING the user's approval.
         tr!(
-            "developing... {name} is too large for the remove, so Patch is at work on it",
+            "developing... {name} is too large for remove, using Patch instead",
             name = name
         )
     } else if of > 1 {
@@ -594,7 +593,6 @@ pub(crate) fn show_learned_unavailable(app: &App) {
 pub(crate) fn learned_missed(learned: &LearnedReport) -> String {
     match learned {
         LearnedReport::Missing(_) | LearnedReport::Failed(_) => {
-            // WORDING PENDING the user's approval.
             tr!("learned: failed to run")
         }
         LearnedReport::Unavailable(why) if *why != greycard_engine::stages::OFF_CARD => {
@@ -999,7 +997,6 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     } else {
                         tracing::debug!("learned denoiser failed: {message}; the engine's denoise");
                     }
-                    // WORDING PENDING the user's approval.
                     without.push(tr!("learned denoise failed"));
                 }
                 LearnedReport::Unavailable(why) => {
@@ -1083,7 +1080,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 if fills.short.iter().any(|(n, ..)| n == name) {
                     continue;
                 }
-                // WORDING PENDING the user's approval. Why is the log's.
+                // Why is the log's.
                 without.push(tr!(
                     "{name} left as it was: the fill model failed",
                     name = name
@@ -1883,6 +1880,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     seconds,
                     note,
                     left_out,
+                    proof,
                 } => {
                     tracing::info!("exported {at}: {} in {seconds:.2} s", path.display());
                     if let Some(note) = &note {
@@ -1907,6 +1905,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         version.as_deref(),
                         &path,
                         set.preset.clone(),
+                        proof,
                     );
                 }
                 queue::Done::Skipped { path } => {
@@ -2404,6 +2403,36 @@ pub(crate) fn set_stems(st: &State, frames: &SetFrames, pattern: &str) -> Vec<St
     stems
 }
 
+/// The sidecar of the file at `source` as an export reads it: the one
+/// the window holds for a file it lists and has read, and otherwise the
+/// one beside it, since a row standing in for an unread sidecar
+/// carries no records.
+fn with_frame_sidecar<R>(
+    st: &State,
+    source: &Path,
+    f: impl FnOnce(&greycard_edit::Sidecar) -> R,
+) -> Option<R> {
+    let read = |idx: usize| st.from_row.get(idx).is_none_or(|r| r.read);
+    match st.file_by_path(source) {
+        Some(idx) if read(idx) => Some(f(&st.sidecars[idx])),
+        _ => greycard_edit::Sidecar::load_as_file(source)
+            .ok()
+            .flatten()
+            .map(|s| f(&s)),
+    }
+}
+
+/// [`queue::ours`] of the frame of `source` and `version` for `out`.
+fn frame_ours(
+    st: &State,
+    source: &Path,
+    version: Option<&queue::Version>,
+    out: &Path,
+) -> Option<queue::Ours> {
+    let version = version.map(|v| v.id.as_str());
+    with_frame_sidecar(st, source, |s| queue::ours(s, version, out)).flatten()
+}
+
 /// Send `frames` to the worker as a set, into `folder`, or with none
 /// into `sub` under each file's folder or beside each file, each under
 /// its stem of `stems` ([`set_stems`]), and hold the set to cancel it.
@@ -2413,6 +2442,18 @@ pub(crate) fn start_set(
     app: &App,
     set: Pending,
     on_exists: export::OnExists,
+) -> Option<Arc<queue::Set>> {
+    start_set_beside(st, app, set, on_exists, Vec::new())
+}
+
+/// [`start_set`], the files `beside` names written beside what is
+/// there ([`queue::Set::beside`]).
+fn start_set_beside(
+    st: &mut State,
+    app: &App,
+    set: Pending,
+    on_exists: export::OnExists,
+    beside: Vec<PathBuf>,
 ) -> Option<Arc<queue::Set>> {
     let Pending {
         frames,
@@ -2451,23 +2492,30 @@ pub(crate) fn start_set(
         .into_iter()
         .zip(outs)
         .map(
-            |((source, edit, turn, seed_blend, version), (out, moved_from))| queue::Frame {
-                time_shift: time_shift_of(st, &source),
-                said: Box::new(said_of(st, &source)),
-                source,
-                edit,
-                version,
-                turn,
-                seed_blend,
-                out,
-                moved_from,
+            |((source, edit, turn, seed_blend, version), (out, moved_from))| {
+                let ours = (on_exists == export::OnExists::OverwriteIfChanged)
+                    .then(|| frame_ours(st, &source, version.as_ref(), &out))
+                    .flatten();
+                queue::Frame {
+                    time_shift: time_shift_of(st, &source),
+                    said: Box::new(said_of(st, &source)),
+                    source,
+                    edit,
+                    version,
+                    turn,
+                    seed_blend,
+                    ours,
+                    out,
+                    moved_from,
+                }
             },
         )
         .collect();
     let set = Arc::new(
         queue::Set::new(frames.len(), folder, settings, on_exists)
             .with_preset(preset)
-            .with_sub(sub),
+            .with_sub(sub)
+            .with_beside(beside),
     );
     tracing::info!(
         "exporting {} {}: {}",
@@ -2517,25 +2565,42 @@ pub(crate) struct Pending {
 }
 
 /// `start_set`, unless the policy is Overwrite and some of the files
-/// the set would write are there: then the overwrite sheet names every
-/// one of them and the set waits for its answer. Only an export the
-/// editor names the files of comes here; a file the desktop's chooser
-/// named was confirmed in the chooser. The set's stems are named once,
-/// so the question and the set take the same names.
+/// the set would write are there, or the policy is OverwriteIfChanged
+/// and some of those are not the frame's own, as its newest record for
+/// the file says it wrote it ([`queue::ours`]): then the overwrite
+/// sheet names every one of them and the set waits for its answer. A
+/// file the record says is ours is hashed on the worker before it is
+/// passed over or written over, and one that hashes otherwise is
+/// written beside ([`queue::resolve`]): nobody's file is written over
+/// unasked. Only an export the editor names the files of comes here; a
+/// file the desktop's chooser named was confirmed in the chooser. The
+/// set's stems are named once, so the question and the set take the
+/// same names.
 fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnExists) {
-    if on_exists == export::OnExists::Overwrite {
-        let there: Vec<PathBuf> = queue::named_as(
+    if matches!(
+        on_exists,
+        export::OnExists::Overwrite | export::OnExists::OverwriteIfChanged
+    ) {
+        let outs = queue::named_as(
             &set_sources(&set.frames),
             &set.stems,
             set.folder.as_deref(),
             set.sub.as_deref(),
             set.settings.format,
             on_exists,
-        )
-        .into_iter()
-        .map(|(path, _)| path)
-        .filter(|p| p.exists())
-        .collect();
+        );
+        let there: Vec<PathBuf> = set
+            .frames
+            .iter()
+            .zip(outs)
+            .filter_map(|((source, _, _, _, version), (path, _))| {
+                let ours = || {
+                    on_exists == export::OnExists::OverwriteIfChanged
+                        && frame_ours(st, source, version.as_ref(), &path).is_some()
+                };
+                (path.exists() && !ours()).then_some(path)
+            })
+            .collect();
         if !there.is_empty() {
             let title = match there.as_slice() {
                 [one] => tr!("{name} is there already", name = file_name(one)),
@@ -2553,29 +2618,38 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
             // One question at a time: another Export waits for this.
             st.work.export_choosing = true;
             st.work.export_pending = Some(set);
+            st.work.export_pending_policy = on_exists;
+            st.work.export_pending_there = there;
             return;
         }
     }
     start_set(st, app, set, on_exists);
 }
 
-/// The overwrite sheet's answer: 0 no, 1 keep both (the set under
-/// Increment), 2 overwrite.
+/// The overwrite sheet's answer: 0 no, 1 keep both, 2 overwrite (under
+/// the policy that opened the sheet). Keep both under Overwrite puts the
+/// set under Increment: every file there was named, and one put there
+/// since goes beside too. Under Overwrite if changed only the files the
+/// sheet named go beside; the rest are the frames' own, and keep the
+/// policy, so one stranger among a set does not double the set.
 fn overwrite_answered(st: &mut State, app: &App, answer: i32) {
     app.set_overwrite_open(false);
+    let there = std::mem::take(&mut st.work.export_pending_there);
     let Some(p) = st.work.export_pending.take() else {
         return;
     };
-    let on_exists = match answer {
-        1 => export::OnExists::Increment,
-        2 => export::OnExists::Overwrite,
+    let policy = st.work.export_pending_policy;
+    let (on_exists, beside) = match answer {
+        1 if policy == export::OnExists::OverwriteIfChanged => (policy, there),
+        1 => (export::OnExists::Increment, Vec::new()),
+        2 => (policy, Vec::new()),
         _ => {
             st.work.export_choosing = false;
             app.set_status(tr!("export canceled").into());
             return;
         }
     };
-    start_set(st, app, p, on_exists);
+    start_set_beside(st, app, p, on_exists, beside);
 }
 
 /// The Subfolder field as the export reads it: the line under the

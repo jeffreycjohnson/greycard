@@ -148,7 +148,11 @@ impl Cache {
         match answer(&path, prepared) {
             Some(rgb) => {
                 // Read now, so the budget keeps it over one not read.
-                if let Ok(f) = std::fs::File::open(&path) {
+                // Opened for writing, not read-only: on Windows
+                // `set_modified` needs the attribute-write access a
+                // read-only handle does not have, and without it the
+                // touch fails and the cache's LRU is a FIFO.
+                if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
                     let _ = f.set_modified(SystemTime::now());
                 }
                 Some(rgb)

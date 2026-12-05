@@ -48,6 +48,8 @@ thread_local! {
     /// run in place, while this is set.
     pub(super) static HOLD_CHECKS: RefCell<bool> = const { RefCell::new(false) };
     pub(super) static CHECKS_SENT: RefCell<Vec<(PathBuf, Check)>> = const { RefCell::new(Vec::new()) };
+    /// No thread can be had for a watcher's build while this is set.
+    pub(super) static NO_BUILD_THREAD: RefCell<bool> = const { RefCell::new(false) };
 }
 
 /// The looks queued while held, run and landed, as the thread and

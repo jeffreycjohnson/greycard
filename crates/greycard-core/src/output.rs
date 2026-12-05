@@ -15,18 +15,27 @@ pub enum OnExists {
     Increment,
     /// Write over it.
     Overwrite,
+    /// Write over it when the destination file does not match what this
+    /// export would write; leave it when it already matches.
+    OverwriteIfChanged,
     /// Leave it and write nothing.
     Skip,
 }
 
 impl OnExists {
-    pub const ALL: [OnExists; 3] = [OnExists::Increment, OnExists::Overwrite, OnExists::Skip];
+    pub const ALL: [OnExists; 4] = [
+        OnExists::Increment,
+        OnExists::Overwrite,
+        OnExists::OverwriteIfChanged,
+        OnExists::Skip,
+    ];
 
     /// The name the panel shows and the settings file keeps.
     pub fn name(self) -> &'static str {
         match self {
             OnExists::Increment => "Increment",
             OnExists::Overwrite => "Overwrite",
+            OnExists::OverwriteIfChanged => "Overwrite if changed",
             OnExists::Skip => "Skip",
         }
     }
@@ -34,19 +43,40 @@ impl OnExists {
     /// A name from the panel, the settings file or the command line;
     /// how it is capitalized is no matter.
     pub fn from_name(name: &str) -> Option<Self> {
+        let trimmed = name.trim();
+        let normalized: String = trimmed
+            .chars()
+            .map(|c| if c == '-' || c == '_' { ' ' } else { c })
+            .collect();
         Self::ALL
             .into_iter()
-            .find(|p| p.name().eq_ignore_ascii_case(name.trim()))
+            .find(|p| p.name().eq_ignore_ascii_case(&normalized))
     }
 
     /// Where a write to `path` should go under this policy, and what
-    /// that says about what was there.
+    /// that says about what was there. For [`OnExists::OverwriteIfChanged`],
+    /// callers that know whether the destination file already matches
+    /// what this export would write should call [`Self::resolve_for`];
+    /// this assumes changed.
     pub fn resolve(self, path: &Path) -> Resolved {
+        self.resolve_for(path, false)
+    }
+
+    /// Like [`Self::resolve`], with `unchanged` saying whether the
+    /// destination file already matches what this export would write.
+    pub fn resolve_for(self, path: &Path, unchanged: bool) -> Resolved {
         if !path.exists() {
             return Resolved::Free(path.to_path_buf());
         }
         match self {
             OnExists::Overwrite => Resolved::Replaced(path.to_path_buf()),
+            OnExists::OverwriteIfChanged => {
+                if unchanged {
+                    Resolved::Skipped(path.to_path_buf())
+                } else {
+                    Resolved::Replaced(path.to_path_buf())
+                }
+            }
             OnExists::Skip => Resolved::Skipped(path.to_path_buf()),
             // No free name in ten thousand is not a reason to write
             // over the picture that is there; it is a reason to say so.

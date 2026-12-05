@@ -300,6 +300,7 @@ pub fn plan(
     rows.dedup();
 
     let mut frames = Vec::with_capacity(rows.len());
+    let mut sidecars = Vec::with_capacity(rows.len());
     let mut waiting = Vec::new();
     for &i in &rows {
         let source = files[i].clone();
@@ -395,9 +396,11 @@ pub fn plan(
             time_shift: sidecar.meta.time_shift,
             said: Box::new(export::said_of(&sidecar.meta)),
             seed_blend: seed,
+            ours: None,
             out: PathBuf::new(),
             moved_from: None,
         });
+        sidecars.push(sidecar);
     }
 
     let (folder, settings, preset_name) = if into_folder {
@@ -438,11 +441,18 @@ pub fn plan(
         }
         (None, settings, preset_name)
     };
+    let on_exists = sheet.on_exists();
+    if on_exists == export::OnExists::OverwriteIfChanged {
+        for (frame, sidecar) in frames.iter_mut().zip(&sidecars) {
+            let version = frame.version.as_ref().map(|v| v.id.as_str());
+            frame.ours = queue::ours(sidecar, version, &frame.out);
+        }
+    }
     Ok(Plan {
         frames,
         folder,
         settings,
-        on_exists: sheet.on_exists(),
+        on_exists,
         preset: preset_name,
         placement: write_sidecars.then_some(placement),
         xmp: req.xmp_sidecars || remembered.xmp_sidecars,
@@ -589,6 +599,7 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
                         seconds,
                         note,
                         left_out: missing,
+                        proof,
                     } => {
                         tracing::info!("exported {at}: {} in {seconds:.2} s", path.display());
                         if let Some(note) = note {
@@ -607,11 +618,7 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
                             missing_other += 1;
                         }
                         if let Some(placement) = placement {
-                            let exported = greycard_edit::Exported {
-                                file: path.to_string_lossy().into_owned(),
-                                preset: set.preset.clone(),
-                                at: now(),
-                            };
+                            let exported = proof.record(&path, set.preset.clone(), now());
                             if greycard_library::export_record::record_export_on_disk(
                                 &source,
                                 &edit,
