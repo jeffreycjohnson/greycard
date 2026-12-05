@@ -115,6 +115,12 @@ impl Held {
 /// in memory and 2.7 GB on the device less the base's 12: 45. Charged
 /// 45 on unified memory, 18 (the Mac's) on a discrete card.
 ///
+/// The profiled denoise on the device, later in the making, holds its
+/// answer in memory (12) and on the device one picture (12), and the
+/// pyramid or its bands within 256 MiB: worked out, not measured, 27.5
+/// on the device at 24 MP and 18.4 at 61 MP, where it held 40 before it
+/// was banded. A discrete card is asked for it first (`ai::op_room`).
+///
 /// On the CPU (lavapipe, no device lent): the open frame 23.6 at rest
 /// (the base and the developed picture, three f32 each, the viewport's
 /// halves), and a base in the making 32.6 over it. Without a device the

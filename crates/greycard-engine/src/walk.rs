@@ -2938,7 +2938,18 @@ fn device_run(
                 ));
             }
             if let Some(model) = prepared.noise_model() {
-                ctx.denoise_profiled(rgb, prepared.width, prepared.height, &model, options)?;
+                // Its working set asked of the card first, as a model's
+                // run is: short, the CPU's for the frame.
+                let room = |need| crate::ai::op_room(need, "the denoise", || ctx.release());
+                let terms = greycard_gpu::DenoiseTerms { room: &room };
+                ctx.denoise_profiled(
+                    rgb,
+                    prepared.width,
+                    prepared.height,
+                    &model,
+                    options,
+                    &terms,
+                )?;
             }
             walked
                 .seconds
@@ -4308,6 +4319,53 @@ mod tests {
         assert_eq!(failed.places[later], Place::Gpu, "the rest stays there");
         let cpu = go(&on_cpu, &mut gpu);
         assert!(picture(&failed).data == picture(&cpu).data);
+    }
+
+    /// A denoise asks the card for its working set before it makes
+    /// any of it: on a card short of it, after the kept working sets
+    /// are given back and the card asked again, it is the CPU's for the
+    /// frame, the device kept; with the room after the give-back, the
+    /// device's.
+    #[test]
+    fn a_denoise_the_card_has_no_room_for_is_the_cpu_s() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let input = Input::Raw(frame_of(640, 480, [1.0, 1.0]));
+        let mut e = edit();
+        e.lens.defringe = false;
+        let purpose = Purpose::Export(Box::default());
+        let steps = stages::stages(&e, &purpose, &input.facts(0), None);
+        let at = steps
+            .steps
+            .iter()
+            .position(|s| matches!(s, Step::Op(Stage::Denoise(_))))
+            .expect("the edit denoises");
+        let on_device = plan(&steps, &purpose, true);
+        let mut on_cpu = on_device.clone();
+        on_cpu[at] = Place::Cpu;
+        let go = |places: &[Place], gpu: &mut Option<greycard_gpu::Context>| {
+            walk(
+                &steps,
+                places,
+                &input,
+                &mut Kept::new(),
+                &mut NoModels,
+                gpu,
+                &NoHold,
+            )
+            .expect("the develop goes on")
+        };
+        crate::ai::set_free_by_test(Some(vec![Some(0)]));
+        let short = go(&on_device, &mut gpu);
+        crate::ai::set_free_by_test(Some(vec![Some(0), Some(u64::MAX)]));
+        let given_back = go(&on_device, &mut gpu);
+        crate::ai::set_free_by_test(None);
+        assert!(gpu.is_some(), "the device is kept");
+        assert_eq!(short.places[at], Place::Cpu);
+        assert_eq!(given_back.places[at], Place::Gpu);
+        let cpu = go(&on_cpu, &mut gpu);
+        assert!(picture(&short).data == picture(&cpu).data);
     }
 
     /// A demosaic the device declines falls back to the CPU's for the

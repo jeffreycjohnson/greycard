@@ -21,9 +21,16 @@ the reference. The residual band ratios, which run the means on a
 
 ## The kernels
 
-The run holds three pictures the frame's size, as R32Float array
-textures: a 40 MP frame's storage planes are past the 128 MiB a
-storage buffer may bind.
+The run holds one picture the frame's size, the means' answer, as an
+R32Float array texture (a 40 MP frame's storage planes are past the
+128 MiB a storage buffer may bind), and beside it bands of rows within
+256 MiB: the frame goes up a band at a time for the means, and the
+wavelets run a band of rows at a time over the reach of the scales
+after it, so a band is the whole frame's run to the bit. That is 27.5
+bytes a pixel at 24 MP and 18.4 at 61 MP, where three pictures and the
+pyramid held about 40. The card is asked for the bytes first, as a
+model's run asks it, its kept working sets given back before a second
+ask; short, the frame's denoise is the CPU's.
 
 - **The means**, a workgroup a tile of 16 by 16. The tile and its reach
   (search radius plus patch radius, at most 8) are loaded once and
@@ -41,7 +48,7 @@ storage buffer may bind.
 - **Each scale**, a pixel a thread: the guarded 5x5 blur at the scale's
   spacing into the other picture, and its detail, soft-thresholded
   against the grid interpolated between tile centers, added to the
-  sums, which are the upload's texture from the first scale on.
+  band's sums.
 - **The finish** sums the residue and the detail, rotates back and
   leaves the stabilized space.
 

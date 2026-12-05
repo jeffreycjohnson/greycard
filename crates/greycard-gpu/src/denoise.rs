@@ -8,13 +8,19 @@
 //! `denoise.wgsl`; what they run, every setting and threshold, is the
 //! reference's own [`Plan`], resolved on the CPU from the same values.
 //!
-//! A run holds three pictures the frame's size: the upload, which ends
-//! as the wavelets' sums, and two the means and the à trous scales
-//! write in turn. The means transform as they load, and write luma and
-//! chroma for the wavelets or, alone, the answer; the pyramid's levels
-//! make the variance grids a scale at a time; each scale blurs one
-//! picture into the other and adds its shrunk detail to the sums; the
-//! last kernel sums, rotates back and leaves the stabilized space.
+//! A run holds one picture the frame's size, the means' answer in luma
+//! and chroma, which the pyramid's levels and the wavelets read, and
+//! besides it bands of rows within [`BAND_BYTES`] ([`Layout`]). The
+//! frame goes up a band at a time; the means transform as they load,
+//! and write that picture or, alone, the answer, read back a band at a
+//! time; the pyramid's levels make the variance grids a scale at a
+//! time; and the wavelets run a band of rows at a time, each scale
+//! blurring one band's picture into another over the band's rows and
+//! the reach of the scales after it, and adding its shrunk detail to
+//! the band's sums, until the last kernel sums, rotates back, and
+//! leaves the stabilized space. Every value a band keeps is worked from
+//! the frame's rows alone, so the bands are the whole frame's run to
+//! the bit.
 //!
 //! The answer is the reference's to rounding. Where the reference sums
 //! a patch with running sums, adds a tile's variance in double, and
@@ -51,13 +57,20 @@ struct Params {
     tile: u32,
     tiles: [u32; 2],
     grid_base: u32,
-    y0: u32,
-    next_size: [u32; 2],
     first: u32,
-    pad: u32,
+    next_size: [u32; 2],
+    /// The frame's rows the dispatch works, from the first to before
+    /// the second.
+    rows: [u32; 2],
+    /// The frame's row the picture read begins at, and the picture
+    /// written.
+    src_y0: u32,
+    dst_y0: u32,
+    /// The frame's rows the sums hold, the first their first.
+    acc_rows: [u32; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 128);
+const _: () = assert!(std::mem::size_of::<Params>() == 144);
 
 /// The means' tile, and the reach either side of it the shader holds:
 /// the search radius and the patch radius together.
@@ -71,6 +84,136 @@ const SIDE: u32 = 16;
 /// runs long enough for a driver's watchdog: a frame's 225 offsets on a
 /// band of 64 tile rows, about a thousand pixel rows.
 const MEANS_BAND: u32 = 64;
+
+/// The most the bands of a run take on the device, beside the one
+/// picture the frame's size: the frame's rows uploaded for the means,
+/// with the answer's where nothing follows; or the wavelets' two
+/// pictures over a band's rows and reach, and its sums. As the
+/// demosaic's bands are held.
+const BAND_BYTES: u64 = 256 << 20;
+
+/// What a band's upload and read back hold in staging at most: a
+/// plane's 32 MiB going up, and 64 MiB coming back.
+const STAGING: u64 = 96 << 20;
+
+/// Bytes a pixel of a picture in full floats.
+const PIXEL: u64 = 12;
+
+/// The rows the scales after `scale` reach either side of a row: what
+/// scale `scale` works past a band's own rows, so that each value the
+/// last scale gives the band is worked from the frame's rows alone and
+/// none from a band's edge. A scale's blur reaches two of its steps,
+/// and its step doubles from one.
+fn reach(scale: usize, scales: usize) -> u32 {
+    ((scale + 1)..scales).map(|t| 2u32 << t).sum()
+}
+
+/// How a run is cut into bands of rows, and what it holds on the device
+/// at its peak.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Layout {
+    width: u32,
+    height: u32,
+    /// The wavelets' scales; none where the means' answer is the run's.
+    scales: usize,
+    /// The rows a band of the way into the stabilized space works, the
+    /// means or not: a multiple of the means' tile, or the frame's.
+    first_rows: u32,
+    /// The rows of its own a band of the wavelets keeps.
+    wavelet_rows: u32,
+}
+
+impl Layout {
+    /// The bands of `plan` on a `width` by `height` frame within
+    /// [`BAND_BYTES`], at most `most` rows each where it says.
+    fn new(width: u32, height: u32, plan: &Plan, most: Option<u32>) -> Self {
+        let scales = plan.wavelets.map_or(0, |wv| wv.scales);
+        let row = PIXEL * u64::from(width);
+        let rows = |fit: u64, step: u32| {
+            let fit = fit.min(most.map_or(u64::MAX, u64::from));
+            if fit >= u64::from(height) {
+                height
+            } else {
+                (fit as u32 / step * step).max(step)
+            }
+        };
+        // The upload's rows and their reach, and the answer's rows
+        // where the wavelets do not follow.
+        let halo = 2 * HALO as u64;
+        let fit = (BAND_BYTES / row).saturating_sub(halo);
+        let first_rows = rows(if scales > 0 { fit } else { fit / 2 }, MEANS_TILE);
+        // The two pictures over the band's rows and their reach, and
+        // the sums over its rows.
+        let reach = 2 * u64::from(reach(0, scales));
+        let fit = (BAND_BYTES / row).saturating_sub(2 * reach) / 3;
+        let wavelet_rows = rows(fit, SIDE);
+        Self {
+            width,
+            height,
+            scales,
+            first_rows,
+            wavelet_rows,
+        }
+    }
+
+    /// The rows of the wavelets' two pictures: a band's own and the
+    /// first scale's reach either side, within the frame.
+    fn wavelet_span(&self) -> u32 {
+        self.height
+            .min(self.wavelet_rows + 2 * reach(0, self.scales))
+    }
+
+    /// The pyramid's levels past the first, each half the last.
+    fn levels(&self) -> Vec<(u32, u32)> {
+        let mut sizes = vec![(self.width, self.height)];
+        for _ in 1..self.scales {
+            let (lw, lh) = *sizes.last().expect("a level");
+            sizes.push((lw.div_ceil(2), lh.div_ceil(2)));
+        }
+        sizes
+    }
+
+    /// The bytes the run holds on the device at its peak: the first
+    /// part's band and the picture it writes (or the answer's band);
+    /// the picture, the grids, and the pyramid's levels; or the
+    /// picture, the grids, and the wavelets' bands; and a band's
+    /// staging.
+    fn peak(&self) -> u64 {
+        let row = PIXEL * u64::from(self.width);
+        let up = u64::from(self.height.min(self.first_rows + 2 * HALO as u32));
+        if self.scales == 0 {
+            return row * (up + u64::from(self.first_rows)) + STAGING;
+        }
+        let picture = row * u64::from(self.height);
+        let tile = VARIANCE_TILE as u32;
+        let levels = self.levels();
+        let grids: u64 = levels
+            .iter()
+            .map(|&(lw, lh)| u64::from(lw.div_ceil(tile) * lh.div_ceil(tile)) * PIXEL)
+            .sum();
+        let pyramid: u64 = levels[1..]
+            .iter()
+            .map(|&(lw, lh)| PIXEL * u64::from(lw) * u64::from(lh))
+            .sum();
+        let bands = row * (2 * u64::from(self.wavelet_span()) + u64::from(self.wavelet_rows));
+        picture + (row * up).max(grids + pyramid.max(bands)) + STAGING
+    }
+}
+
+/// What the caller of a denoise asks of its run.
+pub struct DenoiseTerms<'a> {
+    /// Asked, before anything is made on the device, with the bytes the
+    /// run will hold there at its peak: why the card has not the room,
+    /// for the run to be the CPU's, or none when it has or cannot say.
+    pub room: &'a dyn Fn(u64) -> Option<String>,
+}
+
+impl Default for DenoiseTerms<'_> {
+    /// No question of the card's memory.
+    fn default() -> Self {
+        Self { room: &|_| None }
+    }
+}
 
 /// The kernels' bindings: the uniform, a picture read, a picture
 /// written, the sums read and written, the grids read and written.
@@ -200,14 +343,25 @@ impl Context {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// The denoise's bands at most `rows` rows each (none: as many as
+    /// [`BAND_BYTES`] holds), for a test of the bands on a frame small
+    /// enough to check against the whole.
+    #[doc(hidden)]
+    pub fn limit_denoise_bands(&self, rows: Option<u32>) {
+        self.denoise_rows
+            .store(rows.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// [`greycard_core::develop::denoise::denoise_profiled`] on the
-    /// GPU: interleaved RGB `width` by `height` uploaded, denoised by the
-    /// reference's [`Plan`] and read back into a buffer of its own,
-    /// which takes `rgb`'s place only once it is whole, with the
-    /// reference's stats. An error leaves `rgb` as it was. A monochrome frame's one plane is the CPU's;
-    /// so are means the shader's tile does not hold, and a picture
-    /// wider or taller than the device takes, each
-    /// [`Error::Unsupported`] before anything is changed.
+    /// GPU: interleaved RGB `width` by `height` denoised by the
+    /// reference's [`Plan`] a band of rows at a time and read back into
+    /// a buffer of its own, which takes `rgb`'s place only once it is
+    /// whole, with the reference's stats. An error leaves `rgb` as it
+    /// was. A monochrome frame's one plane is the CPU's; so are means
+    /// the shader's tile does not hold, a picture wider or taller than
+    /// the device takes, and a run the card has not the room for
+    /// (`terms.room`), each [`Error::Unsupported`] before anything is
+    /// changed or made.
     pub fn denoise_profiled(
         &self,
         rgb: &mut Vec<f32>,
@@ -215,6 +369,7 @@ impl Context {
         height: usize,
         model: &NoiseModel,
         options: &DenoiseOptions,
+        terms: &DenoiseTerms,
     ) -> Result<DenoiseStats> {
         if rgb.len() != width * height * 3 {
             return Err(Error::Unsupported(
@@ -227,6 +382,14 @@ impl Context {
             return Ok(plan.stats);
         }
         means_fit(&plan).map_err(Error::Unsupported)?;
+        let most = match self.denoise_rows.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => None,
+            r => Some(r),
+        };
+        let layout = Layout::new(w, h, &plan, most);
+        if let Some(why) = (terms.room)(layout.peak()) {
+            return Err(Error::Unsupported(why));
+        }
         let pipelines = self.denoise_pipelines()?;
         let out = self.scoped("denoising", || {
             if self
@@ -238,7 +401,7 @@ impl Context {
                     error: "out of memory, as a test asked".into(),
                 });
             }
-            self.denoise_unscoped(pipelines, rgb, w, h, &plan)
+            self.denoise_unscoped(pipelines, rgb, &layout, &plan)
         })?;
         *rgb = out;
         Ok(plan.stats)
@@ -248,10 +411,12 @@ impl Context {
         &self,
         k: &Pipelines,
         rgb: &[f32],
-        w: u32,
-        h: u32,
+        layout: &Layout,
         plan: &Plan,
     ) -> Result<Vec<f32>> {
+        let (w, h) = (layout.width, layout.height);
+        let line = w as usize * 3;
+        let rows_of = |(y0, y1): (u32, u32)| y0 as usize * line..y1 as usize * line;
         let mut out = vec![0f32; rgb.len()];
         let vst = plan.vst.expect("a plan that runs");
         let mut vst_a = [0f32; 4];
@@ -268,21 +433,10 @@ impl Context {
         };
         let usage = wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC;
-        let input = self.upload_data(rgb, w, h, usage | wgpu::TextureUsages::COPY_DST)?;
-        let pictures: [wgpu::Texture; 2] =
-            std::array::from_fn(|_| picture_texture(&self.device, "denoise", (w, h), usage));
-        let views = [picture_view(&pictures[0]), picture_view(&pictures[1])];
-        let input_view = picture_view(&input.texture);
-
-        let scales = plan.wavelets.map_or(0, |wv| wv.scales);
-        // Pyramid levels past the first: the level a scale reads its
-        // grid from is the picture decimated that many times.
-        let mut sizes = vec![(w, h)];
-        for _ in 1..scales {
-            let (lw, lh) = *sizes.last().expect("a level");
-            sizes.push((lw.div_ceil(2), lh.div_ceil(2)));
-        }
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST;
+        let scales = layout.scales;
+        let sizes = layout.levels();
         let tile = VARIANCE_TILE as u32;
         let tiles: Vec<(u32, u32)> = sizes
             .iter()
@@ -294,11 +448,18 @@ impl Context {
             grid_base.push(grid_len);
             grid_len += tx * ty * 3;
         }
-        let means_bands = h.div_ceil(MEANS_TILE).div_ceil(MEANS_BAND);
+        let bands = |rows: u32| {
+            (0..h)
+                .step_by(rows as usize)
+                .map(move |y0| (y0, h.min(y0 + rows)))
+        };
+        let first_bands = h.div_ceil(layout.first_rows);
+        let means_bands = first_bands * layout.first_rows.div_ceil(MEANS_TILE * MEANS_BAND);
+        let wavelet_bands = h.div_ceil(layout.wavelet_rows);
         let uniforms = Uniforms::new(
             &self.device,
             "denoise params",
-            u64::from(means_bands) + 2 * scales as u64 + 2,
+            u64::from(means_bands) + scales as u64 + u64::from(wavelet_bands) * (scales as u64 + 1),
         );
         let bind = |layout: &wgpu::BindGroupLayout, entries: &[(u32, wgpu::BindingResource)]| {
             let mut all = vec![wgpu::BindGroupEntry {
@@ -333,53 +494,102 @@ impl Context {
             }
             self.queue.submit(Some(encoder.finish()));
         };
-        let whole = (groups(w, SIDE), groups(h, SIDE));
-        let mode = if plan.wavelets.is_some() { 1 } else { 0 };
+        let mode = if scales > 0 { 1 } else { 0 };
 
-        // Into the stabilized space: through the means, or straight.
-        match &plan.means {
-            Some(kernel) => {
-                let group = bind(
-                    &k.means_layout,
-                    &[(READ, tex(&input_view)), (WRITE, tex(&views[0]))],
-                );
-                let params = Params {
-                    mode,
-                    norm: kernel.norm,
-                    center: kernel.center,
-                    search: kernel.stats.max_shift as u32,
-                    radius: kernel.stats.patch_radius as u32,
-                    ..base
-                };
-                let rows = groups(h, MEANS_TILE);
-                for band in 0..means_bands {
-                    let y0 = band * MEANS_BAND;
-                    let slot = uniforms.push(&self.queue, &Params { y0, ..params });
-                    let n = MEANS_BAND.min(rows - y0);
-                    dispatch(&k.means, &group, slot, (groups(w, MEANS_TILE), n));
-                    // One band at a time to the device, for the watchdog.
-                    self.wait()?;
+        // Into the stabilized space, through the means or straight, a
+        // band of the frame uploaded at a time with the means' reach:
+        // into the picture the wavelets read, or, where they do not
+        // follow, the answer's band, read back.
+        let up = picture_texture(
+            &self.device,
+            "denoise band up",
+            (w, h.min(layout.first_rows + 2 * HALO as u32)),
+            usage,
+        );
+        let up_view = picture_view(&up);
+        let picture = (scales > 0).then(|| picture_texture(&self.device, "denoise", (w, h), usage));
+        let answer = (scales == 0).then(|| {
+            picture_texture(
+                &self.device,
+                "denoise answer",
+                (w, layout.first_rows),
+                usage,
+            )
+        });
+        let written = picture_view(picture.as_ref().or(answer.as_ref()).expect("one of them"));
+        let group = bind(
+            &k.means_layout,
+            &[(READ, tex(&up_view)), (WRITE, tex(&written))],
+        );
+        for (y0, y1) in bands(layout.first_rows) {
+            let u0 = y0.saturating_sub(HALO as u32);
+            let u1 = h.min(y1 + HALO as u32);
+            self.write_rows(&up, &rgb[rows_of((u0, u1))], w, 0);
+            let dst_y0 = if scales > 0 { 0 } else { y0 };
+            match &plan.means {
+                Some(kernel) => {
+                    let params = Params {
+                        mode,
+                        norm: kernel.norm,
+                        center: kernel.center,
+                        search: kernel.stats.max_shift as u32,
+                        radius: kernel.stats.patch_radius as u32,
+                        src_y0: u0,
+                        dst_y0,
+                        ..base
+                    };
+                    for (s0, s1) in (y0..y1)
+                        .step_by((MEANS_TILE * MEANS_BAND) as usize)
+                        .map(|s0| (s0, y1.min(s0 + MEANS_TILE * MEANS_BAND)))
+                    {
+                        let slot = uniforms.push(
+                            &self.queue,
+                            &Params {
+                                rows: [s0, s1],
+                                ..params
+                            },
+                        );
+                        dispatch(
+                            &k.means,
+                            &group,
+                            slot,
+                            (groups(w, MEANS_TILE), groups(s1 - s0, MEANS_TILE)),
+                        );
+                        // One band at a time to the device, for the watchdog.
+                        self.wait()?;
+                    }
+                }
+                None => {
+                    // Rotated for the wavelets, or straight back out, as
+                    // the reference does where neither runs.
+                    let slot = uniforms.push(
+                        &self.queue,
+                        &Params {
+                            mode: if scales > 0 { 1 } else { 2 },
+                            rows: [y0, y1],
+                            src_y0: u0,
+                            dst_y0,
+                            ..base
+                        },
+                    );
+                    dispatch(
+                        &k.stabilize,
+                        &group,
+                        slot,
+                        (groups(w, SIDE), groups(y1 - y0, SIDE)),
+                    );
                 }
             }
-            None => {
-                let group = bind(
-                    &k.means_layout,
-                    &[(READ, tex(&input_view)), (WRITE, tex(&views[0]))],
-                );
-                let slot = uniforms.push(
-                    &self.queue,
-                    &Params {
-                        mode: if mode == 1 { 1 } else { 2 },
-                        ..base
-                    },
-                );
-                dispatch(&k.stabilize, &group, slot, whole);
+            if let Some(answer) = &answer {
+                self.read_rows_into(answer, w, 0, &mut out[rows_of((y0, y1))])?;
             }
         }
-        let Some(wavelets) = plan.wavelets else {
-            self.download_into(&pictures[0], w, h, &mut out)?;
+        up.destroy();
+        let Some(picture) = picture else {
             return Ok(out);
         };
+        let means_view = picture_view(&picture);
+        let wavelets = plan.wavelets.expect("a plan with scales");
 
         // The variance grids, a pyramid level a scale.
         let grids = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -398,7 +608,7 @@ impl Context {
         let spare_view = picture_view(&spare);
         for scale in 0..scales {
             let from = if scale == 0 {
-                &views[0]
+                &means_view
             } else {
                 &level_views[scale - 1]
             };
@@ -424,57 +634,106 @@ impl Context {
                     mode: u32::from(!last),
                     tiles: [tiles[scale].0, tiles[scale].1],
                     grid_base: grid_base[scale],
+                    rows: [0, lh],
                     ..base
                 },
             );
             dispatch(&k.pyramid, &group, slot, tiles[scale]);
         }
+        // The levels are done with once the grids are made.
+        for level in &levels {
+            level.destroy();
+        }
 
-        // The scales: each blurs one picture into the other and adds
-        // its detail, shrunk, to the sums, which the upload becomes.
-        let mut cur = 0;
-        for scale in 0..scales {
-            let band = wavelets.band(scale);
+        // The scales, a band of rows at a time: each blurs one picture
+        // into the other over the band's rows and the reach of the
+        // scales after it, and adds its detail, shrunk, to the band's
+        // sums; the first reads the means' picture itself.
+        let span = layout.wavelet_span();
+        let ping: [wgpu::Texture; 2] = std::array::from_fn(|_| {
+            picture_texture(&self.device, "denoise band", (w, span), usage)
+        });
+        let ping_views = [picture_view(&ping[0]), picture_view(&ping[1])];
+        let sums = picture_texture(
+            &self.device,
+            "denoise band sums",
+            (w, h.min(layout.wavelet_rows)),
+            usage,
+        );
+        let sums_view = picture_view(&sums);
+        for (y0, y1) in bands(layout.wavelet_rows) {
+            let a0 = y0.saturating_sub(reach(0, scales));
+            let mut cur = None;
+            for scale in 0..scales {
+                let reach = reach(scale, scales);
+                let rows = [y0.saturating_sub(reach), h.min(y1 + reach)];
+                let next = cur.map_or(0, |c| 1 - c);
+                let band = wavelets.band(scale);
+                let group = bind(
+                    &k.atrous_layout,
+                    &[
+                        (READ, tex(cur.map_or(&means_view, |c| &ping_views[c]))),
+                        (WRITE, tex(&ping_views[next])),
+                        (SUMS, tex(&sums_view)),
+                        (GRIDS, grids.as_entire_binding()),
+                    ],
+                );
+                let slot = uniforms.push(
+                    &self.queue,
+                    &Params {
+                        mult: 1 << scale,
+                        gain: [band.gain[0], band.gain[1], band.gain[2], 0.0],
+                        noise: band.noise,
+                        floor: band.floor,
+                        // darktable's guard: exp2(-max(0, distance^2 * 0.02
+                        // / sigma_band^2 - 9)).
+                        inv_sigma2: 0.02 / band.noise,
+                        tile: tile << scale,
+                        tiles: [tiles[scale].0, tiles[scale].1],
+                        grid_base: grid_base[scale],
+                        first: u32::from(scale == 0),
+                        rows,
+                        src_y0: cur.map_or(0, |_| a0),
+                        dst_y0: a0,
+                        acc_rows: [y0, y1],
+                        ..base
+                    },
+                );
+                dispatch(
+                    &k.atrous,
+                    &group,
+                    slot,
+                    (groups(w, SIDE), groups(rows[1] - rows[0], SIDE)),
+                );
+                cur = Some(next);
+            }
+            let last = cur.expect("a scale at least");
             let group = bind(
-                &k.atrous_layout,
+                &k.finish_layout,
                 &[
-                    (READ, tex(&views[cur])),
-                    (WRITE, tex(&views[1 - cur])),
-                    (SUMS, tex(&input_view)),
-                    (GRIDS, grids.as_entire_binding()),
+                    (READ, tex(&ping_views[last])),
+                    (WRITE, tex(&ping_views[1 - last])),
+                    (SUMS, tex(&sums_view)),
                 ],
             );
             let slot = uniforms.push(
                 &self.queue,
                 &Params {
-                    mult: 1 << scale,
-                    gain: [band.gain[0], band.gain[1], band.gain[2], 0.0],
-                    noise: band.noise,
-                    floor: band.floor,
-                    // darktable's guard: exp2(-max(0, distance^2 * 0.02
-                    // / sigma_band^2 - 9)).
-                    inv_sigma2: 0.02 / band.noise,
-                    tile: tile << scale,
-                    tiles: [tiles[scale].0, tiles[scale].1],
-                    grid_base: grid_base[scale],
-                    first: u32::from(scale == 0),
+                    rows: [y0, y1],
+                    src_y0: a0,
+                    dst_y0: a0,
+                    acc_rows: [y0, y1],
                     ..base
                 },
             );
-            dispatch(&k.atrous, &group, slot, whole);
-            cur = 1 - cur;
+            dispatch(
+                &k.finish,
+                &group,
+                slot,
+                (groups(w, SIDE), groups(y1 - y0, SIDE)),
+            );
+            self.read_rows_into(&ping[1 - last], w, y0 - a0, &mut out[rows_of((y0, y1))])?;
         }
-        let group = bind(
-            &k.finish_layout,
-            &[
-                (READ, tex(&views[cur])),
-                (WRITE, tex(&views[1 - cur])),
-                (SUMS, tex(&input_view)),
-            ],
-        );
-        let slot = uniforms.push(&self.queue, &base);
-        dispatch(&k.finish, &group, slot, whole);
-        self.download_into(&pictures[1 - cur], w, h, &mut out)?;
         Ok(out)
     }
 }
@@ -508,9 +767,12 @@ mod tests {
         assert_eq!(offset_of!(Params, tile), 92);
         assert_eq!(offset_of!(Params, tiles), 96);
         assert_eq!(offset_of!(Params, grid_base), 104);
-        assert_eq!(offset_of!(Params, y0), 108);
+        assert_eq!(offset_of!(Params, first), 108);
         assert_eq!(offset_of!(Params, next_size), 112);
-        assert_eq!(offset_of!(Params, first), 120);
+        assert_eq!(offset_of!(Params, rows), 120);
+        assert_eq!(offset_of!(Params, src_y0), 128);
+        assert_eq!(offset_of!(Params, dst_y0), 132);
+        assert_eq!(offset_of!(Params, acc_rows), 136);
     }
 
     /// The means' default tile holds the reference's default window.
@@ -525,5 +787,40 @@ mod tests {
         let plan = Plan::new(800, 600, &model, &DenoiseOptions::default());
         assert!(plan.means.is_some() && plan.wavelets.is_some());
         super::means_fit(&plan).unwrap();
+    }
+
+    /// A large frame's run holds one picture its size, and beside it
+    /// the pyramid or bands within the bytes a band may take, where it
+    /// held three pictures and the pyramid at once: about 40 bytes a
+    /// pixel, and now under 28 at 24 MP and under 19 at 61 MP.
+    #[test]
+    fn a_large_frame_holds_one_picture_and_its_bands() {
+        use super::{BAND_BYTES, Layout, PIXEL, STAGING};
+        use greycard_core::develop::denoise::{DenoiseOptions, Plan};
+        use greycard_core::develop::noise::NoiseModel;
+        let model = NoiseModel {
+            a: [1e-4; 3],
+            b: [1e-6; 3],
+        };
+        for ((w, h), most) in [((6000, 4000), 28.0), ((9504, 6336), 19.0)] {
+            let plan = Plan::new(w, h, &model, &DenoiseOptions::default());
+            let layout = Layout::new(w as u32, h as u32, &plan, None);
+            let px = (w * h) as u64;
+            let levels: u64 = layout.levels()[1..]
+                .iter()
+                .map(|&(lw, lh)| PIXEL * u64::from(lw) * u64::from(lh))
+                .sum();
+            let before = 3 * PIXEL * px + levels + STAGING;
+            let (was, now) = (before as f64 / px as f64, layout.peak() as f64 / px as f64);
+            println!(
+                "{w}x{h}: {was:.1} bytes a pixel held at once before, {now:.1} now, \
+                 bands of {} and {} rows",
+                layout.first_rows, layout.wavelet_rows
+            );
+            assert!(layout.wavelet_rows < h as u32 && layout.first_rows < h as u32);
+            assert!(now < most && was > 40.0, "{now}, {was}");
+            // The grids are a tile's twelve bytes, under one a pixel.
+            assert!(layout.peak() <= PIXEL * px + levels.max(BAND_BYTES) + STAGING + px);
+        }
     }
 }

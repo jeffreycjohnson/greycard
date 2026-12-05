@@ -6,7 +6,7 @@
 
 use greycard_core::develop::denoise::{DenoiseMethod, DenoiseOptions, Strength, denoise_profiled};
 use greycard_core::develop::noise::NoiseModel;
-use greycard_gpu::{Context, Error};
+use greycard_gpu::{Context, DenoiseTerms, Error};
 
 fn context() -> Option<Context> {
     match Context::own() {
@@ -113,7 +113,9 @@ fn the_denoise_matches_the_reference() {
             let mut gpu = input.clone();
             let o = options(method);
             let want = denoise_profiled(&mut cpu, w, h, &model(), &o).unwrap();
-            let got = ctx.denoise_profiled(&mut gpu, w, h, &model(), &o).unwrap();
+            let got = ctx
+                .denoise_profiled(&mut gpu, w, h, &model(), &o, &DenoiseTerms::default())
+                .unwrap();
             assert_eq!(want, got, "{w}x{h} {method:?}: the stats");
             let (worst, share) = apart(&cpu, &gpu, 1e-4);
             let (moved, _) = apart(&cpu, &input, 0.0);
@@ -157,7 +159,8 @@ fn the_options_reach_the_device() {
         let mut cpu = input.clone();
         let mut gpu = input.clone();
         denoise_profiled(&mut cpu, w, h, &model(), &o).unwrap();
-        ctx.denoise_profiled(&mut gpu, w, h, &model(), &o).unwrap();
+        ctx.denoise_profiled(&mut gpu, w, h, &model(), &o, &DenoiseTerms::default())
+            .unwrap();
         let (worst, share) = apart(&cpu, &gpu, 1e-4);
         assert!(worst < 1e-2 && share < 1e-3, "{o:?}: {worst}, {share}");
     }
@@ -166,9 +169,68 @@ fn the_options_reach_the_device() {
         strength: Strength::Fixed(0.0),
         ..options(DenoiseMethod::Wavelets)
     };
-    ctx.denoise_profiled(&mut gpu, w, h, &model(), &off)
+    ctx.denoise_profiled(&mut gpu, w, h, &model(), &off, &DenoiseTerms::default())
         .unwrap();
     assert!(gpu == input);
+}
+
+/// The run cut into bands of rows, the means' and the wavelets', as a
+/// large frame is cut within its bytes, is the whole frame's run to the
+/// bit: every value a band keeps is worked from the frame's rows alone.
+#[test]
+fn the_bands_are_the_whole_frame_s() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (333, 251);
+    let input = noisy(w, h, 11);
+    for method in DenoiseMethod::ALL {
+        let o = options(method);
+        let run = |rows: Option<u32>| {
+            ctx.limit_denoise_bands(rows);
+            let mut gpu = input.clone();
+            ctx.denoise_profiled(&mut gpu, w, h, &model(), &o, &DenoiseTerms::default())
+                .unwrap();
+            gpu
+        };
+        let whole = run(None);
+        for rows in [16, 48, 100] {
+            assert!(run(Some(rows)) == whole, "{method:?} in bands of {rows}");
+        }
+        ctx.limit_denoise_bands(None);
+    }
+}
+
+/// The card is asked for the run's bytes before anything is made: a
+/// card without them leaves the picture as it was, for the CPU.
+#[test]
+fn a_card_without_the_room_is_asked_first() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (300, 200);
+    let input = noisy(w, h, 7);
+    let asked = std::cell::Cell::new(0u64);
+    let short = |need: u64| {
+        asked.set(need);
+        Some("short, as the test has it".to_string())
+    };
+    let mut gpu = input.clone();
+    let got = ctx.denoise_profiled(
+        &mut gpu,
+        w,
+        h,
+        &model(),
+        &DenoiseOptions::default(),
+        &DenoiseTerms { room: &short },
+    );
+    assert!(matches!(got, Err(Error::Unsupported(_))), "{got:?}");
+    assert!(gpu == input);
+    // A frame this small is one band: its picture, the band's two
+    // pictures and its sums, and the staging.
+    let px = (w * h) as u64;
+    let asked = asked.get() - (96 << 20);
+    assert!(asked >= 4 * 12 * px && asked < 5 * 12 * px, "{asked}");
 }
 
 /// Means the shader's tile does not hold are refused before the picture
@@ -184,7 +246,7 @@ fn a_window_past_the_tile_is_the_cpu_s() {
     let mut o = DenoiseOptions::default();
     o.nlm.search_radius = 10;
     assert!(matches!(
-        ctx.denoise_profiled(&mut gpu, w, h, &model(), &o),
+        ctx.denoise_profiled(&mut gpu, w, h, &model(), &o, &DenoiseTerms::default()),
         Err(Error::Unsupported(_))
     ));
     assert!(gpu == input);
@@ -244,7 +306,8 @@ fn the_real_frames_match_the_reference() {
         let cpu_s = started.elapsed().as_secs_f64();
         let mut gpu = rgb;
         let started = std::time::Instant::now();
-        ctx.denoise_profiled(&mut gpu, w, h, &model, &o).unwrap();
+        ctx.denoise_profiled(&mut gpu, w, h, &model, &o, &DenoiseTerms::default())
+            .unwrap();
         let gpu_s = started.elapsed().as_secs_f64();
         let scale = cpu.iter().copied().fold(0f32, f32::max).max(1e-6);
         let (worst, share) = apart(&cpu, &gpu, 1e-4 * scale);

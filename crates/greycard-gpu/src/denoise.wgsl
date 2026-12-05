@@ -10,8 +10,12 @@
 // and its threading are its own and not here.
 //
 // A picture is three planes of an R32Float array texture, a layer a
-// channel. Every kernel takes a pixel a thread but the pyramid's, which
-// takes a tile of eight by eight a workgroup.
+// channel. Every kernel takes a pixel a thread but the means' and the
+// pyramid's, which take a tile a workgroup. A kernel works the frame's
+// rows `rows`; the pictures it reads and writes may be bands of the
+// frame, whose first rows are the frame's `src_y0` and `dst_y0`, and
+// the sums a band whose rows are `acc_rows`. Rows are the frame's
+// throughout, so a band's every value is the whole frame's.
 
 struct Params {
     size: vec2<u32>,
@@ -30,10 +34,12 @@ struct Params {
     tile: u32,
     tiles: vec2<u32>,
     grid_base: u32,
-    y0: u32,
-    next_size: vec2<u32>,
     first: u32,
-    pad: u32,
+    next_size: vec2<u32>,
+    rows: vec2<u32>,
+    src_y0: u32,
+    dst_y0: u32,
+    acc_rows: vec2<u32>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -106,18 +112,27 @@ fn from_yuv(v: vec3<f32>) -> vec3<f32> {
     );
 }
 
+// The pixel of the frame at `at` in the picture read, and in the
+// picture written.
 fn load3(at: vec2<i32>) -> vec3<f32> {
+    let here = vec2<i32>(at.x, at.y - i32(p.src_y0));
     return vec3<f32>(
-        textureLoad(src, at, 0, 0).x,
-        textureLoad(src, at, 1, 0).x,
-        textureLoad(src, at, 2, 0).x,
+        textureLoad(src, here, 0, 0).x,
+        textureLoad(src, here, 1, 0).x,
+        textureLoad(src, here, 2, 0).x,
     );
 }
 
 fn store3(at: vec2<i32>, v: vec3<f32>) {
-    textureStore(dst, at, 0, vec4<f32>(v.x, 0.0, 0.0, 0.0));
-    textureStore(dst, at, 1, vec4<f32>(v.y, 0.0, 0.0, 0.0));
-    textureStore(dst, at, 2, vec4<f32>(v.z, 0.0, 0.0, 0.0));
+    let here = vec2<i32>(at.x, at.y - i32(p.dst_y0));
+    textureStore(dst, here, 0, vec4<f32>(v.x, 0.0, 0.0, 0.0));
+    textureStore(dst, here, 1, vec4<f32>(v.y, 0.0, 0.0, 0.0));
+    textureStore(dst, here, 2, vec4<f32>(v.z, 0.0, 0.0, 0.0));
+}
+
+// The sums' place for the frame's pixel `at`.
+fn in_acc(at: vec2<i32>) -> vec2<i32> {
+    return vec2<i32>(at.x, at.y - i32(p.acc_rows.x));
 }
 
 fn unstabilized(v: vec3<f32>) -> vec3<f32> {
@@ -151,10 +166,10 @@ fn means(
     let w = i32(p.size.x);
     let h = i32(p.size.y);
     let ox = i32(wg.x * MT) - HALO;
-    let oy = i32((wg.y + p.y0) * MT) - HALO;
+    let oy = i32(p.rows.x + wg.y * MT) - HALO;
     for (var k = li; k < PLANE; k += 256u) {
         let x = clamp(ox + i32(k % SIDE), 0, w - 1);
-        let y = clamp(oy + i32(k / SIDE), 0, h - 1);
+        let y = clamp(oy + i32(k / SIDE), 0, h - 1) - i32(p.src_y0);
         for (var c = 0u; c < 3u; c++) {
             stab[c * PLANE + k] = forward(c, textureLoad(src, vec2<i32>(x, y), c, 0).x);
         }
@@ -165,7 +180,7 @@ fn means(
     let s = i32(p.search);
     let px = ox + HALO + i32(l.x);
     let py = oy + HALO + i32(l.y);
-    let inside = px < w && py < h;
+    let inside = px < w && py < i32(p.rows.y);
     let me = u32(HALO + i32(l.y)) * SIDE + u32(HALO + i32(l.x));
     // The zero offset: the pixel its own partner at a weight of one.
     var sum = vec3<f32>(stab[me], stab[PLANE + me], stab[2u * PLANE + me]);
@@ -238,10 +253,11 @@ fn means(
 // reference does where neither the means nor the wavelets run.
 @compute @workgroup_size(16, 16)
 fn stabilize(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= p.size.x || id.y >= p.size.y {
+    let y = p.rows.x + id.y;
+    if id.x >= p.size.x || y >= p.rows.y {
         return;
     }
-    let at = vec2<i32>(id.xy);
+    let at = vec2<i32>(i32(id.x), i32(y));
     let v = load3(at);
     let s = vec3<f32>(forward(0u, v.x), forward(1u, v.y), forward(2u, v.z));
     if p.mode == 1u {
@@ -267,8 +283,9 @@ fn pyramid(
 ) {
     let w = i32(p.size.x);
     let h = i32(p.size.y);
+    let ty = p.rows.x / 8u + wg.y;
     let x = i32(wg.x * 8u + l.x);
-    let y = i32(wg.y * 8u + l.y);
+    let y = i32(ty * 8u + l.y);
     var v = vec4<f32>(0.0);
     if x < w && y < h {
         var blur = vec3<f32>(0.0);
@@ -302,7 +319,7 @@ fn pyramid(
     }
     if li == 0u {
         let t = red[0];
-        let at = p.grid_base + (wg.y * p.tiles.x + wg.x) * 3u;
+        let at = p.grid_base + (ty * p.tiles.x + wg.x) * 3u;
         grids_out[at] = t.x / t.w;
         grids_out[at + 1u] = t.y / t.w;
         grids_out[at + 2u] = t.z / t.w;
@@ -323,11 +340,11 @@ fn grid(tx: u32, ty: u32, c: u32) -> f32 {
 fn atrous(@builtin(global_invocation_id) id: vec3<u32>) {
     let w = i32(p.size.x);
     let h = i32(p.size.y);
-    if id.x >= p.size.x || id.y >= p.size.y {
+    if id.x >= p.size.x || p.rows.x + id.y >= p.rows.y {
         return;
     }
     let x = i32(id.x);
-    let y = i32(id.y);
+    let y = i32(p.rows.x + id.y);
     let m = i32(p.mult);
     let c0 = load3(vec2<i32>(x, y));
     var sum = vec3<f32>(0.0);
@@ -351,6 +368,10 @@ fn atrous(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let coarse = sum / wsum;
     store3(vec2<i32>(x, y), coarse);
+    // Only the band's own rows are summed: the others are its reach.
+    if u32(y) < p.acc_rows.x || u32(y) >= p.acc_rows.y {
+        return;
+    }
 
     // The band's variance here, between the tile centers.
     let tile = f32(p.tile);
@@ -362,7 +383,7 @@ fn atrous(@builtin(global_invocation_id) id: vec3<u32>) {
     let tx = min(u32(fx), p.tiles.x - 1u);
     let tx1 = min(tx + 1u, p.tiles.x - 1u);
     let ax = min(fx - f32(tx), 1.0);
-    let at = vec2<i32>(x, y);
+    let at = in_acc(vec2<i32>(x, y));
     for (var c = 0u; c < 3u; c++) {
         let v00 = grid(tx, ty, c);
         let v10 = grid(tx1, ty, c);
@@ -386,14 +407,16 @@ fn atrous(@builtin(global_invocation_id) id: vec3<u32>) {
 // stabilized space.
 @compute @workgroup_size(16, 16)
 fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= p.size.x || id.y >= p.size.y {
+    let y = p.rows.x + id.y;
+    if id.x >= p.size.x || y >= p.rows.y {
         return;
     }
-    let at = vec2<i32>(id.xy);
+    let at = vec2<i32>(i32(id.x), i32(y));
+    let sums = in_acc(at);
     let detail = vec3<f32>(
-        textureLoad(acc, at, 0).x,
-        textureLoad(acc, at, 1).x,
-        textureLoad(acc, at, 2).x,
+        textureLoad(acc, sums, 0).x,
+        textureLoad(acc, sums, 1).x,
+        textureLoad(acc, sums, 2).x,
     );
     store3(at, unstabilized(from_yuv(load3(at) + detail)));
 }
