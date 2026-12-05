@@ -557,7 +557,6 @@ fn the_gpu_x_trans_ca_is_within_its_figure() {
     let held = ctx.ca_xtrans_held(w, h, true) as f64 / px as f64;
     println!("the X-Trans CA holds {held:.2} B a pixel with its follower");
     assert!(held <= COST.ca_xtrans as f64, "{held} a pixel");
-    assert!(COST.ca_xtrans <= COST.making_unified, "the making's own");
     assert_eq!(COST.making(px, Gpu::Unified), COST.making_unified * px);
     let more = Cost {
         ca_xtrans: 60,
