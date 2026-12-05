@@ -28,7 +28,8 @@ three times at the default radius, and the apply makes its window's
 again for the few pixels it replaces. That is compute a GPU has to
 spare, and it saves the run two planes of the frame, 360 MB at 45 MP.
 The run holds the input (540 MB), the deviation and weight planes
-(360 MB) and two bands, and keeps nothing after it.
+(360 MB), and three buffers of 64 MB (a band and the two staging
+buffers it is read back through), and keeps nothing after it.
 
 **The tile.** At the widest radius, 5, the blur reaches 15 pixels each
 side, so a tile with its apron is 46 by 46. One channel at a time fits
@@ -41,7 +42,7 @@ so on a High Res merge the blur runs at 1.57 or 2 times the slider's
 radius in the picture's pixels, and the slider's widest, 5, at up to
 10. The tile holds a blur of 15 taps past the center, a radius of 5
 in the picture's pixels: the default on any merge, and every radius up
-to 3.2 on a hand-held one and 2.5 on a tripod one, runs here. A wider
+to 3.17 on a hand-held one and 2.5 on a tripod one, runs here. A wider
 one is declined as unsupported before anything is sent up, and the walk
 runs the reference for that stage, as it does for a lens correction
 the device declines. Holding the widest would take a tile of 76 by 76,

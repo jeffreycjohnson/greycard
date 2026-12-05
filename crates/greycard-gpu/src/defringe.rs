@@ -13,8 +13,9 @@
 //! the next is drawn, as the lens correction's are, and sums the stats
 //! a workgroup.
 //!
-//! The run holds the input (540 MB at 45 MP), the two planes (360 MB)
-//! and two bands; nothing is kept after it. The two agree with the
+//! The run holds the input (540 MB at 45 MP), the two planes (360 MB),
+//! and three buffers of 64 MB, a band and its two staging buffers;
+//! nothing is kept after it. The two agree with the
 //! reference to rounding, but the threshold is a cut: a pixel whose
 //! deviation sits within rounding of it can land on the other side
 //! here, and so can its hue at a window's edge. The tests bound both.
