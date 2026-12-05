@@ -4,21 +4,28 @@
 //! GPL-3.0-or-later. The same chroma, blur, threshold, hue windows and
 //! weighted average as the reference, in `defringe.wgsl`.
 //!
-//! A run is two passes and a sum between them. The first makes each
-//! pixel's squared chroma deviation and its windows' weight into two
-//! planes, and a sum of the deviations a workgroup; those sums are read
-//! back (700 KB at 45 MP) and added here in double, in order, for the
-//! frame's mean, which sets the threshold. The second replaces what
-//! clears it, a band of rows of about 64 MB at a time read back while
-//! the next is drawn, as the lens correction's are, and sums the stats
-//! a workgroup.
+//! A run is two passes and a sum between them. The first works out each
+//! pixel's squared chroma deviation and sums them a workgroup; those
+//! sums are read back (700 KB at 45 MP) and added here in double, in
+//! order, for the frame's mean, which sets the threshold. The second
+//! goes a band of rows of about 64 MB at a time: it makes the band's
+//! deviations and windows' weights again, with the averaging window's
+//! reach of rows above and below, into two planes the band's size,
+//! replaces the chroma of what clears the threshold, and sums the stats
+//! a workgroup; each band is read back while the next is drawn, as the
+//! lens correction's are. A pixel's deviation is the same whichever
+//! pass or band makes it: its tile reads the frame, edges clamped.
 //!
-//! The run holds the input (540 MB at 45 MP), the two planes (360 MB),
-//! and three buffers of 64 MB, a band and its two staging buffers;
-//! nothing is kept after it. The two agree with the
-//! reference to rounding, but the threshold is a cut: a pixel whose
-//! deviation sits within rounding of it can land on the other side
-//! here, and so can its hue at a window's edge. The tests bound both.
+//! The run holds the input, 12 bytes a pixel (540 MB at 45 MP), and
+//! what a band takes whatever the frame's size: three buffers of 64 MB
+//! (the band and the two staging buffers it is read back through) and
+//! the band's planes, about 35 MB more; nothing is kept after it. The
+//! planes of the frame, 8 bytes a pixel, were the run's largest part
+//! after its input; making the deviations twice is the cost of not
+//! holding them. The two agree with the reference to rounding, but the
+//! threshold is a cut: a pixel whose deviation sits within rounding of
+//! it can land on the other side here, and so can its hue at a window's
+//! edge. The tests bound both.
 
 use greycard_core::color::{LAB_TO_LMS, LMS_TO_LAB, Matrix3, Oklab};
 use greycard_core::develop::defringe::{DefringeOptions, DefringeStats, HueWindow, unmoved};
@@ -28,7 +35,7 @@ use rayon::prelude::*;
 
 use crate::plumbing::{
     PICTURE, PICTURE_OUT, STORAGE_BUFFER, Uniforms, groups, layout_at, pipeline, storage_texture,
-    uniform,
+    texture_bytes, uniform,
 };
 use crate::{Context, Error, Result};
 
@@ -46,9 +53,17 @@ struct Params {
     kernel: [[f32; 4]; 4],
     purple: [f32; 4],
     green: [f32; 4],
+    plane_y0: u32,
+    flags: u32,
+    pad: [u32; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 128);
+const _: () = assert!(std::mem::size_of::<Params>() == 144);
+
+/// What `deviation` writes: the band's planes, and the workgroups'
+/// sums of the deviations.
+const STORE: u32 = 1;
+const SUMS: u32 = 2;
 
 /// Oklab's four matrices as the shader reads them, rows padded to four.
 #[repr(C)]
@@ -167,32 +182,48 @@ impl Context {
         options: &DefringeOptions,
         band_rows: Option<u32>,
     ) -> Result<(WorkingImage, DefringeStats)> {
+        self.defringe_held(image, options, band_rows)
+            .map(|(out, stats, _)| (out, stats))
+    }
+
+    /// [`Context::defringe_in_bands`], with the bytes the run held on
+    /// the device at once: for the tests, which check that no working
+    /// plane is the frame's size.
+    #[doc(hidden)]
+    pub fn defringe_held(
+        &self,
+        image: &WorkingImage,
+        options: &DefringeOptions,
+        band_rows: Option<u32>,
+    ) -> Result<(WorkingImage, DefringeStats, u64)> {
         let (w, h) = self.fits(image.width, image.height)?;
         if !options.fits(image.width, image.height) || !options.acts() {
-            return Ok((image.clone(), unmoved(options)));
+            return Ok((image.clone(), unmoved(options), 0));
         }
+        let mut held = 0;
         let ran = self.scoped("defringing", || {
-            self.defringe_unscoped(image, options, w, h, band_rows)
+            self.defringe_unscoped(image, options, (w, h), band_rows, &mut held)
         })?;
         match ran {
             Some((data, stats)) => {
                 let out = WorkingImage::from_data(image.width, image.height, data)
                     .map_err(|e| Error::ReadBack(e.to_string()))?;
-                Ok((out, stats))
+                Ok((out, stats, held))
             }
-            None => Ok((image.clone(), unmoved(options))),
+            None => Ok((image.clone(), unmoved(options), held)),
         }
     }
 
     /// The run, or `None` where the frame has no chroma deviation to
-    /// measure against, which the reference leaves as it is.
+    /// measure against, which the reference leaves as it is; `held`
+    /// says the bytes it made on the device.
     fn defringe_unscoped(
         &self,
         image: &WorkingImage,
         options: &DefringeOptions,
-        w: u32,
-        h: u32,
+        (w, h): (u32, u32),
         band_rows: Option<u32>,
+        held: &mut u64,
     ) -> Result<Option<(Vec<f32>, DefringeStats)>> {
         let sigma = options.sigma();
         let reach = options.window();
@@ -229,7 +260,11 @@ impl Context {
             .clamp(1, h)
             .next_multiple_of(TILE);
         let bands = h.div_ceil(band);
-        let uniforms = Uniforms::new(&self.device, "defringe params", u64::from(bands) * 2);
+        // The rows of planes a band's window reads above and below it,
+        // a whole tile's worth so the planes start on a tile's row.
+        let halo = (reach as u32 - 1).next_multiple_of(TILE);
+        let plane_rows = (band + 2 * halo).min(h);
+        let uniforms = Uniforms::new(&self.device, "defringe params", u64::from(bands) * 3);
         let color = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("defringe color"),
             size: std::mem::size_of::<Color>() as u64,
@@ -242,7 +277,7 @@ impl Context {
             label: Some("defringe deviation and weight"),
             size: wgpu::Extent3d {
                 width: w,
-                height: h,
+                height: plane_rows,
                 depth_or_array_layers: 2,
             },
             mip_level_count: 1,
@@ -262,6 +297,12 @@ impl Context {
         };
         let deviation_sums = sums("defringe deviation sums", 1);
         let apply_sums = sums("defringe stats sums", 4);
+        *held = texture_bytes(&input.texture)
+            + texture_bytes(&planes)
+            + uniforms.buffer.size()
+            + color.size()
+            + deviation_sums.size()
+            + apply_sums.size();
         let array_view = |t: &wgpu::Texture| {
             t.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -271,8 +312,8 @@ impl Context {
         let src_view = array_view(&input.texture);
         let planes_view = array_view(&planes);
 
-        // The deviations and the windows' weights, a band at a time.
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        // The deviations' sums, a band at a time.
+        let dev_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("defringe deviation"),
             layout: &self.defringe.deviation_layout,
             entries: &[
@@ -301,12 +342,19 @@ impl Context {
         for i in 0..bands {
             let y0 = i * band;
             let rows = band.min(h - y0);
-            let slot = uniforms.push(&self.queue, &Params { y0, ..params });
+            let slot = uniforms.push(
+                &self.queue,
+                &Params {
+                    y0,
+                    flags: SUMS,
+                    ..params
+                },
+            );
             let mut encoder = self.encoder("defringe deviation");
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
                 pass.set_pipeline(&self.defringe.deviation);
-                pass.set_bind_group(0, &bind, &[slot]);
+                pass.set_bind_group(0, &dev_bind, &[slot]);
                 pass.dispatch_workgroups(gx, groups(rows, TILE), 1);
             }
             self.queue.submit(Some(encoder.finish()));
@@ -330,8 +378,9 @@ impl Context {
             ..params
         };
 
-        // The replacement, a band of rows at a time into a texture
-        // read back while the next is drawn.
+        // The replacement, a band of rows at a time: its planes made
+        // again, then the band drawn into a texture read back while the
+        // next is drawn.
         let target = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("defringe band"),
             size: wgpu::Extent3d {
@@ -347,7 +396,7 @@ impl Context {
             view_formats: &[],
         });
         let dst_view = target.create_view(&Default::default());
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let apply_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("defringe apply"),
             layout: &self.defringe.apply_layout,
             entries: &[
@@ -378,6 +427,7 @@ impl Context {
             ],
         });
         let band_height = band.min(h);
+        *held += texture_bytes(&target);
         // Two staging buffers, so a band is drawn and copied while the
         // one before it is unpacked.
         let staging: [wgpu::Buffer; 2] = std::array::from_fn(|_| {
@@ -388,17 +438,41 @@ impl Context {
                 mapped_at_creation: false,
             })
         });
+        *held += staging.iter().map(wgpu::Buffer::size).sum::<u64>();
         let width = w as usize;
         let mut out = vec![0f32; width * h as usize * 3];
         let submit = |i: u32| {
             let y0 = i * band;
             let rows = band.min(h - y0);
-            let slot = uniforms.push(&self.queue, &Params { y0, ..params });
+            let (top, bottom) = (y0.saturating_sub(halo), (y0 + rows + halo).min(h));
+            let planes_slot = uniforms.push(
+                &self.queue,
+                &Params {
+                    y0: top,
+                    plane_y0: top,
+                    flags: STORE,
+                    ..params
+                },
+            );
+            let slot = uniforms.push(
+                &self.queue,
+                &Params {
+                    y0,
+                    plane_y0: top,
+                    ..params
+                },
+            );
             let mut encoder = self.encoder("defringe apply");
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&self.defringe.deviation);
+                pass.set_bind_group(0, &dev_bind, &[planes_slot]);
+                pass.dispatch_workgroups(gx, groups(bottom - top, TILE), 1);
+            }
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
                 pass.set_pipeline(&self.defringe.apply);
-                pass.set_bind_group(0, &bind, &[slot]);
+                pass.set_bind_group(0, &apply_bind, &[slot]);
                 pass.dispatch_workgroups(gx, groups(rows, TILE), 1);
             }
             encoder.copy_texture_to_buffer(
@@ -533,6 +607,8 @@ mod tests {
         assert_eq!(offset_of!(Params, kernel), 32);
         assert_eq!(offset_of!(Params, purple), 96);
         assert_eq!(offset_of!(Params, green), 112);
+        assert_eq!(offset_of!(Params, plane_y0), 128);
+        assert_eq!(offset_of!(Params, flags), 132);
         assert_eq!(size_of::<Color>(), 192);
         assert_eq!(offset_of!(Color, from_lms), 48);
         assert_eq!(offset_of!(Color, lms_to_lab), 96);

@@ -14,7 +14,9 @@
 // each pixel past it and inside a window with its neighborhood's
 // average, weighted by one over each neighbor's deviation plus the
 // mean, and writes a band of rows of the picture. Each workgroup sums
-// what the stats count.
+// what the stats count. The planes it reads are the band's and the
+// window's reach around it, made again by `deviation` for each band,
+// so no plane is the frame's.
 //
 // The chroma is not kept as a plane: it is the picture's own, a
 // matrix and a cube root away, and is made again where a kernel reads
@@ -38,6 +40,11 @@ struct Params {
     // The two hue windows: center, width, amount, all as given.
     purple: vec4<f32>,
     green: vec4<f32>,
+    // The picture's row at the planes' first, and what `deviation`
+    // writes: the planes (`STORE`), the workgroups' sums (`SUMS`).
+    plane_y0: u32,
+    flags: u32,
+    pad: vec2<u32>,
 }
 
 // Oklab for the working space (`greycard_core::color::Oklab`), each
@@ -52,7 +59,8 @@ struct Color {
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<uniform> color: Color;
 @group(0) @binding(2) var src: texture_2d_array<f32>;
-// Layer 0 the squared deviation, layer 1 the windows' weight.
+// Layer 0 the squared deviation, layer 1 the windows' weight, of a
+// band of rows from `p.plane_y0`.
 @group(0) @binding(3) var dev_out: texture_storage_2d_array<r32float, write>;
 @group(0) @binding(4) var<storage, read_write> sums: array<f32>;
 @group(0) @binding(5) var dev: texture_2d_array<f32>;
@@ -60,6 +68,8 @@ struct Color {
 @group(0) @binding(6) var dst: texture_storage_2d<rgba32float, write>;
 
 const TILE: u32 = 16u;
+const STORE: u32 = 1u;
+const SUMS: u32 = 2u;
 // The widest blur's reach: three sigmas at the largest radius, 5, on a
 // frame of one pixel a photosite. A merge's wider blur is the CPU's.
 const MAX_TAPS: u32 = 15u;
@@ -218,16 +228,18 @@ fn deviation(
     let at = origin + vec2<i32>(lid.xy);
     let inside = u32(at.x) < p.size.x && u32(at.y) < p.size.y;
     let d = da * da + db * db;
-    if inside {
+    let row = u32(at.y) - p.plane_y0;
+    if inside && (p.flags & STORE) != 0u && row < textureDimensions(dev_out).y {
         let hue = hue_of(da, db);
         let w = max(window_weight(p.purple, hue), window_weight(p.green, hue));
-        textureStore(dev_out, at, 0, vec4<f32>(d, 0.0, 0.0, 0.0));
-        textureStore(dev_out, at, 1, vec4<f32>(w, 0.0, 0.0, 0.0));
+        let to = vec2<u32>(u32(at.x), row);
+        textureStore(dev_out, to, 0, vec4<f32>(d, 0.0, 0.0, 0.0));
+        textureStore(dev_out, to, 1, vec4<f32>(w, 0.0, 0.0, 0.0));
     }
     totals[li] = vec4<f32>(select(0.0, d, inside), 0.0, 0.0, 0.0);
     workgroupBarrier();
     total(li);
-    if li == 0u {
+    if li == 0u && (p.flags & SUMS) != 0u {
         sums[gy * p.groups_x + wg.x] = totals[0].x;
     }
 }
@@ -246,10 +258,10 @@ fn apply(
     if inside {
         let px = pixel(i32(x), i32(y));
         var out = px;
-        let d = textureLoad(dev, vec2<u32>(x, y), 0, 0).x;
+        let d = textureLoad(dev, vec2<u32>(x, y - p.plane_y0), 0, 0).x;
         if d > p.threshold {
             counted.x = 1.0;
-            let g = textureLoad(dev, vec2<u32>(x, y), 1, 0).x;
+            let g = textureLoad(dev, vec2<u32>(x, y - p.plane_y0), 1, 0).x;
             if g > 0.0 {
                 let top = y - min(y, p.reach - 1u);
                 let bottom = min(y + p.reach, p.size.y);
@@ -260,7 +272,7 @@ fn apply(
                 var norm = 0.0;
                 for (var y1 = top; y1 < bottom; y1++) {
                     for (var x1 = left; x1 < right; x1++) {
-                        let w = 1.0 / (textureLoad(dev, vec2<u32>(x1, y1), 0, 0).x + p.mean);
+                        let w = 1.0 / (textureLoad(dev, vec2<u32>(x1, y1 - p.plane_y0), 0, 0).x + p.mean);
                         let lab = oklab(pixel(i32(x1), i32(y1)));
                         atot += w * lab.y;
                         btot += w * lab.z;

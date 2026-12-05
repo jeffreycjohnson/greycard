@@ -211,21 +211,59 @@ fn the_windows_and_the_threshold_agree() {
     }
 }
 
-/// The bands meet without a seam: drawn sixteen rows at a time, the
-/// picture is the one drawn whole, to the bit, and so are the stats.
+/// The bands meet without a seam: drawn sixteen rows at a time, each
+/// band's planes made again with the window's reach around it, the
+/// picture is the one drawn whole, to the bit, and so are the stats; at
+/// the default, and at the widest window with every pixel past the
+/// threshold, on a picture that is no whole number of tiles.
 #[test]
 fn the_bands_meet_without_a_seam() {
     let Some(ctx) = context() else { return };
-    let image = scene(200, 150);
-    let options = DefringeOptions::default();
-    let (whole, whole_stats) = ctx.defringe(&image, &options).expect("whole");
-    let (banded, banded_stats) = ctx
-        .defringe_in_bands(&image, &options, Some(16))
-        .expect("banded");
-    assert_eq!(whole_stats, banded_stats);
+    let widest = DefringeOptions {
+        radius: 5.0,
+        threshold: 0.0,
+        ..Default::default()
+    };
+    for (image, options) in [
+        (scene(200, 150), DefringeOptions::default()),
+        (scene(203, 157), widest),
+    ] {
+        let (whole, whole_stats) = ctx.defringe(&image, &options).expect("whole");
+        let (banded, banded_stats) = ctx
+            .defringe_in_bands(&image, &options, Some(16))
+            .expect("banded");
+        assert_eq!(whole_stats, banded_stats);
+        assert!(
+            whole.data == banded.data,
+            "the banded run differs from the whole one"
+        );
+    }
+}
+
+/// What a run holds on the device past its input is a band's, whatever
+/// the frame's height: twice the rows at the same bands adds only the
+/// workgroups' sums, five floats a tile of 256 pixels, and the bands'
+/// uniforms, under half a byte a pixel, where planes of the frame would
+/// add 8.
+#[test]
+fn a_run_holds_its_input_and_a_band() {
+    let Some(ctx) = context() else { return };
+    let options = DefringeOptions {
+        radius: 5.0,
+        ..Default::default()
+    };
+    let past_input = |h: usize| {
+        let image = scene(320, h);
+        let (_, _, held) = ctx
+            .defringe_held(&image, &options, Some(64))
+            .expect("a run");
+        held - 12 * (320 * h) as u64
+    };
+    let (short, tall) = (past_input(800), past_input(1600));
+    let per = (tall - short) as f64 / (320.0 * 800.0);
     assert!(
-        whole.data == banded.data,
-        "the banded run differs from the whole one"
+        per < 0.5,
+        "{short} bytes, then {tall}: {per:.2} a pixel more"
     );
 }
 

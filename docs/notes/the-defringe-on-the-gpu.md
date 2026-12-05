@@ -12,14 +12,17 @@ taking it back on any error.
 **Two kernels and a sum.** `deviation` takes a 16 by 16 tile's Oklab
 chroma with the blur's reach around it into workgroup memory, blurs it
 with the reference's separable Gaussian (the rows, then the columns,
-edges clamped, the taps in the reference's order), and writes each
-pixel's squared chroma deviation and its hue windows' weight to two
-planes; each workgroup also sums its deviations. Those sums come back
-(700 KB at 45 MP) and are added in double in order for the frame's
-mean, which sets the threshold. `apply` then replaces the chroma of
-what clears it with the weighted average over the window and writes a
-band of rows of about 64 MB, read back while the next is drawn, as the
-lens correction's are; each workgroup sums what the stats count.
+edges clamped, the taps in the reference's order), and works out each
+pixel's squared chroma deviation and its hue windows' weight. Over
+the whole frame it only sums the deviations a workgroup; those sums
+come back (700 KB at 45 MP) and are added in double in order for the
+frame's mean, which sets the threshold. Then, a band of rows of about
+64 MB at a time, `deviation` runs again over the band and the
+window's reach of rows above and below it and writes the two values
+to planes the band's size, and `apply` replaces the chroma of what
+clears the threshold with the weighted average over the window. Each
+band is read back while the next is drawn, as the lens correction's
+are; each workgroup sums what the stats count.
 
 **No chroma planes.** The reference keeps `a` and `b` as two planes.
 Here they are made again from the picture wherever a kernel reads them,
@@ -27,9 +30,18 @@ a matrix and three cube roots a pixel: the tile load makes each about
 three times at the default radius, and the apply makes its window's
 again for the few pixels it replaces. That is compute a GPU has to
 spare, and it saves the run two planes of the frame, 360 MB at 45 MP.
-The run holds the input (540 MB), the deviation and weight planes
-(360 MB), and three buffers of 64 MB (a band and the two staging
-buffers it is read back through), and keeps nothing after it.
+
+**What a run holds.** The input, 12 bytes a pixel, and a band's worth
+whatever the frame's size: three buffers of 64 MB (the band and the
+two staging buffers it is read back through) and the band's two
+planes, about 35 MB; it keeps nothing after it. That is the lens
+correction's shape, the input and its bands, and the demosaic's, a
+frame and bands of a fixed size. As first written the planes were the
+frame's, 8 bytes a pixel more: 20 bytes a pixel and about 200 MB at
+once, 0.68 GB at 24 MP and 1.4 GB at 61 MP, against 12 and about
+240 MB, 0.53 and 0.97 GB, now. The cost is the deviations made twice: on
+lavapipe at 6 MP the run went from 0.26 to 0.35 s at the defaults and
+from 1.67 to 2.06 s at radius 5 and a threshold of 0.
 
 **The tile.** At the widest radius, 5, the blur reaches 15 pixels each
 side, so a tile with its apron is 46 by 46. One channel at a time fits
