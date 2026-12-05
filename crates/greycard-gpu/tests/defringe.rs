@@ -413,3 +413,70 @@ fn the_pipelines_are_built_on_first_use() {
         second.elapsed().as_secs_f64() * 1e3
     );
 }
+
+/// A frame flat above and fringed below: the apply's cost is the
+/// pixels it replaces, each reading its whole window, so a rate learned
+/// on the flat rows says nothing of the fringed ones, and a submission
+/// sized by it alone ran several times past the budget. Sized by the
+/// replaced pixels the planes' pass counts, the longest submission
+/// stays within twice the budget, in the best of three runs since
+/// lavapipe shares the CPU with the other tests (sized by pixels alone
+/// it was 3.2 to 4.5 times, on lavapipe at rest).
+#[test]
+fn a_fringed_band_after_a_flat_one_stays_near_the_budget() {
+    let Some(ctx) = context() else { return };
+    // Below, grey with purple and green flecks a few pixels across, so
+    // most of it is past the threshold and in a window.
+    let (w, h) = (1536, 1024);
+    let mut image = WorkingImage::new(w, h);
+    let mut state = 0x6672_696eu64;
+    let mut fleck = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 40) as f32 / (1u64 << 24) as f32
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let k = (y * w + x) * 3;
+            let px = if y < h * 3 / 4 {
+                [0.4; 3]
+            } else if (x / 3 + y / 3) % 2 == 0 {
+                let t = 0.1 + 0.2 * fleck();
+                [0.4 + t, 0.4 - t, 0.4 + t]
+            } else {
+                let t = 0.1 + 0.2 * fleck();
+                [0.4 - t, 0.4 + t, 0.4 - t]
+            };
+            image.data[k..k + 3].copy_from_slice(&px);
+        }
+    }
+    let options = DefringeOptions {
+        radius: 5.0,
+        ..Default::default()
+    };
+    let budget = std::time::Duration::from_millis(30);
+    let best = (0..3)
+        .map(|_| {
+            let (_, stats, run) = ctx
+                .defringe_run(&image, &options, None, budget)
+                .expect("a run");
+            println!(
+                "moved {:.3}, {} submissions, the longest {:.1} ms",
+                stats.fraction,
+                run.submits,
+                run.longest.as_secs_f64() * 1e3
+            );
+            assert!(
+                stats.fraction > 0.02,
+                "the fringed rows have pixels to move"
+            );
+            run.longest
+        })
+        .min()
+        .unwrap();
+    assert!(
+        best <= 2 * budget,
+        "the longest submission, at best {best:?}, against a budget of {budget:?}"
+    );
+}

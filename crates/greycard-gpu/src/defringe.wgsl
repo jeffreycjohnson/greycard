@@ -73,6 +73,7 @@ struct Color {
 const TILE: u32 = 16u;
 const STORE: u32 = 1u;
 const SUMS: u32 = 2u;
+const COUNT: u32 = 4u;
 // The widest blur's reach: three sigmas at the largest radius, 5, on a
 // frame of one pixel a photosite. A merge's wider blur is the CPU's.
 const MAX_TAPS: u32 = 15u;
@@ -232,18 +233,26 @@ fn deviation(
     let inside = u32(at.x) < p.size.x && u32(at.y) < p.size.y;
     let d = da * da + db * db;
     let row = u32(at.y) - p.plane_y0;
-    if inside && (p.flags & STORE) != 0u && row < textureDimensions(dev_out).y {
+    // Whether `apply` will replace this pixel, as it decides it.
+    var replaced = 0.0;
+    if inside && (p.flags & (STORE | COUNT)) != 0u {
         let hue = hue_of(da, db);
         let w = max(window_weight(p.purple, hue), window_weight(p.green, hue));
-        let to = vec2<u32>(u32(at.x), row);
-        textureStore(dev_out, to, 0, vec4<f32>(d, 0.0, 0.0, 0.0));
-        textureStore(dev_out, to, 1, vec4<f32>(w, 0.0, 0.0, 0.0));
+        if (p.flags & STORE) != 0u && row < textureDimensions(dev_out).y {
+            let to = vec2<u32>(u32(at.x), row);
+            textureStore(dev_out, to, 0, vec4<f32>(d, 0.0, 0.0, 0.0));
+            textureStore(dev_out, to, 1, vec4<f32>(w, 0.0, 0.0, 0.0));
+        }
+        replaced = select(0.0, 1.0, d > p.threshold && w > 0.0);
     }
-    totals[li] = vec4<f32>(select(0.0, d, inside), 0.0, 0.0, 0.0);
+    totals[li] = vec4<f32>(select(0.0, d, inside), replaced, 0.0, 0.0);
     workgroupBarrier();
     total(li);
     if li == 0u && (p.flags & SUMS) != 0u {
         sums[gy * p.groups_x + wg.x] = totals[0].x;
+    }
+    if li == 0u && (p.flags & COUNT) != 0u {
+        sums[gy * p.groups_x + wg.x] = totals[0].y;
     }
 }
 

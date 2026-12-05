@@ -57,9 +57,15 @@ the one before it is unpacked. However a run is split, the picture
 and the stats are the same to the bit. On lavapipe at 24 MP, radius 5
 and a threshold of 0, where a band was one submission of over a
 second, the run is 45 submissions, the longest 0.27 to 0.35 s with
-the unpacking its timing takes in. The apply's cost is the pixels it
-replaces, so a band with many more of them than the last one timed
-can still run past the budget, by as much as it has more.
+the unpacking its timing takes in. The apply's cost is in the pixels
+it replaces, each reading its whole window, 441 taps at radius 5: a
+rate learned on flat rows sized a submission that then landed on
+fringed ones at several times the budget. So the band's planes' pass
+also counts, a tile at a time, the pixels the apply will replace, and
+the apply's submissions are sized by the pixels plus the replaced ones
+times the window's taps. On lavapipe, a 1536 by 1024 frame flat above
+and flecked below at radius 5 under a 30 ms budget went from a longest
+submission of 95 ms to 28 to 33.
 
 **The tile.** At the widest radius, 5, the blur reaches 15 pixels each
 side, so a tile with its apron is 46 by 46. One channel at a time fits

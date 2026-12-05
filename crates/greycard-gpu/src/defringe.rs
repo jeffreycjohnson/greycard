@@ -64,10 +64,12 @@ struct Params {
 
 const _: () = assert!(std::mem::size_of::<Params>() == 144);
 
-/// What `deviation` writes: the band's planes, and the workgroups'
-/// sums of the deviations.
+/// What `deviation` writes: the band's planes, the workgroups' sums of
+/// the deviations, and in the sums' place their counts of the pixels
+/// the apply will replace.
 const STORE: u32 = 1;
 const SUMS: u32 = 2;
+const COUNT: u32 = 4;
 
 /// Oklab's four matrices as the shader reads them, rows padded to four.
 #[repr(C)]
@@ -164,23 +166,21 @@ impl Pipelines {
 /// The bytes a band of output is drawn in, about.
 const BAND_BYTES: u32 = 64 << 20;
 
-/// The rows of a kernel's first submission in a run, before it has a
-/// rate: one row of tiles.
-const PROBE_ROWS: u32 = TILE;
-
 /// The two kernels, as [`Pace`] times them.
 const DEVIATION: usize = 0;
 const APPLY: usize = 1;
 
 /// How a run's dispatches are split into submissions, each held to
 /// `budget` at the rate the run last measured for its kernel, as the
-/// sharpen's iterations are ([`crate::SUBMIT_BUDGET`]): the first of
-/// each kernel a probe of [`PROBE_ROWS`], and none more than twice the
-/// pixels of the last one timed, since the apply's cost is the pixels
-/// it replaces and a band can have many more than the last.
+/// sharpen's iterations are ([`crate::SUBMIT_BUDGET`]). A submission is
+/// whole rows of tiles, its cost counted in units: a pixel each, and
+/// for the apply a pixel it replaces the window's taps more, since a
+/// replaced pixel reads every one of them and a kept one reads itself.
+/// The first of each kernel is a probe of one row of tiles, and none
+/// is more than twice the units of the last one timed.
 struct Pace {
     budget: Duration,
-    /// Seconds a pixel, and the pixels of the submission that said so.
+    /// Seconds a unit, and the units of the submission that said so.
     rate: [Option<(f64, f64)>; 2],
     submits: u32,
     longest: Duration,
@@ -196,36 +196,39 @@ impl Pace {
         }
     }
 
-    /// The pixels a submission of `kernel` may hold.
-    fn cap(&self, kernel: usize, w: u32) -> f64 {
-        match self.rate[kernel] {
-            None => f64::from(PROBE_ROWS) * f64::from(w),
-            Some((rate, last)) => {
-                (self.budget.as_secs_f64() / rate.max(f64::MIN_POSITIVE)).min(2.0 * last)
-            }
-        }
+    /// The units a submission of `kernel` may hold, once it has a rate.
+    fn cap(&self, kernel: usize) -> Option<f64> {
+        self.rate[kernel].map(|(rate, last)| {
+            (self.budget.as_secs_f64() / rate.max(f64::MIN_POSITIVE)).min(2.0 * last)
+        })
     }
 
-    /// The rows the next submission of `kernel` works, of `left`: a
-    /// whole number of tiles, at least one.
-    fn rows(&self, kernel: usize, w: u32, left: u32) -> u32 {
-        let fit = (self.cap(kernel, w) / f64::from(w.max(1))).floor();
-        let fit = if fit.is_finite() {
-            fit.min(f64::from(left)) as u32
-        } else {
-            left
+    /// How many of the rows of tiles ahead, whose units are `costs`,
+    /// the next submission of `kernel` works: as many as its cap holds,
+    /// and at least one.
+    fn tiles(&self, kernel: usize, costs: &[f64]) -> usize {
+        let Some(cap) = self.cap(kernel) else {
+            return 1;
         };
-        (fit / TILE * TILE).max(TILE).min(left)
+        let mut sum = 0.0;
+        let n = costs
+            .iter()
+            .take_while(|&&c| {
+                sum += c;
+                sum <= cap
+            })
+            .count();
+        n.max(1)
     }
 
-    /// A submission of `kernel` over `px` pixels took `took`. A short
-    /// one, under half what the rate allowed (the end of a band), says
-    /// more of its fixed costs than of its pixels and moves no rate.
-    fn took(&mut self, kernel: usize, px: f64, took: Duration, w: u32) {
+    /// A submission of `kernel` of `units` took `took`. A short one,
+    /// under half what the rate allowed (the end of a band), says more
+    /// of its fixed costs than of its units and moves no rate.
+    fn took(&mut self, kernel: usize, units: f64, took: Duration) {
         self.submits += 1;
         self.longest = self.longest.max(took);
-        if self.rate[kernel].is_none() || 2.0 * px >= self.cap(kernel, w) {
-            self.rate[kernel] = Some((took.as_secs_f64() / px.max(1.0), px));
+        if self.cap(kernel).is_none_or(|cap| 2.0 * units >= cap) {
+            self.rate[kernel] = Some((took.as_secs_f64() / units.max(1.0), units));
         }
     }
 }
@@ -357,6 +360,8 @@ impl Context {
         // The rows of planes a band's window reads above and below it,
         // a whole tile's worth so the planes start on a tile's row.
         let halo = (reach as u32 - 1).next_multiple_of(TILE);
+        // The taps a replaced pixel reads, its whole window.
+        let taps_read = f64::from(2 * reach as u32 - 1).powi(2);
         let plane_rows = (band + 2 * halo).min(h);
         // A slot a submission: each is a row of tiles or more but a
         // band's last, so the first pass makes at most a slot a row of
@@ -438,26 +443,17 @@ impl Context {
                 },
             ],
         });
-        // A submission timed: sent, waited for, and its time given to
-        // the pace.
-        let timed = |pace: &mut Pace, kernel: usize, encoder: wgpu::CommandEncoder, rows: u32| {
-            let started = Instant::now();
-            self.queue.submit(Some(encoder.finish()));
-            self.wait()?;
-            pace.took(kernel, f64::from(w) * f64::from(rows), started.elapsed(), w);
-            Ok::<_, Error>(())
-        };
         // The deviations of `rows` rows from `y0`, into the planes from
         // row `top` where `flags` has them stored.
         let deviation =
-            |encoder: &mut wgpu::CommandEncoder, y0: u32, rows: u32, top: u32, flags| {
+            |encoder: &mut wgpu::CommandEncoder, base: &Params, y0, rows, top, flags| {
                 let slot = uniforms.push(
                     &self.queue,
                     &Params {
                         y0,
                         plane_y0: top,
                         flags,
-                        ..params
+                        ..*base
                     },
                 );
                 let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -465,14 +461,41 @@ impl Context {
                 pass.set_bind_group(0, &dev_bind, &[slot]);
                 pass.dispatch_workgroups(gx, groups(rows, TILE), 1);
             };
-        let mut y = 0;
-        while y < h {
-            let rows = pace.rows(DEVIATION, w, h - y);
-            let mut encoder = self.encoder("defringe deviation");
-            deviation(&mut encoder, y, rows, 0, SUMS);
-            timed(pace, DEVIATION, encoder, rows)?;
-            y += rows;
-        }
+        // A submission timed: sent, waited for, and its time given to
+        // the pace.
+        let timed = |pace: &mut Pace, kernel: usize, encoder: wgpu::CommandEncoder, units| {
+            let started = Instant::now();
+            self.queue.submit(Some(encoder.finish()));
+            self.wait()?;
+            pace.took(kernel, units, started.elapsed());
+            Ok::<_, Error>(())
+        };
+        // The deviations' units: a pixel each, by rows of tiles from
+        // row `y0` to `y1`.
+        let pixels = |y0: u32, y1: u32| -> Vec<f64> {
+            (y0..y1)
+                .step_by(TILE as usize)
+                .map(|y| f64::from(w) * f64::from(TILE.min(y1 - y)))
+                .collect()
+        };
+        // The deviations of rows `y0..y1` in submissions the pace sizes,
+        // into the planes from row `top` where `flags` stores them.
+        let deviations =
+            |pace: &mut Pace, base: &Params, y0: u32, y1: u32, top: u32, flags: u32| {
+                let costs = pixels(y0, y1);
+                let mut t = 0;
+                while t < costs.len() {
+                    let n = pace.tiles(DEVIATION, &costs[t..]);
+                    let y = y0 + t as u32 * TILE;
+                    let rows = (n as u32 * TILE).min(y1 - y);
+                    let mut encoder = self.encoder("defringe deviation");
+                    deviation(&mut encoder, base, y, rows, top, flags);
+                    timed(pace, DEVIATION, encoder, costs[t..t + n].iter().sum())?;
+                    t += n;
+                }
+                Ok::<_, Error>(())
+            };
+        deviations(pace, &params, 0, h, 0, SUMS)?;
         // The frame's mean deviation, the workgroups' sums added in
         // double in order, as the reference adds its own.
         let n = f64::from(w) * f64::from(h);
@@ -562,17 +585,30 @@ impl Context {
             let y0 = i * band;
             let rows = band.min(h - y0);
             let (top, bottom) = (y0.saturating_sub(halo), (y0 + rows + halo).min(h));
-            let mut y = top;
-            while y < bottom {
-                let n = pace.rows(DEVIATION, w, bottom - y);
-                let mut encoder = self.encoder("defringe planes");
-                deviation(&mut encoder, y, n, top, STORE);
-                timed(pace, DEVIATION, encoder, n)?;
-                y += n;
-            }
-            let mut y = y0;
+            deviations(pace, &params, top, bottom, top, STORE | COUNT)?;
+            // The apply's units by rows of tiles: its pixels, and the
+            // window's taps for each it replaces, counted by the planes'
+            // pass in the sums' place.
+            let (t0, t1) = (y0 / TILE, (y0 + rows).div_ceil(TILE));
+            let bytes = self.read_buffer(
+                &deviation_sums,
+                u64::from(t0 * gx) * 4,
+                u64::from((t1 - t0) * gx) * 4,
+            )?;
+            let costs: Vec<f64> = bytemuck::cast_slice::<u8, f32>(&bytes)
+                .chunks(gx as usize)
+                .zip(pixels(y0, y0 + rows))
+                .map(|(counts, px)| {
+                    let replaced: f64 = counts.iter().map(|&c| f64::from(c)).sum();
+                    px + replaced * taps_read
+                })
+                .collect();
+            let mut t = 0;
             let (mut encoder, last) = loop {
-                let n = pace.rows(APPLY, w, y0 + rows - y);
+                let k = pace.tiles(APPLY, &costs[t..]);
+                let y = y0 + t as u32 * TILE;
+                let n = (k as u32 * TILE).min(y0 + rows - y);
+                let units: f64 = costs[t..t + k].iter().sum();
                 let slot = uniforms.push(
                     &self.queue,
                     &Params {
@@ -590,10 +626,10 @@ impl Context {
                     pass.dispatch_workgroups(gx, groups(n, TILE), 1);
                 }
                 if y + n == y0 + rows {
-                    break (encoder, n);
+                    break (encoder, units);
                 }
-                timed(pace, APPLY, encoder, n)?;
-                y += n;
+                timed(pace, APPLY, encoder, units)?;
+                t += k;
             };
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
@@ -633,7 +669,7 @@ impl Context {
             // the unpacking of the band before it, when that is the
             // longer, which only reads the rate slow.
             let (landed, started, last) = &pending;
-            pace.took(APPLY, f64::from(w) * f64::from(*last), started.elapsed(), w);
+            pace.took(APPLY, *last, started.elapsed());
             landed
                 .recv()
                 .map_err(|_| Error::ReadBack("the map callback never came".into()))?
