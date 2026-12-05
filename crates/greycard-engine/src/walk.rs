@@ -2941,7 +2941,10 @@ fn device_run(
                 // Its working set asked of the card first, as a model's
                 // run is: short, the CPU's for the frame.
                 let room = |need| crate::ai::op_room(need, "the denoise", || ctx.release());
-                let terms = greycard_gpu::DenoiseTerms { room: &room };
+                let terms = greycard_gpu::DenoiseTerms {
+                    room: &room,
+                    budget: hold.budget(),
+                };
                 ctx.denoise_profiled(
                     rgb,
                     prepared.width,

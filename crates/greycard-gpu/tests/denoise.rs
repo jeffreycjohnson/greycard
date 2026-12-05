@@ -226,7 +226,10 @@ fn a_card_without_the_room_is_asked_first() {
         h,
         &model(),
         &DenoiseOptions::default(),
-        &DenoiseTerms { room: &short },
+        &DenoiseTerms {
+            room: &short,
+            ..DenoiseTerms::default()
+        },
     );
     assert!(matches!(got, Err(Error::Unsupported(_))), "{got:?}");
     assert!(gpu == input);
@@ -301,6 +304,43 @@ fn a_clean_frame_is_the_reference_s() {
             .iter()
             .any(|&(_, _, method)| method == DenoiseMethod::Wavelets)
     );
+}
+
+/// The passes cut into submissions of a few rows each, as a slow device
+/// or a short budget cuts them, are the run in as few as the budget
+/// holds to the bit, under the full budget and the background's.
+#[test]
+fn the_submissions_are_the_whole_run_s() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (161, 203);
+    let input = noisy(w, h, 11);
+    for method in DenoiseMethod::ALL {
+        let o = options(method);
+        let run = |rows: Option<u32>, budget| {
+            ctx.denoise_rows_a_submission(rows);
+            let mut gpu = input.clone();
+            let terms = DenoiseTerms {
+                budget,
+                ..DenoiseTerms::default()
+            };
+            ctx.denoise_profiled(&mut gpu, w, h, &model(), &o, &terms)
+                .unwrap();
+            (gpu, ctx.denoise_submissions())
+        };
+        let (whole, paced) = run(None, greycard_gpu::SUBMIT_BUDGET);
+        for rows in [8, 16, 40] {
+            for budget in [greycard_gpu::SUBMIT_BUDGET, greycard_gpu::BACKGROUND_BUDGET] {
+                let (got, submits) = run(Some(rows), budget);
+                assert!(got == whole, "{method:?}, {rows} rows a submission");
+                assert!(submits > paced, "{method:?}: {submits} against {paced}");
+            }
+        }
+        let (got, _) = run(None, greycard_gpu::BACKGROUND_BUDGET);
+        assert!(got == whole, "{method:?} in the background");
+    }
+    ctx.denoise_rows_a_submission(None);
 }
 
 /// Means the shader's tile does not hold are refused before the picture

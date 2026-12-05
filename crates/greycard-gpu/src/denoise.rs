@@ -80,10 +80,68 @@ const HALO: usize = 8;
 const DMAP: usize = 576;
 /// The other kernels' workgroup side.
 const SIDE: u32 = 16;
-/// Rows of the means' tiles a submission takes, so no one submission
-/// runs long enough for a driver's watchdog: a frame's 225 offsets on a
-/// band of 64 tile rows, about a thousand pixel rows.
-const MEANS_BAND: u32 = 64;
+/// The most submissions a pass is cut into under a budget shorter than
+/// [`crate::SUBMIT_BUDGET`]: on a device too slow for a row of
+/// workgroups in it, the submissions grow taller instead, as the
+/// sharpen's plane passes do.
+const MOST_SUBMITS: u32 = 64;
+
+/// The kernels a run paces, each by a rate of its own.
+#[derive(Clone, Copy)]
+enum Kind {
+    Means,
+    Stabilize,
+    Pyramid,
+    Atrous,
+    Finish,
+}
+
+/// What a context has learned of its denoise's speed.
+#[derive(Default)]
+pub(crate) struct Pace {
+    /// Seconds a unit of each kernel's work (a pixel, or a pixel's
+    /// offset for the means), as a run under the full budget last
+    /// measured it: the next run's submissions are sized from it.
+    rate: std::sync::Mutex<[Option<f64>; 5]>,
+    /// Rows a submission, where not zero: for the tests
+    /// ([`Context::denoise_rows_a_submission`]).
+    rows: std::sync::atomic::AtomicU32,
+    /// The last run's submissions of its passes.
+    submits: std::sync::atomic::AtomicU32,
+}
+
+/// The rows of a pass of `total` rows, each `per_row` units of work,
+/// that its next submission takes: as many as `budget` holds at `rate`
+/// seconds a unit, at most twice the `last` submission's (a rate read
+/// fast cannot oversize it by more than that), whole rows of
+/// workgroups `step` tall, and never none. With no rate yet, a row of
+/// workgroups, timed for the next. Under a background budget no fewer
+/// than [`MOST_SUBMITS`] allows.
+fn rows_a_submission(
+    rate: Option<f64>,
+    last: Option<u32>,
+    budget: std::time::Duration,
+    background: bool,
+    per_row: f64,
+    total: u32,
+    step: u32,
+) -> u32 {
+    let rows = match rate {
+        None => step,
+        Some(rate) => {
+            let fit = budget.as_secs_f64() / (rate * per_row).max(f64::MIN_POSITIVE);
+            let fit = fit.clamp(0.0, f64::from(u32::MAX)) as u32;
+            let fit = last.map_or(fit, |l| fit.min(l.saturating_mul(2)));
+            fit / step * step
+        }
+    };
+    let fewest = if background {
+        total.div_ceil(MOST_SUBMITS).div_ceil(step) * step
+    } else {
+        0
+    };
+    rows.max(fewest).max(step)
+}
 
 /// The most the bands of a run take on the device, beside the one
 /// picture the frame's size: the frame's rows uploaded for the means,
@@ -206,12 +264,19 @@ pub struct DenoiseTerms<'a> {
     /// run will hold there at its peak: why the card has not the room,
     /// for the run to be the CPU's, or none when it has or cannot say.
     pub room: &'a dyn Fn(u64) -> Option<String>,
+    /// How long one submission may run: [`crate::SUBMIT_BUDGET`], or
+    /// for a walk nobody waits on [`crate::BACKGROUND_BUDGET`], so the
+    /// window's frames queued behind it are drawn on time.
+    pub budget: std::time::Duration,
 }
 
 impl Default for DenoiseTerms<'_> {
-    /// No question of the card's memory.
+    /// No question of the card's memory, and the full budget.
     fn default() -> Self {
-        Self { room: &|_| None }
+        Self {
+            room: &|_| None,
+            budget: crate::SUBMIT_BUDGET,
+        }
     }
 }
 
@@ -402,6 +467,24 @@ impl Context {
             .store(rows.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// The denoise's passes at most `rows` rows a submission (none: as
+    /// many as the budget holds), for a test of the submissions: the
+    /// picture must not depend on them.
+    #[doc(hidden)]
+    pub fn denoise_rows_a_submission(&self, rows: Option<u32>) {
+        self.denoise_pace
+            .rows
+            .store(rows.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many submissions the last denoise's passes made.
+    #[doc(hidden)]
+    pub fn denoise_submissions(&self) -> u32 {
+        self.denoise_pace
+            .submits
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// [`greycard_core::develop::denoise::denoise_profiled`] on the
     /// GPU: interleaved RGB `width` by `height` denoised by the
     /// reference's [`Plan`] a band of rows at a time and read back into
@@ -457,7 +540,7 @@ impl Context {
                     error: "out of memory, as a test asked".into(),
                 });
             }
-            self.denoise_unscoped(pipelines, rgb, &layout, &plan)
+            self.denoise_unscoped(pipelines, rgb, &layout, &plan, terms.budget)
         })?;
         *rgb = out;
         Ok(plan.stats)
@@ -469,6 +552,7 @@ impl Context {
         rgb: &[f32],
         layout: &Layout,
         plan: &Plan,
+        budget: std::time::Duration,
     ) -> Result<Vec<f32>> {
         let (w, h) = (layout.width, layout.height);
         let line = w as usize * 3;
@@ -509,14 +593,9 @@ impl Context {
                 .step_by(rows as usize)
                 .map(move |y0| (y0, h.min(y0 + rows)))
         };
-        let first_bands = h.div_ceil(layout.first_rows);
-        let means_bands = first_bands * layout.first_rows.div_ceil(MEANS_TILE * MEANS_BAND);
-        let wavelet_bands = h.div_ceil(layout.wavelet_rows);
-        let uniforms = Uniforms::new(
-            &self.device,
-            "denoise params",
-            u64::from(means_bands) + scales as u64 + u64::from(wavelet_bands) * (scales as u64 + 1),
-        );
+        // One slot, written again for each submission: each is waited
+        // for before the next.
+        let uniforms = Uniforms::new(&self.device, "denoise params", 1);
         let bind = |layout: &wgpu::BindGroupLayout, entries: &[(u32, wgpu::BindingResource)]| {
             let mut all = vec![wgpu::BindGroupEntry {
                 binding: 0,
@@ -537,18 +616,71 @@ impl Context {
             })
         };
         let tex = wgpu::BindingResource::TextureView;
-        let dispatch = |pipeline: &wgpu::ComputePipeline,
-                        group: &wgpu::BindGroup,
-                        slot: u32,
-                        (gx, gy): (u32, u32)| {
-            let mut encoder = self.encoder("denoise");
-            {
-                let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, group, &[slot]);
-                pass.dispatch_workgroups(gx, gy, 1);
+        // A pass, its `params.rows`, in submissions each as many of its
+        // rows as the budget holds at the kernel's rate, each waited for
+        // and timed: no one submission long enough for a driver's
+        // watchdog, nor for the window's frames queued behind it. A
+        // submission's rows are whole rows of the pass's workgroups, and
+        // each kernel's pixel reads none another writes in the pass, so
+        // the picture does not depend on them.
+        let background = budget < crate::SUBMIT_BUDGET;
+        let forced = self
+            .denoise_pace
+            .rows
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let rates = std::cell::Cell::new(
+            *self
+                .denoise_pace
+                .rate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        let submits = std::cell::Cell::new(0u32);
+        let pass = |kind: Kind,
+                    pipeline: &wgpu::ComputePipeline,
+                    group: &wgpu::BindGroup,
+                    params: Params,
+                    (across, step): (u32, u32),
+                    per_row: f64|
+         -> Result<()> {
+            let [r0, r1] = params.rows;
+            let mut y = r0;
+            let mut last = None;
+            while y < r1 {
+                let rows = if forced > 0 {
+                    forced.div_ceil(step) * step
+                } else {
+                    let rate = rates.get()[kind as usize];
+                    rows_a_submission(rate, last, budget, background, per_row, r1 - r0, step)
+                }
+                .min(r1 - y);
+                uniforms.rewind();
+                let slot = uniforms.push(
+                    &self.queue,
+                    &Params {
+                        rows: [y, y + rows],
+                        ..params
+                    },
+                );
+                let started = std::time::Instant::now();
+                let mut encoder = self.encoder("denoise");
+                {
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, group, &[slot]);
+                    pass.dispatch_workgroups(across, groups(rows, step), 1);
+                }
+                self.queue.submit(Some(encoder.finish()));
+                self.wait()?;
+                let units = (f64::from(rows) * per_row).max(1.0);
+                let mut r = rates.get();
+                r[kind as usize] = Some(started.elapsed().as_secs_f64() / units);
+                rates.set(r);
+                submits.set(submits.get() + 1);
+                last = Some(rows);
+                y += rows;
             }
-            self.queue.submit(Some(encoder.finish()));
+            Ok(())
         };
         let mode = if scales > 0 { 1 } else { 0 };
 
@@ -590,50 +722,40 @@ impl Context {
                         center: kernel.center,
                         search: kernel.stats.max_shift as u32,
                         radius: kernel.stats.patch_radius as u32,
+                        rows: [y0, y1],
                         src_y0: u0,
                         dst_y0,
                         ..base
                     };
-                    for (s0, s1) in (y0..y1)
-                        .step_by((MEANS_TILE * MEANS_BAND) as usize)
-                        .map(|s0| (s0, y1.min(s0 + MEANS_TILE * MEANS_BAND)))
-                    {
-                        let slot = uniforms.push(
-                            &self.queue,
-                            &Params {
-                                rows: [s0, s1],
-                                ..params
-                            },
-                        );
-                        dispatch(
-                            &k.means,
-                            &group,
-                            slot,
-                            (groups(w, MEANS_TILE), groups(s1 - s0, MEANS_TILE)),
-                        );
-                        // One band at a time to the device, for the watchdog.
-                        self.wait()?;
-                    }
+                    // Its work a pixel's offsets.
+                    let per_row = f64::from(w) * kernel.offsets.len() as f64;
+                    pass(
+                        Kind::Means,
+                        &k.means,
+                        &group,
+                        params,
+                        (groups(w, MEANS_TILE), MEANS_TILE),
+                        per_row,
+                    )?;
                 }
                 None => {
                     // Rotated for the wavelets, or straight back out, as
                     // the reference does where neither runs.
-                    let slot = uniforms.push(
-                        &self.queue,
-                        &Params {
-                            mode: if scales > 0 { 1 } else { 2 },
-                            rows: [y0, y1],
-                            src_y0: u0,
-                            dst_y0,
-                            ..base
-                        },
-                    );
-                    dispatch(
+                    let params = Params {
+                        mode: if scales > 0 { 1 } else { 2 },
+                        rows: [y0, y1],
+                        src_y0: u0,
+                        dst_y0,
+                        ..base
+                    };
+                    pass(
+                        Kind::Stabilize,
                         &k.stabilize,
                         &group,
-                        slot,
-                        (groups(w, SIDE), groups(y1 - y0, SIDE)),
-                    );
+                        params,
+                        (groups(w, SIDE), SIDE),
+                        f64::from(w),
+                    )?;
                 }
             }
             if let Some(answer) = &answer {
@@ -642,6 +764,7 @@ impl Context {
         }
         up.destroy();
         let Some(picture) = picture else {
+            self.paced(background, rates.get(), submits.get());
             return Ok(out);
         };
         let means_view = picture_view(&picture);
@@ -683,18 +806,24 @@ impl Context {
                 ],
             );
             let (lw, lh) = sizes[scale];
-            let slot = uniforms.push(
-                &self.queue,
-                &Params {
-                    size: [lw, lh],
-                    mode: u32::from(!last),
-                    tiles: [tiles[scale].0, tiles[scale].1],
-                    grid_base: grid_base[scale],
-                    rows: [0, lh],
-                    ..base
-                },
-            );
-            dispatch(&k.pyramid, &group, slot, tiles[scale]);
+            let params = Params {
+                size: [lw, lh],
+                mode: u32::from(!last),
+                tiles: [tiles[scale].0, tiles[scale].1],
+                grid_base: grid_base[scale],
+                // Whole tiles: the last one's rows past the level's
+                // are the shader's to leave out.
+                rows: [0, tiles[scale].1 * tile],
+                ..base
+            };
+            pass(
+                Kind::Pyramid,
+                &k.pyramid,
+                &group,
+                params,
+                (tiles[scale].0, tile),
+                f64::from(lw),
+            )?;
         }
         // The levels are done with once the grids are made.
         for level in &levels {
@@ -734,33 +863,32 @@ impl Context {
                         (GRIDS, grids.as_entire_binding()),
                     ],
                 );
-                let slot = uniforms.push(
-                    &self.queue,
-                    &Params {
-                        mult: 1 << scale,
-                        gain: [band.gain[0], band.gain[1], band.gain[2], 0.0],
-                        noise: band.noise,
-                        floor: band.floor,
-                        // darktable's guard: exp2(-max(0, distance^2 * 0.02
-                        // / sigma_band^2 - 9)).
-                        inv_sigma2: 0.02 / band.noise,
-                        tile: tile << scale,
-                        tiles: [tiles[scale].0, tiles[scale].1],
-                        grid_base: grid_base[scale],
-                        first: u32::from(scale == 0),
-                        rows,
-                        src_y0: cur.map_or(0, |_| a0),
-                        dst_y0: a0,
-                        acc_rows: [y0, y1],
-                        ..base
-                    },
-                );
-                dispatch(
+                let params = Params {
+                    mult: 1 << scale,
+                    gain: [band.gain[0], band.gain[1], band.gain[2], 0.0],
+                    noise: band.noise,
+                    floor: band.floor,
+                    // darktable's guard: exp2(-max(0, distance^2 * 0.02
+                    // / sigma_band^2 - 9)).
+                    inv_sigma2: 0.02 / band.noise,
+                    tile: tile << scale,
+                    tiles: [tiles[scale].0, tiles[scale].1],
+                    grid_base: grid_base[scale],
+                    first: u32::from(scale == 0),
+                    rows,
+                    src_y0: cur.map_or(0, |_| a0),
+                    dst_y0: a0,
+                    acc_rows: [y0, y1],
+                    ..base
+                };
+                pass(
+                    Kind::Atrous,
                     &k.atrous,
                     &group,
-                    slot,
-                    (groups(w, SIDE), groups(rows[1] - rows[0], SIDE)),
-                );
+                    params,
+                    (groups(w, SIDE), SIDE),
+                    f64::from(w),
+                )?;
                 cur = Some(next);
             }
             let last = cur.expect("a scale at least");
@@ -772,25 +900,42 @@ impl Context {
                     (SUMS, tex(&sums_view)),
                 ],
             );
-            let slot = uniforms.push(
-                &self.queue,
-                &Params {
-                    rows: [y0, y1],
-                    src_y0: a0,
-                    dst_y0: a0,
-                    acc_rows: [y0, y1],
-                    ..base
-                },
-            );
-            dispatch(
+            let params = Params {
+                rows: [y0, y1],
+                src_y0: a0,
+                dst_y0: a0,
+                acc_rows: [y0, y1],
+                ..base
+            };
+            pass(
+                Kind::Finish,
                 &k.finish,
                 &group,
-                slot,
-                (groups(w, SIDE), groups(y1 - y0, SIDE)),
-            );
+                params,
+                (groups(w, SIDE), SIDE),
+                f64::from(w),
+            )?;
             self.read_rows_into(&ping[1 - last], w, y0 - a0, &mut out[rows_of((y0, y1))])?;
         }
+        self.paced(background, rates.get(), submits.get());
         Ok(out)
+    }
+
+    /// What a run learned of its pace kept for the next: its rates,
+    /// where it ran under the full budget (a background run's short
+    /// submissions are mostly the waits between them, and would size
+    /// the next run's too small), and its count of submissions.
+    fn paced(&self, background: bool, rates: [Option<f64>; 5], submits: u32) {
+        if !background {
+            *self
+                .denoise_pace
+                .rate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = rates;
+        }
+        self.denoise_pace
+            .submits
+            .store(submits, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -843,6 +988,34 @@ mod tests {
         let plan = Plan::new(800, 600, &model, &DenoiseOptions::default());
         assert!(plan.means.is_some() && plan.wavelets.is_some());
         super::means_fit(&plan).unwrap();
+    }
+
+    /// A submission takes what the budget holds at the rate, at most
+    /// twice the last, in whole rows of workgroups and never none; with
+    /// no rate, one row of them; in the background, no fewer than a
+    /// pass cut into [`super::MOST_SUBMITS`] allows.
+    #[test]
+    fn a_submission_is_what_the_budget_holds() {
+        use super::{MOST_SUBMITS, rows_a_submission};
+        use crate::{BACKGROUND_BUDGET, SUBMIT_BUDGET};
+        // 1e-9 s a unit, 4000 units a row: 4 µs a row, a hair over in
+        // floating point, so the background budget's even 2000 rows are
+        // a workgroup row short.
+        let rate = Some(1e-9);
+        let rows = |rate, last, budget, background| {
+            rows_a_submission(rate, last, budget, background, 4000.0, 6000, 16)
+        };
+        assert_eq!(rows(None, None, SUBMIT_BUDGET, false), 16);
+        assert_eq!(rows(rate, None, SUBMIT_BUDGET, false), 62496);
+        assert_eq!(rows(rate, Some(100), SUBMIT_BUDGET, false), 192);
+        assert_eq!(rows(rate, None, BACKGROUND_BUDGET, true), 2000 - 16);
+        // Slower than the budget holds a row: no fewer than the most
+        // submissions a pass is cut into allows.
+        let slow = Some(1.0);
+        assert_eq!(rows(slow, None, SUBMIT_BUDGET, false), 16);
+        let fewest = rows(slow, None, BACKGROUND_BUDGET, true);
+        assert_eq!(fewest, 96);
+        assert!(6000u32.div_ceil(fewest) <= MOST_SUBMITS);
     }
 
     /// A large frame's run holds one picture its size, and beside it

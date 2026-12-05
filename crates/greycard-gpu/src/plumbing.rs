@@ -198,6 +198,12 @@ impl Uniforms {
         (slot * SLOT) as u32
     }
 
+    /// Write from the first slot again, for a run that waits for each
+    /// submission before it writes the next's.
+    pub(crate) fn rewind(&self) {
+        self.next.set(0);
+    }
+
     /// The binding of one slot, for a dynamic offset to pick.
     pub(crate) fn binding(&self) -> wgpu::BindingResource<'_> {
         wgpu::BindingResource::Buffer(wgpu::BufferBinding {

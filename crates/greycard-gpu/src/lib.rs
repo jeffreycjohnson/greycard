@@ -350,6 +350,8 @@ pub struct Context {
     /// At most this many rows a band of the denoise, where not zero:
     /// for the tests ([`Context::limit_denoise_bands`]).
     denoise_rows: std::sync::atomic::AtomicU32,
+    /// The denoise's measured speed, for its submissions' size.
+    denoise_pace: denoise::Pace,
     /// The bytes the demosaics have sent up and read back since
     /// [`Context::take_demosaic_traffic`] last took them: for the
     /// ignored timing test.
@@ -452,6 +454,7 @@ impl Context {
             amaze_dual_tile_rows: std::sync::atomic::AtomicUsize::new(0),
             denoise_fails: AtomicBool::new(false),
             denoise_rows: std::sync::atomic::AtomicU32::new(0),
+            denoise_pace: denoise::Pace::default(),
             demosaic_traffic: Default::default(),
             lost: Arc::new(AtomicBool::new(false)),
         })

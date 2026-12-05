@@ -38,9 +38,7 @@ ask; short, the frame's denoise is the CPU's.
   squared differences of the tile and its patch margin go into
   workgroup memory once, and each pixel reads its patch sum from there.
   The answer is written as luma and chroma when the wavelets follow, or
-  out of the stabilized space when it is the last step. The means go
-  a band of about a thousand rows a submission, so no one submission
-  is long enough for a driver's watchdog.
+  out of the stabilized space when it is the last step.
 - **The pyramid**, a workgroup a tile of the variance grid: each
   pixel's detail against the level's 5-tap blur, squared and summed
   over the tile, and the blur taken every other pixel into the next
@@ -51,6 +49,11 @@ ask; short, the frame's denoise is the CPU's.
   band's sums.
 - **The finish** sums the residue and the detail, rotates back and
   leaves the stabilized space.
+
+Each pass goes to the device in submissions of as many rows as the
+walk's budget holds at the rate the kernel last ran at, as the
+sharpen's do: 250 ms, or 8 ms for the settle, which nobody waits on,
+so the window's frames are not held behind it.
 
 The weight is the reference's polynomial for `exp2`; its rounding of
 the exponent to the nearest integer is WGSL's `round`, which rounds
