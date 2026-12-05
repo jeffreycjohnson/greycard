@@ -2950,14 +2950,18 @@ fn device_run(
             places.push(Place::Gpu);
             return Ok(());
         }
-        Step::Op(Stage::Defringe(options)) => {
+        Step::Op(stage @ Stage::Defringe(options)) => {
             let started = Instant::now();
             let Buf::Working(input) = &st.buf else {
                 return Err(greycard_gpu::Error::Unsupported(
                     "a defringe of a picture not in memory".into(),
                 ));
             };
-            let (image, _) = ctx.defringe_within(input, options, hold.budget())?;
+            let (image, _) = ctx.defringe_within(
+                input,
+                options,
+                (hold.budget(), &|| hold.give_way_inside(stage)),
+            )?;
             st.buf = Buf::Working(Arc::new(image));
             walked
                 .seconds

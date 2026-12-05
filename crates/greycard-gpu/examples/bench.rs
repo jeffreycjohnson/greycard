@@ -250,8 +250,12 @@ fn main() -> anyhow::Result<()> {
         let mut gpu = image.clone();
         for run in 0..runs {
             let t = Instant::now();
-            let (after, stats, split) =
-                ctx.defringe_run(&image, &options, None, greycard_gpu::SUBMIT_BUDGET)?;
+            let (after, stats, split) = ctx.defringe_run(
+                &image,
+                &options,
+                None,
+                (greycard_gpu::SUBMIT_BUDGET, &|| false),
+            )?;
             println!(
                 "gpu run {run}: {:.3} s, {} submissions, the longest {:.0} ms, {:.0} MB held {stats:?}",
                 t.elapsed().as_secs_f64(),

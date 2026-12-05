@@ -230,7 +230,7 @@ fn the_bands_meet_without_a_seam() {
     ] {
         let (whole, whole_stats) = ctx.defringe(&image, &options).expect("whole");
         let (banded, banded_stats, _) = ctx
-            .defringe_run(&image, &options, Some(16), SUBMIT_BUDGET)
+            .defringe_run(&image, &options, Some(16), (SUBMIT_BUDGET, &|| false))
             .expect("banded");
         assert_eq!(whole_stats, banded_stats);
         assert!(
@@ -256,10 +256,15 @@ fn the_submissions_meet_without_a_seam() {
     };
     let image = scene(203, 157);
     let (paced, paced_stats, paced_run) = ctx
-        .defringe_run(&image, &options, None, SUBMIT_BUDGET)
+        .defringe_run(&image, &options, None, (SUBMIT_BUDGET, &|| false))
         .expect("paced");
     let (split, split_stats, split_run) = ctx
-        .defringe_run(&image, &options, None, std::time::Duration::ZERO)
+        .defringe_run(
+            &image,
+            &options,
+            None,
+            (std::time::Duration::ZERO, &|| false),
+        )
         .expect("split");
     // The first pass, the band's planes, and the apply, a submission a
     // row of tiles each.
@@ -289,7 +294,7 @@ fn a_run_holds_its_input_and_a_band() {
     let past_input = |h: usize| {
         let image = scene(320, h);
         let (_, _, run) = ctx
-            .defringe_run(&image, &options, Some(64), SUBMIT_BUDGET)
+            .defringe_run(&image, &options, Some(64), (SUBMIT_BUDGET, &|| false))
             .expect("a run");
         run.held - 12 * (320 * h) as u64
     };
@@ -459,7 +464,7 @@ fn a_fringed_band_after_a_flat_one_stays_near_the_budget() {
     let best = (0..3)
         .map(|_| {
             let (_, stats, run) = ctx
-                .defringe_run(&image, &options, None, budget)
+                .defringe_run(&image, &options, None, (budget, &|| false))
                 .expect("a run");
             println!(
                 "moved {:.3}, {} submissions, the longest {:.1} ms",
@@ -479,4 +484,38 @@ fn a_fringed_band_after_a_flat_one_stays_near_the_budget() {
         best <= 2 * budget,
         "the longest submission, at best {best:?}, against a budget of {budget:?}"
     );
+}
+
+/// Asked between its submissions, a run gives way where the caller
+/// says, as the sharpen does: [`greycard_gpu::Error::GaveWay`], after
+/// as many asks as it took. A run never asked to runs whole.
+#[test]
+fn a_run_gives_way_between_its_submissions() {
+    let Some(ctx) = context() else { return };
+    let image = scene(203, 157);
+    let options = DefringeOptions::default();
+    let asks = std::cell::Cell::new(0);
+    let at_third = || {
+        asks.set(asks.get() + 1);
+        asks.get() == 3
+    };
+    match ctx.defringe_run(
+        &image,
+        &options,
+        None,
+        (std::time::Duration::ZERO, &at_third),
+    ) {
+        Err(greycard_gpu::Error::GaveWay) => {}
+        other => panic!("expected a give-way, got {:?}", other.map(|(_, s, _)| s)),
+    }
+    assert_eq!(asks.get(), 3);
+    let (_, _, run) = ctx
+        .defringe_run(
+            &image,
+            &options,
+            None,
+            (std::time::Duration::ZERO, &|| false),
+        )
+        .expect("a whole run");
+    assert!(run.submits > 3);
 }

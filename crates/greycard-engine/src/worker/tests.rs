@@ -1303,6 +1303,48 @@ fn a_gpu_error_in_the_defringe_falls_back_and_keeps_the_context() {
     }
 }
 
+/// A walk told to give way inside the defringe on the device stops
+/// there, between its submissions, as it does inside the sharpen, and
+/// says so.
+#[test]
+fn a_walk_gives_way_inside_the_gpu_defringe() {
+    use crate::stages::{Purpose, Stage, stages};
+    use crate::walk::{Hold, Kept, NoModels, Stopped, plan, walk};
+    struct Inside(std::cell::Cell<usize>);
+    impl Hold for Inside {
+        fn give_way_inside(&self, stage: &Stage) -> bool {
+            assert!(matches!(stage, Stage::Defringe(_)), "{}", stage.name());
+            self.0.set(self.0.get() + 1);
+            true
+        }
+    }
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe's give-way");
+        return;
+    };
+    let frame = Arc::new(aberrated_frame(400, 320));
+    let mut edit = Edit::default();
+    edit.sharpen.enabled = false;
+    let input = picture_input(&develop_turned(&frame, &edit, 0, &mut None)).walked();
+    edit.lens.enabled = true;
+    edit.lens.defringe = true;
+    let mut steps = stages(&edit, &Purpose::Viewport, &input.facts(0), None);
+    steps.steps.truncate(steps.at(Keep::Base).unwrap() + 1);
+    let places = plan(&steps, &Purpose::Viewport, true);
+    let hold = Inside(std::cell::Cell::new(0));
+    let stopped = walk(
+        &steps,
+        &places,
+        &input,
+        &mut Kept::new(),
+        &mut NoModels,
+        &mut Some(ctx),
+        &hold,
+    );
+    assert!(matches!(stopped, Err(Stopped::GaveWay("defringe"))));
+    assert_eq!(hold.0.get(), 1);
+}
+
 /// The Detail section on the GPU: a move runs the local contrast
 /// there from the patched picture's upload, which is kept for the
 /// next; the dehaze runs there after it, from the same upload, its

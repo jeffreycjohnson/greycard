@@ -51,7 +51,9 @@ Each pass is split into submissions held to the walk's budget
 times a probe of one row of tiles for each kernel, then sizes each
 submission to the budget at the rate it last measured, at most twice
 the pixels of the last one timed, and waits for each, so the window's
-frames run between them. A band's last submission carries its copy
+frames run between them. Between them it also asks the walk whether to
+give way, as the sharpen does, so a prefetch or a develop a newer one
+supersedes stops there rather than at the end of the run. A band's last submission carries its copy
 out and is timed when its rows land, so a band is still drawn while
 the one before it is unpacked. However a run is split, the picture
 and the stats are the same to the bit. On lavapipe at 24 MP, radius 5

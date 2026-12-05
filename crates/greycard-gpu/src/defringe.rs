@@ -177,19 +177,22 @@ const APPLY: usize = 1;
 /// for the apply a pixel it replaces the window's taps more, since a
 /// replaced pixel reads every one of them and a kept one reads itself.
 /// The first of each kernel is a probe of one row of tiles, and none
-/// is more than twice the units of the last one timed.
-struct Pace {
+/// is more than twice the units of the last one timed. Between them the
+/// caller is asked whether to give way, as the sharpen asks.
+struct Pace<'a> {
     budget: Duration,
+    give_way: &'a dyn Fn() -> bool,
     /// Seconds a unit, and the units of the submission that said so.
     rate: [Option<(f64, f64)>; 2],
     submits: u32,
     longest: Duration,
 }
 
-impl Pace {
-    fn new(budget: Duration) -> Self {
+impl<'a> Pace<'a> {
+    fn new((budget, give_way): (Duration, &'a dyn Fn() -> bool)) -> Self {
         Self {
             budget,
+            give_way,
             rate: [None; 2],
             submits: 0,
             longest: Duration::ZERO,
@@ -254,19 +257,20 @@ impl Context {
         image: &WorkingImage,
         options: &DefringeOptions,
     ) -> Result<(WorkingImage, DefringeStats)> {
-        self.defringe_within(image, options, crate::SUBMIT_BUDGET)
+        self.defringe_within(image, options, (crate::SUBMIT_BUDGET, &|| false))
     }
 
     /// [`Context::defringe`], each submission held to `budget`: the
     /// walk's, so a run the window's frames wait behind is split as the
-    /// sharpen's is.
+    /// sharpen's is; and between them, where `give_way` says so,
+    /// [`Error::GaveWay`], the picture left as it was.
     pub fn defringe_within(
         &self,
         image: &WorkingImage,
         options: &DefringeOptions,
-        budget: Duration,
+        pace: (Duration, &dyn Fn() -> bool),
     ) -> Result<(WorkingImage, DefringeStats)> {
-        self.defringe_run(image, options, None, budget)
+        self.defringe_run(image, options, None, pace)
             .map(|(out, stats, _)| (out, stats))
     }
 
@@ -281,14 +285,14 @@ impl Context {
         image: &WorkingImage,
         options: &DefringeOptions,
         band_rows: Option<u32>,
-        budget: Duration,
+        pace: (Duration, &dyn Fn() -> bool),
     ) -> Result<(WorkingImage, DefringeStats, DefringeRun)> {
         let (w, h) = self.fits(image.width, image.height)?;
         if !options.fits(image.width, image.height) || !options.acts() {
             return Ok((image.clone(), unmoved(options), DefringeRun::default()));
         }
         let mut run = DefringeRun::default();
-        let mut pace = Pace::new(budget);
+        let mut pace = Pace::new(pace);
         let ran = self.scoped("defringing", || {
             self.defringe_unscoped(image, options, (w, h), band_rows, &mut pace, &mut run.held)
         })?;
@@ -318,7 +322,7 @@ impl Context {
         options: &DefringeOptions,
         (w, h): (u32, u32),
         band_rows: Option<u32>,
-        pace: &mut Pace,
+        pace: &mut Pace<'_>,
         held: &mut u64,
     ) -> Result<Option<(Vec<f32>, DefringeStats)>> {
         let sigma = options.sigma();
@@ -468,6 +472,9 @@ impl Context {
             self.queue.submit(Some(encoder.finish()));
             self.wait()?;
             pace.took(kernel, units, started.elapsed());
+            if (pace.give_way)() {
+                return Err(Error::GaveWay);
+            }
             Ok::<_, Error>(())
         };
         // The deviations' units: a pixel each, by rows of tiles from
@@ -670,6 +677,9 @@ impl Context {
             // longer, which only reads the rate slow.
             let (landed, started, last) = &pending;
             pace.took(APPLY, *last, started.elapsed());
+            if (pace.give_way)() {
+                return Err(Error::GaveWay);
+            }
             landed
                 .recv()
                 .map_err(|_| Error::ReadBack("the map callback never came".into()))?
