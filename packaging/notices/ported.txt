@@ -16,7 +16,7 @@ From RawTherapee (https://rawtherapee.com), GPL-3.0-or-later:
     X-Trans: Copyright (c) 2008-2010 Emil Martinec; copyright (c) 2018
     Ingo Weyrich. Also on the GPU.
   Defringe (PF_correct_RT.cc): copyright 2008-2010 Emil Martinec,
-    optimized by Ingo Weyrich.
+    optimized by Ingo Weyrich. Also on the GPU.
   Dual demosaic and its blend mask (dual_demosaic_RT.cc, rt_algo.cc):
     copyright 2018 Ingo Weyrich.
   Capture sharpening (capturesharpening.cc, rt_algo.cc): copyright

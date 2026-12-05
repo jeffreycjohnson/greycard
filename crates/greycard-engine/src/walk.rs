@@ -2187,14 +2187,18 @@ fn attempt(
                                 log::info!("the {} on the CPU: {why}", stage.name());
                             }
                             // The demosaic's working set is made for
-                            // its run and is the largest of any op's: a
-                            // card too small for it says so with an
-                            // error of its own, which is the picture's
-                            // and not the device's.
+                            // its run and is the largest of any op's,
+                            // and the defringe's is made for its run
+                            // too: a card too small for either says so
+                            // with an error of its own, which is the
+                            // picture's and not the device's.
                             e @ greycard_gpu::Error::Gpu { .. }
-                                if matches!(stage, Stage::Demosaic(..)) =>
+                                if matches!(stage, Stage::Demosaic(..) | Stage::Defringe(_)) =>
                             {
-                                log::warn!("the GPU's demosaic: {e}; the CPU's for this frame");
+                                log::warn!(
+                                    "the GPU's {}: {e}; the CPU's for this frame",
+                                    stage.name()
+                                );
                                 ctx.release();
                             }
                             e if keeps_device(hold, &e) => {

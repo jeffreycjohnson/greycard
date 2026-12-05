@@ -1247,6 +1247,62 @@ fn a_gpu_error_in_the_lens_falls_back_and_an_unsupported_size_keeps_the_context(
     }
 }
 
+/// A device error in the defringe (a card too small for its working
+/// set says so as an error of its own) falls back to the reference
+/// for that frame and keeps the context, as a picture the device
+/// cannot hold does. A device allowed 20 workgroups a dimension cannot
+/// run the 400x320's 25 tiles across; one whose textures stop at 256
+/// a side cannot hold it. On a picture that is not a raw, with the
+/// sharpen off, so the defringe is the one op on the device; on a
+/// device that can, it runs there.
+#[test]
+fn a_gpu_error_in_the_defringe_falls_back_and_keeps_the_context() {
+    use greycard_gpu::wgpu::Limits;
+    let Some(own) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe fallback check");
+        return;
+    };
+    let frame = Arc::new(aberrated_frame(400, 320));
+    let mut quiet = Edit::default();
+    quiet.sharpen.enabled = false;
+    let input = picture_input(&develop_turned(&frame, &quiet, 0, &mut None));
+    let mut edit = quiet.clone();
+    edit.lens.enabled = true;
+    edit.lens.defringe = true;
+    edit.lens.defringe_threshold = 0.0;
+    let mut cpu = None;
+    develop_picture(&input, &edit, &mut cpu, &mut None);
+    let cpu = cpu.expect("a base");
+
+    let mut gpu = Some(own);
+    let mut base = None;
+    develop_picture(&input, &edit, &mut base, &mut gpu);
+    assert!(base.expect("a base").on_gpu, "the defringe on the device");
+
+    for limits in [
+        Limits {
+            max_compute_workgroups_per_dimension: 20,
+            ..Limits::default()
+        },
+        Limits {
+            max_texture_dimension_2d: 256,
+            ..Limits::default()
+        },
+    ] {
+        let Some(ctx) = context_with(limits.clone()) else {
+            skipped("the defringe fallback check");
+            return;
+        };
+        let mut gpu = Some(ctx);
+        let mut base = None;
+        develop_picture(&input, &edit, &mut base, &mut gpu);
+        let b = base.expect("a base");
+        assert!(!b.on_gpu, "{limits:?}");
+        assert_eq!(b.image.data, cpu.image.data, "{limits:?}");
+        assert!(gpu.is_some(), "the context is kept: {limits:?}");
+    }
+}
+
 /// The Detail section on the GPU: a move runs the local contrast
 /// there from the patched picture's upload, which is kept for the
 /// next; the dehaze runs there after it, from the same upload, its
