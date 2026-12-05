@@ -5,7 +5,7 @@
 
 use greycard_core::develop::defringe::{DefringeOptions, HueWindow, defringe, unmoved};
 use greycard_core::image::WorkingImage;
-use greycard_gpu::Context;
+use greycard_gpu::{Context, SUBMIT_BUDGET};
 
 fn context() -> Option<Context> {
     match Context::own() {
@@ -229,8 +229,8 @@ fn the_bands_meet_without_a_seam() {
         (scene(203, 157), widest),
     ] {
         let (whole, whole_stats) = ctx.defringe(&image, &options).expect("whole");
-        let (banded, banded_stats) = ctx
-            .defringe_in_bands(&image, &options, Some(16))
+        let (banded, banded_stats, _) = ctx
+            .defringe_run(&image, &options, Some(16), SUBMIT_BUDGET)
             .expect("banded");
         assert_eq!(whole_stats, banded_stats);
         assert!(
@@ -238,6 +238,40 @@ fn the_bands_meet_without_a_seam() {
             "the banded run differs from the whole one"
         );
     }
+}
+
+/// Split into a submission a row of tiles, as a budget of nothing
+/// splits it, the run is the one split as the default's budget has it,
+/// to the bit, and so are the stats: a submission draws its rows of a
+/// band and sums its tiles' stats wherever the rows before it were
+/// drawn. At the widest window with every pixel past the threshold,
+/// the costliest a pixel can be.
+#[test]
+fn the_submissions_meet_without_a_seam() {
+    let Some(ctx) = context() else { return };
+    let options = DefringeOptions {
+        radius: 5.0,
+        threshold: 0.0,
+        ..Default::default()
+    };
+    let image = scene(203, 157);
+    let (paced, paced_stats, paced_run) = ctx
+        .defringe_run(&image, &options, None, SUBMIT_BUDGET)
+        .expect("paced");
+    let (split, split_stats, split_run) = ctx
+        .defringe_run(&image, &options, None, std::time::Duration::ZERO)
+        .expect("split");
+    // The first pass, the band's planes, and the apply, a submission a
+    // row of tiles each.
+    let tiles = 157usize.div_ceil(16) as u32;
+    assert!(
+        split_run.submits >= 3 * tiles,
+        "{} submissions against {} at the default",
+        split_run.submits,
+        paced_run.submits
+    );
+    assert_eq!(paced_stats, split_stats);
+    assert!(paced.data == split.data, "the split run differs");
 }
 
 /// What a run holds on the device past its input is a band's, whatever
@@ -254,10 +288,10 @@ fn a_run_holds_its_input_and_a_band() {
     };
     let past_input = |h: usize| {
         let image = scene(320, h);
-        let (_, _, held) = ctx
-            .defringe_held(&image, &options, Some(64))
+        let (_, _, run) = ctx
+            .defringe_run(&image, &options, Some(64), SUBMIT_BUDGET)
             .expect("a run");
-        held - 12 * (320 * h) as u64
+        run.held - 12 * (320 * h) as u64
     };
     let (short, tall) = (past_input(800), past_input(1600));
     let per = (tall - short) as f64 / (320.0 * 800.0);

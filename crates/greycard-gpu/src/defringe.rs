@@ -15,6 +15,8 @@
 //! a workgroup; each band is read back while the next is drawn, as the
 //! lens correction's are. A pixel's deviation is the same whichever
 //! pass or band makes it: its tile reads the frame, edges clamped.
+//! Each pass is split into submissions the caller's budget holds
+//! ([`Pace`]), so the window's frames run between them.
 //!
 //! The run holds the input, 12 bytes a pixel (540 MB at 45 MP), and
 //! what a band takes whatever the frame's size: three buffers of 64 MB
@@ -32,6 +34,7 @@ use greycard_core::develop::defringe::{DefringeOptions, DefringeStats, HueWindow
 use greycard_core::develop::dual::blur_kernel;
 use greycard_core::image::WorkingImage;
 use rayon::prelude::*;
+use std::time::{Duration, Instant};
 
 use crate::plumbing::{
     PICTURE, PICTURE_OUT, STORAGE_BUFFER, Uniforms, groups, layout_at, pipeline, storage_texture,
@@ -55,7 +58,8 @@ struct Params {
     green: [f32; 4],
     plane_y0: u32,
     flags: u32,
-    pad: [u32; 2],
+    band_y0: u32,
+    pad: u32,
 }
 
 const _: () = assert!(std::mem::size_of::<Params>() == 144);
@@ -159,58 +163,145 @@ impl Pipelines {
 /// The bytes a band of output is drawn in, about.
 const BAND_BYTES: u32 = 64 << 20;
 
+/// The rows of a kernel's first submission in a run, before it has a
+/// rate: one row of tiles.
+const PROBE_ROWS: u32 = TILE;
+
+/// The two kernels, as [`Pace`] times them.
+const DEVIATION: usize = 0;
+const APPLY: usize = 1;
+
+/// How a run's dispatches are split into submissions, each held to
+/// `budget` at the rate the run last measured for its kernel, as the
+/// sharpen's iterations are ([`crate::SUBMIT_BUDGET`]): the first of
+/// each kernel a probe of [`PROBE_ROWS`], and none more than twice the
+/// pixels of the last one timed, since the apply's cost is the pixels
+/// it replaces and a band can have many more than the last.
+struct Pace {
+    budget: Duration,
+    /// Seconds a pixel, and the pixels of the submission that said so.
+    rate: [Option<(f64, f64)>; 2],
+    submits: u32,
+    longest: Duration,
+}
+
+impl Pace {
+    fn new(budget: Duration) -> Self {
+        Self {
+            budget,
+            rate: [None; 2],
+            submits: 0,
+            longest: Duration::ZERO,
+        }
+    }
+
+    /// The pixels a submission of `kernel` may hold.
+    fn cap(&self, kernel: usize, w: u32) -> f64 {
+        match self.rate[kernel] {
+            None => f64::from(PROBE_ROWS) * f64::from(w),
+            Some((rate, last)) => {
+                (self.budget.as_secs_f64() / rate.max(f64::MIN_POSITIVE)).min(2.0 * last)
+            }
+        }
+    }
+
+    /// The rows the next submission of `kernel` works, of `left`: a
+    /// whole number of tiles, at least one.
+    fn rows(&self, kernel: usize, w: u32, left: u32) -> u32 {
+        let fit = (self.cap(kernel, w) / f64::from(w.max(1))).floor();
+        let fit = if fit.is_finite() {
+            fit.min(f64::from(left)) as u32
+        } else {
+            left
+        };
+        (fit / TILE * TILE).max(TILE).min(left)
+    }
+
+    /// A submission of `kernel` over `px` pixels took `took`. A short
+    /// one, under half what the rate allowed (the end of a band), says
+    /// more of its fixed costs than of its pixels and moves no rate.
+    fn took(&mut self, kernel: usize, px: f64, took: Duration, w: u32) {
+        self.submits += 1;
+        self.longest = self.longest.max(took);
+        if self.rate[kernel].is_none() || 2.0 * px >= self.cap(kernel, w) {
+            self.rate[kernel] = Some((took.as_secs_f64() / px.max(1.0), px));
+        }
+    }
+}
+
+/// What a run held on the device at once and how it was split: for
+/// the tests.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DefringeRun {
+    pub held: u64,
+    pub submits: u32,
+    pub longest: Duration,
+}
+
 impl Context {
     /// [`greycard_core::develop::defringe::defringe`] on the GPU: the
     /// picture uploaded, defringed and read back, with the reference's
-    /// stats. A picture wider or taller than the device takes is
+    /// stats, each submission held to [`crate::SUBMIT_BUDGET`]. A
+    /// picture wider or taller than the device takes is
     /// [`Error::Unsupported`]; a device error is [`Error::Gpu`].
     pub fn defringe(
         &self,
         image: &WorkingImage,
         options: &DefringeOptions,
     ) -> Result<(WorkingImage, DefringeStats)> {
-        self.defringe_in_bands(image, options, None)
+        self.defringe_within(image, options, crate::SUBMIT_BUDGET)
     }
 
-    /// [`Context::defringe`] drawn `band_rows` rows at a time (rounded
-    /// up to a whole tile) rather than about 64 MB: for the tests,
-    /// which check that the bands meet without a seam.
-    #[doc(hidden)]
-    pub fn defringe_in_bands(
+    /// [`Context::defringe`], each submission held to `budget`: the
+    /// walk's, so a run the window's frames wait behind is split as the
+    /// sharpen's is.
+    pub fn defringe_within(
         &self,
         image: &WorkingImage,
         options: &DefringeOptions,
-        band_rows: Option<u32>,
+        budget: Duration,
     ) -> Result<(WorkingImage, DefringeStats)> {
-        self.defringe_held(image, options, band_rows)
+        self.defringe_run(image, options, None, budget)
             .map(|(out, stats, _)| (out, stats))
     }
 
-    /// [`Context::defringe_in_bands`], with the bytes the run held on
-    /// the device at once: for the tests, which check that no working
-    /// plane is the frame's size.
+    /// [`Context::defringe_within`] drawn `band_rows` rows at a time
+    /// (rounded up to a whole tile) rather than about 64 MB, with what
+    /// it held and how many submissions it made: for the tests, which
+    /// check that the bands and the submissions meet without a seam and
+    /// that no working plane is the frame's size.
     #[doc(hidden)]
-    pub fn defringe_held(
+    pub fn defringe_run(
         &self,
         image: &WorkingImage,
         options: &DefringeOptions,
         band_rows: Option<u32>,
-    ) -> Result<(WorkingImage, DefringeStats, u64)> {
+        budget: Duration,
+    ) -> Result<(WorkingImage, DefringeStats, DefringeRun)> {
         let (w, h) = self.fits(image.width, image.height)?;
         if !options.fits(image.width, image.height) || !options.acts() {
-            return Ok((image.clone(), unmoved(options), 0));
+            return Ok((image.clone(), unmoved(options), DefringeRun::default()));
         }
-        let mut held = 0;
+        let mut run = DefringeRun::default();
+        let mut pace = Pace::new(budget);
         let ran = self.scoped("defringing", || {
-            self.defringe_unscoped(image, options, (w, h), band_rows, &mut held)
+            self.defringe_unscoped(image, options, (w, h), band_rows, &mut pace, &mut run.held)
         })?;
+        run.submits = pace.submits;
+        run.longest = pace.longest;
+        log::debug!(
+            "the defringe in {} submissions, the longest {:.0} ms",
+            pace.submits,
+            pace.longest.as_secs_f64() * 1e3
+        );
         match ran {
             Some((data, stats)) => {
                 let out = WorkingImage::from_data(image.width, image.height, data)
                     .map_err(|e| Error::ReadBack(e.to_string()))?;
-                Ok((out, stats, held))
+                Ok((out, stats, run))
             }
-            None => Ok((image.clone(), unmoved(options), held)),
+            None => Ok((image.clone(), unmoved(options), run)),
         }
     }
 
@@ -223,6 +314,7 @@ impl Context {
         options: &DefringeOptions,
         (w, h): (u32, u32),
         band_rows: Option<u32>,
+        pace: &mut Pace,
         held: &mut u64,
     ) -> Result<Option<(Vec<f32>, DefringeStats)>> {
         let sigma = options.sigma();
@@ -264,7 +356,12 @@ impl Context {
         // a whole tile's worth so the planes start on a tile's row.
         let halo = (reach as u32 - 1).next_multiple_of(TILE);
         let plane_rows = (band + 2 * halo).min(h);
-        let uniforms = Uniforms::new(&self.device, "defringe params", u64::from(bands) * 3);
+        // A slot a submission: each is a row of tiles or more but a
+        // band's last, so the first pass makes at most a slot a row of
+        // tiles, and each band one for each of its own and its planes'
+        // rows of tiles and one more for each kernel's last.
+        let slots = 3 * groups(h, TILE) + bands * (2 * halo / TILE + 2);
+        let uniforms = Uniforms::new(&self.device, "defringe params", u64::from(slots));
         let color = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("defringe color"),
             size: std::mem::size_of::<Color>() as u64,
@@ -339,25 +436,40 @@ impl Context {
                 },
             ],
         });
-        for i in 0..bands {
-            let y0 = i * band;
-            let rows = band.min(h - y0);
-            let slot = uniforms.push(
-                &self.queue,
-                &Params {
-                    y0,
-                    flags: SUMS,
-                    ..params
-                },
-            );
-            let mut encoder = self.encoder("defringe deviation");
-            {
+        // A submission timed: sent, waited for, and its time given to
+        // the pace.
+        let timed = |pace: &mut Pace, kernel: usize, encoder: wgpu::CommandEncoder, rows: u32| {
+            let started = Instant::now();
+            self.queue.submit(Some(encoder.finish()));
+            self.wait()?;
+            pace.took(kernel, f64::from(w) * f64::from(rows), started.elapsed(), w);
+            Ok::<_, Error>(())
+        };
+        // The deviations of `rows` rows from `y0`, into the planes from
+        // row `top` where `flags` has them stored.
+        let deviation =
+            |encoder: &mut wgpu::CommandEncoder, y0: u32, rows: u32, top: u32, flags| {
+                let slot = uniforms.push(
+                    &self.queue,
+                    &Params {
+                        y0,
+                        plane_y0: top,
+                        flags,
+                        ..params
+                    },
+                );
                 let mut pass = encoder.begin_compute_pass(&Default::default());
                 pass.set_pipeline(&self.defringe.deviation);
                 pass.set_bind_group(0, &dev_bind, &[slot]);
                 pass.dispatch_workgroups(gx, groups(rows, TILE), 1);
-            }
-            self.queue.submit(Some(encoder.finish()));
+            };
+        let mut y = 0;
+        while y < h {
+            let rows = pace.rows(DEVIATION, w, h - y);
+            let mut encoder = self.encoder("defringe deviation");
+            deviation(&mut encoder, y, rows, 0, SUMS);
+            timed(pace, DEVIATION, encoder, rows)?;
+            y += rows;
         }
         // The frame's mean deviation, the workgroups' sums added in
         // double in order, as the reference adds its own.
@@ -441,40 +553,46 @@ impl Context {
         *held += staging.iter().map(wgpu::Buffer::size).sum::<u64>();
         let width = w as usize;
         let mut out = vec![0f32; width * h as usize * 3];
-        let submit = |i: u32| {
+        // A band's planes and its apply, each in submissions the pace
+        // holds to the budget, all but the last waited for; the last
+        // carries the copy out, and is timed when its rows land.
+        let submit = |i: u32, pace: &mut Pace| {
             let y0 = i * band;
             let rows = band.min(h - y0);
             let (top, bottom) = (y0.saturating_sub(halo), (y0 + rows + halo).min(h));
-            let planes_slot = uniforms.push(
-                &self.queue,
-                &Params {
-                    y0: top,
-                    plane_y0: top,
-                    flags: STORE,
-                    ..params
-                },
-            );
-            let slot = uniforms.push(
-                &self.queue,
-                &Params {
-                    y0,
-                    plane_y0: top,
-                    ..params
-                },
-            );
-            let mut encoder = self.encoder("defringe apply");
-            {
-                let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&self.defringe.deviation);
-                pass.set_bind_group(0, &dev_bind, &[planes_slot]);
-                pass.dispatch_workgroups(gx, groups(bottom - top, TILE), 1);
+            let mut y = top;
+            while y < bottom {
+                let n = pace.rows(DEVIATION, w, bottom - y);
+                let mut encoder = self.encoder("defringe planes");
+                deviation(&mut encoder, y, n, top, STORE);
+                timed(pace, DEVIATION, encoder, n)?;
+                y += n;
             }
-            {
-                let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&self.defringe.apply);
-                pass.set_bind_group(0, &apply_bind, &[slot]);
-                pass.dispatch_workgroups(gx, groups(rows, TILE), 1);
-            }
+            let mut y = y0;
+            let (mut encoder, last) = loop {
+                let n = pace.rows(APPLY, w, y0 + rows - y);
+                let slot = uniforms.push(
+                    &self.queue,
+                    &Params {
+                        y0: y,
+                        plane_y0: top,
+                        band_y0: y0,
+                        ..params
+                    },
+                );
+                let mut encoder = self.encoder("defringe apply");
+                {
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&self.defringe.apply);
+                    pass.set_bind_group(0, &apply_bind, &[slot]);
+                    pass.dispatch_workgroups(gx, groups(n, TILE), 1);
+                }
+                if y + n == y0 + rows {
+                    break (encoder, n);
+                }
+                timed(pace, APPLY, encoder, n)?;
+                y += n;
+            };
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
                     texture: &target,
@@ -496,6 +614,7 @@ impl Context {
                     depth_or_array_layers: 1,
                 },
             );
+            let started = Instant::now();
             self.queue.submit(Some(encoder.finish()));
             let (tx, rx) = std::sync::mpsc::channel();
             staging[i as usize % 2]
@@ -503,16 +622,25 @@ impl Context {
                 .map_async(wgpu::MapMode::Read, move |r| {
                     let _ = tx.send(r);
                 });
-            rx
+            Ok::<_, Error>((rx, started, last))
         };
-        let mut pending = submit(0);
+        let mut pending = submit(0, pace)?;
         for i in 0..bands {
             self.wait()?;
-            pending
+            // The band's last submission, timed to its landing: with
+            // the unpacking of the band before it, when that is the
+            // longer, which only reads the rate slow.
+            let (landed, started, last) = &pending;
+            pace.took(APPLY, f64::from(w) * f64::from(*last), started.elapsed(), w);
+            landed
                 .recv()
                 .map_err(|_| Error::ReadBack("the map callback never came".into()))?
                 .map_err(|e| Error::ReadBack(e.to_string()))?;
-            let next = (i + 1 < bands).then(|| submit(i + 1));
+            let next = if i + 1 < bands {
+                Some(submit(i + 1, pace)?)
+            } else {
+                None
+            };
             let y0 = (i * band) as usize;
             let rows = band.min(h - i * band) as usize;
             let buffer = &staging[i as usize % 2];
@@ -536,8 +664,8 @@ impl Context {
                 });
             drop(data);
             buffer.unmap();
-            if let Some(rx) = next {
-                pending = rx;
+            if let Some(next) = next {
+                pending = next;
             }
         }
 
@@ -609,6 +737,7 @@ mod tests {
         assert_eq!(offset_of!(Params, green), 112);
         assert_eq!(offset_of!(Params, plane_y0), 128);
         assert_eq!(offset_of!(Params, flags), 132);
+        assert_eq!(offset_of!(Params, band_y0), 136);
         assert_eq!(size_of::<Color>(), 192);
         assert_eq!(offset_of!(Color, from_lms), 48);
         assert_eq!(offset_of!(Color, lms_to_lab), 96);

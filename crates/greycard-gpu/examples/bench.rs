@@ -223,31 +223,46 @@ fn main() -> anyhow::Result<()> {
         println!("apart: {}", apart(&cpu.data, &gpu.data, 1e-4));
     }
 
-    // The defringe at its defaults, upload and read back included on
-    // the GPU, as the walk runs it on a picture in memory.
-    println!("defringe at its defaults:");
-    let options = DefringeOptions::default();
-    let mut cpu = image.clone();
-    for run in 0..runs {
-        cpu = image.clone();
-        let t = Instant::now();
-        let stats = defringe(&mut cpu, &options);
-        println!(
-            "cpu run {run}: {:.3} s {stats:?}",
-            t.elapsed().as_secs_f64()
-        );
+    // The defringe at its defaults and at its costliest (the widest
+    // window, every pixel past the threshold), upload and read back
+    // included on the GPU, as the walk runs it on a picture in memory,
+    // with the submissions the budget split it into and the longest.
+    let costliest = DefringeOptions {
+        radius: 5.0,
+        threshold: 0.0,
+        ..Default::default()
+    };
+    for (what, options) in [
+        ("its defaults", DefringeOptions::default()),
+        ("radius 5, threshold 0", costliest),
+    ] {
+        println!("defringe at {what}:");
+        let mut cpu = image.clone();
+        for run in 0..runs {
+            cpu = image.clone();
+            let t = Instant::now();
+            let stats = defringe(&mut cpu, &options);
+            println!(
+                "cpu run {run}: {:.3} s {stats:?}",
+                t.elapsed().as_secs_f64()
+            );
+        }
+        let mut gpu = image.clone();
+        for run in 0..runs {
+            let t = Instant::now();
+            let (after, stats, split) =
+                ctx.defringe_run(&image, &options, None, greycard_gpu::SUBMIT_BUDGET)?;
+            println!(
+                "gpu run {run}: {:.3} s, {} submissions, the longest {:.0} ms, {:.0} MB held {stats:?}",
+                t.elapsed().as_secs_f64(),
+                split.submits,
+                split.longest.as_secs_f64() * 1e3,
+                split.held as f64 / 1e6
+            );
+            gpu = after;
+        }
+        println!("apart: {}", apart(&cpu.data, &gpu.data, 1e-4));
     }
-    let mut gpu = image.clone();
-    for run in 0..runs {
-        let t = Instant::now();
-        let (after, stats) = ctx.defringe(&image, &options)?;
-        println!(
-            "gpu run {run}: {:.3} s {stats:?}",
-            t.elapsed().as_secs_f64()
-        );
-        gpu = after;
-    }
-    println!("apart: {}", apart(&cpu.data, &gpu.data, 1e-4));
 
     // The CA correction, on the mosaic as `prepare` hands it over.
     let settings = DevelopSettings {

@@ -557,9 +557,10 @@ pub trait Hold {
         false
     }
 
-    /// How long one of the sharpen's submissions may run: the
-    /// default's, or a walk nobody waits on (the settle) a short one,
-    /// so the window's frames queued behind it are drawn on time.
+    /// How long one of the sharpen's or the defringe's submissions may
+    /// run: the default's, or a walk nobody waits on (the settle) a
+    /// short one, so the window's frames queued behind it are drawn on
+    /// time.
     fn budget(&self) -> std::time::Duration {
         greycard_gpu::SUBMIT_BUDGET
     }
@@ -2956,7 +2957,7 @@ fn device_run(
                     "a defringe of a picture not in memory".into(),
                 ));
             };
-            let (image, _) = ctx.defringe(input, options)?;
+            let (image, _) = ctx.defringe_within(input, options, hold.budget())?;
             st.buf = Buf::Working(Arc::new(image));
             walked
                 .seconds

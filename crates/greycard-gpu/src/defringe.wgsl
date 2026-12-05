@@ -40,11 +40,13 @@ struct Params {
     // The two hue windows: center, width, amount, all as given.
     purple: vec4<f32>,
     green: vec4<f32>,
-    // The picture's row at the planes' first, and what `deviation`
-    // writes: the planes (`STORE`), the workgroups' sums (`SUMS`).
+    // The picture's row at the planes' first, what `deviation` writes
+    // (the planes, `STORE`; the workgroups' sums, `SUMS`), and the
+    // picture's row at the band's first, which `apply` writes from.
     plane_y0: u32,
     flags: u32,
-    pad: vec2<u32>,
+    band_y0: u32,
+    pad: u32,
 }
 
 // Oklab for the working space (`greycard_core::color::Oklab`), each
@@ -64,7 +66,8 @@ struct Color {
 @group(0) @binding(3) var dev_out: texture_storage_2d_array<r32float, write>;
 @group(0) @binding(4) var<storage, read_write> sums: array<f32>;
 @group(0) @binding(5) var dev: texture_2d_array<f32>;
-// One band of rows of the output, from `p.y0`.
+// One band of rows of the output, from `p.band_y0`; a dispatch draws
+// rows of it from `p.y0`.
 @group(0) @binding(6) var dst: texture_storage_2d<rgba32float, write>;
 
 const TILE: u32 = 16u;
@@ -252,7 +255,7 @@ fn apply(
 ) {
     let x = id.x;
     let y = p.y0 + id.y;
-    let inside = x < p.size.x && y < p.size.y && id.y < textureDimensions(dst).y;
+    let inside = x < p.size.x && y < p.size.y && y - p.band_y0 < textureDimensions(dst).y;
     // Past the threshold, moved, and the chroma before and after.
     var counted = vec4<f32>(0.0);
     if inside {
@@ -292,7 +295,7 @@ fn apply(
                 counted.w = sqrt(na * na + nb * nb);
             }
         }
-        textureStore(dst, vec2<u32>(x, id.y), vec4<f32>(out, 0.0));
+        textureStore(dst, vec2<u32>(x, y - p.band_y0), vec4<f32>(out, 0.0));
     }
     totals[li] = counted;
     workgroupBarrier();

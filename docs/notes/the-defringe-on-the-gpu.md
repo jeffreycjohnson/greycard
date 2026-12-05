@@ -43,6 +43,24 @@ once, 0.68 GB at 24 MP and 1.4 GB at 61 MP, against 12 and about
 lavapipe at 6 MP the run went from 0.26 to 0.35 s at the defaults and
 from 1.67 to 2.06 s at radius 5 and a threshold of 0.
 
+**Submissions.** The walk's develops, the prefetch's among them, run
+on the window's queue, so a long submission holds the window's frames
+behind it, and one past the driver's watchdog loses the device (§412).
+Each pass is split into submissions held to the walk's budget
+(`Hold::budget`, 250 ms), as the sharpen's iterations are: a run
+times a probe of one row of tiles for each kernel, then sizes each
+submission to the budget at the rate it last measured, at most twice
+the pixels of the last one timed, and waits for each, so the window's
+frames run between them. A band's last submission carries its copy
+out and is timed when its rows land, so a band is still drawn while
+the one before it is unpacked. However a run is split, the picture
+and the stats are the same to the bit. On lavapipe at 24 MP, radius 5
+and a threshold of 0, where a band was one submission of over a
+second, the run is 45 submissions, the longest 0.27 to 0.35 s with
+the unpacking its timing takes in. The apply's cost is the pixels it
+replaces, so a band with many more of them than the last one timed
+can still run past the budget, by as much as it has more.
+
 **The tile.** At the widest radius, 5, the blur reaches 15 pixels each
 side, so a tile with its apron is 46 by 46. One channel at a time fits
 workgroup memory (the tile, its blurred rows, and the sums' 256 slots
