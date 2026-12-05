@@ -96,7 +96,7 @@ design note behind it.
   (discussion 59).
 - A frame keeps a caption and a location (sublocation, city, state or
   province, country) in the Metadata panel, written into its exports
-  (issue 106).
+  with its title (issue 106).
 - A file's name can carry the time it was taken: `%H`, `%M`, and `%S`
   in `{date:...}`, for exports and imports. Thanks to @tfl (PR 249,
   issue 223)!
@@ -162,6 +162,10 @@ design note behind it.
 
 ### Speed
 
+- On the graphics card, capture sharpening, CA correction, dehaze, and the demosaic run
+  faster, with the same output. Thanks to @alanqchen (PRs 390 to 395,
+  [§811](https://github.com/jessolmstead/greycard/blob/master/docs/notes/811-the-capture-sharpens-iteration-in-one-pass.md)
+  to §815)!
 - A slider's frame runs only the code its edit uses, so a plain edit draws faster, most at 1:1
   ([§806](https://github.com/jessolmstead/greycard/blob/master/docs/notes/806-a-shader-for-the-kind-of-edit.md), issue 372).
 - While a slider or a brush moves, prefetches, saved thumbnails, and other frames' previews wait,
@@ -188,6 +192,10 @@ design note behind it.
 
 ### Fixes
 
+- A folder added to the library while an import is still copying into it has all its
+  subfolders indexed, as does an import onto a share (issue 398).
+- A folder added to the library is walked at once, ahead of the launch's walks, so its
+  subfolders no longer wait minutes on a slow disk (issue 398).
 - Switching frames no longer makes the last frame's AI masks on the new one, drops the new
   frame's cached masks, or blanks the masks of the picture still shown.
 - With **Black & White** on, a lowered Red or Orange weight darkens skin evenly, no longer in

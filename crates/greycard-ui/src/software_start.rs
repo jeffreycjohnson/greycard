@@ -797,7 +797,9 @@ mod tests {
     /// A device on the software adapter with no handler of ours, made
     /// to err: wgpu's own default handler panics, and its text is the
     /// one we take. A wgpu that changes it fails here. Under lavapipe
-    /// (`GREYCARD_REQUIRE_GPU`); no variable is read.
+    /// (`GREYCARD_REQUIRE_GPU`); no variable is read. Not on a Mac,
+    /// whose Metal has no software adapter and which never starts again.
+    #[cfg(not(target_vendor = "apple"))]
     #[test]
     fn wgpus_own_panic_is_the_one_we_take() {
         // CI sets it empty where there is no software adapter.
@@ -839,7 +841,9 @@ mod tests {
     }
 
     /// The software rung's device: made, and refused under the switch's
-    /// `all` as the failure it stands in for is. Under lavapipe.
+    /// `all` as the failure it stands in for is. Under lavapipe. Not on
+    /// a Mac, which has no software rung.
+    #[cfg(not(target_vendor = "apple"))]
     #[test]
     fn the_software_device_is_made_and_the_switch_refuses_it() {
         // CI sets it empty where there is no software adapter.

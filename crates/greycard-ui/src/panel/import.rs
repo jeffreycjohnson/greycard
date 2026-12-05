@@ -647,18 +647,32 @@ pub(crate) fn start(st: &mut State, app: &App) {
             });
         });
         import::log_report(&opts, &scan, &report);
+        // Canonical as the roots are, made here and not on the window's
+        // thread: the destination may be a share.
+        let landed: Vec<PathBuf> = report
+            .folders
+            .iter()
+            .map(|(f, _)| dunce::canonicalize(f).unwrap_or_else(|_| f.clone()))
+            .collect();
         let _ = weak.upgrade_in_event_loop(move |app| {
             let Some(state) = STATE.with(|s| s.borrow().clone()) else {
                 return;
             };
-            finished(&state, &app, &opts, report);
+            finished(&state, &app, &opts, report, &landed);
         });
     }));
 }
 
-/// The import is done, however it went: the line said, and the folder
-/// that took the most frames opened in the browser.
-pub(crate) fn finished(state: &Rc<Shared>, app: &App, opts: &Options, report: Report) {
+/// The import is done, however it went: the line said, the folder that
+/// took the most frames opened in the browser, and the folders it wrote
+/// to under a root (`landed`, canonical) passed over.
+pub(crate) fn finished(
+    state: &Rc<Shared>,
+    app: &App,
+    opts: &Options,
+    report: Report,
+    landed: &[PathBuf],
+) {
     let (closing, moved) = {
         let mut st = state.borrow_mut();
         st.import.job = None;
@@ -687,6 +701,7 @@ pub(crate) fn finished(state: &Rc<Shared>, app: &App, opts: &Options, report: Re
             open_folder(state, app, &worker, &folder);
         }
     }
+    pass_landed(&state.borrow(), landed);
     // After the open, whose own words would stand over these.
     say(app, line.clone());
     // The grid's pane (or its header, the pane put away) says it for
@@ -703,6 +718,32 @@ pub(crate) fn finished(state: &Rc<Shared>, app: &App, opts: &Options, report: Re
     });
     let st = state.borrow();
     show(&st, app);
+}
+
+/// The folders an import wrote to under a root, each passed over on the
+/// indexer's thread. A watcher sees an import's frames land, but a root
+/// on a network mount has none (its timer passes over it minutes later),
+/// nor has a root whose watch could not start, and the frames were in
+/// nobody's index until then. The folder opened too: the window's pass
+/// over it is dropped once the user leaves it, and this one is a stat a
+/// file when that pass has done it.
+fn pass_landed(st: &State, landed: &[PathBuf]) {
+    let Some(indexer) = &st.views.index else {
+        return;
+    };
+    let changes: Vec<greycard_library::Change> = landed
+        .iter()
+        .filter(|f| st.views.library.roots.root_of(f).is_some())
+        .cloned()
+        .map(greycard_library::Change::Folder)
+        .collect();
+    if !changes.is_empty() {
+        tracing::info!(
+            "import: {} folder(s) under a root passed over",
+            changes.len()
+        );
+        indexer.asker().changes(changes);
+    }
 }
 
 /// The folder the browser shows: its first file's.
@@ -1412,7 +1453,7 @@ mod tests {
             app.get_import_note()
                 .ends_with("; 1 folder could not be read")
         );
-        finished(&state, &app, &o, report);
+        finished(&state, &app, &o, report, &[]);
         assert!(
             app.get_status()
                 .contains("1 folder could not be read, its frames not imported"),

@@ -466,7 +466,11 @@ impl Renderer {
                 self.read_texture(&drawn).expect("read the variant's draw"),
                 self.read_texture(&full).expect("read the full shader's"),
             );
-            variants::assert_the_same_picture(drawn.as_raw(), full.as_raw(), "a variant's draw");
+            variants::assert_the_same_picture(
+                drawn.as_raw(),
+                full.as_raw(),
+                "a variant's draw against the full shader's",
+            );
         }
     }
 

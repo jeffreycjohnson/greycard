@@ -1,4 +1,6 @@
-# Fused GPU capture sharpen iteration and blend mask
+# §811. The capture sharpen's iteration in one pass on the GPU (2026-12-05)
+
+PR 390, by @alanqchen.
 
 Capture sharpening on the GPU previously ran two tile dispatches per
 Richardson-Lucy iteration (`blur_ratio` and `blur_multiply`), plus a

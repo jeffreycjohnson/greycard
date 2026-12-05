@@ -3747,7 +3747,13 @@ fn read_lift(path: &Path) -> FrameStart {
     }
     disk_call();
     #[cfg(test)]
-    LIFT_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    {
+        *LIFT_READS
+            .lock()
+            .unwrap()
+            .entry(path.to_path_buf())
+            .or_default() += 1;
+    }
     greycard_edit_io::on_disk::frame_start(path)
 }
 
@@ -3762,10 +3768,18 @@ fn lift_column(start: FrameStart) -> f64 {
 static STYLE_READS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, usize>>> =
     std::sync::LazyLock::new(Default::default);
 
-/// How many times a pass read a file's head for its lift alone.
+/// How many times a pass read each file's head for its lift alone; by
+/// path, so tests running at once each count only their own files.
 #[cfg(test)]
-pub(crate) static LIFT_READS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static LIFT_READS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, usize>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// [`LIFT_READS`] for these files, together.
+#[cfg(test)]
+fn lift_reads(paths: &[&Path]) -> usize {
+    let reads = LIFT_READS.lock().unwrap();
+    paths.iter().filter_map(|p| reads.get(*p)).sum()
+}
 
 /// A file's kind of mosaic alone, for a row from before the index kept
 /// it (schema 10): a picture is none; a raw's is its image's
@@ -7392,7 +7406,6 @@ pub(crate) mod tests {
     #[test]
     fn a_schema_21_librarys_raf_rows_gain_their_lift_once_and_a_listing_reads_none() {
         use greycard_core::testing::raf::raf_head;
-        use std::sync::atomic::Ordering;
         let dir = scratch("migrate-21");
         let db = dir.join("library.sqlite");
         let shoot_dir = dir.join("shoot");
@@ -7452,13 +7465,10 @@ pub(crate) mod tests {
                 ("other.tif".to_string(), Some(0.0)),
             ]
         );
-        let before = LIFT_READS.load(Ordering::Relaxed);
+        let reads = || lift_reads(&[&dr400, &dr100, &tif]);
+        let before = reads();
         lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
-        assert_eq!(
-            LIFT_READS.load(Ordering::Relaxed) - before,
-            2,
-            "one read a RAF"
-        );
+        assert_eq!(reads() - before, 2, "one read a RAF");
         assert_eq!(
             lifts(&lib),
             [
@@ -7468,11 +7478,7 @@ pub(crate) mod tests {
             ]
         );
         lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
-        assert_eq!(
-            LIFT_READS.load(Ordering::Relaxed) - before,
-            2,
-            "and never again"
-        );
+        assert_eq!(reads() - before, 2, "and never again");
 
         // The listing: rows, and each frame's start from its row.
         let heads = || greycard_core::decode::lift_heads_read_under(&shoot_dir);
@@ -7508,7 +7514,6 @@ pub(crate) mod tests {
     #[test]
     fn a_schema_24_librarys_dng_rows_learn_their_own_render_once() {
         use greycard_core::testing::own_render::{MapAt, own_render_dng};
-        use std::sync::atomic::Ordering;
         let dir = scratch("migrate-24");
         let db = dir.join("library.sqlite");
         let shoot_dir = dir.join("shoot");
@@ -7548,10 +7553,11 @@ pub(crate) mod tests {
                 ("other.tif".to_string(), Some(0.0), 0),
             ]
         );
-        let before = LIFT_READS.load(Ordering::Relaxed);
+        let reads = || lift_reads(&[&phone, &tif]);
+        let before = reads();
         lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
         lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
-        assert_eq!(LIFT_READS.load(Ordering::Relaxed) - before, 1, "once");
+        assert_eq!(reads() - before, 1, "once");
         assert_eq!(starts(&lib), read);
         let paths = [phone.clone(), tif.clone()];
         let rows = lib.rows_of_with(&paths, &mut |p| p.to_path_buf()).unwrap();
@@ -12061,7 +12067,7 @@ pub(crate) mod tests {
     #[test]
     fn a_schema_22_library_gains_the_camera_s_stars() {
         use crate::fixture::{Rated, camera_packet, write_rated_dng};
-        let dir = scratch("migrate-21");
+        let dir = scratch("migrate-22");
         let db = dir.join("library.sqlite");
         let shoot_dir = dir.join("shoot");
         std::fs::create_dir_all(&shoot_dir).unwrap();

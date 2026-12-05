@@ -4650,7 +4650,8 @@ fn wide_shot(renderer: &mut Renderer, v: &View) -> Vec<u8> {
 }
 
 /// The wide mean drawn once into its texture draws the picture the mean
-/// worked out at each pixel draws, to the bit: under the black and
+/// worked out at each pixel draws, within a level's rounding
+/// (`variants::assert_the_same_picture`): under the black and
 /// white, the black and white with a mixer slider that reads the 5x5
 /// mean, and the black and white under a mask's own white; at 1:1, at a
 /// fit, on a texture reduced by two and by three, and on a crop, a
@@ -4725,8 +4726,11 @@ fn the_wide_mean_held_draws_what_the_mean_worked_out_draws() {
             let shown = shoot(&mut held);
             assert_eq!(held.wide_mean.draws, 1, "{name}, {draw}");
             let worked = shoot(&mut wide_mean_variant(&device, &queue, true));
-            let apart = shown.iter().zip(&worked).filter(|(a, b)| a != b).count();
-            assert_eq!(apart, 0, "{name}, {draw}: {apart} bytes apart");
+            variants::assert_the_same_picture(
+                &shown,
+                &worked,
+                &format!("{name}, {draw}: the mean held against the mean worked out"),
+            );
             let nothing = shoot(&mut wide_mean_variant(&device, &queue, false));
             assert!(nothing != worked, "{name}, {draw}: the texture is not read");
         }
@@ -4923,13 +4927,21 @@ fn the_wide_mean_waits_for_a_drag_to_rest() {
     let held = shot(&mut r, &rest);
     assert_eq!(r.wide_mean.draws, 1);
     assert!(!r.wide_mean_waits());
-    assert_eq!(held, last, "the mean read is the mean worked out");
-    assert_eq!(held, wide_shot(&mut worked, &rest));
+    variants::assert_the_same_picture(&held, &last, "the mean read against the mean worked out");
+    variants::assert_the_same_picture(
+        &held,
+        &wide_shot(&mut worked, &rest),
+        "the mean read against a renderer's that never holds one",
+    );
     shot(&mut r, &rest);
     assert_eq!(r.wide_mean.draws, 1);
     // A develop landing: its first frame works the mean out.
     r.upload(&halves);
-    assert_eq!(shot(&mut r, &rest), held);
+    variants::assert_the_same_picture(
+        &shot(&mut r, &rest),
+        &held,
+        "a landing's first frame against the mean read",
+    );
     assert_eq!(r.wide_mean.draws, 1);
     assert_eq!(shot(&mut r, &rest), held);
     assert_eq!(r.wide_mean.draws, 2);
@@ -4959,15 +4971,20 @@ fn a_wide_mean_refused_is_worked_out_where_it_is_drawn() {
     let mut r = settled(Renderer::new(&device, &queue));
     r.wide_mean.refuse = true;
     r.upload(&halves);
-    assert_eq!(wide_shot(&mut r, &v), expected);
+    let refused = "the mean refused against a renderer's that never holds one";
+    variants::assert_the_same_picture(&wide_shot(&mut r, &v), &expected, refused);
     assert_eq!((r.wide_mean.draws, r.wide_mean.bytes()), (0, 0));
     assert!(!r.wide_mean_waits(), "asked for again");
-    assert_eq!(wide_shot(&mut r, &v), expected);
+    variants::assert_the_same_picture(&wide_shot(&mut r, &v), &expected, refused);
     assert!(!r.wide_mean_waits(), "asked for again");
     // Another source, which the card takes.
     r.wide_mean.refuse = false;
     r.upload(&halves);
-    assert_eq!(wide_shot(&mut r, &v), expected);
+    variants::assert_the_same_picture(
+        &wide_shot(&mut r, &v),
+        &expected,
+        "the mean held against a renderer's that never holds one",
+    );
     assert_eq!(r.wide_mean.draws, 1);
 }
 

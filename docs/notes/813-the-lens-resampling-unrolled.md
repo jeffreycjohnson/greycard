@@ -1,4 +1,6 @@
-# Unrolled GPU lens resampling and single-plane CA sampling
+# §813. The lens resampling unrolled on the GPU (2026-12-05)
+
+PR 393, by @alanqchen.
 
 When a lens chromatic aberration model shifts R, G, and B to separate
 source coordinates, `lens.wgsl` previously called `sample_cubic` three

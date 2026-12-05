@@ -1,4 +1,6 @@
-# Inline GPU VNG4 gradients, unrolled dual blur, and 2-band pipelining
+# §815. VNG4 inline and two bands in flight on the GPU (2026-12-05)
+
+PR 395, by @alanqchen.
 
 GPU VNG4 demosaicing previously ran a separate `vng_planes` pass writing
 two full-band interpolated-green planes and looped over a storage buffer

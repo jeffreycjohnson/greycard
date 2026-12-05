@@ -1,4 +1,6 @@
-# Unrolled GPU dehaze block sums per reduction factor
+# §814. The dehaze block sums unrolled on the GPU (2026-12-05)
+
+PR 394, by @alanqchen.
 
 In GPU dehaze (`greycard-gpu/src/dehaze.rs`), `block_sums` previously ran
 a nested dynamic loop over each `factor x factor` block (e.g., 64

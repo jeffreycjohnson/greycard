@@ -822,3 +822,8 @@ in its section; the roadmap and the changelog only point at it.
 - [§808. A phone's DNG opens with its own render](notes/808-a-phones-dng-opens-with-its-own-render.md) (2026-12-04)
 - [§809. Switches on the label column](notes/809-switches-on-the-label-column.md) (2026-12-04)
 - [§810. The Settings sheet tidied](notes/810-the-settings-sheet-tidied.md) (2026-12-04)
+- [§811. The capture sharpen's iteration in one pass on the GPU](notes/811-the-capture-sharpens-iteration-in-one-pass.md) (2026-12-05)
+- [§812. The CA votes reduced in parallel on the GPU](notes/812-the-ca-votes-reduced-in-parallel.md) (2026-12-05)
+- [§813. The lens resampling unrolled on the GPU](notes/813-the-lens-resampling-unrolled.md) (2026-12-05)
+- [§814. The dehaze block sums unrolled on the GPU](notes/814-the-dehaze-block-sums-unrolled.md) (2026-12-05)
+- [§815. VNG4 inline and two bands in flight on the GPU](notes/815-vng4-inline-and-two-bands-in-flight.md) (2026-12-05)
