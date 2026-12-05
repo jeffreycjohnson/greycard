@@ -1380,6 +1380,70 @@ fn the_iterations_split_into_submissions_give_the_same_planes() {
     ctx.set_sharpen_atlas_budget(96 << 20);
 }
 
+/// Verifies the single-pass fused iteration against the CPU reference across
+/// all standard kernel widths, early-stop settings, thresholds, and submission
+/// batching modes (including splitting between an iteration and its delayed
+/// `check_marked` pass).
+#[test]
+fn fused_iterations_match_reference_across_widths_and_batchings() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let image = textured(523, 389, 1.0);
+    ctx.set_sharpen_atlas_budget(4);
+    for (radius, iterations, stop_early, threshold, batching) in [
+        (0.5, 20, true, 0.02, Batching::Paced),
+        (0.7, 20, true, 0.0, Batching::Every(3)),
+        (1.0, 12, false, 0.02, Batching::Every(1)),
+        (1.0, 1, true, 0.02, Batching::Every(1)),
+        (1.0, 2, true, 0.02, Batching::Every(1)),
+        (1.3, 31, true, 0.02, Batching::Every(2)),
+        (1.8, 20, true, 0.5, Batching::Whole),
+    ] {
+        let options = SharpenOptions {
+            radius: Radius::Fixed(radius),
+            iterations,
+            contrast: Threshold::Fixed(threshold),
+            stop_early,
+            part: None,
+            level_scale: 1.0,
+            pixels_per_site: 1.0,
+        };
+        ctx.set_sharpen_batching(batching);
+        let what = format!("radius {radius}, {iterations} iterations, {batching:?}");
+        check(&ctx, &what, &image, &options, None, 2.0, TOLERANCE);
+    }
+    ctx.set_sharpen_batching(Batching::Paced);
+    ctx.set_sharpen_atlas_budget(96 << 20);
+    // Tiny dimensions exercise the `!soft` fallback (`< 5` pixels with
+    // threshold > 0) and the exact `5x5` soft-mask boundary.
+    let tiny_opts = SharpenOptions {
+        radius: Radius::Fixed(0.8),
+        iterations: 5,
+        contrast: Threshold::Fixed(0.02),
+        stop_early: true,
+        part: None,
+        level_scale: 1.0,
+        pixels_per_site: 1.0,
+    };
+    for (w, h) in [(3, 4), (5, 5)] {
+        let mut tiny = WorkingImage::new(w, h);
+        for (i, px) in tiny.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let v = if i == 0 { 2.5 } else { 0.1 + 0.05 * i as f32 };
+            *px = [v, v * 0.9, v * 0.8];
+        }
+        check(
+            &ctx,
+            &format!("tiny {w}x{h}"),
+            &tiny,
+            &tiny_opts,
+            None,
+            2.0,
+            TOLERANCE,
+        );
+    }
+}
+
 /// A part of the picture on the device: the tiles it touches are the
 /// device's whole-picture sharpen of them to the bit and the
 /// reference's part to its tolerance, every other pixel the picture as

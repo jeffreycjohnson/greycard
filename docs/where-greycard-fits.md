@@ -174,7 +174,7 @@ Built, as of 0.13.0:
   tentative. A Report a
   problem button that fills in the version, OS, and GPU. A release
   check that can be turned off. Every word of the window in a
-  translator's catalog: English and French, and drafts in ten more
+  translator's catalog: English, French, and Dutch, and drafts in nine more
   languages.
 
 Planned: tethering.

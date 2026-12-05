@@ -69,10 +69,8 @@ struct Params {
     radius: u32,
     norm: f32,
     colors: [u32; 4],
-    plane: u32,
-    from_tmp: u32,
     axis: u32,
-    _pad: u32,
+    _pad: [u32; 3],
 }
 
 const _: () = assert!(std::mem::size_of::<Params>() == 64);
@@ -112,13 +110,79 @@ impl From<Resample> for TileResample {
 
 const BORDER: u32 = reference::BORDER as u32;
 
+/// Number of tile-interior rows processed per vote chunk. Must be even so each
+/// color occupies fixed row parities across chunks. 12 rows * 56 sites * 6
+/// terms * 4 bytes = 16,128 bytes, fitting within the 16 KiB WebGPU default
+/// workgroup storage limit.
+const SPLIT_ROWS: usize = 12;
+
+const _: () =
+    assert!(SPLIT_ROWS > 0 && SPLIT_ROWS.is_multiple_of(2) && SPLIT_ROWS * 56 * 6 * 4 <= 16384);
+
+/// Expands `ca.wgsl` with unrolled per-site term generation, 12-thread
+/// row-major vote reductions for [`SPLIT_ROWS`], and 8-pixel interior blur steps.
+fn source() -> String {
+    use std::fmt::Write;
+    let sites = SPLIT_ROWS * 56;
+    let constants = format!(
+        "const SPLIT_ROWS: i32 = {SPLIT_ROWS};\n\
+         var<workgroup> split_terms: array<f32, {}>;",
+        sites * 6
+    );
+    let mut terms = String::new();
+    for from in (0..sites).step_by(256) {
+        let call = format!("site_terms(t + {from}u, r0, top, left, rows_end, cols_end);");
+        if from + 256 <= sites {
+            writeln!(terms, "        {call}")
+        } else {
+            writeln!(
+                terms,
+                "        if t < {}u {{\n            {call}\n        }}",
+                sites - from
+            )
+        }
+        .expect("writing to a string");
+    }
+    let mut sums = String::new();
+    for row in (0..SPLIT_ROWS).step_by(2) {
+        for site in 0..56 {
+            writeln!(
+                sums,
+                "            acc = pinned(acc + split_terms[at + {}u]);",
+                (row * 56 + site) * 6
+            )
+            .expect("writing to a string");
+        }
+    }
+    let step = concat!(
+        "        textureStore(blur_out, to, vec4<f32>(sum * norm, 0.0, 0.0, 0.0));\n",
+        "        sum = pinned(sum + pinned(textureLoad(blur_in, tap_in, 0).r - textureLoad(blur_in, tap_out, 0).r));\n",
+        "        to += along;\n",
+        "        tap_in += along;\n",
+        "        tap_out += along;\n",
+    );
+    let blur = step.repeat(8);
+    let mut out = include_str!("ca.wgsl").to_string();
+    for (marker, replacement) in [
+        ("/*@split constants@*/", constants.as_str()),
+        ("/*@split terms@*/", terms.trim_end()),
+        ("/*@split sums@*/", sums.trim_end()),
+        ("/*@blur steps@*/", blur.trim_end()),
+    ] {
+        assert!(out.contains(marker), "ca.wgsl missing placeholder {marker}");
+        out = out.replace(marker, replacement);
+    }
+    assert!(!out.contains("/*@"), "ca.wgsl has unexpanded placeholder");
+    out
+}
+
 /// The op's pipelines, built once per device.
 pub(crate) struct Pipelines {
-    /// The measure and resample kernels' bindings, and the guard's:
-    /// a device's default allows four storage textures a stage, and
-    /// the two sets together are five.
+    /// The measure and resample kernels' bindings, the guard's, and the
+    /// factor blur's direct source/destination layout.
     pass_layout: wgpu::BindGroupLayout,
     guard_layout: wgpu::BindGroupLayout,
+    blur_layout: wgpu::BindGroupLayout,
     interpolate_green: wgpu::ComputePipeline,
     vote: wgpu::ComputePipeline,
     correct: wgpu::ComputePipeline,
@@ -131,7 +195,7 @@ impl Pipelines {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ca"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("ca.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(source().into()),
         });
         let plane = storage_texture(
             wgpu::TextureFormat::R32Float,
@@ -158,8 +222,16 @@ impl Pipelines {
                 (3, plane),
                 (5, plane),
                 (6, plane),
-                (7, plane),
             ],
+        );
+        let blur_out = storage_texture(
+            wgpu::TextureFormat::R32Float,
+            wgpu::StorageTextureAccess::WriteOnly,
+        );
+        let blur_layout = layout_at(
+            device,
+            "ca blur",
+            &[(0, uniform(true)), (10, SAMPLED), (11, blur_out)],
         );
         let pipeline_layout = |label: &str, l: &wgpu::BindGroupLayout| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -170,15 +242,17 @@ impl Pipelines {
         };
         let pass_pl = pipeline_layout("ca pass", &pass_layout);
         let guard_pl = pipeline_layout("ca guard", &guard_layout);
+        let blur_pl = pipeline_layout("ca blur", &blur_layout);
         Self {
             interpolate_green: pipeline(device, &module, &pass_pl, "interpolate_green"),
             vote: pipeline(device, &module, &pass_pl, "vote"),
             correct: pipeline(device, &module, &pass_pl, "correct"),
             factors: pipeline(device, &module, &guard_pl, "factors"),
-            blur_lines: pipeline(device, &module, &guard_pl, "blur_lines"),
+            blur_lines: pipeline(device, &module, &blur_pl, "blur_lines"),
             apply_factors: pipeline(device, &module, &guard_pl, "apply_factors"),
             pass_layout,
             guard_layout,
+            blur_layout,
         }
     }
 }
@@ -298,10 +372,25 @@ impl Work {
                 U::STORAGE_BINDING,
             ),
             factor: [
-                plane("ca factor red", hw, hh, U::STORAGE_BINDING),
-                plane("ca factor blue", hw, hh, U::STORAGE_BINDING),
+                plane(
+                    "ca factor red",
+                    hw,
+                    hh,
+                    U::STORAGE_BINDING | U::TEXTURE_BINDING,
+                ),
+                plane(
+                    "ca factor blue",
+                    hw,
+                    hh,
+                    U::STORAGE_BINDING | U::TEXTURE_BINDING,
+                ),
             ],
-            tmp: plane("ca blur scratch", hw, hh, U::STORAGE_BINDING),
+            tmp: plane(
+                "ca blur scratch",
+                hw,
+                hh,
+                U::STORAGE_BINDING | U::TEXTURE_BINDING,
+            ),
             sums: buffer(
                 "ca sums",
                 n * 12 * 4,
@@ -596,14 +685,13 @@ impl Context {
         let uniforms = Uniforms::new(&self.device, "ca params", 16 + 2 * iterations as u64);
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         // The guard's bindings: the upload, the corrected plane it
-        // multiplies in place, the factors and their scratch.
+        // multiplies in place, and the two color-shift factor planes.
         let guard_group = |corrected: &wgpu::Texture| {
             let views = [
                 view(&work.original),
                 view(corrected),
                 view(&work.factor[0]),
                 view(&work.factor[1]),
-                view(&work.tmp),
             ];
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("ca guard"),
@@ -617,7 +705,6 @@ impl Context {
                     entry(3, &views[1]),
                     entry(5, &views[2]),
                     entry(6, &views[3]),
-                    entry(7, &views[4]),
                 ],
             })
         };
@@ -703,20 +790,31 @@ impl Context {
                 // columns, the reference's order: plane to scratch,
                 // scratch to plane, plane to scratch, and again with
                 // the axes swapped, ending in the plane.
+                let blur_group = |src: &wgpu::Texture, dst: &wgpu::Texture| {
+                    let views = [view(src), view(dst)];
+                    self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("ca blur"),
+                        layout: &p.blur_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: uniforms.binding(),
+                            },
+                            entry(10, &views[0]),
+                            entry(11, &views[1]),
+                        ],
+                    })
+                };
                 pass.set_pipeline(&p.blur_lines);
-                for plane in 0..2u32 {
+                let axis_slots = [
+                    uniforms.push(&self.queue, &Params { axis: 0, ..base }),
+                    uniforms.push(&self.queue, &Params { axis: 1, ..base }),
+                ];
+                for factor in &work.factor {
+                    let ways = [blur_group(factor, &work.tmp), blur_group(&work.tmp, factor)];
                     for (axis, from_tmp) in [(0, 0), (0, 1), (0, 0), (1, 1), (1, 0), (1, 1)] {
                         let lines = if axis == 0 { hh } else { hw };
-                        let slot = uniforms.push(
-                            &self.queue,
-                            &Params {
-                                plane,
-                                from_tmp,
-                                axis,
-                                ..base
-                            },
-                        );
-                        pass.set_bind_group(0, &bind, &[slot]);
+                        pass.set_bind_group(0, &ways[from_tmp], &[axis_slots[axis]]);
                         pass.dispatch_workgroups(groups(lines, 64), 1, 1);
                     }
                 }
@@ -778,7 +876,7 @@ mod tests {
     /// The shader parses and validates without a device.
     #[test]
     fn the_shader_parses_and_validates() {
-        let source = include_str!("ca.wgsl");
+        let source = &super::source();
         let module = naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|e| panic!("ca.wgsl:\n{}", e.emit_to_string(source)));
         naga::valid::Validator::new(
@@ -801,9 +899,7 @@ mod tests {
         assert_eq!(offset_of!(Params, radius), 24);
         assert_eq!(offset_of!(Params, norm), 28);
         assert_eq!(offset_of!(Params, colors), 32);
-        assert_eq!(offset_of!(Params, plane), 48);
-        assert_eq!(offset_of!(Params, from_tmp), 52);
-        assert_eq!(offset_of!(Params, axis), 56);
+        assert_eq!(offset_of!(Params, axis), 48);
         assert_eq!(std::mem::size_of::<Params>(), 64);
         assert_eq!(offset_of!(TileResample, vfloor), 0);
         assert_eq!(offset_of!(TileResample, vceil), 8);

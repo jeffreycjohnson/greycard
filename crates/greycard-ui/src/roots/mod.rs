@@ -81,7 +81,7 @@ use self::{
     look::send_off,
     pane::{add, open_folder_to_add, open_sheet, remove, rename},
     view::{loading_done, read_order},
-    watcher::{Poll, online, watch},
+    watcher::{Poll, online, watch, watch_then_walk},
 };
 pub(crate) use self::{
     checks::{answer_of, answers, answers_of},
@@ -142,6 +142,9 @@ pub(crate) struct Library {
     /// The number of the watcher asked for last: one built for roots
     /// that have changed since is dropped when it lands.
     pub(crate) watch_token: u64,
+    /// Roots added this session whose second walk waits for the watcher
+    /// over them to be up ([`watcher::watch_then_walk`]).
+    pub(crate) walk_after_watch: Vec<PathBuf>,
     /// The launch's look at the roots is out, and the launch pass not
     /// asked for yet.
     pub(crate) starting: bool,

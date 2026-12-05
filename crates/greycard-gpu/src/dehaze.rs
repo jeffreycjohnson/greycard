@@ -76,11 +76,50 @@ struct Tap {
 /// The apply's workgroup, the shader's: a pair of stats a workgroup.
 const GROUP: u32 = 16;
 
+/// Maximum reduction factor specialized with unrolled `factor x factor` block
+/// sums (covers up to 12288px / 102 MP). Larger factors fall back to
+/// `dehaze.wgsl`'s dynamic `block_sums` loop so shader size stays bounded.
+const MAX_UNROLLED_FACTOR: u32 = 8;
+
+/// Generates specialized WGSL from `dehaze_sums.wgsl` with unrolled row-major
+/// block additions for one reduction `factor`.
+fn sums_source(factor: u32) -> String {
+    use std::fmt::Write;
+    let mut sums = String::new();
+    for dy in 0..factor {
+        for dx in 0..factor {
+            writeln!(sums, "    s = pinned(s + taken(x0 + {dx}u, y0 + {dy}u));")
+                .expect("writing to a string");
+        }
+    }
+    let factor_decl = format!("const FACTOR: u32 = {factor}u;");
+    let mut out = include_str!("dehaze_sums.wgsl").to_string();
+    for (marker, value) in [
+        ("/*@factor@*/", factor_decl.as_str()),
+        ("/*@sums@*/", sums.trim_end()),
+    ] {
+        assert!(
+            out.contains(marker),
+            "dehaze_sums.wgsl missing placeholder {marker}"
+        );
+        out = out.replace(marker, value);
+    }
+    assert!(
+        !out.contains("/*@"),
+        "dehaze_sums.wgsl has unexpanded placeholder"
+    );
+    out
+}
+
 /// The op's pipelines, built once per device.
 pub(crate) struct Pipelines {
     sums_layout: wgpu::BindGroupLayout,
+    sums_pl: wgpu::PipelineLayout,
     apply_layout: wgpu::BindGroupLayout,
+    /// Dynamic fallback for `factor > MAX_UNROLLED_FACTOR`.
     block_sums: wgpu::ComputePipeline,
+    /// Factor-specialized `block_sums` pipelines compiled lazily for `1..=MAX_UNROLLED_FACTOR`.
+    sums_made: std::sync::Mutex<std::collections::HashMap<u32, wgpu::ComputePipeline>>,
     apply_half: wgpu::ComputePipeline,
     apply_full: wgpu::ComputePipeline,
     /// Stand-ins for the output a run does not write.
@@ -145,6 +184,7 @@ impl Pipelines {
         };
         Self {
             block_sums: pipeline(device, &module, &sums_pl, "block_sums"),
+            sums_made: Default::default(),
             apply_half: pipeline(device, &module, &apply_pl, "apply_half"),
             apply_full: pipeline(device, &module, &apply_pl, "apply_full"),
             spare_half: spare("dehaze spare half", Rgba16Float),
@@ -155,8 +195,31 @@ impl Pipelines {
                 wgpu::TextureUsages::STORAGE_BINDING,
             ),
             sums_layout,
+            sums_pl,
             apply_layout,
         }
+    }
+
+    /// Returns the `block_sums` pipeline for `factor`: specialized and cached
+    /// inside an error scope up to [`MAX_UNROLLED_FACTOR`], or the dynamic
+    /// fallback pipeline for larger factors.
+    fn sums_for(&self, device: &wgpu::Device, factor: u32) -> Result<wgpu::ComputePipeline> {
+        if factor == 0 || factor > MAX_UNROLLED_FACTOR {
+            return Ok(self.block_sums.clone());
+        }
+        let mut made = self.sums_made.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(built) = made.get(&factor) {
+            return Ok(built.clone());
+        }
+        let built = crate::scoped(device, "building dehaze block_sums pipeline", || {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("dehaze block sums"),
+                source: wgpu::ShaderSource::Wgsl(sums_source(factor).into()),
+            });
+            Ok(pipeline(device, &module, &self.sums_pl, "block_sums"))
+        })?;
+        made.insert(factor, built.clone());
+        Ok(built)
     }
 }
 
@@ -209,10 +272,11 @@ impl Context {
                     },
                 ],
             });
+            let block_sums = self.dehaze.sums_for(&self.device, factor)?;
             let mut encoder = self.encoder("dehaze block sums");
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&self.dehaze.block_sums);
+                pass.set_pipeline(&block_sums);
                 pass.set_bind_group(0, &group, &[]);
                 pass.dispatch_workgroups(groups(gw, GROUP), groups(gh, GROUP), 1);
             }
@@ -446,15 +510,26 @@ mod tests {
     /// found by the suite and not by a black viewport.
     #[test]
     fn the_shader_parses_and_validates() {
-        let source = with_halves!("dehaze.wgsl");
-        let module = naga::front::wgsl::parse_str(source)
-            .unwrap_or_else(|e| panic!("dehaze.wgsl:\n{}", e.emit_to_string(source)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("dehaze.wgsl: {e:?}"));
+        let mut sources = vec![(
+            "dehaze.wgsl".to_string(),
+            with_halves!("dehaze.wgsl").to_string(),
+        )];
+        for factor in 1..=super::MAX_UNROLLED_FACTOR {
+            sources.push((
+                format!("dehaze_sums.wgsl (factor={factor})"),
+                super::sums_source(factor),
+            ));
+        }
+        for (name, source) in &sources {
+            let module = naga::front::wgsl::parse_str(source)
+                .unwrap_or_else(|e| panic!("{name}:\n{}", e.emit_to_string(source)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
     }
 
     /// The uniform's and the taps' fields sit where the WGSL structs
@@ -475,5 +550,22 @@ mod tests {
         assert_eq!(offset_of!(Tap, i1), 4);
         assert_eq!(offset_of!(Tap, t), 8);
         assert_eq!(std::mem::size_of::<Tap>(), 16);
+        let wgsl = super::sums_source(1);
+        let module = naga::front::wgsl::parse_str(&wgsl).expect("dehaze_sums.wgsl parses");
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Params"))
+            .expect("dehaze_sums.wgsl missing Params");
+        let naga::TypeInner::Struct { members, .. } = &ty.inner else {
+            panic!("dehaze_sums.wgsl Params is not a struct");
+        };
+        for (field, offset) in [("size", 0u32), ("grid", 8)] {
+            let member = members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(field))
+                .unwrap_or_else(|| panic!("dehaze_sums.wgsl missing Params.{field}"));
+            assert_eq!(member.offset, offset, "dehaze_sums.wgsl Params.{field}");
+        }
     }
 }

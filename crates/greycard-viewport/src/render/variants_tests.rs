@@ -282,7 +282,7 @@ fn each_variant_draws_the_full_shaders_picture() {
             super::variants::assert_the_same_picture(
                 &part,
                 &whole,
-                &format!("{} at {zoom}", case.name),
+                &format!("{} at {zoom} against the full shader's", case.name),
             );
         }
     }

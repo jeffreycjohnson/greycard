@@ -119,6 +119,16 @@ fn is_loss(error: &(dyn std::error::Error + 'static)) -> bool {
 /// the panic is caught here and comes back as [`Error::Lost`], and
 /// `lost` is set.
 fn wait_on(device: &wgpu::Device, lost: &AtomicBool) -> Result<()> {
+    wait_on_until(device, lost, None)
+}
+
+/// Waits for `submission` and all earlier submissions (or all submitted work
+/// when `submission` is `None`).
+fn wait_on_until(
+    device: &wgpu::Device,
+    lost: &AtomicBool,
+    submission: Option<wgpu::SubmissionIndex>,
+) -> Result<()> {
     if lost.load(Ordering::Acquire) {
         return Err(Error::Lost("lost before this wait".into()));
     }
@@ -131,7 +141,10 @@ fn wait_on(device: &wgpu::Device, lost: &AtomicBool) -> Result<()> {
     WAITING.with(|w| w.set(true));
     let waiting = Waiting;
     let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        device.poll(wgpu::PollType::wait_indefinitely())
+        device.poll(wgpu::PollType::Wait {
+            submission_index: submission,
+            timeout: None,
+        })
     }));
     drop(waiting);
     match polled {
@@ -809,6 +822,11 @@ impl Context {
     /// Wait for everything submitted so far.
     fn wait(&self) -> Result<()> {
         wait_on(&self.device, &self.lost)
+    }
+
+    /// Wait for one submission and all earlier submissions.
+    fn wait_for(&self, submission: wgpu::SubmissionIndex) -> Result<()> {
+        wait_on_until(&self.device, &self.lost, Some(submission))
     }
 
     /// [`scoped`] on this context's device: a lost device is

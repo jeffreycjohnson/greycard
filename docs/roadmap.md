@@ -7,6 +7,18 @@ the reasoning lives in `docs/notes.md`.
 
 ## Bugs
 
+- [ ] On Metal the window parts from the CPU by up to 33 levels at one
+      to five pixels of the parity sweep's small frames, each with
+      Black & White, a look table, and masks; skipping Light, the
+      point curves, or Black & White clears it. Real frames stay
+      within a level. Find the stage on a Mac
+- [ ] A Mac window closed full screen with no folder to reopen comes
+      back windowed: the open dialog and the full-screen restore
+      fire together
+- [ ] On a Mac at 105% scale a glyph of a centered label sits a pixel
+      off its row (`text_pixel_grid`), drawn with the system's face
+- [ ] CI's Mac leg requires no GPU, so the viewport's tests have
+      never run on Metal there
 - [ ] Homebrew's cask (homebrew-cask, `greycard`) reads each release:
       the DMGs' names, the app's name, and the minimum macOS are its
       contract, and a raised minimum needs the cask edited by hand.
@@ -359,12 +371,13 @@ the reasoning lives in `docs/notes.md`.
 0.14.0: what testers reported against 0.13 is fixed, and a Mac's
 window shows a picture's colors as its export does. Before the cut:
 
-- [ ] The Mac's window color fix, hand-tested, then landed (issue
-      376; branch `mac-layer-space`)
-- [ ] A hand run on a Mac and on Windows: Metal and DX12 have not
-      drawn §806's shader variants
+- [ ] The Mac's window color fix (issue 376; branch
+      `mac-layer-space`)
+- [ ] HEIC on a Mac (branch `heic-mac`)
+- [ ] The fill's memory on a Mac (branch `fill-memory-mac`)
+- [ ] A hand run on Windows: DX12 has not drawn §806's shader
+      variants
 - [ ] The strings still owed a sign-off
-- [ ] PR 366, the Settings sheet regrouped
 - [ ] The fuzz lockfile and the version bumped together
 
 
@@ -1113,7 +1126,7 @@ clears or a tester asks for it.
 - [ ] A CJK region's typeface for a user whose window is in another
       language (from the system's locale), and in the watermark's
       own font collection (§727)
-- [ ] The draft catalogs (de, es, it, ja, ko, nl, pl, pt_BR, zh_CN,
+- [ ] The draft catalogs (de, es, it, ja, ko, pl, pt_BR, zh_CN,
       zh_TW) read by native speakers; each has its glossary and the
       choices most in doubt listed for the reader. Spanish first in
       doubt: "sección" for a section of the develop panel, where a
@@ -1733,7 +1746,8 @@ clears or a tester asks for it.
 - [ ] The crop frame easier to take hold of: an edge is grabbed along
       its whole length today, but a tester found only the corners
       (reddit, 2026-11-14); measure the edges' reach, widen it, and
-      show the resize cursor over it
+      show the resize cursor over it; the corners too, which
+      answer only within 10 px, fiddly on a trackpad (issue 401)
 - [ ] Level quicker to reach in the crop: a key for it, and a drag
       with a modifier or the right button that draws the ruler
       without the button first (reddit, 2026-11-14)
@@ -1788,6 +1802,22 @@ clears or a tester asks for it.
 - [ ] A `{lens}` token and other EXIF fields in an export's and an
       import's names, and the file's date chosen over the capture
       date (issue 382)
+- [ ] A second pass over the roots once the launch's watch is up, and
+      over a root back from a lost disk; a watch that fails to start
+      retried, not only logged (after issue 398)
+- [ ] The grid header's filters chosen by the user, so one never
+      used takes no room (discussion 59)
+- [ ] A setting for which lens source From the file prefers, lensfun
+      or an LCP (issue 386)
+- [ ] A key that steps frames while a slider or the crop holds the
+      arrows (issue 387)
+- [ ] The export's Folder row offers the frame's own folder again
+      once a folder was chosen (issue 389)
+- [ ] A DNG that carries the edit to another program (issue 352)
+- [ ] A quick region for the scopes on any tab, no mask made, with a
+      key to turn it on and off (discussion 59)
+- [ ] A setting to show our own develop in the grid for a frame not
+      yet edited, in place of the camera's JPEG (discussion 385)
 - [ ] A lens named by hand for a frame whose file names none, a
       manual lens, written as the export's LensModel (issue 343)
 - [ ] An export's "If it exists" gains Overwrite if changed, skipping

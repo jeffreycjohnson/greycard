@@ -100,24 +100,9 @@ struct Params {
     ceiling: f32,
     colors: [u32; 4],
     fc4: [u32; 4],
-    term_start: [u32; 4],
-    term_count: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 80);
-
-/// A VNG4 gradient term as the shader reads it: offsets `(dy, dx)`.
-#[repr(C)]
-#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
-struct Term {
-    d1: [i32; 2],
-    d2: [i32; 2],
-    weight: f32,
-    grads: u32,
-    pad: [u32; 2],
-}
-
-const _: () = assert!(std::mem::size_of::<Term>() == 32);
+const _: () = assert!(std::mem::size_of::<Params>() == 48);
 
 /// Taps of the mask's blur, the center first.
 const KERNEL_TAPS: usize = 7;
@@ -145,15 +130,57 @@ pub(crate) struct Pipelines {
     layout: wgpu::BindGroupLayout,
     rcd: [wgpu::ComputePipeline; 6],
     mask: [wgpu::ComputePipeline; 4],
-    vng4: [wgpu::ComputePipeline; 3],
+    vng4: [wgpu::ComputePipeline; 2],
+}
+
+/// The Bayer VNG4 gradient terms hard-coded into `vng4.wgsl`. Every phase of
+/// every 2x2 Bayer layout produces the exact same term list; each run verifies
+/// its pattern against this list.
+fn written_terms() -> Vec<vng4::GradientTerm> {
+    let (_, [[terms, _], _]) =
+        vng4::gradient_terms(&CfaPattern::rggb()).expect("RGGB is a Bayer pattern");
+    terms
+}
+
+/// Generates unrolled, addition-order-pinned WGSL for VNG4's eight directional
+/// gradients (`g0`..`g7`) from the CPU reference table.
+fn vng_gradients() -> String {
+    use std::fmt::Write;
+    let terms = written_terms();
+    let sample = |(dy, dx): (i32, i32)| format!("s{}{}", dx + 2, dy + 2);
+    let mut out = String::new();
+    for (k, t) in terms.iter().enumerate() {
+        let diff = format!("abs({} - {})", sample(t.d1), sample(t.d2));
+        if t.weight == 1.0 {
+            writeln!(out, "    let t{k} = pinned({diff});")
+        } else {
+            writeln!(out, "    let t{k} = pinned({diff} * {:?});", t.weight)
+        }
+        .expect("writing to a string");
+    }
+    for g in 0..8 {
+        let sum = terms
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| (t.grads >> g) & 1 != 0)
+            .map(|(k, _)| format!("t{k}"))
+            .reduce(|sum, t| format!("pinned({sum} + {t})"))
+            .expect("every direction has a term");
+        writeln!(out, "    let g{g} = {sum};").expect("writing to a string");
+    }
+    out
 }
 
 /// The module: the shared bindings, then each algorithm's kernels.
 fn source() -> String {
+    let (head, tail) = include_str!("vng4.wgsl")
+        .split_once("//#vng_gradients")
+        .expect("vng4.wgsl missing //#vng_gradients placeholder");
+    let vng4 = format!("{head}{}{tail}", vng_gradients());
     [
         include_str!("demosaic.wgsl"),
         include_str!("rcd.wgsl"),
-        include_str!("vng4.wgsl"),
+        &vng4,
         include_str!("dual.wgsl"),
     ]
     .join("\n")
@@ -177,7 +204,6 @@ impl Pipelines {
                 (5, STORAGE_BUFFER),
                 (6, STORAGE_BUFFER),
                 (7, STORAGE_BUFFER_READ),
-                (8, STORAGE_BUFFER_READ),
             ],
         );
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -203,7 +229,7 @@ impl Pipelines {
                 "dual_blur_columns",
             ]
             .map(make),
-            vng4: ["vng_planes", "vng_green", "vng_rgb"].map(make),
+            vng4: ["vng_green", "vng_rgb"].map(make),
             layout,
         }
     }
@@ -489,28 +515,18 @@ impl Context {
         let p = self.demosaic_pipelines()?;
         let (fc4, phase_terms) =
             vng4::gradient_terms(pattern).map_err(|e| Error::Unsupported(e.to_string()))?;
+        let expected = written_terms();
+        if !phase_terms.iter().flatten().all(|phase| phase == &expected) {
+            return Err(Error::Unsupported(
+                "VNG4 GPU kernel expects standard Bayer gradient terms".into(),
+            ));
+        }
         let rgb_index = |y: usize, x: usize| {
             pattern
                 .color_at(y, x)
                 .rgb_index()
                 .expect("a Bayer pattern is RGB") as u32
         };
-        let mut terms: Vec<Term> = Vec::new();
-        let mut term_start = [0u32; 4];
-        let mut term_count = [0u32; 4];
-        for (phase, (start, count)) in term_start.iter_mut().zip(&mut term_count).enumerate() {
-            *start = terms.len() as u32;
-            for t in &phase_terms[phase >> 1][phase & 1] {
-                terms.push(Term {
-                    d1: [t.d1.0, t.d1.1],
-                    d2: [t.d2.0, t.d2.1],
-                    weight: t.weight,
-                    grads: u32::from(t.grads),
-                    pad: [0; 2],
-                });
-            }
-            *count = terms.len() as u32 - *start;
-        }
         let kernel = blur_kernel(MASK_BLUR_SIGMA);
         debug_assert_eq!(kernel.len(), KERNEL_TAPS);
         let table = threshold.map_or([0.0; 101], Threshold::table);
@@ -553,13 +569,6 @@ impl Context {
         );
         self.queue
             .write_buffer(&consts_buf, 0, bytemuck::cast_slice(&consts));
-        let terms_buf = buffer(
-            "demosaic terms",
-            (terms.len() * std::mem::size_of::<Term>()) as u64,
-            U::STORAGE | U::COPY_DST,
-        );
-        self.queue
-            .write_buffer(&terms_buf, 0, bytemuck::cast_slice(&terms));
         fn whole(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry {
                 binding,
@@ -578,7 +587,6 @@ impl Context {
                 whole(5, &planes[3]),
                 whole(6, &rgb),
                 whole(7, &consts_buf),
-                whole(8, &terms_buf),
             ],
         });
 
@@ -627,8 +635,6 @@ impl Context {
                         rgb_index(1, 1),
                     ],
                     fc4: [fc4[0][0], fc4[0][1], fc4[1][0], fc4[1][1]].map(|c| c as u32),
-                    term_start,
-                    term_count,
                 }),
             );
             let mut encoder = self.encoder("demosaic");
@@ -663,26 +669,43 @@ impl Context {
                 sink.copy_in(&mut encoder, &rgb, offset, y0, y1);
             }
             encoder.copy_buffer_to_buffer(&rgb, offset, &staging[k % 2], 0, bytes);
-            self.queue.submit(Some(encoder.finish()));
+            let submitted = self.queue.submit(Some(encoder.finish()));
             let (tx, rx) = std::sync::mpsc::channel();
             staging[k % 2]
                 .slice(..bytes)
                 .map_async(wgpu::MapMode::Read, move |r| {
                     let _ = tx.send(r);
                 });
-            rx
+            (submitted, rx)
         };
 
         let mut out = out.unwrap_or_else(|| vec![0.0f32; width * height * 3]);
         assert_eq!(out.len(), width * height * 3);
-        let mut pending = submit(0);
+        // Keep two bands in flight so the next band's mosaic upload and command
+        // encoding overlap with the GPU executing the current band. Band `k + 2`
+        // reuses `staging[k % 2]`, so it is submitted right after unmapping `k`.
+        let mut pending = std::collections::VecDeque::with_capacity(2);
+        for k in 0..2.min(bands.len()) {
+            pending.push_back(submit(k));
+        }
         for k in 0..bands.len() {
-            self.wait()?;
-            pending
-                .recv()
-                .map_err(|_| Error::ReadBack("the map callback never came".into()))?
-                .map_err(|e| Error::ReadBack(e.to_string()))?;
-            let next = (k + 1 < bands.len()).then(|| submit(k + 1));
+            let (submitted, landed) = pending.pop_front().expect("band in flight");
+            self.wait_for(submitted)?;
+            let mapped = match landed.try_recv() {
+                Ok(mapped) => mapped,
+                // The submission completed, but its map callback has not been
+                // dispatched yet; one full drain poll delivers it.
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.wait()?;
+                    landed
+                        .try_recv()
+                        .map_err(|_| Error::ReadBack("the map callback never came".into()))?
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err(Error::ReadBack("the map callback never came".into()));
+                }
+            };
+            mapped.map_err(|e| Error::ReadBack(e.to_string()))?;
             let (y0, y1) = bands[k];
             let staged = &staging[k % 2];
             let bytes = (y1 - y0) as u64 * row_bytes;
@@ -690,11 +713,11 @@ impl Context {
                 .slice(..bytes)
                 .get_mapped_range()
                 .map_err(|e| Error::ReadBack(e.to_string()))?;
-            out[y0 * row..y1 * row].copy_from_slice(bytemuck::cast_slice(&data));
+            copy_back(&mut out[y0 * row..y1 * row], bytemuck::cast_slice(&data));
             drop(data);
             staged.unmap();
-            if let Some(rx) = next {
-                pending = rx;
+            if k + 2 < bands.len() {
+                pending.push_back(submit(k + 2));
             }
         }
         drop(submit);
@@ -702,6 +725,21 @@ impl Context {
         self.count_demosaic_traffic(true, (out.len() * 4) as u64);
         Ok(out)
     }
+}
+
+/// Copies a band's result out of its mapped staging buffer in parallel across
+/// cores to amortize page faults when writing into a freshly allocated output
+/// buffer.
+pub(crate) fn copy_back(to: &mut [f32], from: &[f32]) {
+    assert_eq!(to.len(), from.len());
+    const CHUNK: usize = 1 << 20;
+    if to.len() <= CHUNK {
+        to.copy_from_slice(from);
+        return;
+    }
+    to.par_chunks_mut(CHUNK)
+        .zip(from.par_chunks(CHUNK))
+        .for_each(|(to, from)| to.copy_from_slice(from));
 }
 
 /// One run of the bands.
@@ -834,27 +872,53 @@ mod tests {
         .unwrap_or_else(|e| panic!("demosaic: {e:?}"));
     }
 
-    /// The uniform and the term sit where the WGSL puts them.
+    /// The uniform sits where the WGSL puts it.
     #[test]
     fn the_params_are_laid_out_as_the_shader_reads_them() {
-        use super::{Params, Term};
+        use super::Params;
         use std::mem::offset_of;
         assert_eq!(offset_of!(Params, size), 0);
         assert_eq!(offset_of!(Params, mode), 8);
         assert_eq!(offset_of!(Params, ceiling), 12);
         assert_eq!(offset_of!(Params, colors), 16);
         assert_eq!(offset_of!(Params, fc4), 32);
-        assert_eq!(offset_of!(Params, term_start), 48);
-        assert_eq!(offset_of!(Params, term_count), 64);
-        assert_eq!(offset_of!(Term, d2), 8);
-        assert_eq!(offset_of!(Term, weight), 16);
-        assert_eq!(offset_of!(Term, grads), 20);
     }
 
-    /// The blur's taps are what the shader loops over.
+    /// The blur kernel length matches the unrolled 6-tap-per-side shader.
     #[test]
     fn the_mask_s_blur_has_the_shader_s_taps() {
         let kernel = super::blur_kernel(super::MASK_BLUR_SIGMA);
         assert_eq!(kernel.len(), super::KERNEL_TAPS);
+    }
+
+    /// All four standard Bayer patterns share the exact gradient term list
+    /// inlined into `vng4.wgsl`.
+    #[test]
+    fn written_terms_match_all_bayer_patterns() {
+        use greycard_core::develop::vng4;
+        use greycard_core::raw::CfaPattern;
+        let expected = super::written_terms();
+        let rggb = CfaPattern::rggb();
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let pattern = rggb.shifted(dx, dy);
+            let (_, phase_terms) = vng4::gradient_terms(&pattern).expect("Bayer pattern");
+            assert!(
+                phase_terms.iter().flatten().all(|phase| phase == &expected),
+                "unexpected gradient terms for {pattern}"
+            );
+        }
+    }
+
+    /// `copy_back` copies exact contents across empty, single-chunk, exact
+    /// chunk boundary, and multi-chunk lengths.
+    #[test]
+    fn copy_back_handles_chunk_boundaries() {
+        const CHUNK: usize = 1 << 20;
+        for len in [0, 17, CHUNK, CHUNK + 1, 2 * CHUNK + 37] {
+            let src: Vec<f32> = (0..len).map(|i| (i & 0xffff) as f32).collect();
+            let mut dst = vec![-1.0f32; len];
+            super::copy_back(&mut dst, &src);
+            assert_eq!(dst, src, "len={len}");
+        }
     }
 }

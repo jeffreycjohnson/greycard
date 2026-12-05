@@ -241,8 +241,11 @@ fn on_a_column_a_long_label_wraps_before_the_switch() {
     let p = parts(&b);
     assert_eq!(left(p.switch), left(p.row) + COLUMN, "{p:?}");
     assert_eq!(right(p.label) + GAP, left(p.switch), "{p:?}");
+    // Two lines of a small face (GitHub's Ubuntu runner's) are no
+    // taller than the row, so the row need not grow for them; the
+    // longer label below takes more lines than any face fits in it.
     let two_lines = b.get_row_height();
-    assert!(two_lines > one_line, "wrapped: {two_lines}");
+    assert!(two_lines >= one_line, "wrapped: {two_lines}");
     b.set_label(LONG.into());
     let p = parts(&b);
     assert_eq!(left(p.switch), left(p.row) + COLUMN, "{p:?}");
@@ -397,10 +400,16 @@ fn the_develop_switches_start_at_the_tracks() {
             );
         }
         // The longest label wraps onto a second line, whole, at the
-        // default panel, where the column is narrowest.
+        // default panel, where the column is narrowest: it keeps to its
+        // column, a gap short of the switch, and the row is as tall as
+        // its lines, which in a small face is the row's own height.
         if !wide {
             let ca = crate::testing::toggle_by_id(&app, "LensSection::ca-switch");
-            assert!(ca.row.1.height > ROW_H, "Chromatic aberration: {ca:?}");
+            assert!(ca.row.1.height >= ROW_H, "Chromatic aberration: {ca:?}");
+            assert!(
+                right(ca.label) + GAP <= left(ca.switch),
+                "Chromatic aberration: {ca:?}"
+            );
         }
     }
     assert!(columns[1] > columns[0], "the column widened: {columns:?}");

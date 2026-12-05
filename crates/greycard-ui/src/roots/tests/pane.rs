@@ -1146,3 +1146,71 @@ fn a_roots_count_changing_moves_nothing_in_the_left_pane() {
     drop(worker);
     crate::testing::remove_scratch(state, &dir);
 }
+
+/// A folder `photos` of two frames with a folder `day` of two under it,
+/// under no root, on a window with an indexer of its own; reached as
+/// `seen`, a link to it when `link`. `open`, under it, opened from the
+/// disk and its pass landed, and then `photos` added through `seen`
+/// and its pass landed: the tree's rows and the roots' counts.
+fn opened_then_added(what: &str, link: bool, open: &str) -> (Vec<(String, i32, bool)>, Vec<usize>) {
+    use super::watcher::{builds, indexed_window, leave_indexed, on, settle};
+    let dir = scratch(what);
+    let dest = dir.join("photos");
+    let day = dest.join("day");
+    std::fs::create_dir_all(&day).unwrap();
+    frames(&dest, &["a.tif", "b.tif"]);
+    frames(&day, &["c.tif", "d.tif"]);
+    let seen = if link {
+        let seen = dir.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&dest, &seen).unwrap();
+        seen
+    } else {
+        dest.clone()
+    };
+    on(&dest, None);
+    let (app, state, worker, rx) = indexed_window(&dir);
+    crate::panel::browser::open_folder(&state, &app, &worker, &seen.join(open));
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    assert_eq!(listed(&state).len(), 2);
+
+    add(&state, &app, &worker, &seen);
+    land_sent(&state, &app, &worker);
+    for plan in builds() {
+        build_in_place(&mut state.borrow_mut(), plan);
+    }
+    settle(&state, &app, &worker, &rx);
+    let found = (tree_rows(&app), state.borrow().views.library.counts.clone());
+    leave_indexed(state, worker, &dir);
+    found
+}
+
+/// Issue 398: a folder under no root opened from the disk (the folder
+/// an import landed in, or one under it), its own frames indexed by the
+/// window's pass, and then added: the root's pass puts the folders under
+/// it in the tree, with their frames, as an add of a folder never opened
+/// does.
+#[test]
+fn a_folder_opened_and_then_added_has_its_folders_in_the_tree() {
+    let (rows, counts) = opened_then_added("opened-then-added", false, "");
+    assert_eq!(counts, [4]);
+    assert_eq!(rows, [("photos".into(), 2, true), ("day".into(), 2, false)]);
+    let (rows, counts) = opened_then_added("under-then-added", false, "day");
+    assert_eq!(counts, [4]);
+    assert_eq!(rows, [("photos".into(), 2, false), ("day".into(), 2, true)]);
+}
+
+/// [`a_folder_opened_and_then_added_has_its_folders_in_the_tree`] with
+/// the folder reached through a link, as a destination under a linked
+/// Pictures folder is.
+#[cfg(unix)]
+#[test]
+fn a_folder_opened_through_a_link_and_then_added_has_its_folders_in_the_tree() {
+    let (rows, counts) = opened_then_added("linked-then-added", true, "");
+    assert_eq!(counts, [4]);
+    assert_eq!(rows, [("photos".into(), 2, true), ("day".into(), 2, false)]);
+    let (rows, counts) = opened_then_added("linked-under-then-added", true, "day");
+    assert_eq!(counts, [4]);
+    assert_eq!(rows, [("photos".into(), 2, false), ("day".into(), 2, true)]);
+}

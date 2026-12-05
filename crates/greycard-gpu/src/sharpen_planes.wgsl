@@ -251,19 +251,85 @@ fn dilate(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(tmp, at, vec4<f32>(m, 0.0, 0.0, 0.0));
 }
 
-// The blend mask before its blur: the dilated clip mask in `tmp`
-// times the sigmoid of the local contrast, into `blend`.
+// Optimization barrier that preserves exact float addition order.
+// XORs with a runtime zero derived from `p.size.x` (always < 2^31) so
+// fast-math backends (such as Metal) cannot reassociate unrolled sums.
+fn pinned(v: f32) -> f32 {
+    return bitcast<f32>(bitcast<u32>(v) ^ (p.size.x >> 31u));
+}
+
+// Minimum of 5 horizontally adjacent clip-mask samples clamped to image bounds.
+fn clip_row(x: i32, y: i32, last: i32) -> f32 {
+    let a = textureLoad(tmp, vec2<i32>(max(x - 2, 0), y)).r;
+    let b = textureLoad(tmp, vec2<i32>(max(x - 1, 0), y)).r;
+    let c = textureLoad(tmp, vec2<i32>(x, y)).r;
+    let d = textureLoad(tmp, vec2<i32>(min(x + 1, last), y)).r;
+    let e = textureLoad(tmp, vec2<i32>(min(x + 2, last), y)).r;
+    return min(min(min(a, b), c), min(d, e));
+}
+
+// Fused 5x5 clip-mask dilation and local-contrast blend pass.
+// Reads the binary clip mask from `tmp` (0 = clipped, 1 = unclipped), dilates
+// zeros over a 5x5 window via `min`, multiplies by the local-contrast sigmoid,
+// and writes the unblurred blend mask to `blend`.
 @compute @workgroup_size(16, 16, 1)
-fn contrast_blend(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn clip_blend(@builtin(global_invocation_id) gid: vec3<u32>) {
     let row = gid.y + p.row0;
     if gid.x >= p.size.x || row >= p.size.y {
         return;
     }
     let at = vec2<i32>(i32(gid.x), i32(row));
-    let xx = clamp(at.x, 2, i32(p.size.x) - 3);
-    let yy = clamp(at.y, 2, i32(p.size.y) - 3);
-    let b = textureLoad(tmp, at).r * blend_factor(contrast(xx, yy), p.threshold);
+    let last = vec2<i32>(p.size) - 1;
+    let m = min(
+        min(
+            min(clip_row(at.x, max(at.y - 2, 0), last.x), clip_row(at.x, max(at.y - 1, 0), last.x)),
+            clip_row(at.x, at.y, last.x),
+        ),
+        min(clip_row(at.x, min(at.y + 1, last.y), last.x), clip_row(at.x, min(at.y + 2, last.y), last.x)),
+    );
+    let xx = clamp(at.x, 2, last.x - 2);
+    let yy = clamp(at.y, 2, last.y - 2);
+    let b = m * blend_factor(contrast(xx, yy), p.threshold);
     textureStore(blend, at, vec4<f32>(b, 0.0, 0.0, 0.0));
+}
+
+// Unrolled horizontal Gaussian blur for the fixed 6-tap-per-side blend kernel.
+// Avoids Naga loop-bound guards while preserving exact loop summation order.
+@compute @workgroup_size(16, 16, 1)
+fn blur_rows_six(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let row = gid.y + p.row0;
+    if gid.x >= p.size.x || row >= p.size.y {
+        return;
+    }
+    let at = vec2<i32>(i32(gid.x), i32(row));
+    let last = i32(p.size.x) - 1;
+    var acc = p.kernel[0][0] * textureLoad(blend, at).r;
+    acc = pinned(acc + p.kernel[0][1] * (textureLoad(blend, vec2<i32>(max(at.x - 1, 0), at.y)).r + textureLoad(blend, vec2<i32>(min(at.x + 1, last), at.y)).r));
+    acc = pinned(acc + p.kernel[0][2] * (textureLoad(blend, vec2<i32>(max(at.x - 2, 0), at.y)).r + textureLoad(blend, vec2<i32>(min(at.x + 2, last), at.y)).r));
+    acc = pinned(acc + p.kernel[0][3] * (textureLoad(blend, vec2<i32>(max(at.x - 3, 0), at.y)).r + textureLoad(blend, vec2<i32>(min(at.x + 3, last), at.y)).r));
+    acc = pinned(acc + p.kernel[1][0] * (textureLoad(blend, vec2<i32>(max(at.x - 4, 0), at.y)).r + textureLoad(blend, vec2<i32>(min(at.x + 4, last), at.y)).r));
+    acc = pinned(acc + p.kernel[1][1] * (textureLoad(blend, vec2<i32>(max(at.x - 5, 0), at.y)).r + textureLoad(blend, vec2<i32>(min(at.x + 5, last), at.y)).r));
+    acc = pinned(acc + p.kernel[1][2] * (textureLoad(blend, vec2<i32>(max(at.x - 6, 0), at.y)).r + textureLoad(blend, vec2<i32>(min(at.x + 6, last), at.y)).r));
+    textureStore(tmp, at, vec4<f32>(acc, 0.0, 0.0, 0.0));
+}
+
+// Unrolled vertical Gaussian blur for the fixed 6-tap-per-side blend kernel.
+@compute @workgroup_size(16, 16, 1)
+fn blur_cols_six(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let row = gid.y + p.row0;
+    if gid.x >= p.size.x || row >= p.size.y {
+        return;
+    }
+    let at = vec2<i32>(i32(gid.x), i32(row));
+    let last = i32(p.size.y) - 1;
+    var acc = p.kernel[0][0] * textureLoad(tmp, at).r;
+    acc = pinned(acc + p.kernel[0][1] * (textureLoad(tmp, vec2<i32>(at.x, max(at.y - 1, 0))).r + textureLoad(tmp, vec2<i32>(at.x, min(at.y + 1, last))).r));
+    acc = pinned(acc + p.kernel[0][2] * (textureLoad(tmp, vec2<i32>(at.x, max(at.y - 2, 0))).r + textureLoad(tmp, vec2<i32>(at.x, min(at.y + 2, last))).r));
+    acc = pinned(acc + p.kernel[0][3] * (textureLoad(tmp, vec2<i32>(at.x, max(at.y - 3, 0))).r + textureLoad(tmp, vec2<i32>(at.x, min(at.y + 3, last))).r));
+    acc = pinned(acc + p.kernel[1][0] * (textureLoad(tmp, vec2<i32>(at.x, max(at.y - 4, 0))).r + textureLoad(tmp, vec2<i32>(at.x, min(at.y + 4, last))).r));
+    acc = pinned(acc + p.kernel[1][1] * (textureLoad(tmp, vec2<i32>(at.x, max(at.y - 5, 0))).r + textureLoad(tmp, vec2<i32>(at.x, min(at.y + 5, last))).r));
+    acc = pinned(acc + p.kernel[1][2] * (textureLoad(tmp, vec2<i32>(at.x, max(at.y - 6, 0))).r + textureLoad(tmp, vec2<i32>(at.x, min(at.y + 6, last))).r));
+    textureStore(blend, at, vec4<f32>(acc, 0.0, 0.0, 0.0));
 }
 
 // The blend blur along the rows, `blend` into `tmp`, reads clamped at

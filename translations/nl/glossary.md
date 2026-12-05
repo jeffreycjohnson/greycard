@@ -1,7 +1,7 @@
 # Dutch (nl) glossary for greycard's window
 
-This is the glossary of a draft translation that no native speaker has
-read yet. Corrections to it and to the catalog are welcome.
+This is the glossary of a translation a native speaker has read and
+corrected. Corrections to it and to the catalog are welcome.
 
 Source of the terms: the Dutch Lightroom Classic (LrC) first, Capture
 One (C1) and darktable (dt) where LrC has none or they differ. Where

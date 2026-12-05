@@ -404,6 +404,7 @@ fn bands_are_the_whole_frame_to_the_bit() {
             (66, None, None),
             (80, Some(37), Some(1)),
             (131, Some(100), Some(1)),
+            (220, None, None),
         ] {
             ctx.limit_demosaic_bands(Some(rows));
             ctx.limit_demosaic_frame_buffers(frame_rows);

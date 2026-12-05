@@ -169,9 +169,33 @@ fn weights(t: f32) -> vec4<f32> {
     );
 }
 
-// `sample_cubic` for all three channels at one position: pixel
-// centers at halves, the taps clamped to the picture, the rows'
-// sums in the reference's order.
+// Metal compiles with fast math, which may regroup a chain of
+// additions written out in full. Each tap's sum goes through `pinned`,
+// which XORs its bits with a zero the compiler cannot prove is zero
+// (a picture is never 2^31 pixels wide), so the sixteen additions
+// stay in the order of the loop they replace and the result is
+// bit-identical to it.
+fn pinned(v: f32) -> f32 {
+    return bitcast<f32>(bitcast<u32>(v) ^ (p.size.x >> 31u));
+}
+
+fn pinned3(v: vec3<f32>) -> vec3<f32> {
+    return bitcast<vec3<f32>>(bitcast<vec3<u32>>(v) ^ vec3<u32>(p.size.x >> 31u));
+}
+
+// One tap of the 4x4 resample for all three channels, added to `out`.
+fn tap3(out: vec3<f32>, wx: f32, wy: f32, at: vec2<i32>) -> vec3<f32> {
+    return pinned3(out + wx * wy * pixel(at));
+}
+
+// One tap of the 4x4 resample for channel `c` alone, added to `out`.
+fn tap(c: u32, out: f32, wx: f32, wy: f32, at: vec2<i32>) -> f32 {
+    return pinned(out + wx * wy * textureLoad(src, at, c, 0).x);
+}
+
+// Catmull-Rom resample of all three channels at one position (pixel
+// centers at half-integers, edge taps clamped to the image), its
+// sixteen taps written out row by row.
 fn sample_cubic(x: f32, y: f32) -> vec3<f32> {
     let w = i32(p.size.x);
     let h = i32(p.size.y);
@@ -181,19 +205,78 @@ fn sample_cubic(x: f32, y: f32) -> vec3<f32> {
     let wy = weights(y - 0.5 - fy);
     let ix = i32(fx);
     let iy = i32(fy);
-    var out = vec3(0.0);
-    for (var j = 0; j < 4; j++) {
-        let sy = clamp(iy + j - 1, 0, h - 1);
-        for (var i = 0; i < 4; i++) {
-            let sx = clamp(ix + i - 1, 0, w - 1);
-            out += wx[i] * wy[j] * pixel(vec2(sx, sy));
-        }
-    }
+    let sx = clamp(vec4<i32>(ix - 1, ix, ix + 1, ix + 2), vec4<i32>(0), vec4<i32>(w - 1));
+    let sy = clamp(vec4<i32>(iy - 1, iy, iy + 1, iy + 2), vec4<i32>(0), vec4<i32>(h - 1));
+    var out = pinned3(vec3<f32>(0.0));
+    out = tap3(out, wx.x, wy.x, vec2<i32>(sx.x, sy.x));
+    out = tap3(out, wx.y, wy.x, vec2<i32>(sx.y, sy.x));
+    out = tap3(out, wx.z, wy.x, vec2<i32>(sx.z, sy.x));
+    out = tap3(out, wx.w, wy.x, vec2<i32>(sx.w, sy.x));
+    out = tap3(out, wx.x, wy.y, vec2<i32>(sx.x, sy.y));
+    out = tap3(out, wx.y, wy.y, vec2<i32>(sx.y, sy.y));
+    out = tap3(out, wx.z, wy.y, vec2<i32>(sx.z, sy.y));
+    out = tap3(out, wx.w, wy.y, vec2<i32>(sx.w, sy.y));
+    out = tap3(out, wx.x, wy.z, vec2<i32>(sx.x, sy.z));
+    out = tap3(out, wx.y, wy.z, vec2<i32>(sx.y, sy.z));
+    out = tap3(out, wx.z, wy.z, vec2<i32>(sx.z, sy.z));
+    out = tap3(out, wx.w, wy.z, vec2<i32>(sx.w, sy.z));
+    out = tap3(out, wx.x, wy.w, vec2<i32>(sx.x, sy.w));
+    out = tap3(out, wx.y, wy.w, vec2<i32>(sx.y, sy.w));
+    out = tap3(out, wx.z, wy.w, vec2<i32>(sx.z, sy.w));
+    out = tap3(out, wx.w, wy.w, vec2<i32>(sx.w, sy.w));
+    return out;
+}
+
+// The same resample for channel `c` alone, reading only that channel's
+// layer (when CA moves each channel to its own place, the full-color
+// resample would read all three layers to keep one).
+fn sample_cubic_channel(c: u32, x: f32, y: f32) -> f32 {
+    let w = i32(p.size.x);
+    let h = i32(p.size.y);
+    let fx = floor(x - 0.5);
+    let fy = floor(y - 0.5);
+    let wx = weights(x - 0.5 - fx);
+    let wy = weights(y - 0.5 - fy);
+    let ix = i32(fx);
+    let iy = i32(fy);
+    let sx = clamp(vec4<i32>(ix - 1, ix, ix + 1, ix + 2), vec4<i32>(0), vec4<i32>(w - 1));
+    let sy = clamp(vec4<i32>(iy - 1, iy, iy + 1, iy + 2), vec4<i32>(0), vec4<i32>(h - 1));
+    var out = pinned(0.0);
+    out = tap(c, out, wx.x, wy.x, vec2<i32>(sx.x, sy.x));
+    out = tap(c, out, wx.y, wy.x, vec2<i32>(sx.y, sy.x));
+    out = tap(c, out, wx.z, wy.x, vec2<i32>(sx.z, sy.x));
+    out = tap(c, out, wx.w, wy.x, vec2<i32>(sx.w, sy.x));
+    out = tap(c, out, wx.x, wy.y, vec2<i32>(sx.x, sy.y));
+    out = tap(c, out, wx.y, wy.y, vec2<i32>(sx.y, sy.y));
+    out = tap(c, out, wx.z, wy.y, vec2<i32>(sx.z, sy.y));
+    out = tap(c, out, wx.w, wy.y, vec2<i32>(sx.w, sy.y));
+    out = tap(c, out, wx.x, wy.z, vec2<i32>(sx.x, sy.z));
+    out = tap(c, out, wx.y, wy.z, vec2<i32>(sx.y, sy.z));
+    out = tap(c, out, wx.z, wy.z, vec2<i32>(sx.z, sy.z));
+    out = tap(c, out, wx.w, wy.z, vec2<i32>(sx.w, sy.z));
+    out = tap(c, out, wx.x, wy.w, vec2<i32>(sx.x, sy.w));
+    out = tap(c, out, wx.y, wy.w, vec2<i32>(sx.y, sy.w));
+    out = tap(c, out, wx.z, wy.w, vec2<i32>(sx.z, sy.w));
+    out = tap(c, out, wx.w, wy.w, vec2<i32>(sx.w, sy.w));
     return out;
 }
 
 fn inside(s: vec2<f32>) -> bool {
     return !(s.x < 0.0 || s.y < 0.0 || s.x >= p.dims.x || s.y >= p.dims.y);
+}
+
+// Resamples channel `c` at its CA-shifted source position, returning 0 outside
+// image bounds.
+fn channel_at(c: u32, ox: f32, oy: f32) -> f32 {
+    let s = source_of(c, ox, oy);
+    var v = 0.0;
+    if inside(s) {
+        v = sample_cubic_channel(c, s.x, s.y);
+        if p.vignetting != 0u {
+            v *= gain_at(s.x, s.y);
+        }
+    }
+    return v;
 }
 
 @compute @workgroup_size(16, 16)
@@ -212,7 +295,7 @@ fn correct(@builtin(global_invocation_id) id: vec3<u32>) {
             px *= gain_at(ox, oy);
         }
     } else if p.ca == 0u {
-        // Every channel reads at the green's place.
+        // Every channel samples at green's position.
         let s = source_of(1u, ox, oy);
         if inside(s) {
             px = sample_cubic(s.x, s.y);
@@ -221,16 +304,7 @@ fn correct(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     } else {
-        for (var c = 0u; c < 3u; c++) {
-            let s = source_of(c, ox, oy);
-            if inside(s) {
-                var v = sample_cubic(s.x, s.y)[c];
-                if p.vignetting != 0u {
-                    v *= gain_at(s.x, s.y);
-                }
-                px[c] = v;
-            }
-        }
+        px = vec3<f32>(channel_at(0u, ox, oy), channel_at(1u, ox, oy), channel_at(2u, ox, oy));
     }
     textureStore(dst, vec2(id.x, id.y), vec4(px, 1.0));
 }

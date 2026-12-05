@@ -2858,7 +2858,7 @@ msgstr "+ Voeg deze map toe"
 
 #: crates/greycard-slint/ui/panel/roots.slint
 msgid "+ Add a root..."
-msgstr "+ Voeg bronmap toe…"
+msgstr "+ Voeg bronmap toe..."
 
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
