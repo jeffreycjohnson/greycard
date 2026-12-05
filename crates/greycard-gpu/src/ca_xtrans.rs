@@ -309,6 +309,33 @@ impl Work {
         work
     }
 
+    /// The bytes of its textures and buffers, all R32Float.
+    fn held(&self) -> u64 {
+        let textures = [
+            &self.original,
+            &self.planes[0],
+            &self.planes[1],
+            &self.green,
+            &self.padded,
+            &self.factor[0],
+            &self.factor[1],
+            &self.tmp,
+        ];
+        let buffers = [
+            &self.sums,
+            &self.unused,
+            &self.estimates,
+            &self.shifts,
+            &self.reads,
+            &self.band,
+        ];
+        textures
+            .iter()
+            .map(|t| u64::from(t.width()) * u64::from(t.height()) * 4)
+            .chain(buffers.iter().map(|b| b.size()))
+            .sum()
+    }
+
     /// The shader's uniform.
     fn params(&self, pattern: &CfaPattern) -> Params {
         let mut colors = [[0u32; 4]; 9];
@@ -379,6 +406,18 @@ impl Context {
         self.scoped("correcting chromatic aberration", || {
             self.correct_ca_xtrans_unscoped(p, samples, follow, (w, h), pattern, options)
         })
+    }
+
+    /// The bytes a run on an X-Trans mosaic of `width` by `height`
+    /// holds on the device at once, its follower's three planes
+    /// included when `follow`: the sizes of what it makes, for the
+    /// tests that hold the engine's figure to them. The read-back's
+    /// bands are 64 MB at most and not counted.
+    #[doc(hidden)]
+    pub fn ca_xtrans_held(&self, width: u32, height: u32, follow: bool) -> u64 {
+        let work = Work::new(self, width, height, &CfaPattern::xtrans());
+        let follower = u64::from(follow) * 3 * u64::from(width) * u64::from(height) * 4;
+        work.held() + follower
     }
 
     /// The first pass's votes on an X-Trans mosaic, for a check tile by

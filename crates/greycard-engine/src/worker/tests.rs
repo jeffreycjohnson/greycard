@@ -539,6 +539,34 @@ fn a_gpu_error_in_the_x_trans_ca_falls_back_and_keeps_the_context() {
     assert!(kept.picture(Keep::Base).unwrap().data == reference.picture(Keep::Base).unwrap().data);
 }
 
+/// The X-Trans CA on the device is counted under the figure for a base
+/// in the making ([`crate::memory::COST`]): what it holds at once, from
+/// the sizes of what it makes, is at most `ca_xtrans` a pixel, with its
+/// follower's planes too (a frame with headroom), at 20 MP and more;
+/// and the making counts the larger of that and its own, which a
+/// figure of ours past it moves.
+#[test]
+fn the_gpu_x_trans_ca_is_within_its_figure() {
+    use crate::memory::{COST, Cost, Gpu};
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the X-Trans CA's memory check");
+        return;
+    };
+    let (w, h) = (5472u32, 3648);
+    let px = u64::from(w) * u64::from(h);
+    let held = ctx.ca_xtrans_held(w, h, true) as f64 / px as f64;
+    println!("the X-Trans CA holds {held:.2} B a pixel with its follower");
+    assert!(held <= COST.ca_xtrans as f64, "{held} a pixel");
+    assert!(COST.ca_xtrans <= COST.making_unified, "the making's own");
+    assert_eq!(COST.making(px, Gpu::Unified), COST.making_unified * px);
+    let more = Cost {
+        ca_xtrans: 60,
+        ..COST
+    };
+    assert_eq!(more.making(px, Gpu::Unified), 60 * px);
+    assert_eq!(more.making(px, Gpu::Discrete), COST.making_memory * px);
+}
+
 /// `develop_job` on `frame` under `edit` at the frame's `turn`,
 /// on the CPU, from `base`: the picture.
 fn develop_turned(

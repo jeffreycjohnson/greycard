@@ -118,7 +118,14 @@ impl Held {
 /// The CA correction, the lens correction, and the defringe on the
 /// device make their working sets for a run inside the making and let
 /// them go before the next stage, as the demosaic does; none asks the
-/// card for room, and none has a figure of its own. The defringe holds
+/// card for room. The X-Trans CA's is the one with a figure of its own
+/// (`ca_xtrans`): the mosaic, two corrected planes, the green, the
+/// stand-in's padded green and the factors at a ninth, 21.3 a pixel,
+/// and 33.3 with the follower of a frame with headroom (its mosaic and
+/// two planes), and the reads and the rest: 34.75 measured at 20 MP,
+/// 0.7 GB there and 1.6 GB at 45 MP
+/// (`the_gpu_x_trans_ca_is_within_its_figure`). The making counts the
+/// larger of that and its own, which it is under. The defringe holds
 /// the picture's upload (12) and a fixed 236 MB of bands, and reads
 /// the picture back into memory (12): under 45 from 12 MP, and 12 in
 /// memory against 18 (`the_gpu_defringe_is_under_the_making_figure`).
@@ -178,6 +185,10 @@ pub struct Cost {
     pub sharpen: (u64, u64),
     /// The local contrast's planes for a run, at most.
     pub local_contrast: u64,
+    /// The X-Trans CA's working set on the device, a pixel: made for
+    /// its run inside a base's making and let go before the
+    /// demosaic's.
+    pub ca_xtrans: u64,
     /// The picture before the sharpen kept on the device after the
     /// local contrast, and after the dehaze.
     pub after_local_contrast: u64,
@@ -200,6 +211,7 @@ pub const COST: Cost = Cost {
     making_cpu: 33,
     sharpen: (16, 2 * (96 << 20)),
     local_contrast: 24,
+    ca_xtrans: 35,
     after_local_contrast: 12,
     after_dehaze: 12,
     bands: Held {
@@ -296,7 +308,7 @@ impl Cost {
                 });
                 (
                     per(self.held_unified + memory + device),
-                    per(self.making_unified).max(sets),
+                    self.making(pixels, gpu).max(sets),
                 )
             }
             Gpu::Discrete => (per(self.held_memory + memory), per(self.making_memory)),
@@ -308,7 +320,10 @@ impl Cost {
     /// machine's memory counts it with `gpu`.
     pub fn making(&self, pixels: u64, gpu: Gpu) -> u64 {
         pixels.saturating_mul(match gpu {
-            Gpu::Unified => self.making_unified,
+            // The X-Trans CA's set, made and let go inside the making
+            // before the demosaic's, is the making's peak where it is
+            // the larger of the two.
+            Gpu::Unified => self.making_unified.max(self.ca_xtrans),
             Gpu::Discrete => self.making_memory,
             Gpu::None => self.making_cpu,
         })
