@@ -29,7 +29,7 @@
 //! the difference.
 
 use greycard_core::develop::denoise::{DenoiseOptions, DenoiseStats, Plan, VARIANCE_TILE};
-use greycard_core::develop::noise::NoiseModel;
+use greycard_core::develop::noise::{MID_GREY, NoiseModel};
 
 use crate::plumbing::{
     PICTURE, PICTURE_OUT, STORAGE_BUFFER, STORAGE_BUFFER_READ, Uniforms, groups, layout_at,
@@ -308,6 +308,56 @@ impl Pipelines {
     }
 }
 
+/// The most a frame's stabilized range, squared, times its noise may
+/// be for the means here to be the reference's to the tests' 1e-4.
+///
+/// The reference sums a patch's squared differences with running sums
+/// in single precision (`nlm::pass`): each sum adds the row or column
+/// entering the window and takes off the one leaving it, so it carries
+/// the rounding of the largest difference it has passed. In the
+/// stabilized space a value is its level over the noise, so on a frame
+/// with almost none (a DNG denoised before it came here) an edge's
+/// squared difference is 1e7 or more, and its rounding, a unit or
+/// several, stays in the sums of the flat patches after it, whose noise
+/// sums to about 54. Measured against the same sums in double on a
+/// clean green channel beside noisy red and blue: the reference's
+/// answer was out by a sixth of the noise, the shader's direct sums by
+/// 1e-5 of it. The difference grows as the range squared and the
+/// noise, 0.5e-8 to 1e-8 of their product on the tests' frames; 2500
+/// keeps it a quarter of 1e-4. Past it the device cannot be the
+/// reference, so the frame is the CPU's.
+const MEANS_PRECISION: f32 = 2500.0;
+
+/// Whether the reference's means, which `plan` runs, hold their
+/// precision on a frame whose largest value is `peak`
+/// ([`MEANS_PRECISION`]): the widest channel's stabilized range, from
+/// nothing to `peak`, squared, by the noisiest channel's noise at mid
+/// grey.
+fn means_hold(plan: &Plan, peak: f32) -> std::result::Result<(), String> {
+    let (Some(_), Some(vst)) = (&plan.means, plan.vst) else {
+        return Ok(());
+    };
+    let range = vst
+        .iter()
+        .map(|v| v.forward(peak.max(0.0)))
+        .fold(0f32, f32::max);
+    let noise = vst
+        .iter()
+        .map(|v| {
+            let (a, s0) = (v.a(), v.s0());
+            (a * MID_GREY + s0 * s0 - 0.375 * a * a).max(0.0).sqrt()
+        })
+        .fold(0f32, f32::max);
+    let past = range * range * noise;
+    if past.is_finite() && past <= MEANS_PRECISION {
+        return Ok(());
+    }
+    Err(format!(
+        "a frame this clean (the means' range {range:.0} over noise of {noise:.1e}): \
+         the reference's running sums round past what the device can follow"
+    ))
+}
+
 /// Whether the shader's tiles hold the means `plan` runs: the dense
 /// window, as the automatic scattering keeps it, its reach and the
 /// patch's within the halo, and the patch's map within its array.
@@ -358,10 +408,11 @@ impl Context {
     /// a buffer of its own, which takes `rgb`'s place only once it is
     /// whole, with the reference's stats. An error leaves `rgb` as it
     /// was. A monochrome frame's one plane is the CPU's; so are means
-    /// the shader's tile does not hold, a picture wider or taller than
-    /// the device takes, and a run the card has not the room for
-    /// (`terms.room`), each [`Error::Unsupported`] before anything is
-    /// changed or made.
+    /// the shader's tile does not hold, means on a frame too clean for
+    /// the reference's sums to be followed ([`MEANS_PRECISION`]), a
+    /// picture wider or taller than the device takes, and a run the
+    /// card has not the room for (`terms.room`), each
+    /// [`Error::Unsupported`] before anything is changed or made.
     pub fn denoise_profiled(
         &self,
         rgb: &mut Vec<f32>,
@@ -382,6 +433,11 @@ impl Context {
             return Ok(plan.stats);
         }
         means_fit(&plan).map_err(Error::Unsupported)?;
+        if plan.means.is_some() {
+            use rayon::prelude::*;
+            let peak = rgb.par_iter().copied().reduce(|| 0.0, f32::max);
+            means_hold(&plan, peak).map_err(Error::Unsupported)?;
+        }
         let most = match self.denoise_rows.load(std::sync::atomic::Ordering::Relaxed) {
             0 => None,
             r => Some(r),

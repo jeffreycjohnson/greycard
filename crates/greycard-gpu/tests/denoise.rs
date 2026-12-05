@@ -34,7 +34,11 @@ fn model() -> NoiseModel {
 /// A scene of gradients, hard edges, fine texture and a patch past one,
 /// with the model's noise on it.
 fn noisy(w: usize, h: usize, seed: u64) -> Vec<f32> {
-    let m = model();
+    noisy_under(&model(), w, h, seed)
+}
+
+/// [`noisy`] with the noise of `m`.
+fn noisy_under(m: &NoiseModel, w: usize, h: usize, seed: u64) -> Vec<f32> {
     let mut state = seed
         .wrapping_mul(6364136223846793005)
         .wrapping_add(1442695040888963407);
@@ -233,6 +237,72 @@ fn a_card_without_the_room_is_asked_first() {
     assert!(asked >= 4 * 12 * px && asked < 5 * 12 * px, "{asked}");
 }
 
+/// Frames with little or no noise, as a DNG denoised before it came
+/// here: green's noise at mid grey from 1e-2 down to 1e-4, alone (red
+/// and blue as noisy as the model's) and with the others as clean.
+/// Each is the reference's to the bound the noisy ones are held to, or,
+/// where the reference's running sums round past what the device can
+/// follow, the CPU's, the picture left as it was. The cleanest are the
+/// CPU's, and a frame a little cleaner than the noisy is the device's.
+#[test]
+fn a_clean_frame_is_the_reference_s() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (333, 251);
+    let noisy_green = model().variance(1, 0.18);
+    let mut declined = Vec::new();
+    for sigma in [1e-2f32, 3e-3, 1e-3, 5e-4, 3e-4, 1e-4] {
+        let k = sigma * sigma / noisy_green;
+        let m = model();
+        let alone = NoiseModel {
+            a: [m.a[0], m.a[1] * k, m.a[2]],
+            b: [m.b[0], m.b[1] * k, m.b[2]],
+        };
+        let all = NoiseModel {
+            a: m.a.map(|a| a * k),
+            b: m.b.map(|b| b * k),
+        };
+        for (which, m) in [("green alone", alone), ("every channel", all)] {
+            for method in DenoiseMethod::ALL {
+                let input = noisy_under(&m, w, h, 3);
+                let mut cpu = input.clone();
+                let mut gpu = input.clone();
+                let o = options(method);
+                denoise_profiled(&mut cpu, w, h, &m, &o).unwrap();
+                match ctx.denoise_profiled(&mut gpu, w, h, &m, &o, &DenoiseTerms::default()) {
+                    Err(Error::Unsupported(why)) => {
+                        assert!(gpu == input, "{which} at {sigma:e} {method:?}");
+                        println!("{which} clean at {sigma:e}, {method:?}: the CPU's ({why})");
+                        declined.push((which, sigma, method));
+                    }
+                    got => {
+                        got.unwrap();
+                        let (worst, share) = apart(&cpu, &gpu, 1e-4);
+                        println!("{which} clean at {sigma:e}, {method:?}: largest {worst:e}");
+                        assert!(
+                            worst < 1e-4 && share == 0.0,
+                            "{which} at {sigma:e} {method:?}: largest {worst}, {share} past 1e-4"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for which in ["green alone", "every channel"] {
+        assert!(
+            declined.contains(&(which, 1e-4, DenoiseMethod::Hybrid)),
+            "{which}"
+        );
+    }
+    assert!(!declined.iter().any(|&(_, sigma, _)| sigma >= 3e-3));
+    assert!(
+        !declined
+            .iter()
+            .any(|&(_, _, method)| method == DenoiseMethod::Wavelets)
+    );
+}
+
 /// Means the shader's tile does not hold are refused before the picture
 /// is touched, for the CPU to run.
 #[test]
@@ -306,8 +376,15 @@ fn the_real_frames_match_the_reference() {
         let cpu_s = started.elapsed().as_secs_f64();
         let mut gpu = rgb;
         let started = std::time::Instant::now();
-        ctx.denoise_profiled(&mut gpu, w, h, &model, &o, &DenoiseTerms::default())
-            .unwrap();
+        match ctx.denoise_profiled(&mut gpu, w, h, &model, &o, &DenoiseTerms::default()) {
+            Err(Error::Unsupported(why)) => {
+                println!("{name} {w}x{h}: the CPU's ({why})");
+                continue;
+            }
+            got => {
+                got.unwrap();
+            }
+        }
         let gpu_s = started.elapsed().as_secs_f64();
         let scale = cpu.iter().copied().fold(0f32, f32::max).max(1e-6);
         let (worst, share) = apart(&cpu, &gpu, 1e-4 * scale);

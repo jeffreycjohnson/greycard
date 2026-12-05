@@ -55,8 +55,11 @@ ask; short, the frame's denoise is the CPU's.
 The weight is the reference's polynomial for `exp2`; its rounding of
 the exponent to the nearest integer is WGSL's `round`, which rounds
 half to even as the reference's magic sum does. Means a wider window or
-patch than the tile holds, a scattered window, and a monochrome frame's
-one plane stay on the CPU, refused before anything is changed. The
+patch than the tile holds, a scattered window, means on a frame so
+clean the reference's running sums round past what the device can
+follow (its range squared by its noise past 2500, `MEANS_PRECISION`),
+and a monochrome frame's one plane stay on the CPU, refused before
+anything is changed. The
 answer is read back into a buffer of its own, which takes the picture's
 place only once it is whole, so a device that fails part way leaves the
 CPU's fallback the picture it started from.
