@@ -80,6 +80,15 @@ past the workgroup memory every device gives, so it would be a second
 path through planes of the frame, for a radius few will set on a kind
 of frame few have.
 
+**Built on first use.** The two pipelines are built by the first run
+that needs them, as the demosaic's are, and not with the context, so a
+session without the defringe never builds them and a device that
+cannot build them loses the defringe alone, its frames on the CPU. The
+context is made on the worker's thread and the defringe runs there, so
+the build moves from the first develop of every session to the first
+develop with the defringe on; the window's thread pays neither. On
+lavapipe it is 12 to 15 ms.
+
 **How close.** The threshold is a cut, so a pixel within rounding of it
 could land on the other side, and so could a hue at a window's edge;
 the tests allow two in a thousand. On the scenes in

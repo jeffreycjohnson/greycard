@@ -324,7 +324,10 @@ pub struct Context {
     sharpen: sharpen::Pipelines,
     ca: ca::Pipelines,
     lens: lens::Pipelines,
-    defringe: defringe::Pipelines,
+    /// The defringe's pipelines, built on their first use, on the
+    /// worker's thread and not at the context's making: an edit
+    /// without the defringe never pays for them.
+    defringe: OnceLock<std::result::Result<defringe::Pipelines, String>>,
     local_contrast: local_contrast::Pipelines,
     dehaze: dehaze::Pipelines,
     /// The demosaics' pipelines, built on their first use: AMaZE's is
@@ -420,9 +423,6 @@ impl Context {
         let lens = scoped(&device, "building the lens correction's pipeline", || {
             Ok(lens::Pipelines::new(&device))
         })?;
-        let defringe = scoped(&device, "building the defringe's pipelines", || {
-            Ok(defringe::Pipelines::new(&device))
-        })?;
         let local_contrast = scoped(&device, "building the local contrast's pipelines", || {
             Ok(local_contrast::Pipelines::new(&device, keep))
         })?;
@@ -438,7 +438,7 @@ impl Context {
             sharpen,
             ca,
             lens,
-            defringe,
+            defringe: OnceLock::new(),
             local_contrast,
             dehaze,
             demosaic: OnceLock::new(),
@@ -463,6 +463,33 @@ impl Context {
             }),
             "building the demosaic's pipelines",
         )
+    }
+
+    /// The defringe's pipelines, as [`Context::demosaic_pipelines`]
+    /// are built.
+    fn defringe_pipelines(&self) -> Result<&defringe::Pipelines> {
+        built(
+            self.defringe.get_or_init(|| {
+                let started = std::time::Instant::now();
+                let made = scoped(&self.device, "building the defringe's pipelines", || {
+                    Ok(defringe::Pipelines::new(&self.device))
+                })
+                .map_err(|e| e.to_string());
+                log::debug!(
+                    "the defringe's pipelines built in {:.0} ms",
+                    started.elapsed().as_secs_f64() * 1e3
+                );
+                made
+            }),
+            "building the defringe's pipelines",
+        )
+    }
+
+    /// Whether the defringe's pipelines have been built, or tried: for
+    /// the tests, which check that a context is made without them.
+    #[doc(hidden)]
+    pub fn defringe_built(&self) -> bool {
+        self.defringe.get().is_some()
     }
 
     /// AMaZE's pipelines, as [`Context::demosaic_pipelines`] are built.

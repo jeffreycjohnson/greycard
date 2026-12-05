@@ -383,3 +383,33 @@ fn a_merge_s_widest_radius_is_declined() {
         other => panic!("expected unsupported, got {:?}", other.map(|(_, s)| s)),
     }
 }
+
+/// The pipelines are built on the first run that needs them, not with
+/// the context: a context is made without them, a run with nothing to
+/// do builds none, and the first run builds them. It prints what the
+/// first run costs past the second, the build's time.
+#[test]
+fn the_pipelines_are_built_on_first_use() {
+    let Some(ctx) = context() else { return };
+    assert!(!ctx.defringe_built(), "built with the context");
+    let image = scene(64, 48);
+    let shut = DefringeOptions {
+        purple: HueWindow::NONE,
+        green: HueWindow::NONE,
+        ..Default::default()
+    };
+    ctx.defringe(&image, &shut).expect("shut");
+    assert!(!ctx.defringe_built(), "built for a run with nothing to do");
+    let options = DefringeOptions::default();
+    let first = std::time::Instant::now();
+    ctx.defringe(&image, &options).expect("the first run");
+    let first = first.elapsed();
+    assert!(ctx.defringe_built());
+    let second = std::time::Instant::now();
+    ctx.defringe(&image, &options).expect("the second run");
+    println!(
+        "the first run {:.1} ms, the second {:.1} ms",
+        first.as_secs_f64() * 1e3,
+        second.elapsed().as_secs_f64() * 1e3
+    );
+}

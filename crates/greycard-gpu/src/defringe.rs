@@ -99,7 +99,8 @@ const TILE: u32 = 16;
 /// A merge's widest is more ([`Context::defringe`] declines it).
 const MAX_TAPS: usize = 15;
 
-/// The op's pipelines, built once per device.
+/// The op's pipelines, built once per device, on the first run
+/// (`Context::defringe_pipelines`).
 pub(crate) struct Pipelines {
     deviation_layout: wgpu::BindGroupLayout,
     apply_layout: wgpu::BindGroupLayout,
@@ -328,6 +329,7 @@ impl Context {
                 "a defringe radius of {sigma} pixels, a blur wider than the tile"
             )));
         }
+        let pipelines = self.defringe_pipelines()?;
         let mut kernel = [[0f32; 4]; 4];
         for (i, k) in taps.iter().enumerate() {
             kernel[i / 4][i % 4] = *k;
@@ -412,7 +414,7 @@ impl Context {
         // The deviations' sums, a band at a time.
         let dev_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("defringe deviation"),
-            layout: &self.defringe.deviation_layout,
+            layout: &pipelines.deviation_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -459,7 +461,7 @@ impl Context {
                     },
                 );
                 let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&self.defringe.deviation);
+                pass.set_pipeline(&pipelines.deviation);
                 pass.set_bind_group(0, &dev_bind, &[slot]);
                 pass.dispatch_workgroups(gx, groups(rows, TILE), 1);
             };
@@ -510,7 +512,7 @@ impl Context {
         let dst_view = target.create_view(&Default::default());
         let apply_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("defringe apply"),
-            layout: &self.defringe.apply_layout,
+            layout: &pipelines.apply_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -583,7 +585,7 @@ impl Context {
                 let mut encoder = self.encoder("defringe apply");
                 {
                     let mut pass = encoder.begin_compute_pass(&Default::default());
-                    pass.set_pipeline(&self.defringe.apply);
+                    pass.set_pipeline(&pipelines.apply);
                     pass.set_bind_group(0, &apply_bind, &[slot]);
                     pass.dispatch_workgroups(gx, groups(n, TILE), 1);
                 }
