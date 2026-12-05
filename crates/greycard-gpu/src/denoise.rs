@@ -269,14 +269,20 @@ pub struct DenoiseTerms<'a> {
     /// for a walk nobody waits on [`crate::BACKGROUND_BUDGET`], so the
     /// window's frames queued behind it are drawn on time.
     pub budget: std::time::Duration,
+    /// Asked after each submission, as the sharpen's is: where it says
+    /// so, the run stops there with [`Error::GaveWay`] and `rgb` as it
+    /// was.
+    pub give_way: &'a dyn Fn() -> bool,
 }
 
 impl Default for DenoiseTerms<'_> {
-    /// No question of the card's memory, and the full budget.
+    /// No question of the card's memory, the full budget, and no
+    /// giving way.
     fn default() -> Self {
         Self {
             room: &|_| None,
             budget: crate::SUBMIT_BUDGET,
+            give_way: &|| false,
         }
     }
 }
@@ -541,7 +547,13 @@ impl Context {
                     error: "out of memory, as a test asked".into(),
                 });
             }
-            self.denoise_unscoped(pipelines, rgb, &layout, &plan, terms.budget)
+            self.denoise_unscoped(
+                pipelines,
+                rgb,
+                &layout,
+                &plan,
+                (terms.budget, terms.give_way),
+            )
         })?;
         *rgb = out;
         Ok(plan.stats)
@@ -553,7 +565,7 @@ impl Context {
         rgb: &[f32],
         layout: &Layout,
         plan: &Plan,
-        budget: std::time::Duration,
+        (budget, give_way): (std::time::Duration, &dyn Fn() -> bool),
     ) -> Result<Vec<f32>> {
         let (w, h) = (layout.width, layout.height);
         let line = w as usize * 3;
@@ -637,6 +649,10 @@ impl Context {
                 .unwrap_or_else(|e| e.into_inner()),
         );
         let submits = std::cell::Cell::new(0u32);
+        // The units of each kernel's last submission, kept from one pass
+        // to the next: the first submission of a later scale is held to
+        // twice them as any other is, not sized from the rate alone.
+        let lasts = std::cell::Cell::new([None::<f64>; 5]);
         let pass = |kind: Kind,
                     pipeline: &wgpu::ComputePipeline,
                     group: &wgpu::BindGroup,
@@ -646,15 +662,15 @@ impl Context {
          -> Result<()> {
             let [r0, r1] = params.rows;
             let mut y = r0;
-            let mut last = None;
             while y < r1 {
-                let rows = if forced > 0 {
+                let ask = if forced > 0 {
                     forced.div_ceil(step) * step
                 } else {
                     let rate = rates.get()[kind as usize];
+                    let last = lasts.get()[kind as usize].map(|u| (u / per_row).round() as u32);
                     rows_a_submission(rate, last, budget, background, per_row, r1 - r0, step)
-                }
-                .min(r1 - y);
+                };
+                let rows = ask.min(r1 - y);
                 uniforms.rewind();
                 let slot = uniforms.push(
                     &self.queue,
@@ -678,7 +694,17 @@ impl Context {
                 r[kind as usize] = Some(started.elapsed().as_secs_f64() / units);
                 rates.set(r);
                 submits.set(submits.get() + 1);
-                last = Some(rows);
+                // A pass's short last submission says more of its fixed
+                // costs than of its rows, and caps the next pass's first
+                // too low: only a whole one moves the cap.
+                if rows == ask {
+                    let mut l = lasts.get();
+                    l[kind as usize] = Some(units);
+                    lasts.set(l);
+                }
+                if give_way() {
+                    return Err(Error::GaveWay);
+                }
                 y += rows;
             }
             Ok(())

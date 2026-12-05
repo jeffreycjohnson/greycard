@@ -2968,7 +2968,7 @@ fn device_run(
             places.push(Place::Gpu);
             return Ok(());
         }
-        Step::Op(Stage::Denoise(options)) => {
+        Step::Op(stage @ Stage::Denoise(options)) => {
             let started = Instant::now();
             let Buf::Camera { prepared, rgb } = &mut st.buf else {
                 unreachable!("the denoise is camera RGB's")
@@ -2987,6 +2987,7 @@ fn device_run(
                 let terms = greycard_gpu::DenoiseTerms {
                     room: &room,
                     budget: hold.budget(),
+                    give_way: &|| hold.give_way_inside(stage),
                 };
                 ctx.denoise_profiled(
                     rgb,

@@ -436,3 +436,40 @@ fn the_real_frames_match_the_reference() {
         assert!(worst <= 1e-4 * scale, "{name}: {worst}");
     }
 }
+
+/// Asked between its submissions, a run gives way where the caller
+/// says, as the sharpen does: [`Error::GaveWay`], after as many asks as
+/// it took, and the picture as it was. A run never asked to runs whole.
+#[test]
+fn a_run_gives_way_between_its_submissions() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (161, 203);
+    let input = noisy(w, h, 11);
+    for method in DenoiseMethod::ALL {
+        let o = options(method);
+        // Small submissions, so a run has several to give way between.
+        ctx.denoise_rows_a_submission(Some(16));
+        let asks = std::cell::Cell::new(0);
+        let at_third = || {
+            asks.set(asks.get() + 1);
+            asks.get() == 3
+        };
+        let mut gpu = input.clone();
+        let terms = DenoiseTerms {
+            give_way: &at_third,
+            ..DenoiseTerms::default()
+        };
+        match ctx.denoise_profiled(&mut gpu, w, h, &model(), &o, &terms) {
+            Err(Error::GaveWay) => {}
+            other => panic!("{method:?}: expected a give-way, got {other:?}"),
+        }
+        assert_eq!(asks.get(), 3, "{method:?}");
+        assert!(gpu == input, "{method:?}: the picture was touched");
+        ctx.denoise_profiled(&mut gpu, w, h, &model(), &o, &DenoiseTerms::default())
+            .expect("a whole run");
+        assert!(ctx.denoise_submissions() > 3, "{method:?}");
+    }
+    ctx.denoise_rows_a_submission(None);
+}
