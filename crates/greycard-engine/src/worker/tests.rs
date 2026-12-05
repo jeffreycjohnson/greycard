@@ -317,10 +317,16 @@ fn a_panic_in_a_job_is_the_failure_that_job_was_waited_on_for() {
 /// A Bayer frame of a textured scene with lateral CA in it, large
 /// enough for the correction to run, in sensor units.
 pub(super) fn aberrated_frame(width: usize, height: usize) -> RawFrame {
-    use greycard_core::raw::{
-        Calibration, CfaColor, CfaPattern, LevelPattern, Levels, Samples, SensorLayout,
-    };
-    let pattern = CfaPattern::rggb();
+    aberrated_frame_on(greycard_core::raw::CfaPattern::rggb(), width, height)
+}
+
+/// [`aberrated_frame`] on `pattern`.
+fn aberrated_frame_on(
+    pattern: greycard_core::raw::CfaPattern,
+    width: usize,
+    height: usize,
+) -> RawFrame {
+    use greycard_core::raw::{Calibration, CfaColor, LevelPattern, Levels, Samples, SensorLayout};
     let texture = |x: f32, y: f32| {
         let v = (x * 0.11).sin() * (y * 0.07).cos()
             + (x * 0.031 + y * 0.052).sin()
@@ -460,6 +466,64 @@ fn a_gpu_error_in_the_demosaic_falls_back_and_keeps_the_context() {
     )
     .expect("the develop goes on");
     assert_eq!(walked.places[demosaic], crate::walk::Place::Cpu);
+    assert!(gpu.is_some(), "the context is kept");
+    let mut reference = crate::walk::Kept::new();
+    crate::walk::walk(
+        &steps,
+        &crate::walk::plan(&steps, &Purpose::Viewport, false),
+        &input,
+        &mut reference,
+        &mut crate::walk::NoModels,
+        &mut None,
+        &crate::walk::NoHold,
+    )
+    .unwrap();
+    assert!(kept.picture(Keep::Base).unwrap().data == reference.picture(Keep::Base).unwrap().data);
+}
+
+/// A device error in the X-Trans CA (a card too small for its working
+/// set says so as an error of its own) falls back to the CPU's for
+/// that frame and keeps the context, as the demosaic's does; the Bayer
+/// CA's error still takes the session to the CPU, as the test of the
+/// CA above has it. A device allowed 20 workgroups a dimension cannot run a 400x320
+/// mosaic's 26 tiles.
+#[test]
+fn a_gpu_error_in_the_x_trans_ca_falls_back_and_keeps_the_context() {
+    use crate::stages::{Keep, Purpose, Stage, Step};
+    use greycard_gpu::wgpu::Limits;
+    let Some(ctx) = context_with(Limits {
+        max_compute_workgroups_per_dimension: 20,
+        ..Limits::default()
+    }) else {
+        skipped("the X-Trans CA fallback check");
+        return;
+    };
+    let frame = aberrated_frame_on(greycard_core::raw::CfaPattern::xtrans(), 400, 320);
+    let input = crate::walk::Input::Raw(Arc::new(frame));
+    let edit = Edit::default();
+    let mut steps = crate::stages::stages(&edit, &Purpose::Viewport, &input.facts(0), None);
+    let base_at = steps.at(Keep::Base).unwrap();
+    steps.steps.truncate(base_at + 1);
+    let ca = steps
+        .steps
+        .iter()
+        .position(|s| matches!(s, Step::Op(Stage::Ca(_))))
+        .expect("an X-Trans frame is corrected");
+    let places = crate::walk::plan(&steps, &Purpose::Viewport, true);
+    assert_eq!(places[ca], crate::walk::Place::Gpu);
+    let mut gpu = Some(ctx);
+    let mut kept = crate::walk::Kept::new();
+    let walked = crate::walk::walk(
+        &steps,
+        &places,
+        &input,
+        &mut kept,
+        &mut crate::walk::NoModels,
+        &mut gpu,
+        &crate::walk::NoHold,
+    )
+    .expect("the develop goes on");
+    assert_eq!(walked.places[ca], crate::walk::Place::Cpu);
     assert!(gpu.is_some(), "the context is kept");
     let mut reference = crate::walk::Kept::new();
     crate::walk::walk(

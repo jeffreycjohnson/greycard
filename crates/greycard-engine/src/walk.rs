@@ -577,6 +577,11 @@ pub trait Hold {
     }
 }
 
+/// Whether the walk's picture is an X-Trans mosaic.
+fn on_xtrans(st: &Carried) -> bool {
+    matches!(&st.buf, Buf::Mosaic(p) if p.pattern.as_ref().is_some_and(|p| p.is_xtrans()))
+}
+
 /// Whether `e`, met by a walk under `hold`, leaves the session its
 /// context.
 fn keeps_device(hold: &dyn Hold, e: &greycard_gpu::Error) -> bool {
@@ -2204,12 +2209,14 @@ fn attempt(
                             }
                             // The demosaic's working set is made for
                             // its run and is the largest of any op's,
-                            // and the defringe's is made for its run
-                            // too: a card too small for either says so
-                            // with an error of its own, which is the
-                            // picture's and not the device's.
+                            // and the defringe's and the X-Trans CA's
+                            // are made for their runs too: a card too
+                            // small for any of them says so with an
+                            // error of its own, which is the picture's
+                            // and not the device's.
                             e @ greycard_gpu::Error::Gpu { .. }
-                                if matches!(stage, Stage::Demosaic(..) | Stage::Defringe(_)) =>
+                                if matches!(stage, Stage::Demosaic(..) | Stage::Defringe(_))
+                                    || (matches!(stage, Stage::Ca(_)) && on_xtrans(&st)) =>
                             {
                                 log::warn!(
                                     "the GPU's {}: {e}; the CPU's for this frame",
