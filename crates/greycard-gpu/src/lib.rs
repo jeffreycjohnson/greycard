@@ -451,17 +451,14 @@ impl Context {
         })
     }
 
-    /// The demosaics' pipelines, built the first time one is asked for;
-    /// a build the device refused is [`Error::Gpu`] then and after.
+    /// The demosaics' pipelines, built the first time one is asked for
+    /// ([`build_once`]).
     fn demosaic_pipelines(&self) -> Result<&demosaic::Pipelines> {
-        built(
-            self.demosaic.get_or_init(|| {
-                scoped(&self.device, "building the demosaic's pipelines", || {
-                    Ok(demosaic::Pipelines::new(&self.device))
-                })
-                .map_err(|e| e.to_string())
-            }),
+        build_once(
+            &self.demosaic,
+            &self.device,
             "building the demosaic's pipelines",
+            || demosaic::Pipelines::new(&self.device),
         )
     }
 
@@ -485,14 +482,11 @@ impl Context {
 
     /// AMaZE's pipelines, as [`Context::demosaic_pipelines`] are built.
     fn amaze_pipelines(&self) -> Result<&amaze::Pipelines> {
-        built(
-            self.amaze.get_or_init(|| {
-                scoped(&self.device, "building AMaZE's pipelines", || {
-                    Ok(amaze::Pipelines::new(&self.device))
-                })
-                .map_err(|e| e.to_string())
-            }),
+        build_once(
+            &self.amaze,
+            &self.device,
             "building AMaZE's pipelines",
+            || amaze::Pipelines::new(&self.device),
         )
     }
 
@@ -1030,17 +1024,6 @@ fn build_once<'a, T>(
         }),
         Err(error) => Err(Error::Unsupported(format!("{what} failed before: {error}"))),
     }
-}
-
-/// Pipelines built once, or why they could not be.
-fn built<'a, T>(
-    pipelines: &'a std::result::Result<T, String>,
-    what: &'static str,
-) -> Result<&'a T> {
-    pipelines.as_ref().map_err(|error| Error::Gpu {
-        what,
-        error: error.clone(),
-    })
 }
 
 /// Lets one op's kept working set go and says its bytes.
