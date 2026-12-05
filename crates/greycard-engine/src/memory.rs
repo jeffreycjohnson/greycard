@@ -115,6 +115,14 @@ impl Held {
 /// in memory and 2.7 GB on the device less the base's 12: 45. Charged
 /// 45 on unified memory, 18 (the Mac's) on a discrete card.
 ///
+/// The CA correction, the lens correction, and the defringe on the
+/// device make their working sets for a run inside the making and let
+/// them go before the next stage, as the demosaic does; none asks the
+/// card for room, and none has a figure of its own. The defringe holds
+/// the picture's upload (12) and a fixed 236 MB of bands, and reads
+/// the picture back into memory (12): under 45 from 12 MP, and 12 in
+/// memory against 18 (`the_gpu_defringe_is_under_the_making_figure`).
+///
 /// On the CPU (lavapipe, no device lent): the open frame 23.6 at rest
 /// (the base and the developed picture, three f32 each, the viewport's
 /// halves), and a base in the making 32.6 over it. Without a device the

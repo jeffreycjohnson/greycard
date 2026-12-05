@@ -1327,6 +1327,57 @@ fn a_gpu_error_in_the_defringe_falls_back_and_keeps_the_context() {
     }
 }
 
+/// The defringe on the device asks the card for no room, as the CA and
+/// the lens do not: its run is under the figure for a base in the
+/// making ([`crate::memory::COST`]). What it holds on the device is
+/// the picture's upload, 12 a pixel, and bands of a fixed size; with
+/// the picture it reads back into memory, 12 more, it is under the
+/// figure on unified memory from 12 MP, and its memory's share under
+/// the discrete card's at any size. Measured at two sizes past a band,
+/// the difference giving the rate and the rest the fixed part.
+#[test]
+fn the_gpu_defringe_is_under_the_making_figure() {
+    use crate::memory::COST;
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the defringe's memory check");
+        return;
+    };
+    let held = |w: usize, h: usize| {
+        let mut image = greycard_core::image::WorkingImage::new(w, h);
+        for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let t = ((i * 7 + i / w * 13) % 17) as f32 / 170.0;
+            px.copy_from_slice(&[0.4 + t, 0.4, 0.4 - t]);
+        }
+        let options = greycard_core::develop::defringe::DefringeOptions::default();
+        let (_, _, run) = ctx
+            .defringe_run(
+                &image,
+                &options,
+                None,
+                (greycard_gpu::SUBMIT_BUDGET, &|| false),
+            )
+            .expect("a run");
+        run.held as f64
+    };
+    let (w, h0, h1) = (4096, 1536, 3072);
+    let (small, large) = (held(w, h0), held(w, h1));
+    let rate = (large - small) / (w * (h1 - h0)) as f64;
+    let fixed = small - rate * (w * h0) as f64;
+    println!(
+        "the defringe holds {rate:.2} B a pixel and {:.0} MB",
+        fixed / 1e6
+    );
+    assert!(rate < 12.5, "{rate} a pixel on the device");
+    assert!(fixed < 256e6, "{fixed} bytes whatever the size");
+    let at = |mp: f64| rate + fixed / (mp * 1e6) + 12.0;
+    assert!(
+        at(12.0) < COST.making_unified as f64,
+        "{} at 12 MP",
+        at(12.0)
+    );
+    assert!(12.0 < COST.making_memory as f64);
+}
+
 /// A walk told to give way inside the defringe on the device stops
 /// there, between its submissions, as it does inside the sharpen, and
 /// says so.
