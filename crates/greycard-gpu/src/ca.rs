@@ -181,7 +181,7 @@ pub(crate) struct Pipelines {
     /// The measure and resample kernels' bindings, the guard's, and the
     /// factor blur's direct source/destination layout.
     pass_layout: wgpu::BindGroupLayout,
-    guard_layout: wgpu::BindGroupLayout,
+    pub(crate) guard_layout: wgpu::BindGroupLayout,
     blur_layout: wgpu::BindGroupLayout,
     interpolate_green: wgpu::ComputePipeline,
     vote: wgpu::ComputePipeline,
@@ -189,9 +189,6 @@ pub(crate) struct Pipelines {
     factors: wgpu::ComputePipeline,
     blur_lines: wgpu::ComputePipeline,
     apply_factors: wgpu::ComputePipeline,
-    /// The X-Trans correction's own kernels, which take the votes and
-    /// the guard's blur from these.
-    pub(crate) xtrans: crate::ca_xtrans::Pipelines,
 }
 
 impl Pipelines {
@@ -253,7 +250,6 @@ impl Pipelines {
             factors: pipeline(device, &module, &guard_pl, "factors"),
             blur_lines: pipeline(device, &module, &blur_pl, "blur_lines"),
             apply_factors: pipeline(device, &module, &guard_pl, "apply_factors"),
-            xtrans: crate::ca_xtrans::Pipelines::new(device, &guard_layout),
             pass_layout,
             guard_layout,
             blur_layout,

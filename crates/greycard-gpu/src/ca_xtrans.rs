@@ -116,7 +116,8 @@ impl From<&Read> for ReadTaps {
     }
 }
 
-/// The op's pipelines, built once per device.
+/// The op's pipelines, built once per device, on the first run
+/// (`Context::ca_xtrans_pipelines`).
 pub(crate) struct Pipelines {
     /// The green, stand-in and resample kernels' bindings. The
     /// avoidance's take the Bayer guard's layout, whose blur runs
@@ -374,8 +375,9 @@ impl Context {
             return Ok((follow.unwrap_or(samples).to_vec(), CaStats::default()));
         }
         let (w, h) = self.ca_fits(width, height)?;
+        let p = self.ca_xtrans_pipelines()?;
         self.scoped("correcting chromatic aberration", || {
-            self.correct_ca_xtrans_unscoped(samples, follow, (w, h), pattern, options)
+            self.correct_ca_xtrans_unscoped(p, samples, follow, (w, h), pattern, options)
         })
     }
 
@@ -394,19 +396,21 @@ impl Context {
             )));
         }
         let (w, h) = self.ca_fits(width, height)?;
+        let p = self.ca_xtrans_pipelines()?;
         self.scoped("measuring chromatic aberration", || {
             let work = Work::new(self, w, h, pattern);
             self.upload_mosaic(&work.original, samples, w, h);
             let uniforms = Uniforms::new(&self.device, "ca x-trans params", 2);
             let slot = uniforms.push(&self.queue, &work.params(pattern));
-            let bind = self.xtrans_group(&work, &uniforms, &work.original, &work.planes[0]);
-            self.xtrans_votes(&work, &bind, &uniforms, slot, 0)
+            let bind = self.xtrans_group(p, &work, &uniforms, &work.original, &work.planes[0]);
+            self.xtrans_votes(p, &work, &bind, &uniforms, slot, 0)
         })
     }
 
     /// The pass's bindings: the mosaic it reads and the plane it writes.
     fn xtrans_group(
         &self,
+        p: &Pipelines,
         work: &Work,
         uniforms: &Uniforms,
         cur: &wgpu::Texture,
@@ -428,7 +432,7 @@ impl Context {
         }
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ca x-trans pass"),
-            layout: &self.ca.xtrans.layout,
+            layout: &p.layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -450,13 +454,13 @@ impl Context {
     /// on it, read back.
     fn xtrans_votes(
         &self,
+        p: &Pipelines,
         work: &Work,
         bind: &wgpu::BindGroup,
         uniforms: &Uniforms,
         slot: u32,
         next: usize,
     ) -> Result<Vec<BlockVote>> {
-        let p = &self.ca.xtrans;
         let (w, h) = (work.width, work.height);
         let mut encoder = self.encoder("ca x-trans");
         {
@@ -519,13 +523,13 @@ impl Context {
     /// it: the result is then `follow` corrected.
     fn correct_ca_xtrans_unscoped(
         &self,
+        p: &Pipelines,
         samples: &[f32],
         follow: Option<&[f32]>,
         (w, h): (u32, u32),
         pattern: &CfaPattern,
         options: &CaOptions,
     ) -> Result<(Vec<f32>, CaStats)> {
-        let p = &self.ca.xtrans;
         let work = &Work::new(self, w, h, pattern);
         self.upload_mosaic(&work.original, samples, w, h);
         let follower = follow.map(|f| {
@@ -546,8 +550,8 @@ impl Context {
         for it in 0..iterations {
             let cur = current.map_or(&work.original, |i| &work.planes[i]);
             let next_i = current.map_or(0, |i| 1 - i);
-            let bind = self.xtrans_group(work, &uniforms, cur, &work.planes[next_i]);
-            let votes = self.xtrans_votes(work, &bind, &uniforms, slot, next_i)?;
+            let bind = self.xtrans_group(p, work, &uniforms, cur, &work.planes[next_i]);
+            let votes = self.xtrans_votes(p, work, &bind, &uniforms, slot, next_i)?;
             let fit = match reference::fit_votes(&votes, tiles[1] as usize, tiles[0] as usize) {
                 Ok(fit) => fit,
                 Err(no) => {
@@ -562,7 +566,7 @@ impl Context {
             // measured mosaic's resample is done with it.
             let follow_bind = follower.as_ref().map(|f| {
                 let cur = current.map_or(&f.original, |i| &f.planes[i]);
-                self.xtrans_group(work, &uniforms, cur, &f.planes[next_i])
+                self.xtrans_group(p, work, &uniforms, cur, &f.planes[next_i])
             });
             let mut encoder = self.encoder("ca x-trans");
             {

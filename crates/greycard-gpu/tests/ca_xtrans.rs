@@ -392,3 +392,28 @@ fn a_picture_too_wide_for_the_device_is_refused() {
         .expect_err("the padded green plane is wider than the device's textures");
     assert!(matches!(err, greycard_gpu::Error::Unsupported(_)), "{err}");
 }
+
+/// The pipelines are built on the first run that needs them, not with
+/// the context: a context is made without them, a Bayer run and a
+/// mosaic too small to correct build none, and the first X-Trans run
+/// builds them.
+#[test]
+fn the_pipelines_are_built_on_first_use() {
+    let Some(ctx) = context() else { return };
+    assert!(!ctx.ca_xtrans_built(), "built with the context");
+    let options = CaOptions::default();
+    let bayer = CfaPattern::rggb();
+    let mosaic = aberrated(400, 320, &bayer, 0.001, -0.001);
+    ctx.correct_ca(&mosaic, 400, 320, &bayer, &options)
+        .expect("a Bayer run");
+    assert!(!ctx.ca_xtrans_built(), "built for a Bayer run");
+    let p = CfaPattern::xtrans();
+    let small = aberrated(100, 100, &p, 0.001, -0.001);
+    ctx.correct_ca(&small, 100, 100, &p, &options)
+        .expect("a mosaic too small");
+    assert!(!ctx.ca_xtrans_built(), "built for a mosaic left alone");
+    let mosaic = aberrated(400, 320, &p, 0.001, -0.001);
+    ctx.correct_ca(&mosaic, 400, 320, &p, &options)
+        .expect("the first run");
+    assert!(ctx.ca_xtrans_built());
+}
