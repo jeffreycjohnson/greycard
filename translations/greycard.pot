@@ -375,12 +375,12 @@ msgstr ""
 
 #. A thumbnail's tip and badge: making the picture from the edit failed
 #: crates/greycard-slint/ui/controls.slint
-msgid "The edit's picture could not be made"
+msgid "Couldn't render the edit"
 msgstr ""
 
 #. A thumbnail's tip and badge: the picture from the edit is on its way
 #: crates/greycard-slint/ui/controls.slint
-msgid "The edit's picture is being made"
+msgid "Updating to show the edit..."
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge

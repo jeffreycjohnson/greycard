@@ -384,13 +384,14 @@ msgstr "カメラのプレビュー"
 #. A thumbnail's tip and badge: making the picture from the edit failed
 #: crates/greycard-slint/ui/controls.slint
 #, fuzzy
-msgid "The edit's picture could not be made"
-msgstr "先頭部分を読み取れませんでした"
+msgid "Couldn't render the edit"
+msgstr "GitHubに接続できませんでした"
 
 #. A thumbnail's tip and badge: the picture from the edit is on its way
 #: crates/greycard-slint/ui/controls.slint
-msgid "The edit's picture is being made"
-msgstr ""
+#, fuzzy
+msgid "Updating to show the edit..."
+msgstr "編集には含まれません。"
 
 #. Spoken by a screen reader: a thumbnail's badge
 #: crates/greycard-slint/ui/controls.slint
@@ -9155,6 +9156,10 @@ msgstr "確認中..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "ブラウザーでリリースページを開きました：{url}"
+
+#, fuzzy
+#~ msgid "The edit's picture could not be made"
+#~ msgstr "先頭部分を読み取れませんでした"
 
 #~ msgid "INTERFACE"
 #~ msgstr "外観"
