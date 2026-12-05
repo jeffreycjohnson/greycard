@@ -137,7 +137,11 @@ pub const VERSION: u32 = 10;
 /// the picture's L, a, and b, so a weight on skin darkens it evenly
 /// (issue 369), 2026-12-03. An edit with the black and white off
 /// renders as at 5.
-pub const PROCESS: u32 = 6;
+///
+/// 7: the X-Trans chromatic aberration correction anchors its estimates
+/// and edge means on the first sample, so a flat field reads back
+/// exactly, 2026-12-05. A Bayer or monochrome file renders as at 6.
+pub const PROCESS: u32 = 7;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

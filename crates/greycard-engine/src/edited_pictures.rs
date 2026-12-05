@@ -86,15 +86,20 @@ use crate::worker::ThumbCache;
 ///
 /// 0x800b: the black and white reads its weights over a stretch of hue
 /// from a wide mean (process 6), 2026-12-03. Here for 0x8005's reason.
-pub const EDITED_RECIPE: u16 = 0x800b;
+///
+/// 0x800d: the X-Trans CA anchors its estimates and edge means on the
+/// first sample (process 7), 2026-12-05. Here with the process, as the
+/// others; the CA is before the masks' tap, so a learned mask's raster
+/// of an X-Trans frame keeps its key (`DEVELOP_RECIPE` is not raised).
+pub const EDITED_RECIPE: u16 = 0x800d;
 
 /// The recipe the pictures the reduced develop made are kept under
 /// (`reduced`): the edit's too, and looked up after
 /// [`EDITED_RECIPE`]'s, but made from the binned mosaic with no capture
 /// sharpen and no denoise. The open frame's develop makes the edit's
 /// pictures under [`EDITED_RECIPE`] when the frame is opened, and they
-/// take these ones' place. 0x800c with [`EDITED_RECIPE`]'s 0x800b.
-pub const REDUCED_RECIPE: u16 = 0x800c;
+/// take these ones' place. 0x800e with [`EDITED_RECIPE`]'s 0x800d.
+pub const REDUCED_RECIPE: u16 = 0x800e;
 
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
@@ -102,13 +107,13 @@ pub const REDUCED_RECIPE: u16 = 0x800c;
 /// this with it. One re-keyed by the DNG decode alone
 /// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`) leaves both.
 #[cfg(test)]
-const RECIPE_FOR_PROCESS: (u32, u16) = (6, 0x800b);
+const RECIPE_FOR_PROCESS: (u32, u16) = (7, 0x800d);
 
 /// The values the two recipes held before, never used again: a picture
 /// kept under one is never asked for.
 #[cfg(test)]
-const RETIRED_RECIPES: [u16; 10] = [
-    0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009, 0x800a,
+const RETIRED_RECIPES: [u16; 12] = [
+    0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009, 0x800a, 0x800b, 0x800c,
 ];
 
 /// Both recipes of the edit's pictures, in the order they are looked

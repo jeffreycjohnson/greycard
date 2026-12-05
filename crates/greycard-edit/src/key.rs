@@ -80,7 +80,9 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// mosaic, by the engine's recipes (0x8009 and 0x800a), as at 3. 6: the
 /// black and white's weights read over a stretch of hue from a wide
 /// mean, by the engine's recipes (0x800b and 0x800c): the finish alone.
-pub const PROCESS_KEYED: u32 = 6;
+/// 7: the X-Trans CA's anchored estimate and edge mean, by the
+/// engine's recipes (0x800d and 0x800e), as at 2.
+pub const PROCESS_KEYED: u32 = 7;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
