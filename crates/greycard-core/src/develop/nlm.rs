@@ -183,6 +183,68 @@ pub(crate) fn denoise_stabilized<const C: usize>(
 /// it is checked against.
 type Accumulate = fn(&[f32], &Params, &mut Scratch, (usize, usize), (usize, usize));
 
+/// The means' settings resolved for `C` channels: what they report, the
+/// search offsets in the reference's order, and the dissimilarity's
+/// scale and center weight as the weight reads them. The CPU's tiles
+/// and a device's kernel both run from this.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kernel {
+    pub stats: NlmStats,
+    pub offsets: Vec<(isize, isize)>,
+    /// What the patch sum, the center's difference added, is multiplied
+    /// by before the floor of 2 is taken off.
+    pub norm: f32,
+    /// The center pair's difference, scaled up to the whole patch.
+    pub center: f32,
+}
+
+impl Kernel {
+    /// The means at `strength` on `C` channels whose green noise at mid
+    /// grey is `sigma`, as `options` set them.
+    pub fn new<const C: usize>(sigma: f32, strength: f32, options: &NlmOptions) -> Self {
+        let patch_radius = options
+            .patch_radius
+            .unwrap_or_else(|| auto_patch_radius(sigma))
+            .min(MAX_PATCH);
+        let scattering = options
+            .scattering
+            .unwrap_or_else(|| auto_scattering(sigma))
+            .clamp(0.0, 1.0);
+        let offsets = offsets(options.search_radius.max(1), scattering);
+        let max_shift = offsets
+            .iter()
+            .map(|&(r, c)| r.unsigned_abs().max(c.unsigned_abs()))
+            .max()
+            .unwrap_or(0);
+        let center_weight = options.center_weight.max(0.0);
+        let stats = NlmStats {
+            strength,
+            patch_radius,
+            scattering,
+            center_weight,
+            patches: offsets.len(),
+            max_shift,
+        };
+        let patch_pixels = ((2 * patch_radius + 1) * (2 * patch_radius + 1)) as f32;
+        Self {
+            stats,
+            offsets,
+            // Over the patch's pixel count, so the dissimilarity is a
+            // mean per pixel; strength divides it, so more strength
+            // smooths more; over one plus the center weight, which is
+            // how much has been added to the sum; and up by three over
+            // the channels, so a pixel's difference weighs as three
+            // channels' do (one for three, exactly).
+            norm: NORM / patch_pixels / strength.max(1e-3) / (1.0 + center_weight)
+                * (3.0 / C as f32),
+            // The center pair's difference scaled up to the whole
+            // patch, as the reference does, so the weight means the
+            // same at any size.
+            center: center_weight * patch_pixels,
+        }
+    }
+}
+
 fn denoise_stabilized_by<const C: usize>(
     rgb: &mut [f32],
     width: usize,
@@ -192,46 +254,15 @@ fn denoise_stabilized_by<const C: usize>(
     options: &NlmOptions,
     sums: Accumulate,
 ) -> NlmStats {
-    let patch_radius = options
-        .patch_radius
-        .unwrap_or_else(|| auto_patch_radius(sigma))
-        .min(MAX_PATCH);
-    let scattering = options
-        .scattering
-        .unwrap_or_else(|| auto_scattering(sigma))
-        .clamp(0.0, 1.0);
-    let offsets = offsets(options.search_radius.max(1), scattering);
-    let max_shift = offsets
-        .iter()
-        .map(|&(r, c)| r.unsigned_abs().max(c.unsigned_abs()))
-        .max()
-        .unwrap_or(0);
-    let center_weight = options.center_weight.max(0.0);
-    let stats = NlmStats {
-        strength,
-        patch_radius,
-        scattering,
-        center_weight,
-        patches: offsets.len(),
-        max_shift,
-    };
-
-    let patch_pixels = ((2 * patch_radius + 1) * (2 * patch_radius + 1)) as f32;
+    let kernel = Kernel::new::<C>(sigma, strength, options);
+    let stats = kernel.stats;
     let params = Params {
         width,
         height,
-        radius: patch_radius,
-        // Over the patch's pixel count, so the dissimilarity is a mean
-        // per pixel; strength divides it, so more strength smooths more;
-        // over one plus the center weight, which is how much has been
-        // added to the sum; and up by three over the channels, so a
-        // pixel's difference weighs as three channels' do (one for
-        // three, exactly).
-        norm: NORM / patch_pixels / strength.max(1e-3) / (1.0 + center_weight) * (3.0 / C as f32),
-        // The center pair's difference scaled up to the whole patch, as
-        // the reference does, so the weight means the same at any size.
-        center: center_weight * patch_pixels,
-        offsets: &offsets,
+        radius: stats.patch_radius,
+        norm: kernel.norm,
+        center: kernel.center,
+        offsets: &kernel.offsets,
     };
     let mut out = vec![0.0f32; width * height * C];
     let row = width * C;

@@ -15,7 +15,8 @@
 //! lateral chromatic aberration correction on Bayer and X-Trans
 //! ([`Context::correct_ca`]),
 //! the lens correction ([`Context::correct_lens`]), the defringe
-//! ([`Context::defringe`]), the local contrast
+//! ([`Context::defringe`]), the profiled denoise
+//! ([`Context::denoise_profiled`]), the local contrast
 //! ([`Context::local_contrast`]), the dehaze's block sums and apply
 //! ([`Context::dehaze_reduced`], [`Context::dehaze`]), its fit staying
 //! the reference's on the CPU, and the Bayer demosaics: AMaZE
@@ -47,11 +48,13 @@ mod ca_xtrans;
 mod defringe;
 mod dehaze;
 mod demosaic;
+mod denoise;
 mod lens;
 mod local_contrast;
 mod plumbing;
 mod sharpen;
 
+pub use denoise::DenoiseTerms;
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
 
 #[derive(Debug, thiserror::Error)]
@@ -341,6 +344,7 @@ pub struct Context {
     /// still runs every other op.
     demosaic: OnceLock<std::result::Result<demosaic::Pipelines, String>>,
     amaze: OnceLock<std::result::Result<amaze::Pipelines, String>>,
+    denoise: OnceLock<std::result::Result<denoise::Pipelines, String>>,
     /// At most this many rows a demosaic band, where not zero: for the
     /// tests ([`Context::limit_demosaic_bands`]).
     demosaic_rows: std::sync::atomic::AtomicUsize,
@@ -352,6 +356,14 @@ pub struct Context {
     /// where not zero: for the tests
     /// ([`Context::limit_amaze_dual_batches`]).
     amaze_dual_tile_rows: std::sync::atomic::AtomicUsize,
+    /// The next denoise fails as a card out of memory fails it, where
+    /// set: for the tests ([`Context::fail_next_denoise`]).
+    denoise_fails: AtomicBool,
+    /// At most this many rows a band of the denoise, where not zero:
+    /// for the tests ([`Context::limit_denoise_bands`]).
+    denoise_rows: std::sync::atomic::AtomicU32,
+    /// The denoise's measured speed, for its submissions' size.
+    denoise_pace: denoise::Pace,
     /// The bytes the demosaics have sent up and read back since
     /// [`Context::take_demosaic_traffic`] last took them: for the
     /// ignored timing test.
@@ -450,9 +462,13 @@ impl Context {
             dehaze,
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),
+            denoise: OnceLock::new(),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),
             demosaic_frame_rows: std::sync::atomic::AtomicUsize::new(0),
             amaze_dual_tile_rows: std::sync::atomic::AtomicUsize::new(0),
+            denoise_fails: AtomicBool::new(false),
+            denoise_rows: std::sync::atomic::AtomicU32::new(0),
+            denoise_pace: denoise::Pace::default(),
             demosaic_traffic: Default::default(),
             lost: Arc::new(AtomicBool::new(false)),
         })
@@ -512,6 +528,17 @@ impl Context {
             &self.device,
             "building AMaZE's pipelines",
             || amaze::Pipelines::new(&self.device),
+        )
+    }
+
+    /// The denoise's pipelines, as [`Context::demosaic_pipelines`] are
+    /// built.
+    fn denoise_pipelines(&self) -> Result<&denoise::Pipelines> {
+        build_once(
+            &self.denoise,
+            &self.device,
+            "building the denoise's pipelines",
+            || denoise::Pipelines::new(&self.device),
         )
     }
 
@@ -684,32 +711,58 @@ impl Context {
     }
 
     fn upload_unscoped(&self, image: &WorkingImage, w: u32, h: u32) -> Result<Image> {
-        use rayon::prelude::*;
         // Read back as it is when nothing after the upload changed it.
-        let texture = picture_texture(
-            &self.device,
-            "developed, full floats",
-            (w, h),
+        self.upload_data(
+            &image.data,
+            w,
+            h,
             wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::COPY_SRC,
-        );
+        )
+    }
+
+    /// Interleaved RGB `w` by `h` into a picture texture of `usage`
+    /// (which takes copies in).
+    fn upload_data(
+        &self,
+        data: &[f32],
+        w: u32,
+        h: u32,
+        usage: wgpu::TextureUsages,
+    ) -> Result<Image> {
+        let texture = picture_texture(&self.device, "developed, full floats", (w, h), usage);
+        self.write_rows(&texture, data, w, 0);
+        Ok(Image {
+            texture,
+            width: w,
+            height: h,
+            threshold: OnceLock::new(),
+        })
+    }
+
+    /// Rows of interleaved RGB `w` wide into a picture texture's rows
+    /// from `at` on.
+    fn write_rows(&self, texture: &wgpu::Texture, data: &[f32], w: u32, at: u32) {
+        use rayon::prelude::*;
+        let width = w as usize;
+        let height = data.len() / (width * 3);
         // A band of rows of one plane at a time, each submitted before
         // the next: the split into planes is a pass over the picture,
         // and the queue keeps every `write_texture`'s staging copy
         // until the next submit, so without the submits a 45 MP frame
         // would hold another 540 MB on the CPU and as much again in
         // staging while the copy waits.
-        let band = (32usize << 20).div_ceil(image.width * 4).max(1);
-        let mut plane = vec![0f32; image.width * band];
-        for y0 in (0..image.height).step_by(band) {
-            let rows = band.min(image.height - y0);
-            let src = &image.data[y0 * image.width * 3..(y0 + rows) * image.width * 3];
+        let band = (32usize << 20).div_ceil(width * 4).max(1);
+        let mut plane = vec![0f32; width * band];
+        for y0 in (0..height).step_by(band) {
+            let rows = band.min(height - y0);
+            let src = &data[y0 * width * 3..(y0 + rows) * width * 3];
             for layer in 0..PICTURE_LAYERS {
                 let c = layer as usize;
-                plane[..rows * image.width]
-                    .par_chunks_mut(image.width)
-                    .zip(src.par_chunks(image.width * 3))
+                plane[..rows * width]
+                    .par_chunks_mut(width)
+                    .zip(src.par_chunks(width * 3))
                     .for_each(|(out, row)| {
                         let (row, _) = row.as_chunks::<3>();
                         for (o, px) in out.iter_mut().zip(row) {
@@ -718,16 +771,16 @@ impl Context {
                     });
                 self.queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
-                        texture: &texture,
+                        texture,
                         mip_level: 0,
                         origin: wgpu::Origin3d {
                             x: 0,
-                            y: y0 as u32,
+                            y: at + y0 as u32,
                             z: layer,
                         },
                         aspect: wgpu::TextureAspect::All,
                     },
-                    bytemuck::cast_slice(&plane[..rows * image.width]),
+                    bytemuck::cast_slice(&plane[..rows * width]),
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(w * 4),
@@ -742,12 +795,6 @@ impl Context {
                 self.queue.submit([]);
             }
         }
-        Ok(Image {
-            texture,
-            width: w,
-            height: h,
-            threshold: OnceLock::new(),
-        })
     }
 
     /// A picture on the GPU read back as a working image: for an
@@ -755,17 +802,31 @@ impl Context {
     /// slider. A band of rows of one plane at a time, so no plane's
     /// copy is ever the whole picture's.
     pub fn download(&self, image: &Image) -> Result<WorkingImage> {
-        use rayon::prelude::*;
         let (w, h) = (image.width, image.height);
-        let band = ((64u32 << 20) / (w * 4)).max(1);
         let mut data = vec![0f32; w as usize * h as usize * 3];
+        self.read_rows_into(&image.texture, w, 0, &mut data)?;
+        WorkingImage::from_data(w as usize, h as usize, data)
+            .map_err(|e| Error::ReadBack(e.to_string()))
+    }
+
+    /// A picture texture's rows from `at` on, `w` wide, read back into
+    /// interleaved RGB, as many as `data` holds.
+    fn read_rows_into(
+        &self,
+        texture: &wgpu::Texture,
+        w: u32,
+        at: u32,
+        data: &mut [f32],
+    ) -> Result<()> {
+        use rayon::prelude::*;
+        let h = (data.len() / (w as usize * 3)) as u32;
+        let band = ((64u32 << 20) / (w * 4)).max(1);
         for y0 in (0..h).step_by(band as usize) {
             let rows = band.min(h - y0);
             let out = &mut data[y0 as usize * w as usize * 3..][..rows as usize * w as usize * 3];
             for layer in 0..PICTURE_LAYERS {
                 let c = layer as usize;
-                let plane =
-                    self.read_texture_layer(&image.texture, layer, (0, y0), (w, rows), 4)?;
+                let plane = self.read_texture_layer(texture, layer, (0, at + y0), (w, rows), 4)?;
                 let plane: &[f32] = bytemuck::cast_slice(&plane);
                 out.par_chunks_mut(w as usize * 3)
                     .zip(plane.par_chunks(w as usize))
@@ -777,8 +838,7 @@ impl Context {
                     });
             }
         }
-        WorkingImage::from_data(w as usize, h as usize, data)
-            .map_err(|e| Error::ReadBack(e.to_string()))
+        Ok(())
     }
 
     /// Rows `y..y + rows` of a texture made by

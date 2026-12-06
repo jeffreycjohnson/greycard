@@ -49,8 +49,8 @@ pub(super) struct FrameKept {
     /// The last walk's guide plane, and the masks' bands it made.
     pub guide: Arc<greycard_render::finish::Guide>,
     pub planes: Option<Arc<greycard_render::detail::DetailPlanes>>,
-    /// Whether the CA, the demosaic, the lens, or the defringe in the
-    /// base ran on the device.
+    /// Whether any of the base's in-memory device stages ran on the
+    /// device ([`crate::walk::base_on_device`]).
     pub on_gpu: bool,
     /// The picture the refined masks are made against, with what it
     /// was made from: made only for an edit that refines a mask

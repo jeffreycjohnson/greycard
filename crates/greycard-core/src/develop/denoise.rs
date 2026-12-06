@@ -219,6 +219,178 @@ pub(crate) fn band_variances() -> [f32; MAX_BANDS] {
     out
 }
 
+/// What a denoise of a frame runs, resolved from its size, its noise
+/// and the options before a pixel is read: the CPU's run below takes
+/// its settings from here, and so does a device's, so the two cannot
+/// drift apart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    /// What the run reports.
+    pub stats: DenoiseStats,
+    /// Each channel's transform into the stabilized space and back; none
+    /// where nothing runs and the picture is left as it is. With
+    /// neither the means nor the wavelets the picture still goes through
+    /// it both ways, as the reference does.
+    pub vst: Option<[Vst; 3]>,
+    /// The green noise at mid grey the means' automatic settings follow,
+    /// with a silent channel's floor.
+    pub sigma: f32,
+    /// The non-local means on the three channels, first.
+    pub means: Option<super::nlm::Kernel>,
+    /// The wavelets on luma and the two chromas, after.
+    pub wavelets: Option<Wavelets>,
+}
+
+/// The wavelets' part of a [`Plan`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wavelets {
+    pub scales: usize,
+    /// The BayesShrink multiplier of luma and of the two chromas.
+    pub gain: [f32; 3],
+    /// The first scale shrunk; the means cleaned the ones below.
+    pub first_scale: usize,
+    /// What the means leave in each band, as a fraction of white noise.
+    pub band_left: [f32; MAX_BANDS],
+}
+
+impl Wavelets {
+    /// Scale `scale`'s shrink.
+    pub fn band(&self, scale: usize) -> Band<3> {
+        band(scale, self.gain, self.first_scale, &self.band_left)
+    }
+}
+
+/// One scale's shrink: its gain a plane (zero below the first scale
+/// shrunk, where the detail passes as it is), the band's noise variance
+/// after the means, and the floor of what a tile's variance must clear
+/// to count as signal. The edge guard of the scale's blur reads
+/// `noise` too.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Band<const C: usize> {
+    pub gain: [f32; C],
+    pub noise: f32,
+    pub floor: f32,
+}
+
+/// Scale `scale` of a chain at `gain` from `first_scale` up, against
+/// `band_left` of the white noise.
+pub fn band<const C: usize>(
+    scale: usize,
+    gain: [f32; C],
+    first_scale: usize,
+    band_left: &[f32; MAX_BANDS],
+) -> Band<C> {
+    // Scales the means already cleaned pass through unshrunk, and the
+    // others are shrunk against the noise the means left.
+    let gain = if scale < first_scale { [0.0; C] } else { gain };
+    let noise = band_variances()[scale] * band_left[scale];
+    // BayesShrink per channel and per place: threshold = noise variance
+    // over the signal's standard deviation, the latter from the band's
+    // variance around here less the noise's. A tile of pure noise
+    // measures the noise variance give or take sqrt(2/N) of it; only
+    // what clears that margin counts as signal, so flat areas get an
+    // infinite threshold rather than one drawn from the estimate's own
+    // scatter.
+    let floor = noise * (1.0 + 2.0 * (2.0 / Tiles::SAMPLES as f32).sqrt());
+    Band { gain, noise, floor }
+}
+
+/// The variance grids' tile, in coefficients at every scale.
+pub const VARIANCE_TILE: usize = Tiles::TILE;
+
+/// The edge guard's floor, [`FLOOR`], for a device's blur.
+pub const GUARD_FLOOR: f32 = FLOOR;
+
+impl Plan {
+    /// The plan for interleaved RGB `width` by `height` whose noise is
+    /// `model`, as [`denoise_profiled`] runs it.
+    pub fn new(width: usize, height: usize, model: &NoiseModel, options: &DenoiseOptions) -> Self {
+        // Each method has its own automatic ramp (§13n, §13r).
+        let strength = match (options.method, options.strength) {
+            (DenoiseMethod::Nlm | DenoiseMethod::Hybrid, Strength::Auto) => {
+                super::nlm::auto_strength(model.sigma(1, super::noise::MID_GREY))
+            }
+            (_, strength) => strength.resolve(model),
+        };
+        let nothing = DenoiseStats {
+            method: options.method,
+            scales: 0,
+            strength,
+            nlm: None,
+        };
+        let none = Self {
+            stats: nothing,
+            vst: None,
+            sigma: 0.0,
+            means: None,
+            wavelets: None,
+        };
+        if strength <= 0.0 || strength.is_nan() || model.is_silent() {
+            return none;
+        }
+        // A channel with no noise of its own still has to go through
+        // the transform; give it a floor so the transform is finite.
+        let mut model = *model;
+        for c in 0..3 {
+            if model.sigma(c, super::noise::MID_GREY) < super::noise::SILENT_SIGMA {
+                model.b[c] = super::noise::SILENT_SIGMA * super::noise::SILENT_SIGMA;
+            }
+        }
+        let sigma = model.sigma(1, super::noise::MID_GREY);
+        let scales = scale_count(width, height);
+        let room = scales > 0 && width >= 2 << (scales - 1) && height >= 2 << (scales - 1);
+        let vst = Some(std::array::from_fn(|c| Vst::new(model.a[c], model.b[c])));
+        let mut first_scale = 0;
+        let mut band_left = [1.0f32; MAX_BANDS];
+        let mut means = None;
+        if options.method != DenoiseMethod::Wavelets {
+            let kernel = super::nlm::Kernel::new::<3>(sigma, strength, &options.nlm);
+            if options.method == DenoiseMethod::Nlm || !room {
+                return Self {
+                    stats: DenoiseStats {
+                        nlm: Some(kernel.stats),
+                        ..nothing
+                    },
+                    vst,
+                    sigma,
+                    means: Some(kernel),
+                    wavelets: None,
+                };
+            }
+            band_left =
+                super::nlm::residual_band_ratios::<3>(&kernel.stats, options.nlm.search_radius);
+            first_scale = options.hybrid_from;
+            means = Some(kernel);
+        } else if !room {
+            return Self { vst, sigma, ..none };
+        }
+        // The hybrid's wavelet strength is the wavelets' own ramp; the
+        // strength given applies to the means.
+        let strength = match options.method {
+            DenoiseMethod::Hybrid => Strength::Auto.resolve(&model),
+            _ => strength,
+        };
+        let chroma = strength * options.chroma.max(0.0);
+        Self {
+            stats: DenoiseStats {
+                scales,
+                strength,
+                nlm: means.as_ref().map(|k: &super::nlm::Kernel| k.stats),
+                ..nothing
+            },
+            vst,
+            sigma,
+            means,
+            wavelets: Some(Wavelets {
+                scales,
+                gain: [strength, chroma, chroma],
+                first_scale,
+                band_left,
+            }),
+        }
+    }
+}
+
 /// Denoise interleaved RGB in place. `model` is the noise of `rgb` as it
 /// is (after white balance, so see [`NoiseModel::after_gains`]).
 ///
@@ -226,7 +398,8 @@ pub(crate) fn band_variances() -> [f32; MAX_BANDS] {
 /// decimated pyramid ([`variance_grids`]); the second runs the à trous
 /// chain over three planes, luma and the two chromas, a band of rows at
 /// a time, and collects the shrunk detail in the caller's buffer. The
-/// planes are the one other frame this allocates.
+/// planes are the one other frame this allocates. What runs is the
+/// frame's [`Plan`].
 pub fn denoise_profiled(
     rgb: &mut [f32],
     width: usize,
@@ -239,33 +412,10 @@ pub fn denoise_profiled(
             "denoise: RGB buffer size mismatch".into(),
         ));
     }
-    // Each method has its own automatic ramp (§13n, §13r).
-    let strength = match (options.method, options.strength) {
-        (DenoiseMethod::Nlm | DenoiseMethod::Hybrid, Strength::Auto) => {
-            super::nlm::auto_strength(model.sigma(1, super::noise::MID_GREY))
-        }
-        (_, strength) => strength.resolve(model),
+    let plan = Plan::new(width, height, model, options);
+    let Some(vst) = plan.vst else {
+        return Ok(plan.stats);
     };
-    let nothing = DenoiseStats {
-        method: options.method,
-        scales: 0,
-        strength,
-        nlm: None,
-    };
-    if strength <= 0.0 || strength.is_nan() || model.is_silent() {
-        return Ok(nothing);
-    }
-    // A channel with no noise of its own still has to go through the
-    // transform; give it a floor so the transform is finite.
-    let mut model = *model;
-    for c in 0..3 {
-        if model.sigma(c, super::noise::MID_GREY) < super::noise::SILENT_SIGMA {
-            model.b[c] = super::noise::SILENT_SIGMA * super::noise::SILENT_SIGMA;
-        }
-    }
-    let scales = scale_count(width, height);
-    let room = scales > 0 && width >= 2 << (scales - 1) && height >= 2 << (scales - 1);
-    let vst: [Vst; 3] = std::array::from_fn(|c| Vst::new(model.a[c], model.b[c]));
     let clock = std::time::Instant::now();
     let mut mark = clock;
     let mut lap = |what: &str| {
@@ -292,47 +442,20 @@ pub fn denoise_profiled(
     };
 
     lap("forward transform");
-    let mut nlm_stats = None;
-    let mut first_scale = 0;
-    // What the means leave in each band, as a fraction of the white
-    // noise the wavelets otherwise assume: all of it at the coarse
-    // scales, next to nothing at the fine ones.
-    let mut band_left = [1.0f32; MAX_BANDS];
-    if options.method != DenoiseMethod::Wavelets {
-        let stats = super::nlm::denoise_stabilized::<3>(
+    if let Some(means) = &plan.means {
+        super::nlm::denoise_stabilized::<3>(
             rgb,
             width,
             height,
-            model.sigma(1, super::noise::MID_GREY),
-            strength,
+            plan.sigma,
+            means.stats.strength,
             &options.nlm,
         );
         lap("non-local means");
-        if options.method == DenoiseMethod::Nlm || !room {
-            unstabilize(rgb);
-            return Ok(DenoiseStats {
-                nlm: Some(stats),
-                ..nothing
-            });
-        }
-        band_left = super::nlm::residual_band_ratios::<3>(&stats, options.nlm.search_radius);
-        lap("residual band ratios");
-        nlm_stats = Some(stats);
-        first_scale = options.hybrid_from;
-    } else if !room {
-        unstabilize(rgb);
-        return Ok(nothing);
     }
-    // The hybrid's wavelet strength is the wavelets' own ramp; the
-    // strength given applies to the means.
-    let strength = match options.method {
-        DenoiseMethod::Hybrid => Strength::Auto.resolve(&model),
-        _ => strength,
-    };
-    let nothing = DenoiseStats {
-        nlm: nlm_stats,
-        strength,
-        ..nothing
+    let Some(wavelets) = plan.wavelets else {
+        unstabilize(rgb);
+        return Ok(plan.stats);
     };
 
     let n = width * height;
@@ -346,18 +469,13 @@ pub fn denoise_profiled(
     to_planes(rgb, &mut planes);
     lap("rotation to luma and chroma");
     let acc = rgb;
-    let gain = [
-        strength,
-        strength * options.chroma.max(0.0),
-        strength * options.chroma.max(0.0),
-    ];
     wavelet_chain(
         &mut planes,
         acc,
-        (width, height, scales),
-        gain,
-        first_scale,
-        &band_left,
+        (width, height, wavelets.scales),
+        wavelets.gain,
+        wavelets.first_scale,
+        &wavelets.band_left,
         &mut lap,
     );
 
@@ -378,7 +496,7 @@ pub fn denoise_profiled(
         "denoise: {:.0} ms in all",
         clock.elapsed().as_secs_f64() * 1e3
     );
-    Ok(DenoiseStats { scales, ..nothing })
+    Ok(plan.stats)
 }
 
 /// Denoise a developed picture in place: interleaved RGB through
@@ -436,36 +554,25 @@ fn wavelet_chain<const C: usize>(
     band_left: &[f32; MAX_BANDS],
     lap: &mut dyn FnMut(&str),
 ) {
-    let band_var = band_variances();
     let grids = variance_grids::<C>(planes, width, height, scales);
     lap("variance grids");
     acc.par_chunks_mut(CHUNK).for_each(|c| c.fill(0.0));
     let mut bands = Bands::new(width, height, scales, C);
     lap("accumulator and band buffers");
-    for (scale, &sb2) in band_var.iter().enumerate().take(scales) {
-        // Scales the means already cleaned pass through unshrunk, and
-        // the others are shrunk against the noise the means left.
-        let gain = if scale < first_scale { [0.0; C] } else { gain };
-        let sb2 = sb2 * band_left[scale];
-        // BayesShrink per channel and per place: threshold = noise
-        // variance over the signal's standard deviation, the latter from
-        // the band's variance around here less the noise's. A tile of
-        // pure noise measures the noise variance give or take sqrt(2/N)
-        // of it; only what clears that margin counts as signal, so flat
-        // areas get an infinite threshold rather than one drawn from the
-        // estimate's own scatter.
+    for (scale, grid) in grids.iter().enumerate().take(scales) {
+        let Band { gain, noise, floor } = band(scale, gain, first_scale, band_left);
         let shrink = Shrink {
-            grid: &grids[scale],
-            noise_floor: sb2 * (1.0 + 2.0 * (2.0 / Tiles::SAMPLES as f32).sqrt()),
+            grid,
+            noise_floor: floor,
             gain,
-            sb2,
+            sb2: noise,
         };
         atrous_level(
             planes,
             acc,
             (width, height),
             scale,
-            sb2,
+            noise,
             &shrink,
             &mut bands,
         );
@@ -636,6 +743,16 @@ impl Vst {
             a,
             s0: (3.0 / 8.0 * a * a + b).sqrt(),
         }
+    }
+
+    /// The shot noise this transform is for.
+    pub fn a(&self) -> f32 {
+        self.a
+    }
+
+    /// `sqrt(3 a^2 / 8 + b)`, the shift the transform is written with.
+    pub fn s0(&self) -> f32 {
+        self.s0
     }
 
     /// The transform of channel `c` of a model.

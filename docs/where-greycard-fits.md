@@ -125,11 +125,11 @@ Built, as of 0.13.0:
   there is one, Markesteijn for X-Trans with the profiled denoise,
   hot pixel repair, and chromatic aberration correction on it too.
   Highlight reconstruction, chromatic aberration and defringe, DCP
-  profiles, a profiled denoiser and a learned one, for Bayer and
-  X-Trans, on Core ML on Apple silicon, deconvolution sharpening, lensfun
-  corrections with a lens picker that takes Adobe LCP profiles, and a
-  DNG's own corrections read. Every operation has a CPU reference and
-  a test.
+  profiles, a profiled denoiser, on the GPU too, and a learned one,
+  for Bayer and X-Trans, on Core ML on Apple silicon, deconvolution
+  sharpening, lensfun corrections with a lens picker that takes Adobe
+  LCP profiles, and a DNG's own corrections read. Every operation has
+  a CPU reference and a test.
 - **Editing.** Exposure, tone, curves, a color mixer, grading, black
   and white, a live white balance on a JPEG or TIFF too, texture, clarity, structure, dehaze, grain, vignette, and
   an Auto for the tones. Crop, rotation, an auto level, guided perspective.

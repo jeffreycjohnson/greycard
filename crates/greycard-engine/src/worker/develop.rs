@@ -670,13 +670,7 @@ fn develop_with(
             .map(|(_, s)| s)
             .sum::<f64>()
     };
-    h.on_gpu = steps.steps.iter().zip(&walked.places).any(|(s, p)| {
-        *p == Place::Gpu
-            && matches!(
-                s,
-                Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_) | Stage::Defringe(_))
-            )
-    });
+    h.on_gpu = crate::walk::base_on_device(&steps, &walked.places);
     // A develop with a device lent that came back in memory ran
     // nothing of the edit there past the inline ops: what the device
     // holds was for another edit, and goes. One without a device

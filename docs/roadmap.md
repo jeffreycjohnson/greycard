@@ -1833,6 +1833,8 @@ clears or a tester asks for it.
 - [ ] A second pass over the roots once the launch's watch is up, and
       over a root back from a lost disk; a watch that fails to start
       retried, not only logged (after issue 398)
+- [ ] The log kept longer: a couple of days' sessions, not the last
+      four (issue 398)
 - [ ] The grid header's filters chosen by the user, so one never
       used takes no room (discussion 59)
 - [ ] A setting for which lens source From the file prefers, lensfun

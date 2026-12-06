@@ -2340,7 +2340,9 @@ mod tests {
     /// A server on the loopback for `body` that answers request `n`,
     /// asked with `Range: bytes=R-` or none, with the raw bytes
     /// `script(n, R)` gives and then closes, each on a thread of its
-    /// own. Answers the file and what it saw.
+    /// own. Answers the file and what it saw; the server ends once the
+    /// caller drops what it saw, so a caller keeps it until the fetch
+    /// is done.
     fn serve_script(
         body: &'static [u8],
         script: impl Fn(usize, Option<u64>) -> Vec<u8> + Send + Sync + 'static,
@@ -2353,13 +2355,30 @@ mod tests {
             format!("http://{}/model.bin", listener.local_addr().unwrap()).into_boxed_str(),
         );
         let served = Arc::new(Served::default());
-        let counted = served.clone();
+        // A test that makes a server a case, over a thousand cases, must
+        // not keep a socket for each until the process ends.
+        let watched = Arc::downgrade(&served);
+        listener.set_nonblocking(true).unwrap();
         let script = Arc::new(script);
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
+            loop {
+                let mut stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        if watched.strong_count() == 0 {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(_) => return,
+                };
+                let Some(counted) = watched.upgrade() else {
+                    return;
+                };
+                // Some systems hand an accepted socket the listener's mode.
+                stream.set_nonblocking(false).unwrap();
                 let n = counted.requests.fetch_add(1, SeqCst);
-                let counted = counted.clone();
                 let script = script.clone();
                 std::thread::spawn(move || {
                     let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
@@ -2739,7 +2758,7 @@ mod tests {
         assert_eq!(std::fs::read(&part).unwrap(), &body[..300_000]);
         std::fs::remove_file(&part).unwrap();
 
-        let (file, _) = serve_script(body, move |n, range| match n {
+        let (file, _served) = serve_script(body, move |n, range| match n {
             0 => raw("200 OK", &[], &body[..50_000]),
             1 => empty_206(range.unwrap_or(0)),
             _ => {

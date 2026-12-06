@@ -383,7 +383,19 @@ pub fn set_free_by_test(figures: Option<Vec<Option<u64>>>) {
 /// ([`greycard_ai::runtime::webgpu_free_memory`]), or as a test has it.
 pub fn card_free_now() -> Option<(u64, String)> {
     #[cfg(any(test, feature = "testing"))]
-    if let Some(next) = FREE_BY_TEST.with(|f| {
+    if let Some(next) = free_by_test() {
+        return next;
+    }
+    let (free, _) = greycard_ai::runtime::webgpu_free_memory()?;
+    let card = greycard_ai::runtime::webgpu_name().unwrap_or_else(|| "the card".into());
+    Some((free, card))
+}
+
+/// The next of the free figures a test on this thread has set, if it
+/// has set any.
+#[cfg(any(test, feature = "testing"))]
+fn free_by_test() -> Option<Option<(u64, String)>> {
+    FREE_BY_TEST.with(|f| {
         let mut f = f.borrow_mut();
         let figures = f.as_mut()?;
         let next = if figures.len() > 1 {
@@ -391,13 +403,39 @@ pub fn card_free_now() -> Option<(u64, String)> {
         } else {
             figures.first().copied().flatten()
         };
-        Some(next)
-    }) {
-        return next.map(|b| (b, "the card".into()));
+        Some(next.map(|b| (b, "the card".into())))
+    })
+}
+
+/// [`card_free_now`] once the WebGPU adapter has been asked for by
+/// something else, and none before: a develop on the worker never sets
+/// off the adapter's probe.
+fn card_free_if_probed() -> Option<(u64, String)> {
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(next) = free_by_test() {
+        return next;
     }
-    let (free, _) = greycard_ai::runtime::webgpu_free_memory()?;
+    let (free, _) = greycard_ai::runtime::webgpu_free_memory_if_probed()?;
     let card = greycard_ai::runtime::webgpu_name().unwrap_or_else(|| "the card".into());
     Some((free, card))
+}
+
+/// Why the card has not the room for a GPU op of the develop (`what`)
+/// to make a working set of `need` bytes, with [`CARD_MARGIN`] over
+/// it, or none when it has: asked again after `give_back` has let go
+/// of the working sets the ops keep, which a develop makes again (as a
+/// learned mask asks a second time, §610). Where the card's free
+/// memory is not known (unified memory, a CPU adapter, an adapter not
+/// yet probed) the op runs, and a card that fails it all the same
+/// fails that frame's op alone.
+pub fn op_room(need: u64, what: &str, give_back: impl FnOnce()) -> Option<String> {
+    let (free, _) = card_free_if_probed()?;
+    if free >= need + CARD_MARGIN {
+        return None;
+    }
+    give_back();
+    let (free, card) = card_free_if_probed()?;
+    short_of(&card, free, need + CARD_MARGIN, what, None)
 }
 
 /// The card given back once a fill's model has run in any of `ais`,

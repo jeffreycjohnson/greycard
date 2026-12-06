@@ -365,7 +365,9 @@ pub(crate) fn survey_with(
         };
         let exif = *exif;
         by_key
-            .entry((exif.camera.clone(), key.clone()))
+            // Sony's JPEG says SONY where its raw says Sony (issue 225):
+            // one body however its name is cased.
+            .entry((exif.camera.to_lowercase(), key.clone()))
             .or_insert_with(|| Group {
                 camera: exif.camera.clone(),
                 make: exif.make.clone(),

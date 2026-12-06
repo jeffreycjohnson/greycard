@@ -2608,15 +2608,22 @@ impl Library {
     /// how many of its frames had every adaptive setting off and how
     /// many had one on. By camera, then style. A file last found
     /// missing is not counted.
+    ///
+    /// A body is one group however its make and model are cased: Sony
+    /// writes `SONY` in a JPEG and `Sony` in a raw (issue 225). The
+    /// group shows the spelling that sorts last, `Sony` over `SONY`,
+    /// the same one whichever frame was indexed first.
     pub fn style_groups(&self, roots: Option<&[PathBuf]>) -> Result<Vec<StyleGroup>> {
         let Some((clause, params)) = within_roots(roots) else {
             return Ok(Vec::new());
         };
         let sql = format!(
-            "SELECT coalesce(make, ''), coalesce(model, ''), coalesce(camera, ''), \
-             coalesce(maker, ''), style, sum(style_fixed), count(*) FROM files \
+            "SELECT max(coalesce(make, '')), max(coalesce(model, '')), \
+             max(coalesce(camera, '')), max(coalesce(maker, '')), style, \
+             sum(style_fixed), count(*) FROM files \
              WHERE style IS NOT NULL AND missing_since IS NULL{clause} \
-             GROUP BY make, model, style ORDER BY 3, 5"
+             GROUP BY lower(coalesce(make, '')), lower(coalesce(model, '')), style \
+             ORDER BY 3, 5"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
@@ -2647,7 +2654,8 @@ impl Library {
         };
         let sql = format!(
             "SELECT path, taken, lens, style_fixed, peripheral FROM files \
-             WHERE coalesce(make, '') = ? AND coalesce(model, '') = ? AND style = ? \
+             WHERE lower(coalesce(make, '')) = lower(?) \
+             AND lower(coalesce(model, '')) = lower(?) AND style = ? \
              AND missing_since IS NULL{clause} ORDER BY taken, path"
         );
         let mut all = vec![

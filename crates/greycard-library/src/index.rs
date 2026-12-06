@@ -10691,6 +10691,38 @@ pub(crate) mod tests {
         (lib, paths)
     }
 
+    /// Sony's JPEG says `SONY` where its raw says `Sony` (issue 225):
+    /// one body, one group, and every frame of it listed.
+    #[test]
+    fn a_body_cased_two_ways_is_one_group() {
+        let dir = scratch("style-groups-case");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        let mut paths = Vec::new();
+        for (i, make) in ["SONY", "Sony", "SONY"].into_iter().enumerate() {
+            let frame = crate::fixture::Frame {
+                make,
+                taken: &format!("2026:03:1{i} 10:00:00"),
+                ..A7
+            };
+            let path = dir.join(format!("s{i}.tif"));
+            write_frame(&path, &frame, i as u16);
+            paths.push(path);
+        }
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        for p in &paths {
+            tag(&mut lib, p, "Sony Standard", true);
+        }
+        let groups = lib.style_groups(None).unwrap();
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!((groups[0].fixed, groups[0].unfixed), (3, 0));
+        // The spelling shown is the one that sorts last, whatever the
+        // order the frames were indexed in.
+        assert_eq!(groups[0].make, "Sony");
+        let frames = lib.style_frames(&groups[0], None).unwrap();
+        assert_eq!(frames.len(), 3);
+    }
+
     #[test]
     fn the_groups_are_body_and_style_with_their_fixed_counts() {
         let dir = scratch("style-groups");

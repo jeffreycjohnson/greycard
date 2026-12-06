@@ -1070,13 +1070,7 @@ pub(super) fn prefetch(
         });
     stages_ran.extend(walked.seconds.iter().filter(|(n, _)| *n != "CA").copied());
     let mut held = FrameKept::new(&facts);
-    held.on_gpu = steps.steps.iter().zip(&walked.places).any(|(s, p)| {
-        *p == Place::Gpu
-            && matches!(
-                s,
-                Step::Op(Stage::Ca(_) | Stage::Demosaic(..) | Stage::Lens(_) | Stage::Defringe(_))
-            )
-    });
+    held.on_gpu = crate::walk::base_on_device(&steps, &walked.places);
     held.kept = kept;
     held.edit = edit;
     held.turn = turn;
