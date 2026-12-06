@@ -504,7 +504,7 @@ impl Context {
             // reflections stay within rows already uploaded).
             let reach = (y0 + rows + MARGIN).min(height);
             if uploaded.get() < reach {
-                self.upload_mosaic_rows(&mosaic, samples, w, uploaded.get(), reach);
+                self.upload_mosaic_rows(&mosaic, samples, w, uploaded.get(), reach)?;
                 uploaded.set(reach);
             }
             let slot = uniforms.push(
@@ -538,7 +538,7 @@ impl Context {
             let bytes = rows as u64 * u64::from(w) * 12;
             if !read_back {
                 self.queue.submit(Some(encoder.finish()));
-                return None;
+                return Ok(None);
             }
             encoder.copy_buffer_to_buffer(&band, 0, &staging[b % 2], 0, bytes);
             let submitted = self.queue.submit(Some(encoder.finish()));
@@ -548,13 +548,13 @@ impl Context {
                 .map_async(wgpu::MapMode::Read, move |r| {
                     let _ = tx.send(r);
                 });
-            Some((submitted, rx))
+            Ok(Some((submitted, rx)))
         };
         if !read_back {
             // The result stays on the device; what comes after is
             // ordered behind these on the queue.
             for b in 0..batches {
-                submit(b);
+                submit(b)?;
             }
             // Waited for, so that AMaZE's buffers, dropped on return,
             // are let go before the blend makes its own: else they
@@ -567,7 +567,7 @@ impl Context {
         // command encoding overlap with GPU execution of the current batch.
         let mut pending = std::collections::VecDeque::with_capacity(2);
         for b in 0..2.min(batches) {
-            pending.push_back(submit(b).expect("read back"));
+            pending.push_back(submit(b)?.expect("read back"));
         }
         for b in 0..batches {
             let (submitted, landed) = pending.pop_front().expect("batch in flight");
@@ -601,7 +601,7 @@ impl Context {
             drop(data);
             buffer.unmap();
             if b + 2 < batches {
-                pending.push_back(submit(b + 2).expect("read back"));
+                pending.push_back(submit(b + 2)?.expect("read back"));
             }
         }
         self.count_demosaic_traffic(true, (out.len() * 4) as u64);

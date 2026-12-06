@@ -53,6 +53,7 @@ mod lens;
 mod local_contrast;
 mod plumbing;
 mod sharpen;
+mod transfer;
 
 pub use denoise::DenoiseTerms;
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
@@ -732,7 +733,7 @@ impl Context {
         usage: wgpu::TextureUsages,
     ) -> Result<Image> {
         let texture = picture_texture(&self.device, "developed, full floats", (w, h), usage);
-        self.write_rows(&texture, data, w, 0);
+        self.write_rows(&texture, data, w, 0)?;
         Ok(Image {
             texture,
             width: w,
@@ -742,65 +743,30 @@ impl Context {
     }
 
     /// Rows of interleaved RGB `w` wide into a picture texture's rows
-    /// from `at` on.
-    fn write_rows(&self, texture: &wgpu::Texture, data: &[f32], w: u32, at: u32) {
-        use rayon::prelude::*;
+    /// from `at` on, its three planes split out in one pass straight
+    /// into staging (the note
+    /// `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`).
+    fn write_rows(&self, texture: &wgpu::Texture, data: &[f32], w: u32, at: u32) -> Result<()> {
         let width = w as usize;
-        let height = data.len() / (width * 3);
-        // A band of rows of one plane at a time, each submitted before
-        // the next: the split into planes is a pass over the picture,
-        // and the queue keeps every `write_texture`'s staging copy
-        // until the next submit, so without the submits a 45 MP frame
-        // would hold another 540 MB on the CPU and as much again in
-        // staging while the copy waits.
-        let band = (32usize << 20).div_ceil(width * 4).max(1);
-        let mut plane = vec![0f32; width * band];
-        for y0 in (0..height).step_by(band) {
-            let rows = band.min(height - y0);
-            let src = &data[y0 * width * 3..(y0 + rows) * width * 3];
-            for layer in 0..PICTURE_LAYERS {
-                let c = layer as usize;
-                plane[..rows * width]
-                    .par_chunks_mut(width)
-                    .zip(src.par_chunks(width * 3))
-                    .for_each(|(out, row)| {
-                        let (row, _) = row.as_chunks::<3>();
-                        for (o, px) in out.iter_mut().zip(row) {
-                            *o = px[c];
-                        }
-                    });
-                self.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: at + y0 as u32,
-                            z: layer,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    bytemuck::cast_slice(&plane[..rows * width]),
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(w * 4),
-                        rows_per_image: Some(rows as u32),
-                    },
-                    wgpu::Extent3d {
-                        width: w,
-                        height: rows as u32,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                self.queue.submit([]);
+        let height = (data.len() / (width * 3)) as u32;
+        let region = transfer::Region::rows(w, at, height, PICTURE_LAYERS, 4);
+        self.write_region(texture, region, data, width * 3, |row, out| {
+            let out: &mut [f32] = bytemuck::cast_slice_mut(out);
+            let (r, rest) = out.split_at_mut(width);
+            let (g, b) = rest.split_at_mut(width);
+            let (row, _) = row.as_chunks::<3>();
+            for (((r, g), b), px) in r.iter_mut().zip(g).zip(b).zip(row) {
+                *r = px[0];
+                *g = px[1];
+                *b = px[2];
             }
-        }
+        })
     }
 
     /// A picture on the GPU read back as a working image: for an
     /// export's finish on the CPU, the CLI, and the tests, not a
-    /// slider. A band of rows of one plane at a time, so no plane's
-    /// copy is ever the whole picture's.
+    /// slider. A band of rows at a time, its three planes in one copy
+    /// (the note `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`).
     pub fn download(&self, image: &Image) -> Result<WorkingImage> {
         let (w, h) = (image.width, image.height);
         let mut data = vec![0f32; w as usize * h as usize * 3];
@@ -818,27 +784,18 @@ impl Context {
         at: u32,
         data: &mut [f32],
     ) -> Result<()> {
-        use rayon::prelude::*;
-        let h = (data.len() / (w as usize * 3)) as u32;
-        let band = ((64u32 << 20) / (w * 4)).max(1);
-        for y0 in (0..h).step_by(band as usize) {
-            let rows = band.min(h - y0);
-            let out = &mut data[y0 as usize * w as usize * 3..][..rows as usize * w as usize * 3];
-            for layer in 0..PICTURE_LAYERS {
-                let c = layer as usize;
-                let plane = self.read_texture_layer(texture, layer, (0, at + y0), (w, rows), 4)?;
-                let plane: &[f32] = bytemuck::cast_slice(&plane);
-                out.par_chunks_mut(w as usize * 3)
-                    .zip(plane.par_chunks(w as usize))
-                    .for_each(|(out, row)| {
-                        let (out, _) = out.as_chunks_mut::<3>();
-                        for (o, v) in out.iter_mut().zip(row) {
-                            o[c] = *v;
-                        }
-                    });
-            }
-        }
-        Ok(())
+        let width = w as usize;
+        let h = (data.len() / (width * 3)) as u32;
+        let region = transfer::Region::rows(w, at, h, PICTURE_LAYERS, 4);
+        self.scoped("reading back", || {
+            self.read_region(texture, region, data, width * 3, |out, planes| {
+                let [r, g, b] = [0, 1, 2].map(|l| -> &[f32] { bytemuck::cast_slice(planes[l]) });
+                let (out, _) = out.as_chunks_mut::<3>();
+                for (((o, r), g), b) in out.iter_mut().zip(r).zip(g).zip(b) {
+                    *o = [*r, *g, *b];
+                }
+            })
+        })
     }
 
     /// Rows `y..y + rows` of a texture made by
@@ -852,7 +809,7 @@ impl Context {
         y: u32,
         rows: u32,
     ) -> Result<Vec<u8>> {
-        self.read_texture(texture, 0, y, texture.width(), rows, 8)
+        self.read_texels(texture, (0, y), (texture.width(), rows), 8)
     }
 
     /// A texture for an op's result as the viewport draws it: RGBA
@@ -944,107 +901,6 @@ impl Context {
         let out = data[..len as usize].to_vec();
         drop(data);
         staging.unmap();
-        Ok(out)
-    }
-
-    /// A rectangle of a texture, rows packed, `bytes` a texel. In bands
-    /// of rows so that no staging buffer outgrows a device's limit.
-    fn read_texture(
-        &self,
-        texture: &wgpu::Texture,
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
-        bytes: u32,
-    ) -> Result<Vec<u8>> {
-        self.read_texture_layer(texture, 0, (x, y), (width, height), bytes)
-    }
-
-    /// The same, of the array layer `layer`: one plane of a picture in
-    /// full floats.
-    fn read_texture_layer(
-        &self,
-        texture: &wgpu::Texture,
-        layer: u32,
-        at: (u32, u32),
-        size: (u32, u32),
-        bytes: u32,
-    ) -> Result<Vec<u8>> {
-        self.scoped("reading back", || {
-            self.read_texture_unscoped(texture, layer, at, size, bytes)
-        })
-    }
-
-    fn read_texture_unscoped(
-        &self,
-        texture: &wgpu::Texture,
-        layer: u32,
-        (x, y): (u32, u32),
-        (width, height): (u32, u32),
-        bytes: u32,
-    ) -> Result<Vec<u8>> {
-        let row = (width * bytes).div_ceil(256) * 256;
-        let band = ((64u32 << 20) / row).max(1);
-        let mut out = Vec::with_capacity(width as usize * bytes as usize * height as usize);
-        for y0 in (0..height).step_by(band as usize) {
-            let rows = band.min(height - y0);
-            let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("read back"),
-                size: (row * rows) as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("read back"),
-                });
-            encoder.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x,
-                        y: y + y0,
-                        z: layer,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &staging,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(row),
-                        rows_per_image: Some(rows),
-                    },
-                },
-                wgpu::Extent3d {
-                    width,
-                    height: rows,
-                    depth_or_array_layers: 1,
-                },
-            );
-            self.queue.submit(Some(encoder.finish()));
-            let slice = staging.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            self.wait()?;
-            rx.recv()
-                .map_err(|_| Error::ReadBack("the map callback never came".into()))?
-                .map_err(|e| Error::ReadBack(e.to_string()))?;
-            let data = slice
-                .get_mapped_range()
-                .map_err(|e| Error::ReadBack(e.to_string()))?;
-            for r in 0..rows as usize {
-                let line = &data[r * row as usize..][..(width * bytes) as usize];
-                out.extend_from_slice(line);
-            }
-            drop(data);
-            staging.unmap();
-        }
         Ok(out)
     }
 }

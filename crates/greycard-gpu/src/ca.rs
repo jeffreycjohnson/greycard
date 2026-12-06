@@ -583,7 +583,7 @@ impl Context {
         let (w, h) = self.ca_fits(width, height)?;
         self.scoped("measuring chromatic aberration", || {
             let work = Work::new(&self.device, w, h);
-            self.upload_mosaic(&work.original, samples, w, h);
+            self.upload_mosaic(&work.original, samples, w, h)?;
             let uniforms = Uniforms::new(&self.device, "ca params", 1);
             let base = self.ca_params(&work, pattern);
             let bind = self.ca_pass_group(&work, &uniforms, &work.original, &work.planes[0]);
@@ -719,14 +719,16 @@ impl Context {
     ) -> Result<(Vec<f32>, CaStats)> {
         let p = &self.ca;
         let work = &Work::new(&self.device, w, h);
-        self.upload_mosaic(&work.original, samples, w, h);
+        self.upload_mosaic(&work.original, samples, w, h)?;
         // The follower's upload and its two planes, alternating with
         // the measured mosaic's.
-        let follower = follow.map(|f| {
-            let fw = Follower::new(&self.device, w, h);
-            self.upload_mosaic(&fw.original, f, w, h);
-            fw
-        });
+        let follower = follow
+            .map(|f| {
+                let fw = Follower::new(&self.device, w, h);
+                self.upload_mosaic(&fw.original, f, w, h)?;
+                Ok::<_, Error>(fw)
+            })
+            .transpose()?;
 
         let base = self.ca_params(work, pattern);
         let iterations = options.iterations.max(1);
@@ -831,8 +833,7 @@ impl Context {
         let out = follower
             .as_ref()
             .map_or(&work.planes[cur_i], |f| &f.planes[cur_i]);
-        let bytes = self.read_texture(out, 0, 0, w, h, 4)?;
-        Ok((bytemuck::cast_slice(&bytes).to_vec(), stats))
+        Ok((self.read_plane(out, (0, 0), (w, h))?, stats))
     }
 
     /// The guard's bindings: the upload, the corrected plane it
@@ -910,11 +911,17 @@ impl Context {
         }
     }
 
-    /// The mosaic into its texture, a band of rows at a time and a
-    /// submit after each, so the queue's staging copies do not pile
-    /// up to the frame's whole size.
-    pub(crate) fn upload_mosaic(&self, texture: &wgpu::Texture, samples: &[f32], w: u32, h: u32) {
-        self.upload_mosaic_rows(texture, samples, w, 0, h as usize);
+    /// The mosaic into its texture, a band of rows at a time through
+    /// two staging buffers in turn (the note
+    /// `docs/notes/the-copies-to-and-from-the-gpu-in-bands.md`).
+    pub(crate) fn upload_mosaic(
+        &self,
+        texture: &wgpu::Texture,
+        samples: &[f32],
+        w: u32,
+        h: u32,
+    ) -> Result<()> {
+        self.upload_mosaic_rows(texture, samples, w, 0, h as usize)
     }
 
     /// Rows `from..to` of the mosaic into its texture, as
@@ -926,35 +933,18 @@ impl Context {
         w: u32,
         from: usize,
         to: usize,
-    ) {
-        let band = ((32usize << 20) / (w as usize * 4)).max(1);
-        for y0 in (from..to).step_by(band) {
-            let rows = band.min(to - y0);
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: y0 as u32,
-                        z: 0,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytemuck::cast_slice(&samples[y0 * w as usize..(y0 + rows) * w as usize]),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: Some(rows as u32),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: rows as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
-            self.queue.submit([]);
-        }
+    ) -> Result<()> {
+        let width = w as usize;
+        let region = crate::transfer::Region::rows(w, from as u32, (to - from) as u32, 1, 4);
+        self.write_region(
+            texture,
+            region,
+            &samples[from * width..to * width],
+            width,
+            |row, out| {
+                out.copy_from_slice(bytemuck::cast_slice(row));
+            },
+        )
     }
 }
 

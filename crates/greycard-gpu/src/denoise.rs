@@ -739,7 +739,7 @@ impl Context {
         for (y0, y1) in bands(layout.first_rows) {
             let u0 = y0.saturating_sub(HALO as u32);
             let u1 = h.min(y1 + HALO as u32);
-            self.write_rows(&up, &rgb[rows_of((u0, u1))], w, 0);
+            self.write_rows(&up, &rgb[rows_of((u0, u1))], w, 0)?;
             let dst_y0 = if scales > 0 { 0 } else { y0 };
             match &plan.means {
                 Some(kernel) => {

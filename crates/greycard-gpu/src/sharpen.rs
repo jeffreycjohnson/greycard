@@ -994,10 +994,7 @@ impl Context {
             )
         })?;
         let delta = match &plane {
-            Some(d) => {
-                let read = self.read_texture(d, 0, 0, image.width, image.height, 4)?;
-                Some(bytemuck::cast_slice(&read).to_vec())
-            }
+            Some(d) => Some(self.read_plane(d, (0, 0), (image.width, image.height))?),
             None => None,
         };
         Ok((stats, delta))
@@ -1046,8 +1043,10 @@ impl Context {
                 (SUBMIT_BUDGET, &|| false),
             )
         })?;
-        let read = self.read_texture(&delta, 0, 0, image.width, image.height, 4)?;
-        Ok((stats, bytemuck::cast_slice(&read).to_vec()))
+        Ok((
+            stats,
+            self.read_plane(&delta, (0, 0), (image.width, image.height))?,
+        ))
     }
 
     /// A plane for the delta, `width` by `height`, to read back.
@@ -1206,10 +1205,7 @@ impl Context {
             (None, stats)
         };
         let delta = match &delta {
-            Some(d) => {
-                let read = self.read_texture(d, 0, 0, image.width, image.height, 4)?;
-                Some(bytemuck::cast_slice(&read).to_vec())
-            }
+            Some(d) => Some(self.read_plane(d, (0, 0), (image.width, image.height))?),
             None => None,
         };
         let out = rgb.map(|texture| Image {
@@ -1311,12 +1307,12 @@ impl Context {
             height: h,
             threshold: std::sync::OnceLock::new(),
         })?;
-        let mask = self.read_texture(&mask, 0, 0, w, h, 4)?;
+        let mask = self.read_plane(&mask, (0, 0), (w, h))?;
         let delta = match &delta {
-            Some(d) => bytemuck::cast_slice(&self.read_texture(d, 0, 0, w, h, 4)?).to_vec(),
+            Some(d) => self.read_plane(d, (0, 0), (w, h))?,
             None => Vec::new(),
         };
-        Ok((stats, bytemuck::cast_slice(&mask).to_vec(), delta))
+        Ok((stats, mask, delta))
     }
 
     /// Record `passes` in order over a `w` by `h` picture: each over
@@ -2055,8 +2051,8 @@ impl Context {
     /// The reference's `contrast_threshold` on one tile of L*, read
     /// back.
     fn threshold_of_tile(&self, work: &Work, x: u32, y: u32, size: u32) -> Result<f32> {
-        let bytes = self.read_texture(&work.lstar, x, y, size, size, 4)?;
-        let tile: &[f32] = bytemuck::cast_slice(&bytes);
+        let tile = self.read_plane(&work.lstar, (x, y), (size, size))?;
+        let tile: &[f32] = &tile;
         Ok(reference::contrast_threshold(
             tile,
             size as usize,

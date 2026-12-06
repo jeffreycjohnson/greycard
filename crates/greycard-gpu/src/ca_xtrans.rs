@@ -438,7 +438,7 @@ impl Context {
         let p = self.ca_xtrans_pipelines()?;
         self.scoped("measuring chromatic aberration", || {
             let work = Work::new(self, w, h, pattern);
-            self.upload_mosaic(&work.original, samples, w, h);
+            self.upload_mosaic(&work.original, samples, w, h)?;
             let uniforms = Uniforms::new(&self.device, "ca x-trans params", 2);
             let slot = uniforms.push(&self.queue, &work.params(pattern));
             let bind = self.xtrans_group(p, &work, &uniforms, &work.original, &work.planes[0]);
@@ -570,12 +570,14 @@ impl Context {
         options: &CaOptions,
     ) -> Result<(Vec<f32>, CaStats)> {
         let work = &Work::new(self, w, h, pattern);
-        self.upload_mosaic(&work.original, samples, w, h);
-        let follower = follow.map(|f| {
-            let fw = Follower::new(&self.device, w, h);
-            self.upload_mosaic(&fw.original, f, w, h);
-            fw
-        });
+        self.upload_mosaic(&work.original, samples, w, h)?;
+        let follower = follow
+            .map(|f| {
+                let fw = Follower::new(&self.device, w, h);
+                self.upload_mosaic(&fw.original, f, w, h)?;
+                Ok::<_, Error>(fw)
+            })
+            .transpose()?;
         let iterations = options.iterations.max(1);
         // The shader's uniform once, the measure's a pass, the blur's
         // two.
@@ -661,8 +663,7 @@ impl Context {
         let out = follower
             .as_ref()
             .map_or(&work.planes[cur_i], |f| &f.planes[cur_i]);
-        let bytes = self.read_texture(out, 0, 0, w, h, 4)?;
-        Ok((bytemuck::cast_slice(&bytes).to_vec(), stats))
+        Ok((self.read_plane(out, (0, 0), (w, h))?, stats))
     }
 }
 
