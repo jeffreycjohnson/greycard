@@ -1328,6 +1328,24 @@ fn a_correction_measured_on_another_mosaic_matches_the_reference() {
     }
 }
 
+/// Many passes with a follower and the guard: the uniform slots the
+/// passes push must all fit (they once ran out past 12 passes).
+#[test]
+fn many_passes_on_a_follower_fit_the_uniform_slots() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let pattern = CfaPattern::rggb();
+    let (w, h) = (523, 389);
+    let (samples, measured) = with_headroom(w, h, &pattern);
+    let options = CaOptions {
+        iterations: 14,
+        avoid_color_shift: true,
+    };
+    ctx.correct_ca_measured_on(&samples, &measured, w, h, &pattern, &options)
+        .expect("the GPU correction runs");
+}
+
 /// A synthetic mosaic with radial aberration of each color, at sizes
 /// where the tiles hang off the picture's right and bottom edges by
 /// varying amounts (the tile grid is 112 a step) and the half-size

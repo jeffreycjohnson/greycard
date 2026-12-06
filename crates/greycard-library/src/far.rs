@@ -132,6 +132,28 @@ struct Job<T> {
     started: Instant,
 }
 
+/// A read's mark on its thread: set to done when the guard drops, and
+/// the stuck count let go when the read had been given up on — on a
+/// panic too, so a read that dies never leaves its share stalled.
+struct Marked {
+    state: Arc<AtomicU8>,
+    stuck: Arc<AtomicUsize>,
+}
+
+impl Drop for Marked {
+    fn drop(&mut self) {
+        if self
+            .state
+            .compare_exchange(RUNNING, DONE, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            // Given up on, and back after all: the share answers
+            // again, and the pass may ask it more.
+            self.stuck.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 impl Far {
     /// The reads of a pass over `folder`.
     pub(crate) fn new(reads: NetworkReads, folder: &Path) -> Far {
@@ -270,15 +292,11 @@ impl Far {
                 // these reads are few at once already, and a wait there
                 // would be taken for the share not answering. Counted
                 // apart in the log line.
+                // The mark is a guard, so a read that panics still sets
+                // it: the share is not left stalled until the restart.
+                let mark = Marked { state: mine, stuck };
                 let _ = tell.send(greycard_core::decode::aside(read));
-                if mine
-                    .compare_exchange(RUNNING, DONE, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_err()
-                {
-                    // Given up on, and back after all: the share answers
-                    // again, and the pass may ask it more.
-                    stuck.fetch_sub(1, Ordering::SeqCst);
-                }
+                drop(mark);
             })?;
         Ok(Job {
             answer,
@@ -635,5 +653,25 @@ mod tests {
             .collect();
         assert_eq!(got, (0..20).map(|i| i * 2).collect::<Vec<_>>());
         assert_eq!(most.load(Ordering::SeqCst), 3, "three out at most");
+    }
+
+    /// A read that panics after it was given up on leaves the share
+    /// asked again, not stalled for the rest of the run.
+    #[test]
+    fn a_read_that_panics_after_it_was_given_up_on_leaves_the_share_free() {
+        let f = far(10_000, 1, "/far-tests/panic");
+        let (let_go, held) = mpsc::channel::<()>();
+        let later = f.later(move || {
+            let _ = held.recv();
+            panic!("a read that died");
+        });
+        f.abandon(later);
+        assert!(f.stalled());
+        let_go.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.stalled() {
+            assert!(Instant::now() < until, "the dead read let go its count");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

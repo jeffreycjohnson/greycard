@@ -342,11 +342,25 @@ fn lens(node: &roxmltree::Node) -> Option<Lens> {
                             number(&c, "k2").unwrap_or(0.0),
                             number(&c, "k3").unwrap_or(0.0),
                         ],
-                        Some("acm") => [
-                            number(&c, "alpha1").unwrap_or(0.0),
-                            number(&c, "alpha2").unwrap_or(0.0),
-                            number(&c, "alpha3").unwrap_or(0.0),
-                        ],
+                        Some("acm") => {
+                            // The `acm` alphas are per focal length: scale
+                            // them to the calibration sensor's half
+                            // diagonal, as lcp.rs does, so the polynomial
+                            // is over the same radius the engine's is.
+                            // A focal or crop factor that is not a positive
+                            // finite number gives no correction at all,
+                            // not an infinite one.
+                            let t = if focal.is_finite() && focal > 0.0 && lens.crop_factor > 0.0 {
+                                crate::FULL_FRAME_DIAGONAL / (2.0 * lens.crop_factor * focal)
+                            } else {
+                                0.0
+                            };
+                            [
+                                number(&c, "alpha1").unwrap_or(0.0) * t.powi(2),
+                                number(&c, "alpha2").unwrap_or(0.0) * t.powi(4),
+                                number(&c, "alpha3").unwrap_or(0.0) * t.powi(6),
+                            ]
+                        }
                         _ => continue,
                     };
                     lens.vignetting.push(VignettingCalibration {
@@ -562,5 +576,29 @@ mod tests {
         assert_eq!(fish.distortion[0].real_focal, Some(7.9));
         assert_eq!(parse_ratio("4:3"), Some(4.0 / 3.0));
         assert_eq!(parse_ratio("1.5"), Some(1.5));
+    }
+
+    #[test]
+    fn acm_vignetting_alphas_are_scaled_to_the_half_diagonal() {
+        let k = |focal: &str| {
+            let xml = format!(
+                r#"<lensdatabase version="2"><lens><maker>A</maker><model>B</model>
+                <mount>M</mount><cropfactor>1.0</cropfactor><calibration>
+                <vignetting model="acm" focal="{focal}" aperture="2" distance="10"
+                alpha1="-0.5" alpha2="0.25" alpha3="0.125"/>
+                </calibration></lens></lensdatabase>"#
+            );
+            let mut db = Database::default();
+            db.read_xml(&xml).unwrap();
+            db.lenses[0].vignetting[0].k
+        };
+        // A full-frame half diagonal over the focal length, to the powers.
+        let t = crate::FULL_FRAME_DIAGONAL / 2.0 / 50.0;
+        let got = k("50");
+        let want = [-0.5 * t.powi(2), 0.25 * t.powi(4), 0.125 * t.powi(6)];
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-5, "{got:?}");
+        }
+        assert_eq!(k("0"), [0.0; 3]);
     }
 }

@@ -730,7 +730,10 @@ impl Context {
 
         let base = self.ca_params(work, pattern);
         let iterations = options.iterations.max(1);
-        let uniforms = Uniforms::new(&self.device, "ca params", 16 + 2 * iterations as u64);
+        // Three slots a pass at most: the measure, the correct, the
+        // follower's. Four more after the passes: the factors, the
+        // blur's two axes, the apply.
+        let uniforms = Uniforms::new(&self.device, "ca params", 4 + 3 * iterations as u64);
         let guard_group = |corrected: &wgpu::Texture| {
             let [r, b] = &work.factor;
             self.guard_group(&uniforms, [&work.original, corrected, r, b])

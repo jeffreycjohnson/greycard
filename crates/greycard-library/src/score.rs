@@ -319,19 +319,33 @@ fn read_far(
         state.clone(),
         out.clone(),
     );
+    // The take-back is a guard, so a read that panics after it was
+    // given up on still lets its count go.
+    struct Back {
+        state: Arc<AtomicUsize>,
+        out: Arc<AtomicUsize>,
+    }
+    impl Drop for Back {
+        fn drop(&mut self) {
+            // Given up on and back after all: the share answers again.
+            if self.state.swap(GIVEN_UP + 1, Ordering::SeqCst) == GIVEN_UP {
+                self.out.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+    }
     std::thread::Builder::new()
         .name("greycard focus score".into())
         .spawn(move || {
+            let _back = Back {
+                state: mine,
+                out: count,
+            };
             let _ = tx.send(reader(&p));
-            // Given up on and back after all: the share answers again.
-            if mine.swap(GIVEN_UP + 1, Ordering::SeqCst) == GIVEN_UP {
-                count.fetch_sub(1, Ordering::SeqCst);
-            }
         })
         .ok()?;
     match rx.recv_timeout(limit) {
         Ok(focus) => Some(focus),
-        Err(_) => {
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             // Counted before it is given up on, so the thread's return
             // always finds the count to take back.
             out.fetch_add(1, Ordering::SeqCst);
@@ -345,5 +359,66 @@ fn read_far(
             }
             None
         }
+        // The thread ended without an answer: it panicked. That is not
+        // a share that does not answer, so the share is not held. The
+        // file is scored as having no preview, as one the reader could
+        // not decode is, until it changes: a read that dies on a file
+        // dies on it again, so asking next sweep would only strand a
+        // thread a sweep for it.
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            log::warn!(
+                "{}: reading its preview panicked; it is scored as having none",
+                path.display()
+            );
+            Some(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A read that panics after it was given up on lets its count go,
+    /// so its share is not held for the rest of the run.
+    #[test]
+    fn a_read_that_panics_after_the_limit_leaves_no_count() {
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let reader: Reader = Arc::new(move |_| {
+            let _ = held.lock().unwrap().recv();
+            panic!("a read that died");
+        });
+        let out = Arc::new(AtomicUsize::new(0));
+        let got = read_far(
+            Path::new("/score-tests/x"),
+            &reader,
+            Duration::from_millis(50),
+            &out,
+        );
+        assert_eq!(got, None);
+        assert_eq!(out.load(Ordering::SeqCst), 1);
+        let_go.send(()).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while out.load(Ordering::SeqCst) > 0 {
+            assert!(std::time::Instant::now() < until, "the count was let go");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A read that panics before the limit is a file with no preview,
+    /// not a share that does not answer.
+    #[test]
+    fn a_read_that_panics_in_time_is_no_preview_and_holds_nothing() {
+        let reader: Reader = Arc::new(|_| panic!("a read that died"));
+        let out = Arc::new(AtomicUsize::new(0));
+        let got = read_far(
+            Path::new("/score-tests/y"),
+            &reader,
+            Duration::from_secs(10),
+            &out,
+        );
+        assert_eq!(got, Some(None));
+        assert_eq!(out.load(Ordering::SeqCst), 0);
     }
 }
