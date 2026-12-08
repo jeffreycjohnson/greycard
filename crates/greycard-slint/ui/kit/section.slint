@@ -1,0 +1,742 @@
+import { Theme } from "../theme.slint";
+import { Folds, SectionDrag, SliderKeys, Typing } from "globals.slint";
+import { TipArea } from "tip.slint";
+import { Switch } from "toggle.slint";
+
+// A section: a header of icon, title and chevron over a rule, and
+// the body under it. The header folds the body away and back. A
+// section with an effect carries a switch at the header's right: off,
+// the picture is as if the section were not there, and the body's
+// settings stay as they are, dimmed, for when it is on again.
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    // Whose section this is, before the title: a mask's adjustment
+    // on the Masks tab. A long one is cut; the title after it stays.
+    // A name, so shown as typed, where the title is in capitals.
+    in property <string> owner;
+    in property <image> icon;
+    // A word after the title, muted: a key, say.
+    in property <string> hint;
+    // A reading at the header's right, muted: a zoom, say. It keeps to
+    // its own end so the title does not move as it changes.
+    in property <string> note;
+    in property <bool> switchable: false;
+    in-out property <bool> on: true;
+    // A command at the header's right, in words: a click on it does
+    // what it says and leaves the fold as it is, so it is there with
+    // the section folded too. Empty for none.
+    in property <string> action;
+    callback action-clicked();
+    // A reset at the header's right, left of the switch or of its
+    // room: a click puts the whole section back to what a new edit
+    // has, as one step, and leaves the fold and the section's place as
+    // they are. Hidden, its room kept, while the section stands there
+    // already (`reset-live` false) and while its switch is dead; the
+    // empty room is then the header's. Not in the keys' focus walk, as
+    // the header's other picture-only parts are not. Never dropped for
+    // want of room: at the panel's narrowest (280 px) the header holds
+    // it with a few letters of the title, which is cut instead.
+    in property <bool> has-reset: false;
+    in property <bool> reset-live: true;
+    callback reset-clicked();
+    property <length> reset-width: Theme.icon + 2 * Theme.space-1;
+    property <length> switch-width: 28px;
+    // Whether the focused slider is in this section, by where it last
+    // said it was (it says so at each move).
+    pure function holds-the-keys() -> bool {
+        let x = SliderKeys.reveal-x - root.absolute-position.x;
+        let y = SliderKeys.reveal-y - root.absolute-position.y;
+        return x >= 0 && x <= root.width && y >= 0 && y < root.height;
+    }
+    // Another section has taken this one over, or the frame has
+    // nothing for it to act on (a monochrome sensor's white balance),
+    // and it does not act whatever its switch says: the switch shows
+    // off and is dead, the body is dimmed, and `on` keeps what it was
+    // for when it acts again.
+    in property <bool> superseded: false;
+    in-out property <bool> collapsed: false;
+    // A header that moves its section by a drag, in a SectionStack: the
+    // stack works out where it lands and says at the release whether
+    // anything moved, so that the click the release also makes over the
+    // header folds only when nothing did.
+    in property <bool> reorderable: false;
+    callback reorder-started();
+    callback reorder-moved(length, length);
+    callback reorder-ended(bool) -> bool;
+    property <bool> reorder-armed: false;
+    property <bool> reorder-dragging: false;
+    // A drag another button put back: the left's release is no click.
+    property <bool> reorder-swallow: false;
+    property <length> reorder-down-y;
+    // A press turns into a drag once the pointer has gone 8 px up or
+    // down: past a click's wobble (GTK's own drag threshold is 8 px),
+    // and along the stack only, since sideways moves nothing in it.
+    // Under that the stack is never told, and a release is the click it
+    // always was.
+    function reorder-press(e: PointerEvent, y: length) {
+        // Another button pressed or let go while the left is held puts
+        // the section back: the header loses the pointer's grab at that
+        // release, so the left's own may never reach it. Nothing moves,
+        // and the left's release, should it land on the header, is no
+        // fold.
+        if ((e.kind == PointerEventKind.down || e.kind == PointerEventKind.up)
+            && e.button != PointerEventButton.left) {
+            if (root.reorder-armed || root.reorder-dragging) {
+                root.reorder-swallow = root.reorder-dragging;
+                root.reorder-finish(false);
+                root.reorder-armed = false;
+            }
+            return;
+        }
+        if (e.kind == PointerEventKind.down) {
+            root.reorder-swallow = false;
+            root.reorder-armed = root.reorderable && e.button == PointerEventButton.left;
+            root.reorder-down-y = y;
+            root.reorder-dragging = false;
+        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+            // Released off the header, no click follows: the drop is here.
+            // Over it, the click came first and has had it.
+            root.reorder-finish(e.kind == PointerEventKind.up);
+            root.reorder-armed = false;
+        }
+    }
+    function reorder-motion(x: length, y: length) {
+        if (!root.reorder-armed) { return; }
+        if (!root.reorder-dragging && abs(y - root.reorder-down-y) > 8px) {
+            root.reorder-dragging = true;
+            root.reorder-started();
+        }
+        if (root.reorder-dragging) { root.reorder-moved(x, y); }
+    }
+    // The drag in hand let go, dropped or not: whether it moved the
+    // section, after which the release's click is no fold.
+    function reorder-finish(commit: bool) -> bool {
+        if (!root.reorder-dragging) { return false; }
+        root.reorder-dragging = false;
+        return root.reorder-ended(commit);
+    }
+    // A cancel (Esc, or a change of what the panes show) puts the
+    // section back at once, whether or not a release ever comes here:
+    // the cursor is the pointer's again, and a release over the header
+    // is no fold.
+    property <int> drag-cancels: SectionDrag.cancels;
+    changed drag-cancels => {
+        if (root.reorder-dragging) {
+            root.reorder-dragging = false;
+            root.reorder-armed = false;
+            root.reorder-swallow = true;
+        }
+    }
+    function header-clicked() {
+        if (root.reorder-swallow) {
+            root.reorder-swallow = false;
+            return;
+        }
+        if (root.reorder-finish(true)) { return; }
+        root.fold-clicked();
+    }
+    // Whether a fold moves or lands at once: a click on the header
+    // moves it, and a fold the view brings, set false around it,
+    // lands as the sections around it appear.
+    in-out property <bool> animated: true;
+    property <duration> fold-time: root.animated ? 120ms : 0ms;
+    // One of the panel's sections, which fold for each other under
+    // `Folds`, while the panel is on screen; a pane's or a list's do
+    // not. The grid covers the panel without unmaking it, and a pane's
+    // section sharing a fold with one of the panel's (METADATA's)
+    // must not fold the panel behind it.
+    in property <bool> one-of-panel: false;
+    property <int> fold-number: 0;
+    // Opened under the rule: a section whose fold another tab shares
+    // folds that tab's sections here, which are not made to fold, and
+    // MASK its mask's, made with it in any order.
+    callback opened-alone();
+    function opened-under-the-rule() {
+        if (!root.collapsed && root.one-of-panel && Folds.one-open) {
+            if (root.fold-number == 0) {
+                Folds.count += 1;
+                root.fold-number = Folds.count;
+            }
+            Folds.opener = root.fold-number;
+            Folds.opened += 1;
+            root.opened-alone();
+        }
+    }
+    changed collapsed => { root.opened-under-the-rule(); }
+    // Made already open (a mask chosen or made, a tab shown, the
+    // settings restored), a section has opened as much as by its
+    // header: a fold no section was made to hear, set while this one
+    // was unmade, leaves no second section open.
+    init => { root.opened-under-the-rule(); }
+    property <int> fold-opened: Folds.opened;
+    changed fold-opened => {
+        if (root.one-of-panel && Folds.one-open && !root.collapsed
+            && Folds.opener != root.fold-number) {
+            root.collapsed = true;
+        }
+    }
+    // Opened by its header while the others fold: an open section
+    // above it folding carries it up, out of sight at the top, and its
+    // own body opens past the foot. So it is followed while both
+    // animations run, and the panel scrolls it into view as it moves.
+    property <bool> chased: false;
+    property <length> chased-y: root.chased ? root.absolute-position.y : 0px;
+    property <length> chased-height: root.chased ? root.height : 0px;
+    changed chased-y => { root.show-opened(); }
+    changed chased-height => { root.show-opened(); }
+    property <int> let-go: Folds.let-go;
+    changed let-go => { root.chased = false; }
+    function show-opened() {
+        if (!root.chased) { return; }
+        Folds.reveal-y = root.absolute-position.y;
+        Folds.reveal-height = root.height;
+        Folds.reveal += 1;
+    }
+    // Past the folds' 120 ms, with room for a slow frame.
+    Timer {
+        interval: 400ms;
+        running: root.chased;
+        triggered => { root.chased = false; }
+    }
+    callback switched();
+    // One of the left pane's lists, which share the pane's height
+    // (app.slint): open, the body may grow past its own height, up to
+    // its layout's maximum, and the room goes to the list's box, the
+    // one child of the body that stretches. Its other children must
+    // each have a bounded height.
+    in property <bool> shares: false;
+    // The gap between the body's children. The panel's sections set
+    // their own gaps between groups; the left pane's lists keep 4 px
+    // between a list and what is under it.
+    in property <length> body-spacing: 0px;
+    // Nothing in the body for now (NAVIGATOR with no frame): the
+    // header over the 1 px line, as folded, with no empty box.
+    in property <bool> empty: false;
+    // The width the body gives its rows, inside its padding.
+    out property <length> body-width: body.width - body.padding-left - body.padding-right;
+    // The header under the pointer: all of it answers at once.
+    property <bool> lit: row.has-hover;
+    function fold-clicked() {
+        // A focused slider elsewhere in the panel keeps the keys, and
+        // the panel keeps it in view as this section opens or folds;
+        // one in this section lets go, since the fold takes it out of
+        // view, as does one anywhere in the panel when this one opens
+        // under One section open at a time, which folds all others.
+        let folds-the-rest = root.collapsed && root.one-of-panel && Folds.one-open;
+        if (SliderKeys.holder == 0 || Typing.editing || root.holds-the-keys() || folds-the-rest) {
+            Typing.close-all();
+        }
+        root.animated = true;
+        root.collapsed = !root.collapsed;
+        if (!root.collapsed && root.one-of-panel && Folds.one-open) {
+            root.chased = true;
+            Folds.reveal-first = true;
+            root.show-opened();
+        }
+    }
+    // The header, in one look in both panes: chevron, icon, and title
+    // in `Theme.text`, and under the pointer the hover's fill, as a
+    // button's, not the accent, which is what is chosen. It heads a
+    // raised box round the body and stays above it as it folds away,
+    // and the whole row takes the press.
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        background: root.lit ? Theme.hover : transparent;
+        animate background { duration: Theme.quick; }
+        row := TouchArea {
+            // To a screen reader the fold: a button named by the
+            // section's title, open or folded, whose press folds it as
+            // a click does.
+            accessible-role: button;
+            accessible-label: root.title;
+            accessible-expandable: true;
+            accessible-expanded: !root.collapsed;
+            accessible-action-default => { root.fold-clicked(); }
+            accessible-action-expand => { if (root.collapsed) { root.fold-clicked(); } }
+            mouse-cursor: root.reorder-dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+            pointer-event(e) => { root.reorder-press(e, self.absolute-position.y + self.mouse-y); }
+            moved => { root.reorder-motion(self.absolute-position.x + self.mouse-x,
+                self.absolute-position.y + self.mouse-y); }
+            clicked => { root.header-clicked(); }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            padding-top: Theme.space-2;
+            padding-bottom: Theme.space-2;
+            padding-right: Theme.space-1;
+            Rectangle {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    alignment: start;
+                    Image {
+                        source: @image-url("../icons/chevron-down.svg");
+                        colorize: Theme.text;
+                        width: Theme.icon;
+                        height: Theme.icon;
+                        y: (parent.height - self.height) / 2;
+                        transform-rotation: root.collapsed ? -90deg : 0deg;
+                        animate transform-rotation { duration: root.fold-time; easing: ease-out; }
+                    }
+                    if root.icon.width > 0: Image {
+                        source: root.icon;
+                        colorize: Theme.text;
+                        width: Theme.icon;
+                        height: Theme.icon;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    if root.owner != "": owner-text := Text {
+                        text: root.owner;
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    title-words := Text {
+                        // Said by the fold, which it names.
+                        accessible-role: none;
+                        text: (root.owner == "" ? "" : "\u{00b7}  ") + root.title;
+                        color: Theme.text;
+                        font-size: Theme.font-xs;
+                        font-weight: Theme.weight-semibold;
+                        letter-spacing: 0.8px;
+                        vertical-alignment: center;
+                        // A long title is cut, not the panel widened;
+                        // after an owner, the owner is cut instead.
+                        overflow: elide;
+                        // Never under a few letters, so a narrow header
+                        // still names its section.
+                        min-width: root.owner == "" ? 0px : min(self.preferred-width, 56px);
+                    }
+                    // Cut first, so a long one (a version's name) never
+                    // pushes the header's action off the panel.
+                    if root.hint != "": Text {
+                        text: root.hint;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                }
+                if root.note != "": note-text := Text {
+                    x: parent.width - self.width;
+                    text: root.note;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    height: 100%;
+                }
+            }
+            if root.action != "": Rectangle {
+                width: action-text.preferred-width + 2 * Theme.space-1;
+                border-radius: Theme.radius-sm;
+                background: action-area.pressed ? Theme.pressed : action-area.has-hover ? Theme.hover : transparent;
+                animate background { duration: Theme.quick; }
+                accessible-role: button;
+                accessible-label: root.action;
+                accessible-action-default => { root.action-clicked(); }
+                action-text := Text {
+                    // Said by its button, which it names.
+                    accessible-role: none;
+                    text: root.action;
+                    color: action-area.has-hover ? Theme.text : Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+                action-area := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.action-clicked(); }
+                }
+            }
+            // Its room is kept while there is nothing to reset, so
+            // nothing moves as it comes and goes; a click on the empty
+            // room is the header's: its touch area is switched off, so
+            // the header's row under it takes the press.
+            if root.has-reset: reset-slot := Rectangle {
+                property <bool> live: root.reset-live && !root.superseded;
+                width: root.reset-width;
+                if reset-slot.live: reset-button := Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: reset-area.pressed ? Theme.pressed : reset-area.has-hover ? Theme.hover : transparent;
+                    animate background { duration: Theme.quick; }
+                    accessible-role: button;
+                    accessible-label: @tr("Reset");
+                    accessible-description: root.title;
+                    accessible-action-default => { root.reset-clicked(); }
+                    Image {
+                        source: @image-url("../icons/rotate-ccw.svg");
+                        colorize: reset-area.has-hover ? Theme.text : Theme.text-secondary;
+                        width: Theme.icon;
+                        height: Theme.icon;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                // Made once and only switched off, so a tip up as the
+                // section reaches its defaults (an undo by a key, say)
+                // goes down with its words rather than staying up.
+                reset-area := TipArea {
+                    enabled: reset-slot.live;
+                    words: reset-slot.live ? @tr("Reset") : "";
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { if (reset-slot.live) { root.reset-clicked(); } }
+                }
+            }
+            if root.switchable: header-switch := Switch {
+                label: root.title;
+                checked <=> root.on;
+                enabled: !root.superseded;
+                force-off: root.superseded;
+                y: (parent.height - self.height) / 2;
+                toggled => { root.switched(); }
+            }
+            // A reset with no switch beside it keeps the switch's room,
+            // so the resets stand in one column down the panel.
+            if root.has-reset && !root.switchable: Rectangle {
+                width: root.switch-width;
+            }
+        }
+    }
+    // The body, clipped to nothing when folded: it folds down to a
+    // solid 1 px line under the header.
+    fold-box := Rectangle {
+        width: 100%;
+        clip: true;
+        property <bool> shut-or-empty: root.collapsed || root.empty;
+        property <bool> line-only: self.shut-or-empty && self.height <= 1px;
+        background: self.line-only ? Theme.border : Theme.raised;
+        border-color: Theme.border;
+        border-width: self.line-only ? 0px : 1px;
+        // Never under the line it folds to.
+        property <length> least: 1px;
+        property <length> full: self.shut-or-empty ? 0px : body.preferred-height;
+        animate full { duration: root.fold-time; easing: ease-out; }
+        // For the sliders' focus walk alone: closed all the way, the
+        // body is put far to the left, out of every column, so comma
+        // and period pass a folded section's sliders over.
+        property <float> shut: root.collapsed ? 1 : 0;
+        animate shut { duration: root.fold-time; }
+        // Sharing, the body's height is the layout's share, not its
+        // own: open and settled, it is bounded by the body's layout
+        // alone. Folding, by a fraction of the height it had when last
+        // open and settled (`held`), so a fold runs from the share the
+        // list had. Opening, by the same fraction of the body's own
+        // bounds, so at its end they are the settled bounds and the
+        // share it lands on is the one the pane has now, with no step
+        // however the window changed while it was folded. A list's
+        // content changing while open moves at once: no fold is under
+        // way to animate it.
+        property <float> open: root.collapsed ? 0 : 1;
+        animate open { duration: root.fold-time; easing: ease-out; }
+        property <length> held;
+        property <bool> moving: self.open < 1;
+        property <bool> folding: self.moving && root.collapsed;
+        property <length> span: self.held > 0 ? self.held : body.preferred-height;
+        preferred-height: max(self.least, !root.shares ? self.full
+            : self.folding ? self.open * self.span : self.open * body.preferred-height);
+        max-height: max(self.least, !root.shares ? self.full
+            : self.folding ? self.open * self.span : self.open * body.max-height);
+        min-height: max(self.least, !root.shares ? self.full
+            : self.folding ? self.open * self.span : self.open * body.min-height);
+        // Kept only for a sharing section, so no other lays itself out
+        // as it is made (a change handler reads its height at once).
+        if root.shares: Rectangle {
+            width: 0px;
+            height: 0px;
+            property <length> laid: fold-box.height;
+            property <bool> settled: !root.collapsed && !fold-box.moving;
+            init => { if (self.settled && self.laid > 0) { fold-box.held = self.laid; } }
+            changed laid => { if (self.settled && self.laid > 0) { fold-box.held = self.laid; } }
+        }
+        body := VerticalLayout {
+            // 8 px above and below and 6 at the sides: the body as
+            // wide as before the box, so a button's words keep their
+            // letters.
+            padding: Theme.space-2;
+            padding-left: Theme.space-2 - 2px;
+            padding-right: Theme.space-2 - 2px;
+            x: parent.shut >= 1 ? -100000px : 0;
+            y: 0;
+            width: 100%;
+            // Folding, at the height it had, so it slides under the clip
+            // rather than squeezing its list.
+            height: !root.shares ? self.preferred-height
+                : max(parent.height, self.preferred-height, parent.folding ? parent.span : 0px);
+            spacing: root.body-spacing;
+            opacity: (root.switchable && !root.on) || root.superseded ? 0.45 : 1;
+            animate opacity { duration: Theme.quick; }
+            @children
+        }
+    }
+}
+
+// A gap that is dragged to move room from one side of it to the
+// other: the gap between two of the left pane's lists, and the panes'
+// edges. Nothing is drawn; the pointer over it, when `live`, turns to
+// the resizing hand. `hovering` is raised at each move over it with no
+// button held, and at a release, so the owner can work `live` out
+// afresh for the next move; the hand shows the answer a move behind.
+// `dragged` carries the pointer's travel since the press, in the
+// window, along y or, with `along-y` false, along x, so the gap moving
+// under the pointer as the room moves does not count. A double-click
+// is `evened`, which its press and release precede.
+// `live` false, nothing could move there as last asked: the pointer keeps the
+// arrow; a press still raises `started`, and the owner finds nothing
+// to move.
+export component DragEdge inherits Rectangle {
+    in property <bool> along-y: true;
+    in property <bool> live: true;
+    callback hovering();
+    callback started();
+    callback dragged(length);
+    callback ended();
+    callback evened();
+    property <length> from;
+    pure function at() -> length {
+        return root.along-y ? root.absolute-position.y + area.mouse-y
+            : root.absolute-position.x + area.mouse-x;
+    }
+    area := TouchArea {
+        mouse-cursor: !root.live ? MouseCursor.default
+            : root.along-y ? MouseCursor.ns-resize : MouseCursor.ew-resize;
+        pointer-event(e) => {
+            // The TouchArea's `moved` comes only with a button held.
+            if (e.kind == PointerEventKind.move && !self.pressed) { root.hovering(); }
+            if (e.button != PointerEventButton.left) { return; }
+            if (e.kind == PointerEventKind.down) {
+                root.from = root.at();
+                root.started();
+            }
+            // The release asks too: the drag moved room, so where the
+            // pointer now rests may have turned.
+            if (e.kind == PointerEventKind.up) { root.ended(); root.hovering(); }
+        }
+        moved => {
+            if (self.pressed) { root.dragged(root.at() - root.from); }
+        }
+        double-clicked => { root.evened(); }
+    }
+}
+
+// What the slots of a stack need of its drag: the section in hand, the
+// place it would land (before the slot of that index, or after the
+// last one on show when it is past them all), the last slot on show,
+// and a count of the moves, at each of which the slots say where they
+// are. No section is in hand while `index` is below nought.
+export struct SectionDragState {
+    index: int,
+    slot: int,
+    last: int,
+    revision: int,
+}
+
+// Sections in the order the user drags them into (`panel::order`),
+// each in a SectionSlot: the drag and where it would land. The
+// sections stay where they are until the release, and only a 1 px line
+// in the accent shows the place, so nothing jumps as the pointer goes.
+// Each move, every slot on show says where its line would be, and the
+// first one below the pointer takes the drop; past them all, the drop
+// is after the last. Off the pane sideways it is nowhere, and the
+// release moves nothing. Near the pane's top or foot, or past them,
+// the stack scrolls the pane.
+export component SectionStack inherits VerticalLayout {
+    // Which order this is, named to the Rust side with a move. A drag
+    // under way when it changes (the left pane's stack holds Library's
+    // order or the Loupe's) is let go of with nothing moved.
+    in property <string> view;
+    in property <int> count;
+    // Whether a header here is dragged at all: not with one section.
+    in property <bool> movable: root.count > 1;
+    in property <length> viewport-x;
+    in property <length> viewport-y;
+    in property <length> viewport-width;
+    in property <length> viewport-height;
+    property <int> drag-index: -1;
+    property <int> drop-slot: -1;
+    property <int> last-shown: -1;
+    // The first slot on show under the one in hand (the order's length
+    // for none): a drop there is just under itself on screen, whatever
+    // hidden slots lie between, and moves nothing.
+    property <int> next-shown: -1;
+    property <length> drag-y;
+    property <int> drag-revision;
+    property <string> drag-view;
+    property <int> drag-cancels;
+    // The drag as the slots see it: none once Esc or a change of view
+    // has let it go, though the header in hand hears of that only at
+    // its release.
+    property <bool> live: root.drag-index >= 0 && root.drag-view == root.view
+        && root.drag-cancels == SectionDrag.cancels;
+    // Whether the section in hand still said where it is at the last
+    // move: one the view has taken away under the drag hears no release,
+    // and its line and the scrolling go with it.
+    property <bool> dragged-there;
+    property <bool> held: root.live && root.dragged-there;
+    out property <SectionDragState> state: {
+        index: root.held ? root.drag-index : -1,
+        slot: root.drop-slot,
+        last: root.last-shown,
+        revision: root.drag-revision,
+    };
+    // A section moved, by its index in `view`'s order, to before the
+    // one at `to` (the order's length for the end), with the first slot
+    // on show under it, so the Rust side can tell a drop there is none.
+    callback moved-section(string, int, int, int);
+    callback scroll-by(length);
+    // A drag begun: the window's keys take the focus, so that an Esc
+    // reaches them.
+    callback started();
+    public function start(i: int) {
+        root.drag-index = i;
+        root.drop-slot = -1;
+        root.dragged-there = true;
+        root.drag-view = root.view;
+        root.drag-cancels = SectionDrag.cancels;
+        SectionDrag.active = true;
+        root.started();
+    }
+    public function move(x: length, y: length) {
+        if (!root.live) { return; }
+        root.drag-y = y;
+        if (x < root.viewport-x || x > root.viewport-x + root.viewport-width) {
+            root.drop-slot = -1;
+            return;
+        }
+        root.ask();
+    }
+    function ask() {
+        root.dragged-there = false;
+        root.drop-slot = root.count;
+        root.last-shown = -1;
+        root.next-shown = root.count;
+        root.drag-revision += 1;
+    }
+    // Slot `i`, on show, has its line at `top` in the window.
+    public function consider(i: int, top: length) {
+        if (!root.live) { return; }
+        if (i == root.drag-index) { root.dragged-there = true; }
+        root.last-shown = max(root.last-shown, i);
+        if (i > root.drag-index && i < root.next-shown) { root.next-shown = i; }
+        if (root.drag-y < top && i < root.drop-slot) { root.drop-slot = i; }
+    }
+    // The release over the pane (`commit`) or elsewhere: whether the
+    // drag moved a section or had been canceled, so the header's
+    // click does not fold it. A drop on itself, or just under itself on
+    // screen, moves nothing.
+    public function end(commit: bool) -> bool {
+        if (root.drag-index < 0) { return false; }
+        let from = root.drag-index;
+        let to = root.drop-slot;
+        let next = root.next-shown;
+        let live = root.held;
+        root.drag-index = -1;
+        root.drop-slot = -1;
+        SectionDrag.active = false;
+        if (!live) { return true; }
+        if (commit && to >= 0 && to != from && to != next) {
+            root.moved-section(root.view, from, to, next);
+            return true;
+        }
+        return false;
+    }
+    // 30 px from an end, or past it, the pane scrolls 12 px every 40 ms
+    // (300 px a second) toward it, and the drop is worked out afresh.
+    Timer {
+        interval: 40ms;
+        running: root.held && root.drop-slot >= 0
+            && (root.drag-y < root.viewport-y + 30px
+                || root.drag-y > root.viewport-y + root.viewport-height - 30px);
+        triggered => {
+            root.scroll-by(root.drag-y < root.viewport-y + 30px ? 12px : -12px);
+            root.ask();
+        }
+    }
+    // A cancel (Esc, or a change of what the panes show) lets the drag
+    // go here too: the header in hand may never hear a release.
+    property <int> cancels: SectionDrag.cancels;
+    changed cancels => {
+        root.drag-index = -1;
+        root.drop-slot = -1;
+    }
+    @children
+}
+
+// One place in a SectionStack, holding whichever section its name is.
+// One the view does not show holds nothing and takes no room: a layout
+// lays out every child it has, shown or not, so the stack has no
+// spacing of its own. Sections abut: a box shows where one ends, and
+// the next header's 8 px above its title are the gap. Draws the drop's
+// line, and in the left pane carries the edge that moves room between
+// its list and the one above (`DragEdge`), over the 8 px of padding at
+// the foot of the box above.
+export component SectionSlot inherits Rectangle {
+    in property <int> index;
+    in property <SectionDragState> drag: { index: -1, slot: -1, last: -1, revision: 0 };
+    in property <length> spacing: 0px;
+    // The left pane's slots, which share its height: each as tall as
+    // its section's bounds, so the room goes where the stretches say.
+    in property <bool> fills: false;
+    in property <float> stretch: 0;
+    // The lists either side of the gap above, by their share index; no
+    // edge unless both are.
+    in property <int> resize-a: -1;
+    in property <int> resize-b: -1;
+    in property <bool> resize-live: false;
+    callback resize-hovered();
+    callback resize-started();
+    callback resize-dragged(length);
+    callback resize-evened();
+    callback consider(int, length);
+    out property <bool> shown: inner.preferred-height > 0;
+    min-height: content.min-height;
+    preferred-height: content.preferred-height;
+    max-height: content.max-height;
+    vertical-stretch: root.stretch;
+    property <int> revision: root.drag.revision;
+    changed revision => {
+        // Within the header, however tall the body under it: a tall open
+        // body does not put the place past the foot of the view.
+        if (root.shown) {
+            root.consider(root.index, root.absolute-position.y + min(inner.height / 2, Theme.space-4));
+        }
+    }
+    content := VerticalLayout {
+        inner := VerticalLayout {
+            spacing: root.spacing;
+            alignment: root.fills ? LayoutAlignment.stretch : LayoutAlignment.start;
+            @children
+        }
+    }
+    // Over the 8 px of padding at the foot of the box above: the owner
+    // gives `resize-a` only where the slot above ends in an open list's
+    // box, so the edge never lies over a row or a header, and the
+    // header below keeps the whole of its row for its fold.
+    if root.drag.index < 0 && root.shown && root.resize-a >= 0 && root.resize-b >= 0: DragEdge {
+        y: -Theme.space-2;
+        width: 100%;
+        height: Theme.space-2;
+        live: root.resize-live;
+        hovering => { root.resize-hovered(); }
+        started => { root.resize-started(); }
+        dragged(d) => { root.resize-dragged(d); }
+        evened => { root.resize-evened(); }
+    }
+    // The drop's line: on the section's top edge, or under the last
+    // one's foot.
+    if root.drag.index >= 0 && root.shown && root.drag.slot == root.index: Rectangle {
+        y: 0px;
+        height: 1px;
+        width: 100%;
+        background: Theme.accent;
+    }
+    if root.drag.index >= 0 && root.shown && root.drag.slot > root.drag.last && root.drag.last == root.index: Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        width: 100%;
+        background: Theme.accent;
+    }
+}

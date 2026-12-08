@@ -770,8 +770,10 @@ const SHEET_FILES: [&str; 7] = [
 fn choice_uses() -> Vec<(String, String)> {
     let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../greycard-slint/ui");
     let mut files = vec![ui.join("app.slint")];
-    for e in std::fs::read_dir(ui.join("panel")).unwrap() {
-        files.push(e.unwrap().path());
+    for sub in ["panel", "kit", "widgets"] {
+        for e in std::fs::read_dir(ui.join(sub)).unwrap() {
+            files.push(e.unwrap().path());
+        }
     }
     files.push(ui.join("controls.slint"));
     let mut uses = Vec::new();

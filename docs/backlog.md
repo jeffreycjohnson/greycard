@@ -11,6 +11,14 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] Lightroom creative profiles (`.xmp` looks) read with their table,
+      by a clean-room decoder from someone who has not read the DNG
+      SDK's source, each fact's source written down; until then `.cube`
+      is the way in (issue 334)
+- [ ] AgX's primaries opened up (the inset's and outset's rotation and
+      attenuation, as darktable's primaries tab has): a few named
+      starting points first, sliders only if they earn them; a frame
+      under hard blue or red LEDs as the test (discussion 319)
 - [ ] The gamut stage can raise one channel of a color far outside
       the output space as the color darkens, under Whites or Exposure
       down, by 0.08 to 0.14 of full scale on the grids tried; the
@@ -148,9 +156,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       only once it is chosen in the list; and the source set by a
       second click after the repair is placed, as a tester asked
       (issue 233)
-- [ ] A Heal's or Clone's source drawn with the repair's outline,
-      not as a dot alone, so it can be placed by what it covers
-      (issue 467)
 - [ ] Style brushes, as Capture One has them: a named brush chosen,
       and the first stroke makes a mask of that name with its
       sliders and the brush's size, feather, and flow set; some
@@ -321,6 +326,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] A time zone set for a camera that records none, so its frames'
+      capture time carries an offset, beside the capture time shift
+      (issue 326)
 - [ ] A frame renamed on one side of a backup pair keeps its old name
       in the destination's stack copy (§511): a stack's revision
       without file names, or Back up renaming the destination's file;
@@ -350,7 +358,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Geotagging from a GPX track: the camera's UTC offset, a manual
       offset for a clock left on the wrong time, a matching tolerance,
       the position written to the sidecar and the XMP, as digiKam and
-      darktable do
+      darktable do; a preview of the matches before anything is
+      written, the position shown in the info panel, and a position
+      copied to other frames from the frame menu; no map at first
+      (issue 318)
 - [ ] The sidecar written at the oldest schema that holds the edit,
       so an older build reads a newer build's file until a field it
       lacks is used; today a newer version is refused outright
@@ -545,6 +556,15 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Platforms, packaging, and code health
 
+- [ ] The right download made easy to pick: a release's files sort by
+      processor, so the ARM one comes first for every system and
+      nothing says which is which. A "Which file do I want?" table
+      with a direct link a row at the top of each release's notes,
+      and how to tell an Apple silicon Mac from an Intel one and an
+      ARM PC from an x64 one, there and in the guide; the files
+      renamed system first only when the Homebrew cask, the Flatpak,
+      and the site change with them; one universal Mac disk image
+      after that (issues 480, 475, 473)
 - [ ] A release every two weeks with a freeze two days before, and
       patch releases between; the rhythm published in the README,
       CONTRIBUTING, and on the site
@@ -582,6 +602,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### The interface
 
+- [ ] A press beside a slider's handle scrubbing the value from where it
+      is, not jumping to the press; tried on a touchpad before deciding
+      (pixls, 2026-12-07)
 - [ ] A theme chosen at the first launch, each shown as a small
       preview, Charcoal the one already picked; Lambda's place as
       the default looked at again at 1.0
@@ -726,10 +749,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The filter bar folded or closed from the grid itself, by a
       button and a key: today only Settings turns it off (2026-11-15;
       two testers on pixls, 2026-12-06; issue 459)
-- [ ] The keyword suggestions brought into view: at the foot of the
-      Develop tab the list opens under the field, below the panel's
-      edge, and nothing scrolls to it; in the Library it shows
-      (discussion 59, 2026-12-07)
 - [ ] Report a problem on a Mac leaves the log's folder behind the
       browser, where a new user does not look for it: the two side
       by side, or a word in the form's place (issue 301)
@@ -791,6 +810,17 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] A HEIF whose embedded preview will not decode, what is left (issue
+      479): each tile decodes the whole picture, 2.5 s and 500 to 770 MB
+      for a 33 MP frame, eight at once on a 16-thread machine; the next
+      fitting thumbnail tried before the picture; the float path's
+      second copy in the thumbnail (`to_rgb32f` on one already float)
+      dropped; a cap on whole-picture decodes at once; the size mismatch
+      reported to libheif with a sample
+- [ ] A Sony `.HIF`'s range flag: libheif's `autocorrect_broken_input`
+      names Sony files whose `colr` box and HEVC stream disagree on full
+      or limited range, and we decode with it off; needs a sample to see
+      whether Develop shows the wrong range (issue 479)
 - [ ] lavapipe is 2.7 to 3.8 levels off the CPU on three of the
       widened parity sweep's 8,000 edits (seeds 2, 17, and 20), all
       under a profile tone curve flat at black and at white; a real
@@ -1016,10 +1046,21 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] A root looked at again (§787), what is left: a read that
       never returns, a root offline at launch, files failing one by
       one, and a disk that drops while nothing reads it. The log
-      from issue 329 showed none of these (§788). Its later logs
-      show a file given up on a share (no answer twice, 20 s each)
-      tried again on every pass, so one folder of large TIFFs slows
-      each pass alike: a given-up file left until it changes
+      from issue 329 showed none of these (§788)
+- [ ] A thumbnail answer older than the tile's, what is left: where a
+      frame sits in two cells (the export queue's view) the frame's
+      shared marks can still be set by the older cell's answer, and a
+      develop's own picture written into a tile is not stamped.
+- [ ] A file given up on a share, what is left (issue 329): the list
+      is the session's, so each launch waits out its files once
+      (about 40 s each), and keeping it needs a column; no command
+      tries one again, only a change to the file or its root taken
+      out and put back; a root kept in another form than its
+      canonical one is not forgotten with its files; a file that
+      changes while even its stat goes unanswered is not read that
+      session; a given-up HEIF's head is still read each pass; and
+      the tests' 300 and 500 ms limits, tight for a loaded Windows
+      runner
 - [ ] The window's status kept as the root it is for, not as text,
       so two roots of one name do not take each other's words back;
       and the window's own folder pass set aside told as a root's

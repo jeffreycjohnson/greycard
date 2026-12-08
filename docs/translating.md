@@ -75,7 +75,7 @@ The file alone places most of them:
 | File | Where it shows |
 | --- | --- |
 | `ui/app.slint` | The window itself: the menus, the top bar, the asks |
-| `ui/controls.slint` | Shared controls: thumbnails, sliders, scroll bars, mostly words a screen reader speaks |
+| `ui/kit/*.slint`, `ui/widgets/*.slint` | Shared controls: thumbnails, sliders, scroll bars, mostly words a screen reader speaks |
 | `ui/panel/edit.slint`, `color.slint`, `curve.slint`, `lens.slint`, `crop.slint`, `retouch.slint`, `mask.slint`, `assets.slint` | The develop panel's sections, in that order top to bottom; a heading in capitals is a section's title |
 | `ui/panel/cull.slint` | The Culling section, in the Loupe's Cull mode |
 | `ui/panel/deliver.slint` | The export sheet and the export queue |

@@ -2434,6 +2434,18 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
             }
         }
     }
+    // Each frame of the file (its own and its versions'), under `to`; a
+    // frame noted at `to` was a file's gone from there, and goes.
+    fn follow_frames<V>(m: &mut HashMap<crate::versions::Key, V>, was: &Path, to: &Path) {
+        m.retain(|frame, _| frame.path != to);
+        let moved: Vec<_> = m.keys().filter(|f| f.path == was).cloned().collect();
+        for frame in moved {
+            if let Some(v) = m.remove(&frame) {
+                let path = to.to_path_buf();
+                m.insert(crate::versions::Key { path, ..frame }, v);
+            }
+        }
+    }
     fn follow_member(s: &mut HashSet<PathBuf>, was: &Path, to: &Path) {
         if s.remove(was) {
             s.insert(to.to_path_buf());
@@ -2659,6 +2671,9 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // waiting is answered under the old path and thrown
                 // away, and only its note brings it back.
                 asked_again,
+                // Not followed: an answer under the old path is thrown
+                // away, and one under the new began after the move.
+                answer_began: _,
                 thumb_asked: _,
                 thumb_want: _,
                 making_said: _,
@@ -2856,25 +2871,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
     follow_key(merge_edits, was, to);
     follow_member(monochromes, was, to);
     follow_member(reframed, was, to);
-    // Each frame of the file (its own and its versions'), under `to`; a
-    // frame noted at `to` was a file's gone from there, and goes.
-    asked_again.retain(|frame, _| frame.path != to);
-    let moved: Vec<_> = asked_again
-        .keys()
-        .filter(|frame| frame.path == was)
-        .cloned()
-        .collect();
-    for frame in moved {
-        if let Some(at) = asked_again.remove(&frame) {
-            asked_again.insert(
-                crate::versions::Key {
-                    path: to.to_path_buf(),
-                    ..frame
-                },
-                at,
-            );
-        }
-    }
+    follow_frames(asked_again, was, to);
     unsaved.file_moved(was, to);
     for (p, _) in opened_sizes.iter_mut() {
         follow(p, was, to);

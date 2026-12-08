@@ -975,6 +975,7 @@ impl State {
                 pictures: Default::default(),
                 saved_since: Default::default(),
                 asked_again: Default::default(),
+                answer_began: Default::default(),
                 thumb_asked: vec![worker::THUMB_WIDTH; count],
                 thumb_want: worker::THUMB_WIDTH,
                 reframed: Default::default(),

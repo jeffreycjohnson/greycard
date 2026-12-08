@@ -1,0 +1,188 @@
+import { Theme } from "../theme.slint";
+import { ButtonKeys, Typing } from "globals.slint";
+import { TipArea } from "tip.slint";
+
+// A row of choices, one selected: for a short list of named options.
+// `options` are the values, which `current` and `selected` compare and
+// the host keeps; `labels`, when given, are the words shown for them
+// by index, so a value can stay the same in every language.
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <[string]> labels;
+    in-out property <string> current;
+    in property <bool> enabled: true;
+    /// Whether a click makes its option current itself; false for a
+    /// row whose current the host sets once it has acted on the click.
+    in property <bool> picks: true;
+    /// Each option's words at the pointer after a rest, by index; none
+    /// for an option past the list's end.
+    in property <[string]> tips;
+    /// Why each option cannot be chosen, by index: one with words is
+    /// greyed, takes no click, and says them in place of its tip.
+    in property <[string]> why-not;
+    // Whether the options are all the same width, or each just wide
+    // enough for its label.
+    in property <bool> equal-width: false;
+    // The least room each side of an option's words, when each is as
+    // wide as its words: a gap between them however tight the row.
+    in property <length> label-margin: 0px;
+    in property <bool> rounded: true;
+    in property <bool> bordered: true;
+    in property <bool> padded: true;
+    /// Whether Tab stops on it: one stop for the row, as a radio
+    /// group's, where Left and Right move the choice at once. A click
+    /// never gives it the keys, so the window's arrows stay the
+    /// window's after one.
+    in property <bool> tab-stop: true;
+    /// Whether the right arrow takes the first option when none is
+    /// current: for one of two rows over one choice, which the keys
+    /// could not reach otherwise.
+    in property <bool> enters: false;
+    /// The row's name to a screen reader: the words beside it, bound
+    /// to that `Text`'s own, or a word of its own for a row with none.
+    /// Every row has one: a screen reader would say its options with
+    /// nothing to tell what they choose, and the window's walk of its
+    /// controls fails on a row without (`spoken_names`).
+    in property <string> name;
+    callback selected(string);
+    /// Whether it has the keys.
+    out property <bool> focused: root.keys-here;
+    height: Theme.control-height;
+    border-radius: root.rounded ? Theme.radius-md : 0px;
+    background: Theme.base;
+    // With the keys and no option of its own to ring (`at` below), the
+    // ring goes round the row.
+    border-width: root.keys-here && root.at < 0 ? 2px : root.bordered ? 1px : 0px;
+    border-color: root.keys-here && root.at < 0 ? Theme.focus-ring : Theme.border;
+    opacity: root.enabled ? 1 : 0.45;
+    // The current option's place among the first eight, -1 for none:
+    // Slint has no loop to look with, and no row has more than five.
+    // An option not found (none current, or one past the eighth)
+    // leaves the arrows nothing to do and rings no option.
+    pure function is-at(k: int) -> bool {
+        return k < root.options.length && root.options[k] == root.current;
+    }
+    property <int> at: root.current == "" ? -1
+        : root.is-at(0) ? 0
+        : root.is-at(1) ? 1
+        : root.is-at(2) ? 2
+        : root.is-at(3) ? 3
+        : root.is-at(4) ? 4
+        : root.is-at(5) ? 5
+        : root.is-at(6) ? 6
+        : root.is-at(7) ? 7 : -1;
+    // What a screen reader says the row is at: the current option's
+    // words.
+    property <string> spoken: root.at < 0 ? ""
+        : root.at < root.labels.length ? root.labels[root.at] : root.current;
+    pure function usable(i: int) -> bool {
+        return i >= 0 && i < root.options.length && root.why-not[i] == "";
+    }
+    // The next option that can be chosen from `from` by `by`, or
+    // `from` at the row's end.
+    pure function next(from: int, by: int) -> int {
+        if (root.usable(from + by)) { return from + by; }
+        if (root.usable(from + 2 * by)) { return from + 2 * by; }
+        if (root.usable(from + 3 * by)) { return from + 3 * by; }
+        if (root.usable(from + 4 * by)) { return from + 4 * by; }
+        if (root.usable(from + 5 * by)) { return from + 5 * by; }
+        if (root.usable(from + 6 * by)) { return from + 6 * by; }
+        if (root.usable(from + 7 * by)) { return from + 7 * by; }
+        return from;
+    }
+    function pick(i: int) {
+        let option = root.options[i];
+        Typing.close-all();
+        if (root.picks) { root.current = option; }
+        root.selected(option);
+    }
+    // Whether its scope has the keys.
+    property <bool> keys-here: false;
+    // Under the options, whose clicks are their own: an option's
+    // TipArea takes the press, so a click never reaches this scope
+    // and never gives it the keys (`focus-on-click` aside). Only a
+    // stop of the walk has one: the panel's rows take no keys at all.
+    if root.tab-stop: fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        changed has-focus => { root.keys-here = self.has-focus; }
+        // To a screen reader, a radio group named by its row, at its
+        // current option.
+        accessible-role: radio-group;
+        accessible-label: root.name;
+        accessible-value: root.spoken;
+        key-pressed(e) => {
+            let plain = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift;
+            if (plain && (e.text == Key.LeftArrow || e.text == Key.RightArrow)) {
+                // Turned off with the keys still here (a run started),
+                // or no option known to move from: taken, and nothing
+                // moved.
+                if (root.enabled && (root.at >= 0 || root.enters)) {
+                    let to = root.next(root.at, e.text == Key.RightArrow ? 1 : -1);
+                    if (to != root.at) { root.pick(to); }
+                }
+                return accept;
+            }
+            return ButtonKeys.pass(e) ? accept : reject;
+        }
+    }
+    // A row off the walk is a radio group to a screen reader all the
+    // same, named once, here, as the scope names a stop's. The Cull
+    // button, one option with no name, is a button and no group; a row
+    // down to one option (the denoise tiers' off alone) is its group.
+    if !root.tab-stop && (root.options.length > 1 || root.name != ""): Rectangle {
+        accessible-role: radio-group;
+        accessible-label: root.name;
+        accessible-value: root.spoken;
+    }
+    HorizontalLayout {
+        padding: root.padded ? 3px : 0px;
+        spacing: 2px;
+        for option[i] in root.options: seg := Rectangle {
+            property <bool> on: option == root.current;
+            property <bool> usable: root.why-not[i] == "";
+            border-radius: root.rounded ? Theme.radius-sm : 0px;
+            background: on ? Theme.raised : (t.has-hover && root.enabled && usable ? Theme.hover : transparent);
+            animate background { duration: Theme.quick; }
+            // The keys' ring, on the option they move from.
+            border-width: root.keys-here && i == root.at ? 2px : 0;
+            border-color: Theme.focus-ring;
+            // Each option a radio button, named by its words; its key,
+            // for automation, the option itself.
+            accessible-role: radio-button;
+            accessible-label: label.text;
+            accessible-id: option;
+            accessible-checkable: true;
+            accessible-checked: on;
+            accessible-action-default => {
+                if (root.enabled && usable) { root.pick(i); }
+            }
+            min-width: root.equal-width ? 0px : label.preferred-width + 2 * root.label-margin;
+            preferred-width: root.equal-width ? 0px : label.preferred-width + 2 * root.label-margin;
+            label := Text {
+                // Said once, by its radio button.
+                accessible-role: none;
+                text: i < root.labels.length ? root.labels[i] : option;
+                color: !usable ? Theme.text-muted : on ? Theme.text : Theme.text-secondary;
+                font-size: Theme.font-xs;
+                font-weight: on ? Theme.weight-medium : Theme.weight-regular;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                // Only an equal-width option can be narrower than its
+                // words: a long one (a profile's description) is cut.
+                overflow: elide;
+            }
+            t := TipArea {
+                enabled: root.enabled;
+                words: usable ? root.tips[i] : root.why-not[i];
+                mouse-cursor: usable ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    if (!usable) { return; }
+                    Typing.close-all();
+                    if (root.picks) { root.current = option; }
+                    root.selected(option);
+                }
+            }
+        }
+    }
+}

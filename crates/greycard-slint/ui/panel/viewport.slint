@@ -289,6 +289,7 @@ export component Viewport inherits Rectangle {
     in-out property <[Pt]> patch-handles;
     in property <string> patch-outline;
     in property <string> patch-feather-outline;
+    in property <string> patch-source-outline;
     in property <string> pending-outline;
     in property <float> fill-fraction: -1;
     // The plate's bar counts the fill at work's steps, unless a
@@ -1027,6 +1028,21 @@ export component Viewport inherits Rectangle {
         commands: root.patch-outline;
         stroke: #7fd0ffaa;
         stroke-width: 1px;
+    }
+    // A heal or clone's edge at its source, in the source dot's
+    // white over the dark copy, so it shows on a white sky too.
+    if root.panel-tab == "Retouch" && root.patch-source-outline != "" && !root.bare: Rectangle {
+        for under in [true, false]: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: self.width / 1px;
+            viewbox-height: self.height / 1px;
+            commands: root.patch-source-outline;
+            stroke: under ? Halo.ink : #ffffff99;
+            stroke-width: under ? Halo.width : 1px;
+        }
     }
     // The Fill patches whose fills are still to come, on any tab: the
     // chosen one's stroke, dimmed, where the picture still shows what

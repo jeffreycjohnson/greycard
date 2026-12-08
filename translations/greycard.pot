@@ -312,114 +312,114 @@ msgstr ""
 msgid "Edit in"
 msgstr ""
 
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
 msgstr ""
 
 #. Spoken by a screen reader: the typed value of the slider named {}
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its stars
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "{n} star"
 msgid_plural "{n} stars"
 msgstr[0] ""
 msgstr[1] ""
 
 #. Spoken by a screen reader for a thumbnail: its flag
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "pick"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its flag
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "reject"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "green"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "red"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "yellow"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "blue"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "purple"
 msgstr ""
 
 #. A thumbnail's tip: the picture is made from the frame's edit
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Showing the edit"
 msgstr ""
 
 #. A thumbnail's tip: the picture is the camera's own preview
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Showing the camera preview"
 msgstr ""
 
 #. A thumbnail's tip and badge: making the picture from the edit failed
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Couldn't render the edit"
 msgstr ""
 
 #. A thumbnail's tip and badge: the picture from the edit is on its way
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Updating to show the edit..."
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Edited"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Exported"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "In a collection"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "With the camera's JPEG"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's stack badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Frame {} of a stack of {}, open"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's stack badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Stack of {}"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's version badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Version {}"
 msgstr ""
 
 #. Spoken by a screen reader: a scroll bar
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/kit/scroll.slint
 msgid "Scroll"
 msgstr ""
 

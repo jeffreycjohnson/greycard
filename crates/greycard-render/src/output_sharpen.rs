@@ -197,8 +197,12 @@ impl Plan {
         // The masks whose own setting the cap sent to the picture's, by
         // their place, with the setting.
         let mut dropped: Vec<(usize, u32, u32)> = Vec::new();
+        // The shader reads MAX_LOCALS masks at most: the plan is made
+        // of the same, or the CPU's and the GPU's would diverge past
+        // sixteen.
         for (i, l) in locals
             .iter()
+            .take(crate::finish::MAX_LOCALS)
             .enumerate()
             .filter(|(_, l)| l.enabled && l.opacity > 0.0)
         {
@@ -1103,6 +1107,26 @@ mod tests {
         a.look.detail.enabled = false;
         let off = crate::finish::Local::of(&a, vec![None], None);
         assert_eq!(Plan::finishing(&picture.with_off(), &[off]), None);
+    }
+
+    /// The shader reads MAX_LOCALS masks at most, so the plan is made of
+    /// the first MAX_LOCALS: a plan from 17 masks is the plan from the
+    /// first 16, to the bit, whatever the 17th carries.
+    #[test]
+    fn a_plan_from_17_masks_is_the_plan_from_the_first_16() {
+        let picture = on(1.0, 1.3, 0.005).with_off();
+        let mut locals: Vec<_> = (0..3)
+            .map(|i| masked(0.5, Some(1.5 + 0.5 * i as f32), None))
+            .chain((3..crate::finish::MAX_LOCALS).map(|_| masked(-0.5, None, None)))
+            .collect();
+        locals.push(masked(2.0, Some(3.0), Some(0.9)));
+        let capped = Plan::finishing(&picture, &locals).unwrap();
+        let first = Plan::finishing(&picture, &locals[..crate::finish::MAX_LOCALS]).unwrap();
+        assert_eq!(capped, first);
+        // Uncapped, the 17th's own settings are past MOST_OWN and would
+        // have landed it on the picture's term.
+        assert!(!capped.picture_acts);
+        assert_eq!(capped.own.len(), MOST_OWN);
     }
 
     /// The terms' amounts: the takes scale the picture's term alone, an

@@ -1838,6 +1838,7 @@ fn serve(
                     parked.retain(|p| !p.job.path().starts_with(&root));
                     walks.retain(|d, _| !d.starts_with(&root));
                     stalls.clear(&root);
+                    lib.forget_given_up(&root);
                     retries.forget(&root);
                     look_first.retain(|b| !b.path().starts_with(&root));
                     if !removed.contains(&root) {

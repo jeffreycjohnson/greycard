@@ -3494,45 +3494,64 @@ const LUMA: [f32; 3] = [0.2627, 0.6780, 0.0593];
 ///
 /// With the two equal it is the per-sample mix it always was, bit for
 /// bit, and at the ends no copy is made.
+///
+/// Each pixel is its own, so the pool takes the picture in blocks and
+/// writes the output once, without copying the plain first; the sum a
+/// pixel makes is the same on any number of threads (§510).
 pub fn blend(
     model: &Arc<WorkingImage>,
     plain: &Arc<WorkingImage>,
     luma: f32,
     chroma: f32,
 ) -> Arc<WorkingImage> {
+    use rayon::prelude::*;
+    /// Pixels a task: enough that the pool's overhead is lost in the
+    /// work, few enough that a viewport's picture spreads over a pool.
+    const BLOCK: usize = 3 * 16 * 1024;
     let s = luma.clamp(0.0, 1.0);
     let c = chroma.clamp(0.0, 1.0);
+    if s == c && s >= 1.0 {
+        return model.clone();
+    }
+    if s == c && s <= 0.0 {
+        return plain.clone();
+    }
+    let mut data = vec![0f32; plain.data.len()];
+    let blocks = data
+        .par_chunks_mut(BLOCK)
+        .zip(plain.data.par_chunks(BLOCK))
+        .zip(model.data.par_chunks(BLOCK));
     if s == c {
-        if s >= 1.0 {
-            return model.clone();
-        }
-        if s <= 0.0 {
-            return plain.clone();
-        }
-        let mut out = (**plain).clone();
-        for (o, m) in out.data.iter_mut().zip(&model.data) {
-            *o += (m - *o) * s;
-        }
-        return Arc::new(out);
+        blocks.for_each(|((out, p), m)| {
+            for ((o, p), m) in out.iter_mut().zip(p).zip(m) {
+                *o = p + (m - p) * s;
+            }
+        });
+    } else {
+        // plain + c d + (s - c) Y: the chroma's share of the whole
+        // change, and the luminance's difference on top.
+        let k = s - c;
+        blocks.for_each(|((out, p), m)| {
+            for ((o, p), m) in out
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(p.as_chunks::<3>().0)
+                .zip(m.as_chunks::<3>().0)
+            {
+                let d = [m[0] - p[0], m[1] - p[1], m[2] - p[2]];
+                let y = k * (LUMA[0] * d[0] + LUMA[1] * d[1] + LUMA[2] * d[2]);
+                for ((o, p), d) in o.iter_mut().zip(p).zip(d) {
+                    *o = p + (c * d + y);
+                }
+            }
+        });
     }
-    // plain + c d + (s - c) Y: the chroma's share of the whole change,
-    // and the luminance's difference on top.
-    let k = s - c;
-    let mut out = (**plain).clone();
-    for (o, m) in out
-        .data
-        .as_chunks_mut::<3>()
-        .0
-        .iter_mut()
-        .zip(model.data.as_chunks::<3>().0)
-    {
-        let d = [m[0] - o[0], m[1] - o[1], m[2] - o[2]];
-        let y = k * (LUMA[0] * d[0] + LUMA[1] * d[1] + LUMA[2] * d[2]);
-        for (o, d) in o.iter_mut().zip(d) {
-            *o += c * d + y;
-        }
-    }
-    Arc::new(out)
+    Arc::new(WorkingImage {
+        width: plain.width,
+        height: plain.height,
+        data,
+    })
 }
 
 /// The masks' bands being made on a thread of their own beside the
@@ -5825,7 +5844,7 @@ mod tests {
     }
 
     /// A pair of noisy pictures, the same scene apart.
-    fn noisy_pair() -> (Arc<WorkingImage>, Arc<WorkingImage>) {
+    fn noisy_pair(w: usize, h: usize) -> (Arc<WorkingImage>, Arc<WorkingImage>) {
         let mut seed = 0x9e37_79b9_u32;
         let mut next = || {
             seed ^= seed << 13;
@@ -5833,7 +5852,6 @@ mod tests {
             seed ^= seed << 5;
             seed as f32 / u32::MAX as f32
         };
-        let (w, h) = (16, 8);
         let plain: Vec<f32> = (0..w * h * 3).map(|_| next()).collect();
         let model: Vec<f32> = (0..w * h * 3).map(|_| next()).collect();
         (
@@ -5844,17 +5862,43 @@ mod tests {
 
     #[test]
     fn equal_strengths_blend_as_one_did_bit_for_bit() {
-        let (model, plain) = noisy_pair();
+        let (model, plain) = noisy_pair(16, 8);
         for s in [0.0f32, 0.05, 0.25, 0.41, 0.5, 0.9, 1.0] {
             let both = blend(&model, &plain, s, s);
             assert!(both.data == one_strength(&model, &plain, s), "strength {s}");
         }
     }
 
+    /// A picture of several of the pool's blocks and a part of one
+    /// blends as one pass over it would, bit for bit, at either path.
+    #[test]
+    fn the_blend_in_blocks_is_the_blend_in_one_pass() {
+        let (model, plain) = noisy_pair(301, 167);
+        for (s, c) in [(0.41f32, 0.41f32), (0.41, 1.0), (0.8, 0.2)] {
+            let k = s - c;
+            let mut one = plain.data.clone();
+            for (o, m) in one
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(model.data.as_chunks::<3>().0)
+            {
+                let d = [m[0] - o[0], m[1] - o[1], m[2] - o[2]];
+                let y = k * (LUMA[0] * d[0] + LUMA[1] * d[1] + LUMA[2] * d[2]);
+                for (o, d) in o.iter_mut().zip(d) {
+                    *o += if s == c { d * s } else { c * d + y };
+                }
+            }
+            let out = blend(&model, &plain, s, c);
+            assert_eq!((out.width, out.height), (301, 167));
+            assert!(out.data == one, "luma {s}, chroma {c}");
+        }
+    }
+
     #[test]
     fn the_chroma_and_the_luminance_blend_apart() {
         let lum = |px: &[f32; 3]| LUMA[0] * px[0] + LUMA[1] * px[1] + LUMA[2] * px[2];
-        let (model, plain) = noisy_pair();
+        let (model, plain) = noisy_pair(16, 8);
         // Chroma whole, luminance at 0.41: each pixel's luminance is
         // the plain's taken 0.41 of the way, its color the model's.
         let out = blend(&model, &plain, 0.41, 1.0);

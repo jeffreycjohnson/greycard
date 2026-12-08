@@ -196,6 +196,13 @@ pub(crate) struct Views {
     /// drops what the pool has queued or in hand, asks for them again
     /// with the cells that hold none (`roots::owed_thumbnails`).
     pub(crate) asked_again: HashMap<versions::Key, std::time::Instant>,
+    /// When the worker began the newest answer taken for each frame's
+    /// picture (`deliver::take_thumbnail`): one begun before it is older
+    /// than what the tile shows, however late it lands, and is dropped.
+    /// By frame and cell: the queue's view lists a frame queued twice as
+    /// two cells, each answered on its own. Carried with the cells'
+    /// pictures through a renumber (`versions::carry`).
+    pub(crate) answer_began: HashMap<(versions::Key, usize), std::time::Instant>,
     pub(crate) thumb_asked: Vec<u32>,
     pub(crate) thumb_want: u32,
     /// Files whose camera's frame a row told since their pictures were

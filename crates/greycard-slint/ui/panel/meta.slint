@@ -5,7 +5,7 @@
 import { LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { KeywordChip, FrameTexts, FrameMarks } from "../structs.slint";
-import { Section, Typing } from "../controls.slint";
+import { Section, Typing, Folds } from "../controls.slint";
 
 // A keyword on the selection: the word, and a cross that takes it off
 // every frame. One that only some of the frames carry is dimmed, and
@@ -266,7 +266,44 @@ export component MetaSection inherits Section {
     // The library's words that begin with what is typed, under the
     // field while it has the keys: a click, Tab or Enter on the one
     // Up and Down are on takes it.
-    if root.keyword-completions.length > 0 && keyword-field.has-focus: Rectangle {
+    if root.keyword-completions.length > 0 && keyword-field.has-focus: keyword-list := Rectangle {
+        // The list is in the section's column, so in the panel it can
+        // open past the view's foot, as it does under the last section
+        // of the Develop tab. The panel brings the field and the list
+        // into view, and does nothing when they are in view already.
+        // The pane beside the grid is not the panel's to scroll. As a
+        // section opened by its header (`Section`), the list is followed
+        // as it opens, grows, or shrinks, until its layout settles or
+        // the user scrolls: a move of the panel alone is no reveal, so
+        // the wheel is not pulled back.
+        property <bool> chased: false;
+        property <length> chased-y: self.chased ? self.absolute-position.y : 0px;
+        changed chased-y => { self.show(); }
+        property <int> let-go: Folds.let-go;
+        changed let-go => { self.chased = false; }
+        function follow() {
+            if (!root.one-of-panel) { return; }
+            self.chased = true;
+            // Not laid out yet: its height, when it comes, follows.
+            if (self.height > 0px) {
+                Folds.reveal-first = true;
+                self.show();
+            }
+        }
+        function show() {
+            if (!self.chased || self.height <= 0px) { return; }
+            Folds.reveal-y = keyword-field.absolute-position.y;
+            Folds.reveal-height = self.absolute-position.y + self.height - keyword-field.absolute-position.y;
+            Folds.reveal += 1;
+        }
+        init => { self.follow(); }
+        changed height => { self.follow(); }
+        // Past the layout's settling, with room for a slow frame.
+        Timer {
+            interval: 400ms;
+            running: keyword-list.chased;
+            triggered => { keyword-list.chased = false; }
+        }
         border-radius: Theme.radius-sm;
         border-width: 1px;
         border-color: Theme.border-strong;

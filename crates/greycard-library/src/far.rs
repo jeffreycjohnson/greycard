@@ -106,6 +106,8 @@ pub fn reads_out(folder: &Path) -> bool {
 #[derive(Debug, Clone)]
 pub(crate) struct Far {
     reads: NetworkReads,
+    /// The folder the pass is over, as its count is kept ([`STUCK`]).
+    folder: PathBuf,
     /// Reads given up on under the pass's own folder, not back yet.
     stuck: Arc<AtomicUsize>,
     /// The same for the folders above it and below it: a pass over a
@@ -178,10 +180,23 @@ impl Far {
                 limit: reads.limit,
                 at_once: reads.at_once.max(1),
             },
+            folder: folder.to_path_buf(),
             stuck,
             kin,
             later: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Reads under the same limit that are not the pass's: a stat of a
+    /// file already given up on. Kept by the pass's folder under a name a
+    /// NUL leads, so no real root is above or below it and its count is
+    /// never one a pass waits on, while one stuck holds the stats of its
+    /// own share, above and below, and no other's: one thread stranded a
+    /// share at most.
+    pub(crate) fn detached(&self) -> Far {
+        let mut name = std::ffi::OsString::from("\u{0}given-up-stat/");
+        name.push(self.folder.as_os_str());
+        Far::new(self.reads, Path::new(&name))
     }
 
     /// Whether a read given up on is still out, so nothing new is asked.

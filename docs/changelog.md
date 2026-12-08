@@ -15,6 +15,10 @@ design note behind it.
   ([§829](https://github.com/jessolmstead/greycard/blob/master/docs/notes/829-viewport-wide-mean-f16-rounding.md)).
 - Chromatic aberration correction at the edge of clipped highlights matches the reference on a Mac
   and under DX12 ([§830](https://github.com/jessolmstead/greycard/blob/master/docs/notes/830-gpu-ca-green-interpolation-pin.md)).
+- `GREYCARD_SHADER_VARIANTS=off` draws the picture by one general shader, to tell whether a driver's
+  freeze comes from 0.14.0's per-edit shaders ([issue 472](https://github.com/jessolmstead/greycard/issues/472)).
+- A Heal's or Clone's source shows the repair's outline, so you can see what it covers before
+  placing it ([issue 467](https://github.com/jessolmstead/greycard/issues/467)).
 
 ### Camera match
 
@@ -31,6 +35,8 @@ design note behind it.
 ### Interface
 
 - **Support greycard** in Settings, About opens the project's Ko-fi page.
+- The keyword suggestions show in Develop: at the foot of the panel the list opened out of view
+  ([discussion 59](https://github.com/jessolmstead/greycard/discussions/59)).
 
 ### Library
 
@@ -38,6 +44,15 @@ design note behind it.
   ([§834](https://github.com/jessolmstead/greycard/blob/master/docs/notes/834-the-grid-headers-filter-bar-wraps.md)).
 - A folder of HEIF files, a Fujifilm camera's `.HIF` among them, no longer hangs the window on a
   slow drive: 0.14.0 opened every one at each redraw.
+- A Sony `.HIF` shows in the grid: its embedded preview is one libheif refuses, and the tile said
+  Unreadable ([issue 479](https://github.com/jessolmstead/greycard/issues/479)).
+- A file on a network share that gets no answer is left alone until it changes, not tried again on
+  every pass, so one slow folder no longer slows each pass
+  ([issue 329](https://github.com/jessolmstead/greycard/issues/329)).
+- A rejected camera JPEG that cannot be moved keeps its sidecars beside it, not moved away without it
+  ([pull request 410](https://github.com/jessolmstead/greycard/pull/410)).
+- A tile no longer stays on the hourglass, or on the camera's picture, after a paste or a save: an
+  older answer could land after the newer one.
 - The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had
   been open ([issue 449](https://github.com/jessolmstead/greycard/issues/449)).
 - A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such
@@ -46,6 +61,8 @@ design note behind it.
 
 ### Masks
 
+- With more than 16 masks, the viewport and an export on the processor sharpen by the same 16 as the
+  graphics card ([pull request 415](https://github.com/jessolmstead/greycard/pull/415)).
 - A **Depth** mask selects by distance, from a depth map a model estimates on your machine; the
   model is a 1.3 GB download, offered when first used (issue 217,
   [§770](https://github.com/jessolmstead/greycard/blob/master/docs/notes/770-a-depth-model.md)).

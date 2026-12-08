@@ -1,0 +1,143 @@
+import { Theme } from "../theme.slint";
+import { ButtonKeys } from "globals.slint";
+import { TipArea } from "tip.slint";
+
+// A button: text, an optional icon, secondary by default.
+export component PanelButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    /// The picture's color: the text's unless a button asks for its own.
+    in property <color> icon-color: !root.enabled ? Theme.text-muted : root.primary ? Theme.on-accent : Theme.text;
+    /// For a button with a picture and no text: its name, a word or
+    /// two, at the pointer after a rest.
+    in property <string> words;
+    // To a screen reader a button, and whether it takes a hand. A
+    // worded one is named by its text, which says it; one with a
+    // picture alone by its words.
+    accessible-role: button;
+    accessible-label: root.text != "" ? "" : root.words;
+    accessible-enabled: root.enabled;
+    // A screen reader's press is a click.
+    accessible-action-default => {
+        if (root.enabled) { root.clicked(); }
+    }
+    /// A menu of its own: a chevron at the right edge, which a click
+    /// opens it from, as a right-click anywhere on the button does.
+    in property <bool> has-menu: false;
+    callback clicked();
+    /// A click of the middle button: for a button with a second way to
+    /// do what it does, nothing otherwise.
+    callback middle-clicked();
+    property <bool> middle-in;
+    /// The menu asked for, at a point of the button.
+    callback menu(length, length);
+    /// Whether the keys are the button's: a sheet that keeps Tab
+    /// within itself asks.
+    out property <bool> focused: fs.has-focus;
+    forward-focus: fs;
+    // The focus came by a click, not the keys: no ring for it.
+    property <bool> clicked-in: false;
+    height: Theme.control-height;
+    border-radius: Theme.radius-md;
+    border-width: root.primary && root.enabled ? 0 : 1px;
+    border-color: fs.has-focus ? Theme.focus-ring : Theme.border-strong;
+    background: !root.enabled ? Theme.base
+        : root.primary ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.raised);
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.space-2;
+        padding-left: root.text == "" ? 0 : Theme.space-3;
+        padding-right: root.text == "" ? 0 : root.has-menu ? root.chevron-w : Theme.space-3;
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            colorize: root.icon-color;
+            width: Theme.icon;
+            height: Theme.icon;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: !root.enabled ? Theme.text-muted : root.primary ? Theme.on-accent : Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    // The chevron's strip at the right edge, which a click there
+    // opens the menu from rather than clicking the button.
+    out property <length> chevron-w: Theme.icon + 2 * Theme.space-2;
+    if root.has-menu: Image {
+        x: root.width - root.chevron-w + Theme.space-2;
+        source: @image-url("../icons/chevron-down.svg");
+        colorize: !root.enabled ? Theme.text-muted : root.primary ? #101010 : Theme.text-secondary;
+        width: Theme.icon;
+        height: Theme.icon;
+    }
+    // A primary button's border is its fill, so its focus ring goes
+    // around it instead: for the keys' focus alone, as a click's
+    // would leave a ring on every button pressed.
+    if root.primary && fs.has-focus && !root.clicked-in: ring := Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: Theme.radius-md + 3px;
+        border-width: 2px;
+        border-color: Theme.focus-ring;
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        // The window or a popup taking the keys a moment is no new
+        // focus: the button keeps how it had them.
+        focus-lost(reason) => {
+            if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
+                root.clicked-in = false;
+            }
+        }
+        key-pressed(e) => {
+            // Disabled while it held the focus: its own keys taken and
+            // nothing done, as a Switch's.
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) { root.clicked(); }
+                return accept;
+            }
+            return ButtonKeys.pass(e) ? accept : reject;
+        }
+    }
+    ta := TipArea {
+        words: root.words;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        up(e) => {
+            if (e.button == PointerEventButton.middle && root.middle-in) {
+                root.middle-in = false;
+                if (self.mouse-x >= 0 && self.mouse-x < self.width
+                        && self.mouse-y >= 0 && self.mouse-y < self.height) {
+                    root.middle-clicked();
+                }
+            }
+        }
+        down(e) => {
+            root.middle-in = e.button == PointerEventButton.middle;
+            if (root.has-menu && e.button == PointerEventButton.right) {
+                root.clicked-in = true;
+                fs.focus();
+                root.menu(self.mouse-x, self.mouse-y);
+            }
+        }
+        clicked => {
+            root.clicked-in = true;
+            fs.focus();
+            if (root.has-menu && self.mouse-x >= root.width - root.chevron-w) {
+                root.menu(root.width - root.chevron-w, root.height);
+            } else {
+                root.clicked();
+            }
+        }
+    }
+}

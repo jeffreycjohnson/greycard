@@ -2871,6 +2871,12 @@ impl Library {
             }
         }
         tx.commit()?;
+        // Keyed first: the map is not held across a look at the disk.
+        let keys: Vec<PathBuf> = paths.iter().map(|p| canonical_file(p)).collect();
+        let mut given_up = index::given_up_files();
+        for p in keys.iter().chain(paths) {
+            given_up.remove(p);
+        }
         Ok(gone)
     }
 

@@ -389,6 +389,43 @@ fn answered(st: &mut State, frame: &crate::versions::Key, began: std::time::Inst
     }
 }
 
+/// Whether the worker's answer for `frame` in cell `index`, begun at
+/// `began`, is newer than the last one taken for that cell, noted as the
+/// last when it is (a frame queued twice is two cells, and one's answer
+/// is not the other's). The
+/// pool begins a frame's next answer only once the one in hand is made
+/// (`thumbpool::serve`), so the one begun later knows more, its edit's
+/// pictures above all; but a thread put off between its making and its
+/// delivery can land after it. The older one's picture and marks would
+/// then stand for good, nothing asking again (an hourglass over the
+/// edit's picture, or over a look that cannot be made).
+fn newest(
+    st: &mut State,
+    frame: &crate::versions::Key,
+    index: usize,
+    began: std::time::Instant,
+) -> bool {
+    if older(st, frame, index, began) {
+        return false;
+    }
+    st.views.answer_began.insert((frame.clone(), index), began);
+    true
+}
+
+/// Whether an answer for `frame` in cell `index`, begun at `began`, is
+/// older than the last one taken for that cell ([`newest`]), not noted.
+fn older(
+    st: &State,
+    frame: &crate::versions::Key,
+    index: usize,
+    began: std::time::Instant,
+) -> bool {
+    st.views
+        .answer_began
+        .get(&(frame.clone(), index))
+        .is_some_and(|&last| last > began)
+}
+
 /// One picture from the thumbnails' pool, or word that none could be
 /// made, put on its file's row.
 pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
@@ -408,7 +445,7 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             // A thumbnail of a list since replaced by another folder's,
             // or renumbered under it, would land on a stranger's cell:
             // only its own frame's.
-            if st.key_of(index) != Some(frame.clone()) {
+            if st.key_of(index) != Some(frame.clone()) || !newest(st, &frame, index, began) {
                 return;
             }
             // What it is of, for the tile's marks: the picture that
@@ -468,6 +505,18 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             frame,
             began,
         } if st.key_of(index).as_ref() == Some(&frame) => {
+            // Under a root that is offline a miss says only that the
+            // file could not be reached: it never outranks a picture,
+            // and one begun before it (made from the file as the root
+            // went, landing after the cache's miss) is still taken.
+            let stale = if crate::rows::is_offline(st, index) {
+                older(st, &frame, index, began)
+            } else {
+                !newest(st, &frame, index, began)
+            };
+            if stale {
+                return;
+            }
             count_thumb(st, index, None, 0.0);
             // Nothing larger came: what was asked is what is in hand,
             // so the next look at a larger cell asks again.

@@ -1,0 +1,201 @@
+// The window's one hover text, written by whatever has rested under the
+// pointer (a `TipArea`) and drawn by the window over everything: it
+// watches `serial`, which moves on every show and every hide, so the
+// same words twice running still show.
+export global Tips {
+    out property <string> text;
+    out property <length> x;
+    out property <length> y;
+    out property <int> serial;
+    /// How long the pointer rests before a tip comes up.
+    out property <duration> rest: 600ms;
+    public function show(words: string, at-x: length, at-y: length) {
+        self.text = words;
+        self.x = at-x;
+        self.y = at-y;
+        self.serial += 1;
+    }
+    public function hide() {
+        self.show("", 0, 0);
+    }
+}
+
+// A key a focused button or switch does not take. The window's keys
+// sit beside the panel, not over it, so a key a control turned away
+// would go nowhere: the control hands it on here, as a slider does,
+// and the window takes it as its own. Not Tab, Slint's move to the
+// next control, and not under a sheet, whose own keys sit over its
+// controls and take what they turn away.
+export global ButtonKeys {
+    // Set by the window.
+    in-out property <bool> sheet-up: false;
+    // Counted up, and the key.
+    in-out property <int> passed: 0;
+    in-out property <KeyEvent> passed-key;
+    // Whether `e` went on to the window.
+    public function pass(e: KeyEvent) -> bool {
+        if (ButtonKeys.sheet-up || e.text == Key.Tab || e.text == Key.Backtab) { return false; }
+        ButtonKeys.passed-key = e;
+        ButtonKeys.passed += 1;
+        return true;
+    }
+}
+
+// The panel's sections, one open at a time when the Settings sheet
+// asks: a section of the panel that opens, by its header or by a key,
+// says so here, and every other section of the panel then folds. Only
+// the tab on screen has its sections made, so the others are its own.
+export global Folds {
+    in-out property <bool> one-open: false;
+    // The sections numbered as they first open, the last to open, and
+    // a count of openings that the others watch.
+    in-out property <int> count: 0;
+    in-out property <int> opener: 0;
+    in-out property <int> opened: 0;
+    // A section opened by its header, for the panel to bring into
+    // view as the others fold: counted up at each of its moves, and
+    // where it is in the window.
+    in-out property <int> reveal: 0;
+    in-out property <length> reveal-y;
+    in-out property <length> reveal-height;
+    // Whether this reveal is the opening's first (the panel clears it
+    // as it reads it), and a count the
+    // panel puts up when the wheel moved it since the last: the
+    // section is let go of rather than pulled back from the wheel.
+    in-out property <bool> reveal-first;
+    in-out property <int> let-go: 0;
+}
+
+// A header dragged to move its section, by whichever stack holds it.
+// Esc while one is in hand puts it back: the window's keys see the Esc
+// and count it here, and the stack lets the drag go with nothing moved.
+export global SectionDrag {
+    // A stack has a header in hand: Esc is the drag's.
+    in-out property <bool> active: false;
+    in-out property <int> cancels: 0;
+}
+
+// What a number typed into a field comes to, as the Rust side reads
+// it (`entry.rs`): not `ok` when the text holds no number.
+export struct TypedNumber {
+    ok: bool,
+    value: float,
+}
+
+// The sliders' keys, one place for all of them: which slider holds
+// the keys, and the question a slider asks the others for the next or
+// the previous one, with comma and period or with Tab in its field.
+// The answer takes two of Slint's rounds of change handlers, both
+// within the press: in the first, every slider past the asker in its
+// column puts itself forward if it is nearer than the best so far; in
+// the second, the one left takes the focus or opens its field.
+export global SliderKeys {
+    // Whether the system scrolls naturally, content following the
+    // fingers, as a Mac does by default: a swipe up then comes as a
+    // scroll down, and a slider turns it back so it moves the way
+    // the fingers went. Set from the system's setting at the start,
+    // and before each wheel event where a touchpad's way differs
+    // from a wheel's.
+    in-out property <bool> natural: false;
+    // The slider with the keys, by its number, or 0. The picture does
+    // not take the keys at the pointer's crossing while one has them.
+    in-out property <int> holder: 0;
+    // The numbers handed out, one a slider.
+    in-out property <int> count: 0;
+    // The question, counted up at each asking.
+    in-out property <int> asked: 0;
+    in-out property <int> asker: 0;
+    in-out property <int> way: 1;
+    in-out property <bool> field: false;
+    in-out property <length> from-x;
+    in-out property <length> from-y;
+    in-out property <length> from-width;
+    // The nearest so far, by its number and its top.
+    in-out property <int> best: 0;
+    in-out property <length> best-y;
+    // Counted up once every slider has answered.
+    in-out property <int> settled: 0;
+    // A slider reached by a key, for the panel to scroll into view:
+    // counted up, and where it is in the window. Not `by-key` when
+    // the focused slider has only moved on the screen: the panel
+    // keeps it in view if the layout moved it, and lets it go if the
+    // wheel took it out of view.
+    in-out property <int> reveal: 0;
+    in-out property <bool> by-key: true;
+    in-out property <length> reveal-x;
+    in-out property <length> reveal-y;
+    in-out property <length> reveal-height;
+    // A key a focused slider does not take, for the window's own:
+    // counted up, and the key.
+    in-out property <int> passed: 0;
+    in-out property <KeyEvent> passed-key;
+}
+
+// The reading of typed numbers, one place for every field: the Rust
+// side answers both callbacks, so a slider's shown text and what is
+// typed over it are read by the same code.
+export global Typing {
+    // The shown text as a field starts it: its number alone, the +
+    // sign and the unit off ("+0.40 EV" edits as "0.40").
+    pure callback editable(string) -> string;
+    // What a typed text sets: its number over the scale, clamped to
+    // the minimum and the maximum.
+    pure callback parse(string, float, float, float) -> TypedNumber;
+    // Counted up each time a field lets go of the keyboard, however
+    // it closes: the window hands the keys back to its shortcuts, as
+    // a sheet does when it closes.
+    in-out property <int> done: 0;
+    // Counted up at each field opened. A field closing hands the keys
+    // back only while it is the last one opened, so a click from one
+    // field into another leaves the new one its focus.
+    in-out property <int> opened: 0;
+    // A field is open. A field taken away while open (its section
+    // gone with a tab) leaves this set with nobody to clear it:
+    // `close-all` does, and hands the keys back itself.
+    in-out property <bool> editing: false;
+    // Counted up to close whatever field is open.
+    in-out property <int> cancel: 0;
+    // The panel's text boxes focused (the filter's words, a custom
+    // aspect, the words that find a lens, a mask's name, and the
+    // frame's title and keywords): each counts itself in as it takes
+    // the focus and out as it loses it, so the order of the two
+    // between boxes does not matter. While above zero, the pointer
+    // crossing the picture leaves the keys with the box.
+    in-out property <int> boxes: 0;
+    // The words that find a lens have the focus: a list of lenses that
+    // comes meanwhile is held until they let go. Set by that box, and
+    // let go of by `close-all` and when the panel's tab is taken away,
+    // since a box destroyed with the focus says nothing itself.
+    in-out property <bool> lens-filter: false;
+    public function box-focus(has: bool) {
+        self.boxes = has ? self.boxes + 1 : max(0, self.boxes - 1);
+    }
+    // Close the open field, if any, typed text not counting: for a
+    // click on a control that takes no focus (a tab, a swatch, the
+    // curve, a section's header), and for a tab or a mask target
+    // changed under the field.
+    // A focused slider or text box lets go of the keys the same way.
+    public function close-all() {
+        self.lens-filter = false;
+        if (self.editing) {
+            self.editing = false;
+            self.cancel += 1;
+            self.done += 1;
+        } else if (SliderKeys.holder != 0) {
+            SliderKeys.holder = 0;
+            self.done += 1;
+        } else if (self.boxes > 0) {
+            // A box taken away while focused says nothing itself.
+            self.boxes = 0;
+            self.done += 1;
+        }
+    }
+}
+
+// The keys as the window's own last saw them, counted up at each that
+// goes down or up: for a held press (`CurveEditor`) that follows them,
+// which the window's keys cannot reach otherwise.
+export global HeldKeys {
+    in-out property <int> count: 0;
+    in-out property <KeyboardModifiers> modifiers;
+}

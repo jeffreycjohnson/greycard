@@ -21,7 +21,7 @@ use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, save_edit, show_folds, time_moves};
 use crate::panel::mask::{ask_for, chosen_shape, show_shape};
-use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines};
+use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines, source_outline};
 use crate::panel::viewport::{
     display_key, drawn_kind, effective_zoom, picture_up, proof_settings, settle_source_size,
     show_crop_on_view, show_hover, show_source_shape, source_known, source_to_view, sync_display,
@@ -1202,10 +1202,12 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         // `Renderer::new` of theirs does: the same
                         // picture whatever the timing, which the
                         // viewport's own tests hold every variant to.
+                        // `GREYCARD_SHADER_VARIANTS` overrides the window's
+                        // choice, to tell a driver's fault apart.
                         renderer.set_variant_build(if cfg!(test) {
                             crate::render::VariantBuild::Off
                         } else {
-                            crate::render::VariantBuild::Behind
+                            variant_build_said()
                         });
                         st.develop.renderer = Some(renderer);
                         st.develop.lut_for = None;
@@ -1449,6 +1451,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     let (edge, feather) = shown_outlines(st, &app, &edit);
                     if app.get_patch_outline() != edge {
                         app.set_patch_outline(edge.into());
+                    }
+                    // Where a heal or clone takes from, drawn as its edge is.
+                    let from = source_outline(st, &app, &edit);
+                    if app.get_patch_source_outline() != from {
+                        app.set_patch_source_outline(from.into());
                     }
                     // Those whose fills are still to come, on any tab.
                     let waiting = pending_outlines(st, &app, &edit);
@@ -3456,8 +3463,73 @@ pub(crate) fn size_text(width: u32, height: u32) -> String {
     format!("{width} \u{d7} {height} \u{b7} {mp} MP")
 }
 
+/// The variable that says when the viewport builds its shader's
+/// variants: a diagnostic, for a driver that might not take them.
+const SHADER_VARIANTS: &str = "GREYCARD_SHADER_VARIANTS";
+
+/// [`SHADER_VARIANTS`]'s value read: `Ok(None)` unset, `Ok(Some(_))`
+/// the build it names, whatever its case, and `Err(())` a value it
+/// does not know.
+fn shader_variants(value: Option<&str>) -> Result<Option<crate::render::VariantBuild>, ()> {
+    use crate::render::VariantBuild;
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" => Ok(Some(VariantBuild::Off)),
+        "at-once" => Ok(Some(VariantBuild::AtOnce)),
+        "behind" => Ok(Some(VariantBuild::Behind)),
+        _ => Err(()),
+    }
+}
+
+/// The window's variant build: behind the frames unless
+/// [`SHADER_VARIANTS`] says otherwise, read here once and said in the
+/// log.
+fn variant_build_said() -> crate::render::VariantBuild {
+    use crate::render::VariantBuild;
+    let value = std::env::var_os(SHADER_VARIANTS).map(|v| v.to_string_lossy().into_owned());
+    let (build, chosen) = match shader_variants(value.as_deref()) {
+        Ok(Some(build)) => (build, true),
+        Ok(None) => (VariantBuild::Behind, false),
+        Err(()) => {
+            tracing::warn!(
+                "{SHADER_VARIANTS}={:?} is not off, at-once, or behind; left at behind",
+                value.unwrap_or_default()
+            );
+            (VariantBuild::Behind, false)
+        }
+    };
+    let how = match build {
+        VariantBuild::Off => "off, every draw through the full shader",
+        VariantBuild::AtOnce => "built at once, the frame waiting for them",
+        VariantBuild::Behind => "built behind the frames",
+    };
+    if chosen {
+        tracing::info!("viewport: shader variants {how} ({SHADER_VARIANTS})");
+    } else {
+        tracing::info!("viewport: shader variants {how}");
+    }
+    build
+}
+
 #[cfg(test)]
 mod tests {
+    /// `GREYCARD_SHADER_VARIANTS`: unset and unknown leave the window's
+    /// choice, each value names its build, whatever its case.
+    #[test]
+    fn shader_variants_reads_its_values() {
+        use super::shader_variants as read;
+        use crate::render::VariantBuild;
+        assert_eq!(read(None), Ok(None));
+        assert_eq!(read(Some("off")), Ok(Some(VariantBuild::Off)));
+        assert_eq!(read(Some("at-once")), Ok(Some(VariantBuild::AtOnce)));
+        assert_eq!(read(Some("behind")), Ok(Some(VariantBuild::Behind)));
+        assert_eq!(read(Some("OFF")), Ok(Some(VariantBuild::Off)));
+        assert_eq!(read(Some(" At-Once ")), Ok(Some(VariantBuild::AtOnce)));
+        assert_eq!(read(Some("on")), Err(()));
+        assert_eq!(read(Some("")), Err(()));
+    }
     /// Slint's defaults ask for a transparent window; the hook we hand
     /// it takes that back and leaves the rest.
     #[test]

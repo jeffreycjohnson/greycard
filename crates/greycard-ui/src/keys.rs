@@ -457,7 +457,7 @@ pub(crate) const TABLE: &[Group] = &[
         ],
     },
     // A focused slider's own (`EditSlider` in greycard-slint's
-    // `ui/controls.slint`), not the handler's: no chords, and the
+    // `ui/kit/slider.slint`), not the handler's: no chords, and the
     // window has these keys back once no slider has the focus.
     Group {
         // Keys sheet: a heading

@@ -622,6 +622,12 @@ pub(crate) fn carry(
     st.views.thumb_made = thumb_made;
     st.views.thumb_asked = thumb_asked;
     st.views.thumb_failed = thumb_failed;
+    // Each stamp goes with the picture it is of (`deliver::newest`); a
+    // gone cell's goes with it.
+    st.views.answer_began = std::mem::take(&mut st.views.answer_began)
+        .into_iter()
+        .filter_map(|((frame, i), at)| Some(((frame, to_new(i)?), at)))
+        .collect();
     st.views.cells_by_file = crate::stacks::by_file(&cells, st.files.len());
     st.cells = cells;
     // With the cells back: the frame is a path again.
@@ -647,6 +653,7 @@ pub(crate) fn list(st: &mut State) {
     st.views.pictures.clear();
     st.views.saved_since.clear();
     st.views.asked_again.clear();
+    st.views.answer_began.clear();
 }
 
 #[cfg(test)]

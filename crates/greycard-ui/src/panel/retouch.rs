@@ -83,6 +83,17 @@ pub(crate) fn patch_outlines(
     patch: &Patch,
     map: &ViewMap,
 ) -> (String, String) {
+    patch_outlines_at(shape, patch, map, [0.0, 0.0])
+}
+
+/// [`patch_outlines`] with every point moved by `by`, in the picture's
+/// units, before it is mapped: the same rings, so the cache is shared.
+pub(crate) fn patch_outlines_at(
+    shape: &mut Option<PatchShape>,
+    patch: &Patch,
+    map: &ViewMap,
+    by: [f32; 2],
+) -> (String, String) {
     let key = (patch.stroke_list(), patch.feather);
     if shape.as_ref().is_none_or(|s| s.key != key) {
         let strokes: Vec<(Vec<(f32, f32)>, f32)> = key
@@ -116,7 +127,11 @@ pub(crate) fn patch_outlines(
     let mapped = |rings: &[Vec<(f32, f32)>]| {
         let on_view: Vec<Vec<(f32, f32)>> = rings
             .iter()
-            .map(|ring| ring.iter().map(|&(u, v)| map.to_view(u, v)).collect())
+            .map(|ring| {
+                ring.iter()
+                    .map(|&(u, v)| map.to_view(u + by[0], v + by[1]))
+                    .collect()
+            })
             .collect();
         outline::commands(&on_view)
     };
@@ -141,6 +156,24 @@ pub(crate) fn patch_handles(st: &State, app: &App, edit: &Edit) -> Vec<crate::Pt
             v.into_iter().map(|(x, y)| crate::Pt { x, y }).collect()
         }
         _ => Vec::new(),
+    }
+}
+
+/// The chosen heal or clone's outline moved to its source, as a
+/// Path's commands, while the Retouch tab shows: what the source
+/// covers, beside the destination's own edge. Empty for a patch with
+/// no source (a Fill).
+pub(crate) fn source_outline(st: &mut State, app: &App, edit: &Edit) -> String {
+    if app.get_panel_tab() != "Retouch" || !source_known(st) {
+        return String::new();
+    }
+    let map = ViewMap::of(st, app);
+    let patch = usize::try_from(app.get_patch())
+        .ok()
+        .and_then(|i| edit.retouch.patches.get(i));
+    match patch.and_then(|p| p.source.map(|s| (p, s))) {
+        Some((p, s)) => patch_outlines_at(&mut st.develop.patch_shape, p, &map, s).0,
+        None => String::new(),
     }
 }
 
@@ -811,6 +844,7 @@ mod tests {
     use std::rc::Rc;
 
     use crate::ai::Engine;
+    use crate::panel::viewport::ViewMap;
     use crate::testing::{press, retouch_state, window};
     use crate::{App, Shared};
     use greycard_edit::retouch::{Method as RetouchMethod, Patch};
@@ -1461,6 +1495,132 @@ mod tests {
         assert_eq!(handles.len(), 2, "its center and its source");
         assert!(handles.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
         assert!(!edge.is_empty() && !edge.contains("NaN"));
+    }
+
+    /// A heal's or clone's source is outlined as its destination is,
+    /// moved by the offset, under a zoom and a rotation, for a spot and
+    /// for a brushed stroke; the dots stay where they were, and a Fill,
+    /// which has no source, draws none.
+    #[test]
+    fn a_source_is_outlined_as_the_destination_is_moved_by_the_offset() {
+        let app = window(1);
+        let (state, _worker) = retouch_state(&app);
+        let offset = [0.2, 0.1];
+        let spot = |id| Patch {
+            id,
+            method: RetouchMethod::Clone,
+            points: vec![[0.3, 0.4]],
+            source: Some(offset),
+            radius: 0.05,
+            feather: 0.3,
+            ..Default::default()
+        };
+        let brushed = |id| Patch {
+            id,
+            method: RetouchMethod::Heal,
+            points: vec![[0.2, 0.3], [0.3, 0.35], [0.4, 0.3]],
+            source: Some(offset),
+            radius: 0.04,
+            ..Default::default()
+        };
+        {
+            let mut st = state.borrow_mut();
+            st.develop.source_size = (400, 300);
+            st.develop.image_size = (400, 300);
+            st.develop.zoom = 2.0;
+            st.develop.edit.geometry.angle = 5.0;
+            st.develop.retouching = Some(RetouchMethod::Clone);
+            let fill = Patch {
+                id: 3,
+                method: RetouchMethod::Fill,
+                points: vec![[0.5, 0.5]],
+                radius: 0.05,
+                ..Default::default()
+            };
+            st.develop.edit.retouch.patches = vec![spot(1), brushed(2), fill];
+            crate::panel::edit::show_edit(&st, &st.develop.edit, &app, None);
+            super::show_patches(&st, &st.develop.edit, &app);
+        }
+        app.set_panel_tab("Retouch".into());
+        for i in 0..2 {
+            app.set_patch(i);
+            let (from, handles, want, destination) = {
+                let mut st = state.borrow_mut();
+                let edit = st.develop.edit.clone();
+                let map = ViewMap::of(&st, &app);
+                let p = &edit.retouch.patches[i as usize];
+                // The reference: the same patch with its points moved,
+                // as a patch of its own, outlined as any is.
+                let mut moved = p.clone();
+                moved.source = None;
+                let mut strokes = moved.stroke_list();
+                for k in &mut strokes {
+                    for q in &mut k.points {
+                        *q = [q[0] + offset[0], q[1] + offset[1]];
+                    }
+                }
+                moved.set_strokes(strokes);
+                let want = super::patch_outlines(&mut None, &moved, &map).0;
+                let destination = super::patch_outlines(&mut None, p, &map).0;
+                let handles = super::patch_handles(&st, &app, &edit);
+                (
+                    super::source_outline(&mut st, &app, &edit),
+                    handles,
+                    want,
+                    destination,
+                )
+            };
+            assert!(!from.is_empty() && !from.contains("NaN"), "patch {i}");
+            // The contour walks its grid from a corner, so the same shape
+            // shifted by other than a cell can start elsewhere and round
+            // a tie the other way. Compare the geometry, not the text.
+            let pts = |s: &str| {
+                let n: Vec<f32> = s
+                    .split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
+                    .filter(|w| !w.is_empty())
+                    .map(|w| w.parse().unwrap())
+                    .collect();
+                let mut p: Vec<(i32, i32)> = n
+                    .chunks(2)
+                    .map(|q| ((q[0] * 10.0) as i32, (q[1] * 10.0) as i32))
+                    .collect();
+                p.sort();
+                p.dedup();
+                p
+            };
+            let want = pts(&want);
+            let got = pts(&from);
+            assert_eq!(got.len(), want.len(), "patch {i}: same outline");
+            assert!(
+                got.iter()
+                    .zip(&want)
+                    .all(|(a, b)| (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1),
+                "patch {i}: destination plus the offset"
+            );
+            assert_ne!(
+                pts(&from),
+                pts(&destination),
+                "patch {i}: not on the destination"
+            );
+            // The dot is where it was: the source's center on the view.
+            let st = state.borrow();
+            let map = ViewMap::of(&st, &app);
+            let c = st.develop.edit.retouch.patches[i as usize].center();
+            let at = map.to_view(c[0] + offset[0], c[1] + offset[1]);
+            assert_eq!(handles.len(), 2, "patch {i}");
+            assert_eq!((handles[1].x, handles[1].y), at, "patch {i}: the dot");
+        }
+        app.set_patch(2);
+        let mut st = state.borrow_mut();
+        let edit = st.develop.edit.clone();
+        assert!(super::source_outline(&mut st, &app, &edit).is_empty());
+        // Not drawn when Retouch is not the open section.
+        drop(st);
+        app.set_patch(0);
+        app.set_panel_tab("Color".into());
+        let mut st = state.borrow_mut();
+        let edit = st.develop.edit.clone();
+        assert!(super::source_outline(&mut st, &app, &edit).is_empty());
     }
 
     /// A patch's row under the pointer draws that patch's outline as

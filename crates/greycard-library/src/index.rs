@@ -198,6 +198,9 @@ pub struct Report {
     /// after the stall as not read and finished, and a share whose disks
     /// were waking was left indexed in part until some later pass came.
     pub unanswered: Option<PathBuf>,
+    /// Files this pass left unread because a read of them went
+    /// unanswered: given up on, not counted among the files looked at.
+    pub given_up: usize,
 }
 
 /// A file at a path the index knew, rewritten in place so its content
@@ -245,6 +248,7 @@ impl Report {
         if other.unanswered.is_some() {
             self.unanswered = other.unanswered;
         }
+        self.given_up += other.given_up;
     }
 }
 
@@ -557,6 +561,31 @@ fn read_far<T: Send + 'static>(
         }
         None => read(path),
     }
+}
+
+/// Files a pass gave up on for no answer, by their size and time when
+/// they were (`None` while no stat of one has answered): left by the
+/// passes after until either changes, or their root is taken out. Kept
+/// for the process, not the connection, as the reads given up on are
+/// (`far`): the editor's passes run on a lane whose connection goes with
+/// a pass set aside, and the next pass opens one of its own.
+static GIVEN_UP: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Option<(u64, i64)>>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// [`GIVEN_UP`], locked: never held across a read.
+pub(crate) fn given_up_files()
+-> std::sync::MutexGuard<'static, std::collections::BTreeMap<PathBuf, Option<(u64, i64)>>> {
+    GIVEN_UP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A file's size and modified time, under the network mount's limit when
+/// the pass has one. The only stat a pass makes of a file it has given up
+/// on.
+fn stat_size_mtime(path: &Path) -> std::io::Result<(u64, i64)> {
+    #[cfg(any(test, feature = "fixtures"))]
+    crate::fixture::held_read(path);
+    let meta = std::fs::metadata(path)?;
+    Ok((meta.len(), mtime_of(&meta)))
 }
 
 /// Whether the index holds rows in this folder or under it.
@@ -1011,6 +1040,97 @@ impl Library {
         self.index_folder_far(dir, progress, stop, far.as_ref(), given_up)
     }
 
+    /// Forget the files given up on under `root`, canonical as the index
+    /// keys it, so the next pass reads them again: a root taken out of
+    /// the library. Nothing is asked of the disk: the indexer's thread
+    /// calls it for a root whose share may be gone.
+    pub fn forget_given_up(&mut self, root: &Path) {
+        given_up_files().retain(|p, _| !p.starts_with(root));
+    }
+
+    /// The files given up on for this pass, and those remembered from
+    /// earlier passes whose size and time are unchanged. A remembered
+    /// file is one stat, never a read; one that has changed is let go to
+    /// be read by this pass. One given up on now is compared from the
+    /// stat made here, not its row's: a file rewritten since its row was
+    /// made would differ from it every pass, and be read, and stall,
+    /// every pass. With no stat answering, the first that does is it.
+    /// The map is not held across a stat.
+    fn given_up_for_pass(
+        &self,
+        dir: &Path,
+        files: &[PathBuf],
+        given_up: &[PathBuf],
+        far: Option<&Far>,
+    ) -> Vec<PathBuf> {
+        let listed: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
+        // A file gone from the folder's listing is no longer one to
+        // leave: a pass would not see it anyway.
+        let remembered: Vec<(PathBuf, Option<(u64, i64)>)> = {
+            let mut all = given_up_files();
+            all.retain(|p, _| p.parent() != Some(dir) || listed.contains(p.as_path()));
+            all.iter()
+                .filter(|(p, _)| p.parent() == Some(dir))
+                .map(|(p, was)| (p.clone(), *was))
+                .collect()
+        };
+        let mut skip: Vec<PathBuf> = given_up
+            .iter()
+            .filter(|p| listed.contains(p.as_path()))
+            .cloned()
+            .collect();
+        let new: Vec<PathBuf> = skip
+            .iter()
+            .filter(|p| !remembered.iter().any(|(r, _)| r == *p))
+            .cloned()
+            .collect();
+        if remembered.is_empty() && new.is_empty() {
+            return skip;
+        }
+        // The stat is asked under a Far of its own: one that goes
+        // unanswered must not hold this pass's other reads, which the
+        // pass's own Far would do.
+        let stat_far = far.map(Far::detached);
+        let stat = |p: &Path| read_far(stat_far.as_ref(), p, stat_size_mtime).ok();
+        let mut changed = Vec::new();
+        let mut baselines = Vec::new();
+        for (path, was) in remembered {
+            match (was, stat(&path)) {
+                // Changed, but given up on by this walk: still left, and
+                // its baseline kept, so the passes after see the change.
+                // Let go here, a leg after would take the new size and
+                // time for its baseline, and the change would never be
+                // read.
+                (Some(was), Some(now)) if was != now && !skip.contains(&path) => changed.push(path),
+                // The first stat since it was given up on: its baseline.
+                (None, Some(now)) => baselines.push((path, Some(now))),
+                _ => {
+                    if !skip.contains(&path) {
+                        skip.push(path)
+                    }
+                }
+            }
+        }
+        // Given up on by this walk or folder pass: left for the rest of
+        // it, and remembered for the passes after.
+        let new: Vec<_> = new.into_iter().map(|p| (stat(&p), p)).collect();
+        let mut all = given_up_files();
+        for path in &changed {
+            all.remove(path);
+        }
+        // Only those still there: a root taken out meanwhile is forgotten.
+        for (path, now) in baselines {
+            if let Some(was) = all.get_mut(&path) {
+                *was = now;
+                skip.push(path);
+            }
+        }
+        for (now, path) in new {
+            all.insert(path, now);
+        }
+        skip
+    }
+
     /// [`Library::index_folder_until`] with its reads over a network
     /// mount's limit, when `far` says it is on one.
     fn index_folder_far(
@@ -1100,6 +1220,7 @@ impl Library {
                     .unwrap_or(false)
         };
         let files: Vec<PathBuf> = files.into_iter().filter(|p| !hdr(p)).collect();
+        let skipped = self.given_up_for_pass(&dir, &files, given_up, far);
         let live_before: HashSet<Vec<u8>> = existing
             .iter()
             .filter(|(_, r)| !r.missing)
@@ -1126,7 +1247,7 @@ impl Library {
             stop,
             far,
             takes,
-            given_up,
+            &skipped,
             &read,
         )?;
         // One half of a rename: this folder gone with its files, or
@@ -1385,8 +1506,13 @@ impl Library {
             // looked at again, and unchanged to the second look: counted
             // once, as whatever the first look found them.
             let mut one = one;
-            if let Some(partial) = walk.partial.take() {
+            if let Some(mut partial) = walk.partial.take() {
                 one.unchanged = one.unchanged.saturating_sub(partial.seen());
+                one.given_up = one.given_up.saturating_sub(partial.given_up);
+                // A set: a folder of thousands of files that fail lists
+                // an error a file, in each leg.
+                let said: HashSet<&(PathBuf, String)> = one.errors.iter().collect();
+                partial.errors.retain(|e| !said.contains(e));
                 one.add(partial);
             }
             if one.stopped {
@@ -2265,6 +2391,7 @@ fn index_paths(
         // asked again (nor read ahead).
         if given_up.contains(path) {
             existing.remove(&key);
+            report.given_up += 1;
             report.errors.push((
                 path.clone(),
                 "no answer from the network mount; given up on".into(),
@@ -4885,6 +5012,8 @@ pub(crate) mod tests {
     /// was, and the walk goes on past it to the end.
     #[test]
     fn a_file_that_never_answers_in_time_is_given_up_and_the_walk_goes_on() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
         let root = scratch("net-bad-sector");
         let days: Vec<PathBuf> = (0..3).map(|d| root.join(format!("day{d}"))).collect();
         for (d, day) in days.iter().enumerate() {
@@ -4894,14 +5023,16 @@ pub(crate) mod tests {
             }
         }
         let bad = canonical(&days[1].join("f1.tif")).unwrap();
-        let limit = Duration::from_secs(2);
-        let mut lib = over_network(&root, limit, 2);
-        let b = bad.clone();
+        let mut lib = over_network(&root, Duration::from_secs(2), 2);
+        // Held until let go, not slept past the limit: a sleep's margin
+        // over it is one a loaded machine's late waiter can eat.
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, b) = (asleep.clone(), bad.clone());
         let _holding = hold(
             &root,
             Arc::new(move |p: &Path| {
-                if p == b {
-                    std::thread::sleep(limit + Duration::from_millis(300));
+                while a.load(SeqCst) && p == b {
+                    std::thread::sleep(Duration::from_millis(5));
                 }
             }),
         );
@@ -4913,9 +5044,13 @@ pub(crate) mod tests {
                 Some(bad.as_path()),
                 "{time}: {r:?}"
             );
+            // Back, then asleep again before the next pass asks it.
+            asleep.store(false, SeqCst);
             settled(&root);
+            asleep.store(true, SeqCst);
         }
         let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        asleep.store(false, SeqCst);
         assert!(!done.stopped && done.unanswered.is_none(), "{done:?}");
         assert_eq!(done.added, 8, "{done:?}");
         assert_eq!(done.errors.len(), 1, "{done:?}");
@@ -4923,6 +5058,299 @@ pub(crate) mod tests {
         assert_eq!(done.missing, 0, "{done:?}");
         assert!(lib.by_path(&bad).unwrap().is_none());
         settled(&root);
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A file given up on for no answer is left alone by the passes
+    /// after it: one stat to see whether its size or time changed, no
+    /// read, and counted as given up in the report. Touched, the next
+    /// pass reads it; its root taken out and added again, it is asked as
+    /// it is.
+    #[test]
+    fn a_given_up_file_is_left_until_it_changes_or_is_read_again() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let dir = scratch("net-given-up-kept");
+        let bad = dir.join("bad.tif");
+        let other = dir.join("other.tif");
+        write_frame(&bad, &R5, 1);
+        write_frame(&other, &R6, 2);
+        let mut lib = over_network(&dir, Duration::from_secs(1), 2);
+        let bad = canonical(&bad).unwrap();
+        // The pass that gave it up: not read, its row left as it was.
+        let report = lib
+            .index_folder_giving_up(&dir, &mut quiet(), &|| false, std::slice::from_ref(&bad))
+            .unwrap();
+        assert_eq!(
+            (report.given_up, report.added, report.errors.len()),
+            (1, 1, 1),
+            "{report:?}"
+        );
+        // The next pass leaves it: the one file read is the other's stat.
+        let read = lib.files_read.load(Relaxed);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(
+            (report.given_up, report.added, report.unchanged),
+            (1, 0, 1),
+            "{report:?}"
+        );
+        assert_eq!(lib.files_read.load(Relaxed) - read, 1, "not read again");
+        assert!(lib.by_path(&bad).unwrap().is_none());
+        // Touched, with a different size: read again on the next pass.
+        let data: Vec<u16> = (0..8 * 8 * 3).map(|i| i as u16).collect();
+        crate::fixture::write_frame_of(&bad, &R5, 8, 8, &data);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!((report.given_up, report.added), (0, 1), "{report:?}");
+        // Given up again, it is left again; its root taken out of the
+        // library (the indexer forgets it so) and added again, it is read.
+        let report = lib
+            .index_folder_giving_up(&dir, &mut quiet(), &|| false, std::slice::from_ref(&bad))
+            .unwrap();
+        assert_eq!(report.given_up, 1, "{report:?}");
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!((report.given_up, report.unchanged), (1, 1), "{report:?}");
+        lib.forget_given_up(&dir);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!((report.given_up, report.unchanged), (0, 2), "{report:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A walk over a share gives a file up for its own pass; the next
+    /// walk, made from the root as the timer's is, leaves it too, by its
+    /// size and time once a stat of it answers.
+    #[test]
+    fn the_walk_after_one_that_gave_a_file_up_leaves_it() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+        let root = scratch("net-given-up-next-walk");
+        let day = root.join("day");
+        std::fs::create_dir_all(&day).unwrap();
+        let bad = day.join("bad.tif");
+        write_frame(&bad, &R5, 1);
+        write_frame(&day.join("other.tif"), &R6, 2);
+        let mut lib = over_network(&root, Duration::from_millis(500), 2);
+        // Its row from before it went bad, as a share's indexed files have.
+        lib.index_folder(&day, &mut quiet()).unwrap();
+        let bad = canonical(&bad).unwrap();
+        // Held until let go, not slept past the limit: a sleep's margin
+        // over it is one a loaded machine's late waiter can eat.
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, b) = (asleep.clone(), bad.clone());
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                while a.load(SeqCst) && p == b {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let mut walk = lib.tree_walk(&root).unwrap();
+        for time in 1..=GIVE_UP_AFTER {
+            let r = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+            assert_eq!(
+                r.unanswered.as_deref(),
+                Some(bad.as_path()),
+                "{time}: {r:?}"
+            );
+            // Back, then asleep again before the next pass asks it.
+            asleep.store(false, SeqCst);
+            settled(&root);
+            asleep.store(true, SeqCst);
+        }
+        let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert_eq!((done.given_up, done.added), (1, 0), "{done:?}");
+        // A fresh walk, as the next tick makes, does not ask it again.
+        asleep.store(false, SeqCst);
+        settled(&root);
+        let mut next = lib.tree_walk(&root).unwrap();
+        let again = lib.walk_until(&mut next, &mut quiet(), &|| false).unwrap();
+        assert!(!again.stopped && again.unanswered.is_none(), "{again:?}");
+        assert_eq!((again.given_up, again.added), (1, 0), "{again:?}");
+        assert_eq!(again.errors.len(), 1, "{again:?}");
+        // Its root taken out and added again, the walk reads it.
+        lib.forget_given_up(&root);
+        let mut asked = lib.tree_walk(&root).unwrap();
+        let report = lib.walk_until(&mut asked, &mut quiet(), &|| false).unwrap();
+        assert_eq!((report.given_up, report.unchanged), (0, 2), "{report:?}");
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A file rewritten since its row was made, then given up on, is
+    /// left by the next pass too: what it is compared with is its size
+    /// and time when it was given up on, not its row's, which would have
+    /// it read, and stall, every pass.
+    #[test]
+    fn a_given_up_file_newer_than_its_row_is_left_too() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let dir = scratch("net-given-up-stale-row");
+        let bad = dir.join("bad.tif");
+        write_frame(&bad, &R5, 1);
+        write_frame(&dir.join("other.tif"), &R6, 2);
+        let mut lib = over_network(&dir, Duration::from_secs(1), 2);
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let bad = canonical(&bad).unwrap();
+        let data: Vec<u16> = (0..8 * 8 * 3).map(|i| i as u16).collect();
+        crate::fixture::write_frame_of(&bad, &R5, 8, 8, &data);
+        let report = lib
+            .index_folder_giving_up(&dir, &mut quiet(), &|| false, std::slice::from_ref(&bad))
+            .unwrap();
+        assert_eq!(report.given_up, 1, "{report:?}");
+        let read = lib.files_read.load(Relaxed);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!((report.given_up, report.changed), (1, 0), "{report:?}");
+        assert_eq!(lib.files_read.load(Relaxed) - read, 1, "not read again");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A file that changes while the walk that gave it up is still taken
+    /// up, leg after leg, is read by the next pass: the walk's legs leave
+    /// it and keep the size and time it was given up at.
+    #[test]
+    fn a_given_up_file_changed_during_its_walk_is_read_by_the_next_pass() {
+        let dir = scratch("net-given-up-changed-in-walk");
+        let bad = dir.join("bad.tif");
+        write_frame(&bad, &R5, 1);
+        write_frame(&dir.join("other.tif"), &R6, 2);
+        let mut lib = over_network(&dir, Duration::from_secs(1), 2);
+        let bad = canonical(&bad).unwrap();
+        let leg = |lib: &mut Library| {
+            lib.index_folder_giving_up(&dir, &mut quiet(), &|| false, std::slice::from_ref(&bad))
+                .unwrap()
+        };
+        assert_eq!(leg(&mut lib).given_up, 1);
+        let data: Vec<u16> = (0..8 * 8 * 3).map(|i| i as u16).collect();
+        crate::fixture::write_frame_of(&bad, &R5, 8, 8, &data);
+        // Two more legs of the same walk: still left.
+        assert_eq!(leg(&mut lib).given_up, 1);
+        assert_eq!(leg(&mut lib).given_up, 1);
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!((report.given_up, report.added), (0, 1), "{report:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A file given up on by a pass on one connection is left by a pass
+    /// on another: the editor's passes run on a lane whose connection
+    /// goes with a pass set aside, and the next pass opens its own.
+    #[test]
+    fn a_given_up_file_is_left_by_the_next_connection_too() {
+        let dir = scratch("net-given-up-next-connection");
+        let bad = dir.join("bad.tif");
+        write_frame(&bad, &R5, 1);
+        write_frame(&dir.join("other.tif"), &R6, 2);
+        let bad = canonical(&bad).unwrap();
+        let mut lib = over_network(&dir, Duration::from_secs(1), 2);
+        let report = lib
+            .index_folder_giving_up(&dir, &mut quiet(), &|| false, std::slice::from_ref(&bad))
+            .unwrap();
+        assert_eq!(report.given_up, 1, "{report:?}");
+        // A pass on another connection leaves it too.
+        let mut next = over_network(&dir, Duration::from_secs(1), 2);
+        let report = next.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!((report.given_up, report.added), (1, 1), "{report:?}");
+        // Taken out of the library, its root's files are asked again.
+        lib.forget_given_up(&dir);
+        let report = next.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!((report.given_up, report.added), (0, 1), "{report:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A stat of a given-up file stuck on one share holds that share's
+    /// stats alone: a given-up file under another root is still asked
+    /// whether it changed, and changed, read.
+    #[test]
+    fn a_stuck_given_up_stat_holds_its_own_share_alone() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+        let (one, two) = (
+            scratch("net-given-up-stuck-one"),
+            scratch("net-given-up-stuck-two"),
+        );
+        for dir in [&one, &two] {
+            write_frame(&dir.join("bad.tif"), &R5, 1);
+            write_frame(&dir.join("other.tif"), &R6, 2);
+        }
+        let (bad_one, bad_two) = (one.join("bad.tif"), two.join("bad.tif"));
+        let limit = Duration::from_millis(300);
+        let mut lib_two = over_network(&two, limit, 2);
+        let report = lib_two
+            .index_folder_giving_up(
+                &two,
+                &mut quiet(),
+                &|| false,
+                std::slice::from_ref(&bad_two),
+            )
+            .unwrap();
+        assert_eq!(report.given_up, 1, "{report:?}");
+        let mut lib_one = over_network(&one, limit, 2);
+        // The first share's stat of its given-up file does not answer.
+        let asleep = Arc::new(AtomicBool::new(true));
+        let (a, b) = (asleep.clone(), bad_one.clone());
+        let _holding = hold(
+            &one,
+            Arc::new(move |p: &Path| {
+                let until = Instant::now() + Duration::from_secs(10);
+                while a.load(SeqCst) && p == b && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let report = lib_one
+            .index_folder_giving_up(
+                &one,
+                &mut quiet(),
+                &|| false,
+                std::slice::from_ref(&bad_one),
+            )
+            .unwrap();
+        assert_eq!(report.given_up, 1, "{report:?}");
+        let stats_of = |dir: &Path| Far::new(crate::NetworkReads::default(), dir).detached();
+        assert!(stats_of(&one).stalled() && !stats_of(&two).stalled());
+        // The other share's file, changed, is read while that stat is out.
+        let data: Vec<u16> = (0..8 * 8 * 3).map(|i| i as u16).collect();
+        crate::fixture::write_frame_of(&bad_two, &R5, 8, 8, &data);
+        let report = lib_two.index_folder(&two, &mut quiet()).unwrap();
+        assert_eq!((report.given_up, report.added), (0, 1), "{report:?}");
+        asleep.store(false, SeqCst);
+        greycard_core::testing::remove_dir_retry(&one);
+        greycard_core::testing::remove_dir_retry(&two);
+    }
+
+    /// A folder's pass stopped partway and taken up again says a file
+    /// given up on once, not once a leg.
+    #[test]
+    fn a_given_up_file_is_said_once_when_its_folder_is_taken_up() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+        let root = scratch("net-given-up-taken-up");
+        let day = root.join("day");
+        std::fs::create_dir_all(&day).unwrap();
+        for (name, seed) in [("bad.tif", 1), ("other.tif", 2), ("slow.tif", 3)] {
+            write_frame(&day.join(name), &R5, seed);
+        }
+        let (bad, slow) = (day.join("bad.tif"), day.join("slow.tif"));
+        let mut lib = over_network(&root, Duration::from_millis(500), 2);
+        lib.index_folder_giving_up(&day, &mut quiet(), &|| false, std::slice::from_ref(&bad))
+            .unwrap();
+        let asleep = Arc::new(AtomicBool::new(true));
+        let a = asleep.clone();
+        let _holding = hold(
+            &root,
+            Arc::new(move |p: &Path| {
+                let until = Instant::now() + Duration::from_secs(10);
+                while a.load(SeqCst) && p == slow && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+        );
+        let mut walk = lib.tree_walk(&root).unwrap();
+        let first = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(first.stopped && first.unanswered.is_some(), "{first:?}");
+        asleep.store(false, SeqCst);
+        settled(&root);
+        let done = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert!(!done.stopped, "{done:?}");
+        assert_eq!((done.given_up, done.errors.len()), (1, 1), "{done:?}");
         greycard_core::testing::remove_dir_retry(&root);
     }
 

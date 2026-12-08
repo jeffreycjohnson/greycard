@@ -277,6 +277,9 @@ fn move_into(
             let names = gcd.parent().map_or(&[][..], |d| folders.names(d));
             asides.extend(greycard_edit::asides_among(&gcd, names));
         }
+        let shared = (!companions.is_empty())
+            .then(|| delete::shared_xmp(raw, &companions, &mut folders))
+            .flatten();
         let theirs: Vec<PathBuf> = companions
             .iter()
             .flat_map(|c| {
@@ -284,11 +287,7 @@ fn move_into(
                     .into_iter()
                     .chain(greycard_edit_io::xmp::paths_of(c))
             })
-            .chain(
-                (!companions.is_empty())
-                    .then(|| delete::shared_xmp(raw, &companions, &mut folders))
-                    .flatten(),
-            )
+            .chain(shared.clone())
             .collect();
         let beside: Vec<(PathBuf, PathBuf)> = sidecar
             .iter()
@@ -393,21 +392,26 @@ fn move_into(
         moved.files.push(i);
         moved.to.push(dest.clone());
         arrived.push(dest.clone());
+        // The companions that stayed, their rename having failed.
+        let mut left: Vec<PathBuf> = Vec::new();
         for c in &companions {
-            let Some(n) = c.file_name() else {
-                continue;
-            };
-            let to = dir.join(n);
-            match std::fs::rename(c, &to) {
-                Ok(()) => {
-                    arrived.push(to.clone());
-                    moved.companions.push((c.clone(), to));
-                }
-                Err(e) => {
-                    tracing::warn!("{}: not moved with its raw: {e}", c.display());
-                    moved.companions_left.push((c.clone(), e.to_string()));
-                }
+            if let Some(to) = move_companion(c, dir, moved, &mut left) {
+                arrived.push(to);
             }
+        }
+        // A companion that stayed takes its own sidecars with it, or it
+        // is left an orphan without its metadata: its `.gcd`, its XMPs
+        // and the asides beside them are not moved. The short XMP the
+        // pair shares is not among them: it is the pair's, the raw's
+        // rating lives in it, and the raw is the one that moves.
+        let mut stays: Vec<PathBuf> = Vec::new();
+        for c in &left {
+            if let Some(gcd) = greycard_edit::Sidecar::find(c) {
+                stays.push(gcd.clone());
+                let names = gcd.parent().map_or(&[][..], |d| folders.names(d));
+                stays.extend(greycard_edit::asides_among(&gcd, names));
+            }
+            stays.extend(greycard_edit_io::xmp::paths_of(c));
         }
         // An orphan under the placement the frame's own sidecar does
         // not take goes, so it cannot shadow it; one under the same
@@ -430,6 +434,10 @@ fn move_into(
             }
         }
         for (from, to) in &beside {
+            if stays.contains(from) {
+                tracing::warn!("{}: left with its companion, not moved", from.display());
+                continue;
+            }
             if to.parent().is_some_and(|p| !p.exists())
                 && let Err(e) = greycard_edit::Sidecar::folder_under(dir)
             {
@@ -445,5 +453,123 @@ fn move_into(
                 Err(e) => tracing::warn!("{}: not moved: {e}", from.display()),
             }
         }
+    }
+}
+
+/// Move one companion into `dir`, returning where it went. `left` takes
+/// it when it stayed — any failure but gone — so that its own sidecars
+/// stay with it; gone (`NotFound`) holds nothing back, since nothing is
+/// left for them to stay with.
+fn move_companion(
+    c: &Path,
+    dir: &Path,
+    moved: &mut Moved,
+    left: &mut Vec<PathBuf>,
+) -> Option<PathBuf> {
+    let n = c.file_name()?;
+    let to = dir.join(n);
+    match std::fs::rename(c, &to) {
+        Ok(()) => {
+            moved.companions.push((c.to_path_buf(), to.clone()));
+            Some(to)
+        }
+        Err(e) => {
+            tracing::warn!("{}: not moved with its raw: {e}", c.display());
+            moved.companions_left.push((c.to_path_buf(), e.to_string()));
+            // Gone rather than stayed: nothing is left for its
+            // sidecars to stay with, so they travel as before.
+            if e.kind() != std::io::ErrorKind::NotFound {
+                left.push(c.to_path_buf());
+            }
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shoot(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-rejects-companion-{tag}-{}",
+            std::process::id()
+        ));
+        greycard_render::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A raw, its camera JPEG, each one's sidecar, and the short XMP the
+    /// pair shares.
+    fn pair(dir: &Path) -> (PathBuf, PathBuf) {
+        let raw = dir.join("IMG.CR3");
+        let jpg = dir.join("IMG.JPG");
+        std::fs::write(&raw, b"raw").unwrap();
+        std::fs::write(&jpg, b"jpeg").unwrap();
+        let mut sidecar = greycard_edit::Sidecar::default();
+        sidecar.save(&raw).unwrap();
+        sidecar.save(&jpg).unwrap();
+        // The short XMP a culling tool left beside the pair.
+        std::fs::write(
+            dir.join("IMG.xmp"),
+            greycard_edit_io::xmp::fresh(&sidecar.meta, None),
+        )
+        .unwrap();
+        (raw, jpg)
+    }
+
+    /// The pair moves whole: the raw, its sidecar and the shared short
+    /// XMP, the JPEG and its own sidecar.
+    #[test]
+    fn the_pair_moves_whole() {
+        let dir = shoot("whole");
+        let (raw, jpg) = pair(&dir);
+        let there = rejects_dir(&dir);
+        std::fs::create_dir_all(&there).unwrap();
+        let files = vec![raw.clone()];
+        let moved = crate::cull::move_rejects(&files, &[0]).unwrap();
+        assert_eq!(moved.files, vec![0]);
+        assert_eq!(moved.companions, vec![(jpg.clone(), there.join("IMG.JPG"))]);
+        assert!(moved.companions_left.is_empty());
+        assert!(there.join("IMG.CR3").exists());
+        assert!(greycard_edit::Sidecar::path_for(&there.join("IMG.CR3")).exists());
+        assert!(there.join("IMG.xmp").exists());
+        assert!(there.join("IMG.JPG").is_file());
+        assert!(there.join("IMG.JPG.gcd").exists());
+        assert!(!raw.exists() && !jpg.exists());
+        assert!(!dir.join("IMG.CR3.gcd").exists() && !dir.join("IMG.xmp").exists());
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// A companion whose rename fails for a reason other than being gone
+    /// is "stayed": it goes into `left`, so its own sidecars stay with
+    /// it. A directory at its destination name fails the rename that
+    /// way. A companion that is simply gone (`NotFound`) is not: nothing
+    /// is left for its sidecars to stay with.
+    #[test]
+    fn a_stayed_companion_is_left_and_a_gone_one_is_not() {
+        let dir = shoot("failed");
+        let dest = dir.join("rejects");
+        std::fs::create_dir_all(&dest).unwrap();
+        let mut moved = Moved::default();
+        let mut left = Vec::new();
+        // Gone: the rename fails with NotFound.
+        let gone = dir.join("GONE.JPG");
+        assert!(move_companion(&gone, &dest, &mut moved, &mut left).is_none());
+        assert!(left.is_empty());
+        assert_eq!(moved.companions_left.len(), 1);
+        assert_eq!(moved.companions_left[0].0, gone);
+        // Stayed: a directory at the destination name fails the rename
+        // with anything but NotFound.
+        std::fs::create_dir_all(dest.join("CLASH.JPG")).unwrap();
+        let clash = dir.join("CLASH.JPG");
+        std::fs::write(&clash, b"jpeg").unwrap();
+        assert!(move_companion(&clash, &dest, &mut moved, &mut left).is_none());
+        assert_eq!(left, vec![clash.clone()]);
+        assert!(clash.exists());
+        assert!(dest.join("CLASH.JPG").is_dir());
+        assert_eq!(moved.companions_left.len(), 2);
+        greycard_render::testing::remove_dir_retry(&dir);
     }
 }

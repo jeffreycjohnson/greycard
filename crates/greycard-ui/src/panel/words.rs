@@ -1029,6 +1029,257 @@ mod tests {
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
     }
 
+    /// The keyword field clicked and "sea" typed over three words on
+    /// the other frame, in a window short enough that the field sits
+    /// at the panel's foot. Returns the window, the completions' list
+    /// as the window holds it, the panel's scroll before the typing,
+    /// and what the window needs to stay alive.
+    fn keyword_list_open(
+        grid: bool,
+    ) -> (App, i_slint_backend_testing::ElementHandle, f32, impl Sized) {
+        use i_slint_backend_testing::ElementHandle;
+        let app = window(2);
+        app.window().set_size(slint::LogicalSize::new(
+            1500.0,
+            if grid { 950.0 } else { 620.0 },
+        ));
+        let (state, worker) = state_for(&app, folder(2));
+        state.borrow_mut().sidecars[1].meta.set_keywords(vec![
+            "seaside".into(),
+            "seagull".into(),
+            "seafoam".into(),
+        ]);
+        app.invoke_select(0);
+        if grid {
+            // The grid covers the panel; the left pane's field is the
+            // second built.
+            crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
+            testing::by_id(&app, "MetaSection::keyword-field");
+            app.set_grid_open(true);
+            testing::settle(&app);
+            assert_eq!(
+                testing::count_id(&app, "MetaSection::keyword-field"),
+                2,
+                "the panel's and the pane's"
+            );
+        } else {
+            app.set_panel_tab("Develop".into());
+            app.set_collapsed_metadata(false);
+            testing::settle(&app);
+            // Down to the panel's end, where the field is at the foot.
+            app.set_panel_scroll(-100_000.0);
+            testing::settle(&app);
+        }
+        let (at, size) = if grid {
+            let pane = ElementHandle::find_by_element_id(&app, "MetaSection::keyword-field")
+                .nth(1)
+                .expect("the pane's field");
+            (pane.absolute_position(), pane.size())
+        } else {
+            testing::by_id(&app, "MetaSection::keyword-field")
+        };
+        testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let before = app.get_panel_scroll();
+        type_text(&app, "sea");
+        testing::settle(&app);
+        testing::settle(&app);
+        assert_eq!(app.get_keyword_completions().row_count(), 3);
+        let lists: Vec<_> =
+            ElementHandle::find_by_element_id(&app, "MetaSection::keyword-list").collect();
+        assert_eq!(lists.len(), 1, "the list of the field with the keys");
+        (
+            app,
+            lists.into_iter().next().unwrap(),
+            before,
+            (state, worker),
+        )
+    }
+
+    /// The completions open past the panel's foot when the field is the
+    /// last thing in it (METADATA is last on the Develop tab): the
+    /// panel scrolls so that the whole list is in its view, and in the
+    /// window, with the keys still in the field.
+    #[test]
+    fn the_keyword_list_is_in_view_under_a_field_at_the_panels_foot() {
+        let (app, list, _, _keep) = keyword_list_open(false);
+        let (at, size) = (list.absolute_position(), list.size());
+        let window = app.window().size().to_logical(app.window().scale_factor());
+        let view =
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "App::panel-view")
+                .next()
+                .unwrap();
+        let (top, bottom) = (
+            view.absolute_position().y,
+            view.absolute_position().y + view.size().height,
+        );
+        assert!(size.height > 10.0, "a list: {size:?}");
+        assert!(
+            at.y >= top && at.y + size.height <= bottom,
+            "the list {}..{} in the panel's view {top}..{bottom}",
+            at.y,
+            at.y + size.height
+        );
+        assert!(at.y + size.height <= window.height, "in the window");
+        // The keys are the field's: Down picks, Enter takes.
+        press(&app, Key::DownArrow);
+        assert_eq!(app.get_keyword_pick(), 0);
+    }
+
+    /// The list brought into view at the panel's foot, the wheel then
+    /// moves the panel and the list does not pull it back: not while
+    /// the opening is followed, nor after. What is typed next that
+    /// changes the list brings it into view again. One wheel a window:
+    /// a second, in the testing backend, lands where the first one's
+    /// motion says, not by its own delta.
+    ///
+    /// The field is found where the opening left it: `testing::by_id`
+    /// scrolls the panel to its head and back, which is no user's
+    /// wheel. And the wheel is measured to leave the list's top in the
+    /// view: the testing backend finds no element clipped whole, so a
+    /// list the wheel took all the way out reads as closed, as a fixed
+    /// wheel did under a Mac's fonts.
+    #[test]
+    fn the_keyword_list_lets_the_wheel_move_the_panel() {
+        use i_slint_backend_testing::ElementHandle;
+        // Settles before the wheel: inside the following, and past it.
+        for waited in [0, 6] {
+            let (app, _, _, _keep) = keyword_list_open(false);
+            for _ in 0..waited {
+                testing::settle(&app);
+            }
+            let view = ElementHandle::find_by_element_id(&app, "App::panel-view")
+                .next()
+                .unwrap();
+            let foot = view.absolute_position().y + view.size().height;
+            let bounds = |id: &str, step: &str| {
+                let element = ElementHandle::find_by_element_id(&app, id)
+                    .next()
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{waited}, {step}: no {id} in view (foot {foot}); {} completions",
+                            app.get_keyword_completions().row_count()
+                        )
+                    });
+                (element.absolute_position(), element.size())
+            };
+            let list = |step: &str| {
+                let (at, size) = bounds("MetaSection::keyword-list", step);
+                (at.y, size.height)
+            };
+            let (y, height) = list("opened");
+            assert!(
+                y + height <= foot,
+                "{waited}: the list {y}+{height} in view"
+            );
+            // Up, over the field, which takes no wheel: the list's top
+            // just above the foot, less of it than the one row left
+            // after the next key, and the field in view.
+            let (at, size) = bounds("MetaSection::keyword-field", "opened");
+            assert!(
+                at.y >= view.absolute_position().y && at.y + size.height <= foot,
+                "{waited}: the field in view"
+            );
+            let before = app.get_panel_scroll();
+            app.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(
+                        at.x + size.width / 2.0,
+                        at.y + size.height / 2.0,
+                    ),
+                    delta_x: 0.0,
+                    delta_y: foot - 10.0 - y,
+                });
+            let wheeled = app.get_panel_scroll();
+            testing::settle(&app);
+            testing::settle(&app);
+            assert!(wheeled > before, "{waited}: the wheel moved the panel");
+            assert_eq!(app.get_panel_scroll(), wheeled, "{waited}: and it stays");
+            let (y, height) = list("wheeled");
+            assert!(
+                y < foot && y + height > foot,
+                "{waited}: the list {y}+{height} past the foot {foot}"
+            );
+            assert_eq!(app.get_keyword_completions().row_count(), 3);
+            // "seas": one word left, and the list in view again.
+            type_text(&app, "s");
+            testing::settle(&app);
+            testing::settle(&app);
+            assert_eq!(app.get_keyword_completions().row_count(), 1);
+            let (y, height) = list("typed");
+            assert!(
+                y + height <= foot,
+                "{waited}: typed, the list {y}+{height} in view to {foot}"
+            );
+        }
+    }
+
+    /// The panel has room under a field nearer its head: the list opens
+    /// there and the panel stays where the user left it.
+    #[test]
+    fn the_keyword_list_leaves_the_panel_still_when_it_fits_below() {
+        let app = window(2);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, _worker) = state_for(&app, folder(2));
+        state.borrow_mut().sidecars[1].meta.set_keywords(vec![
+            "seaside".into(),
+            "seagull".into(),
+            "seafoam".into(),
+        ]);
+        app.invoke_select(0);
+        app.set_panel_tab("Develop".into());
+        app.set_collapsed_metadata(false);
+        app.set_panel_scroll(0.0);
+        testing::settle(&app);
+        let (at, size) = testing::by_id(&app, "MetaSection::keyword-field");
+        testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        // Room made under it: the field near the head of the view.
+        let before = app.get_panel_scroll() - 300.0;
+        app.set_panel_scroll(before);
+        testing::settle(&app);
+        let before = app.get_panel_scroll();
+        type_text(&app, "sea");
+        testing::settle(&app);
+        testing::settle(&app);
+        assert_eq!(app.get_keyword_completions().row_count(), 3);
+        assert_eq!(app.get_panel_scroll(), before, "room below: no scroll");
+        let list = i_slint_backend_testing::ElementHandle::find_by_element_id(
+            &app,
+            "MetaSection::keyword-list",
+        )
+        .next()
+        .unwrap();
+        let view =
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "App::panel-view")
+                .next()
+                .unwrap();
+        assert!(
+            list.absolute_position().y + list.size().height
+                <= view.absolute_position().y + view.size().height,
+            "it had room below"
+        );
+    }
+
+    /// Beside the grid (the Library) the list opens where it did, just
+    /// under its field, and the panel behind is not scrolled for it.
+    #[test]
+    fn the_keyword_list_beside_the_grid_opens_under_its_field() {
+        let (app, list, before, _keep) = keyword_list_open(true);
+        let field = i_slint_backend_testing::ElementHandle::find_by_element_id(
+            &app,
+            "MetaSection::keyword-field",
+        )
+        .find(|f| (f.absolute_position().x - list.absolute_position().x).abs() < 20.0)
+        .expect("the field the list is under");
+        let gap = list.absolute_position().y - (field.absolute_position().y + field.size().height);
+        assert!((0.0..12.0).contains(&gap), "just under the field: {gap}");
+        assert_eq!(
+            app.get_panel_scroll(),
+            before,
+            "the panel is left where it was"
+        );
+    }
+
     /// Timers due now, run: what the window does on its next turn.
     fn settle() {
         slint::platform::update_timers_and_animations();

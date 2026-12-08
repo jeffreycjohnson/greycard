@@ -2661,6 +2661,10 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     to_out: &[[f32; 3]; 3],
     encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
+    // The shader reads MAX_LOCALS masks at most: the plan and each
+    // pixel's amounts take the same, or the CPU and the GPU would
+    // diverge past sixteen.
+    let locals = &locals[..locals.len().min(MAX_LOCALS)];
     // The mean the mixer and the black and white read a hue from,
     // only when one of them acts, and the black and white's wider one
     // only when it does.

@@ -427,6 +427,10 @@ struct Pending {
     making: Vec<Key>,
     /// How many of those are being made rather than looked up.
     busy: usize,
+    /// The thumbnails being looked up, each also waiting in `jobs`
+    /// until it is found: an ask for one of these is not dropped as
+    /// waiting (`Pool::push`).
+    looking: Vec<(usize, Key)>,
     /// Frames looked up while the pool was held and not found: they
     /// wait to be made, and are not looked up again meanwhile.
     missed: std::collections::HashSet<Key>,
@@ -652,12 +656,17 @@ impl Pool {
 
     /// Make `frame`'s picture, as cell `index` of the list. An ask for
     /// one already waiting is dropped; the waiting one is made at
-    /// whatever size is wanted when it is begun anyway.
+    /// whatever size is wanted when it is begun anyway. One being looked
+    /// up waits in the queue in hand, but it began before this ask, and
+    /// its answer may be of what was there then (the edit's pictures not
+    /// yet kept): the ask waits behind it.
     pub fn push(&self, index: usize, frame: Key) {
         let mut q = self.lock();
         q.wanted = None;
         let job = (index, frame);
-        if !q.far_queued.contains(&job) && !q.jobs.contains(&job) {
+        let waiting = q.jobs.iter().filter(|j| **j == job).count();
+        let looking = usize::from(q.looking.contains(&job));
+        if !q.far_queued.contains(&job) && waiting <= looking {
             q.jobs.push_back(job);
         }
         if !q.started {
@@ -833,6 +842,7 @@ impl Pool {
         q.far.clear();
         q.far_queued.clear();
         q.missed.clear();
+        q.looking.clear();
         q.wanted = None;
         q.previews_wanted = None;
         q.edits_queued.clear();
@@ -992,7 +1002,9 @@ fn serve(
                         q.busy += 1;
                         q.jobs.remove(at).expect("a job at a found place")
                     } else {
-                        q.jobs[at].clone()
+                        let job = q.jobs[at].clone();
+                        q.looking.push(job.clone());
+                        job
                     };
                     q.making.push(frame.clone());
                     let size = crate::made::made_size(q.size.unwrap_or(THUMB_WIDTH));
@@ -1165,6 +1177,13 @@ fn serve(
             .flatten();
             {
                 let mut q = shared.pending.lock().expect("thumbnail pool");
+                if let Some(at) = q
+                    .looking
+                    .iter()
+                    .position(|(i, f)| *i == index && *f == frame)
+                {
+                    q.looking.swap_remove(at);
+                }
                 if q.epoch == epoch {
                     let found = q.jobs.iter().position(|(i, f)| *i == index && *f == frame);
                     if hit.is_some() {
@@ -1426,6 +1445,40 @@ mod tests {
         pool.hold(false);
         receive(&rx, 3);
         assert_eq!(*began.lock().unwrap(), vec![1, 3, 5]);
+    }
+
+    /// A frame asked for again while its lookup is in hand (an edit's
+    /// pictures kept meanwhile) is looked up again after it: the lookup
+    /// in hand began before the ask, and its answer may be of what was
+    /// there then. Two answers, not one.
+    #[test]
+    fn an_ask_while_its_lookup_is_in_hand_is_answered_again() {
+        let (looking, looked) = mpsc::channel();
+        let (go, wait) = mpsc::channel::<()>();
+        let (looking, wait) = (Mutex::new(looking), Mutex::new(wait));
+        let lookup: Lookup = Arc::new(move |path, _| {
+            looking.lock().unwrap().send(index_of(path)).unwrap();
+            wait.lock().unwrap().recv_timeout(WAIT).expect("let go");
+            Some(picture())
+        });
+        let (make, began) = recording();
+        let (deliver, rx) = collector();
+        let pool = Pool::with_lookup(1, lookup, make, deliver);
+        pool.hold(true);
+        pool.push(0, file(0));
+        assert_eq!(looked.recv_timeout(WAIT), Ok(0), "in hand");
+        pool.push(0, file(0));
+        // A third ask finds the second waiting, not in hand: dropped.
+        pool.push(0, file(0));
+        go.send(()).unwrap();
+        assert_eq!(receive(&rx, 1), vec![(0, true)]);
+        assert_eq!(looked.recv_timeout(WAIT), Ok(0), "looked up again");
+        go.send(()).unwrap();
+        assert_eq!(receive(&rx, 1), vec![(0, true)]);
+        settled(&pool);
+        assert!(rx.try_recv().is_err(), "the third ask was the second's");
+        assert!(looked.try_recv().is_err());
+        assert!(began.lock().unwrap().is_empty(), "nothing made while held");
     }
 
     /// Preview hooks that owe every file but those in `kept`, and

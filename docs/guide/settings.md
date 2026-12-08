@@ -451,6 +451,11 @@ without the generative remove; the picture itself keeps the GPU. Set
 it when starting greycard, for a GPU too slow for the masks and the
 denoiser.
 
+`GREYCARD_SHADER_VARIANTS=off` draws the picture through one general
+shader rather than the quicker ones built for each kind of edit. Set
+it to tell whether those are behind a freeze or a crash on your
+graphics driver.
+
 On Linux under Wayland, `WGPU_BACKEND=gl` in the environment is set
 aside for the run, since the window cannot start on it there, and the
 log says so. Other values, and other systems, are left alone.

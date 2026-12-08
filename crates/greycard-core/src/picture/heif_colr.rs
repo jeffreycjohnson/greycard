@@ -18,16 +18,16 @@ pub(super) const HLG: u16 = 18;
 
 /// One box: its four-character type and its body, which for a box the
 /// head cuts short is what the head holds.
-struct Item<'a> {
-    kind: [u8; 4],
-    body: &'a [u8],
+pub(super) struct Item<'a> {
+    pub(super) kind: [u8; 4],
+    pub(super) body: &'a [u8],
     /// Whether the head holds all of the box.
-    whole: bool,
+    pub(super) whole: bool,
 }
 
 /// The boxes of `buf`, one after the other, to the first one that does
 /// not parse.
-fn boxes(mut buf: &[u8]) -> impl Iterator<Item = Item<'_>> {
+pub(super) fn boxes(mut buf: &[u8]) -> impl Iterator<Item = Item<'_>> {
     std::iter::from_fn(move || {
         let head = buf.get(..8)?;
         let size = u32::from_be_bytes(head[..4].try_into().ok()?);

@@ -1,0 +1,37 @@
+import { Theme } from "../theme.slint";
+import { TipArea } from "../kit/tip.slint";
+
+// The arrow on a panel's edge that puts the panel away and brings it
+// back: a small plate over the viewport's edge, its chevron pointing
+// the way the edge will move. Quiet, it shows only under the pointer,
+// so a picture with everything put away is the picture alone and the
+// arrows are still there to be found.
+export component EdgeArrow inherits Rectangle {
+    in property <image> icon;
+    in property <bool> quiet: false;
+    in property <string> words;
+    in property <string> label;
+    /// Over a light surround: a denser plate, the same at rest and
+    /// under the pointer, where the chevron's brightening says it.
+    in property <bool> light-ground: false;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    touch := TipArea {
+        words: root.words;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Rectangle {
+        opacity: root.quiet && !touch.has-hover ? 0 : 1;
+        border-radius: Theme.radius-sm;
+        background: root.light-ground ? Theme.over-plate-dense : touch.has-hover ? #000000c0 : #00000080;
+        Image {
+            width: 14px;
+            height: 14px;
+            source: root.icon;
+            colorize: touch.has-hover ? Theme.over-text : Theme.over-text-secondary;
+        }
+    }
+}

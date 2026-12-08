@@ -1,0 +1,38 @@
+import { Theme } from "../theme.slint";
+
+// A clipping mark at a corner of the histogram: a small square, lit
+// in the color of the channels that clip. While its warning is
+// painted over the picture the control is filled in the accent, as
+// an on switch is, with the square inside it outlined dark so a lit
+// square reads on the fill. Click toggles the warning.
+export component ClipMark inherits Rectangle {
+    in property <bool> lit;
+    in property <color> mark;
+    in property <bool> on;
+    /// Its name to a screen reader: which end's warning it turns.
+    in property <string> label;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    width: 16px;
+    height: 16px;
+    border-radius: Theme.radius-sm;
+    background: root.on
+        ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        background: root.lit ? root.mark : transparent;
+        border-width: 1px;
+        border-color: root.on ? Theme.scope-ink : (root.lit ? root.mark : Theme.dark-muted);
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}

@@ -441,6 +441,179 @@ fn no_picture_at_all_takes_the_mark_down() {
     assert!(!picture_marks(&state.borrow(), 0).0, "the answer came");
 }
 
+/// The pool's answer for a frame that lands after a newer one, its
+/// thread put off between its making and its delivery: dropped, the
+/// newer one's picture and marks kept. Before, the older one stood for
+/// good (the hourglass over a look that cannot be made, as CI saw).
+#[test]
+fn an_answer_older_than_the_one_taken_is_dropped() {
+    use crate::edited_pictures::Picture;
+    use crate::panel::browser::picture_marks;
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    let frame = state.borrow().key_of(0).unwrap();
+    let answer = |began: Instant, shade: u8, picture: Picture| Outcome::Thumbnail {
+        index: 0,
+        frame: frame.clone(),
+        size: crate::worker::THUMB_WIDTH,
+        width: 2,
+        height: 2,
+        rgb: vec![shade; 12],
+        cached: true,
+        seconds: 0.0,
+        began,
+        picture,
+    };
+    let older = Instant::now();
+    let newer = older + Duration::from_millis(1);
+    let shade = |state: &crate::Shared| {
+        let st = state.borrow();
+        st.views.thumb_base[0].as_ref().map(|(_, _, rgb)| rgb[0])
+    };
+    crate::panel::deliver::deliver(&app, answer(newer, 200, Picture::Unmade));
+    assert_eq!(picture_marks(&state.borrow(), 0), (false, true, 1));
+    crate::panel::deliver::deliver(&app, answer(older, 100, Picture::Behind));
+    assert_eq!(
+        picture_marks(&state.borrow(), 0),
+        (false, true, 1),
+        "the warning stands, no hourglass"
+    );
+    assert_eq!(shade(&state), Some(200), "the newer picture stands");
+    // No picture at all, begun before: dropped as well.
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::NoThumbnail {
+            index: 0,
+            frame: frame.clone(),
+            began: older,
+        },
+    );
+    assert_eq!(shade(&state), Some(200));
+    assert!(!state.borrow().views.thumb_failed[0], "not marked failed");
+    // One begun later still is taken.
+    crate::panel::deliver::deliver(
+        &app,
+        answer(newer + Duration::from_millis(1), 250, Picture::Edit),
+    );
+    assert_eq!(picture_marks(&state.borrow(), 0), (false, false, 2));
+    assert_eq!(shade(&state), Some(250));
+}
+
+/// One frame in two cells (the queue's view lists a frame queued twice
+/// as two tiles), the second cell's answer, begun after the first's,
+/// taken first (on screen, it leaves the outbox first): the first cell
+/// still takes its own, which is not older than anything it shows.
+#[test]
+fn a_frame_in_two_cells_takes_each_cell_s_answer() {
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    {
+        let mut st = state.borrow_mut();
+        let first = st.cells[0].clone();
+        st.cells[1] = first;
+    }
+    let frame = state.borrow().key_of(0).unwrap();
+    assert_eq!(state.borrow().key_of(1), Some(frame.clone()));
+    let answer = |index: usize, began: Instant| Outcome::Thumbnail {
+        index,
+        frame: frame.clone(),
+        size: crate::worker::THUMB_WIDTH,
+        width: 2,
+        height: 2,
+        rgb: vec![7; 12],
+        cached: true,
+        seconds: 0.0,
+        began,
+        picture: crate::edited_pictures::Picture::Camera,
+    };
+    let first = Instant::now();
+    let second = first + Duration::from_millis(1);
+    crate::panel::deliver::deliver(&app, answer(1, second));
+    assert!(state.borrow().views.thumb_base[1].is_some());
+    crate::panel::deliver::deliver(&app, answer(0, first));
+    assert!(
+        state.borrow().views.thumb_base[0].is_some(),
+        "cell 0 left with no picture"
+    );
+}
+
+/// A frame's root gone offline while the pool made its picture from the
+/// file, and the cache missed for an ask after: the miss, though begun
+/// later and taken first, does not outrank the picture, which is taken.
+#[test]
+fn an_offline_miss_does_not_outrank_a_picture_begun_before_it() {
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    let frame = state.borrow().key_of(0).unwrap();
+    let root = frame.path.parent().unwrap().to_path_buf();
+    state.borrow_mut().views.library.offline.insert(root);
+    let made = Instant::now();
+    let missed = made + Duration::from_millis(1);
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::NoThumbnail {
+            index: 0,
+            frame: frame.clone(),
+            began: missed,
+        },
+    );
+    assert!(state.borrow().views.thumb_failed[0]);
+    crate::panel::deliver::deliver(
+        &app,
+        Outcome::Thumbnail {
+            index: 0,
+            frame,
+            size: crate::worker::THUMB_WIDTH,
+            width: 2,
+            height: 2,
+            rgb: vec![7; 12],
+            cached: false,
+            seconds: 0.0,
+            began: made,
+            picture: crate::edited_pictures::Picture::Camera,
+        },
+    );
+    let st = state.borrow();
+    assert!(st.views.thumb_base[0].is_some(), "the picture was dropped");
+    assert!(!st.views.thumb_failed[0]);
+}
+
+/// The list renumbered under a frame's picture: the stamp of the answer
+/// it is goes with it to its new cell, so an older answer for that cell
+/// landing late is still dropped, and no stamp is left behind.
+#[test]
+fn a_stamp_goes_with_its_picture_when_the_list_is_renumbered() {
+    let app = crate::testing::window(2);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    let frame = state.borrow().key_of(0).unwrap();
+    let answer = |index: usize, began: Instant, shade: u8| Outcome::Thumbnail {
+        index,
+        frame: frame.clone(),
+        size: crate::worker::THUMB_WIDTH,
+        width: 2,
+        height: 2,
+        rgb: vec![shade; 12],
+        cached: true,
+        seconds: 0.0,
+        began,
+        picture: crate::edited_pictures::Picture::Camera,
+    };
+    let older = Instant::now();
+    let newer = older + Duration::from_millis(1);
+    crate::panel::deliver::deliver(&app, answer(0, newer, 200));
+    {
+        let mut st = state.borrow_mut();
+        let cells: Vec<_> = st.cells.iter().rev().cloned().collect();
+        crate::versions::carry(&mut st, &app, &worker, cells, &[Some(1), Some(0)]);
+    }
+    assert_eq!(state.borrow().key_of(1), Some(frame.clone()));
+    crate::panel::deliver::deliver(&app, answer(1, older, 100));
+    let st = state.borrow();
+    let shade = st.views.thumb_base[1].as_ref().map(|(_, _, rgb)| rgb[0]);
+    assert_eq!(shade, Some(200), "the older answer was taken");
+    assert_eq!(st.views.answer_began.len(), 1);
+}
+
 /// An edited frame whose sidecar another machine changed, with no key
 /// from the index yet to tell what moved: marked behind (a late mark is
 /// worse than a brief one) until its picture comes again.

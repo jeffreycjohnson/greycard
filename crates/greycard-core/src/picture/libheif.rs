@@ -1153,7 +1153,15 @@ pub(super) fn decode_path_at(path: &Path, long_edge: Option<u32>) -> Result<Deco
             Profile::None => primary.profile(),
             own => own,
         };
-        return decoded(header, &small, profile);
+        // A thumbnail that will not decode is no reason to lose the
+        // picture: we say why once, and read the image itself.
+        match decoded(header.clone(), &small, profile) {
+            Ok(thumb) => return Ok(thumb),
+            Err(e) => log::warn!(
+                "a HEIF's thumbnail of {} could not be read, so its image is: {e}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
+        }
     }
     decoded(header, &primary, primary.profile())
 }
@@ -1433,6 +1441,7 @@ mod tests {
 /// file a camera made is used.
 #[cfg(test)]
 mod made_here {
+    use super::super::heif_colr::boxes;
     use super::*;
     use crate::image::WorkingImage;
     use ::rawler::formats::tiff::{DirectoryWriter, TiffWriter};
@@ -1995,6 +2004,195 @@ mod made_here {
             (samples.width(), samples.height(), turn),
             (16, 24, Orientation::Normal)
         );
+        crate::testing::remove_dir_retry(path.parent().unwrap());
+    }
+
+    /// `n` bytes at `*at` of `buf`, big-endian, moved past.
+    fn number(buf: &[u8], at: &mut usize, n: usize) -> Option<u64> {
+        let mut value = 0;
+        for b in buf.get(*at..*at + n)? {
+            value = (value << 8) | u64::from(*b);
+        }
+        *at += n;
+        Some(value)
+    }
+
+    /// Every item extent of a HEIF's `iloc`, as (item id, offset, len).
+    fn item_extents(file: &[u8]) -> Vec<(u32, usize, usize)> {
+        let meta = boxes(file).find(|b| &b.kind == b"meta").unwrap();
+        let iloc = boxes(meta.body.get(4..).unwrap())
+            .find(|b| &b.kind == b"iloc")
+            .unwrap();
+        let b = iloc.body;
+        let version = b[0];
+        let mut at = 4;
+        let sizes = b[at];
+        at += 1;
+        let (offset_size, length_size) = ((sizes >> 4) as usize, (sizes & 0xf) as usize);
+        let sizes = b[at];
+        at += 1;
+        let base_size = (sizes >> 4) as usize;
+        let index_size = if version >= 1 {
+            (sizes & 0xf) as usize
+        } else {
+            0
+        };
+        let count = if version < 2 {
+            number(b, &mut at, 2).unwrap() as usize
+        } else {
+            number(b, &mut at, 4).unwrap() as usize
+        };
+        let mut extents = Vec::new();
+        for _ in 0..count {
+            let id = if version < 2 {
+                number(b, &mut at, 2).unwrap() as u32
+            } else {
+                number(b, &mut at, 4).unwrap() as u32
+            };
+            if version == 1 || version == 2 {
+                at += 2;
+            }
+            at += 2;
+            let base = number(b, &mut at, base_size).unwrap();
+            let n = number(b, &mut at, 2).unwrap();
+            for _ in 0..n {
+                at += index_size;
+                let offset = base + number(b, &mut at, offset_size).unwrap();
+                let len = number(b, &mut at, length_size).unwrap();
+                extents.push((id, offset as usize, len as usize));
+            }
+        }
+        extents
+    }
+
+    /// The item a HEIF's `pitm` names as its primary.
+    fn primary_item(file: &[u8]) -> u32 {
+        let meta = boxes(file).find(|b| &b.kind == b"meta").unwrap();
+        let pitm = boxes(meta.body.get(4..).unwrap())
+            .find(|b| &b.kind == b"pitm")
+            .unwrap();
+        let mut at = 4;
+        match pitm.body[0] {
+            0 => number(pitm.body, &mut at, 2).unwrap() as u32,
+            _ => number(pitm.body, &mut at, 4).unwrap() as u32,
+        }
+    }
+
+    /// The one extent of the item that is not `primary`.
+    fn other_extent(file: &[u8], primary: u32) -> (usize, usize) {
+        let mut others: Vec<_> = item_extents(file)
+            .into_iter()
+            .filter(|&(id, _, _)| id != primary)
+            .map(|(_, at, len)| (at, len))
+            .collect();
+        assert_eq!(others.len(), 1, "one thumbnail item");
+        others.pop().unwrap()
+    }
+
+    /// A thumbnail that will not decode gives the image itself, as it
+    /// would with no thumbnail; the image that will not decode is still
+    /// the call's error. The thumbnail's coded extent, found in `iloc`,
+    /// is overwritten, which no HEVC length prefix survives.
+    #[test]
+    fn a_thumbnail_that_will_not_decode_falls_back_to_the_image() {
+        let Some((lib, enc)) = encoder() else { return };
+        let path = scratch("broken-thumb.heic");
+        let make = Make {
+            bits: 8,
+            orientation: 0,
+            icc: None,
+            exif: None,
+            thumbnail: Some(24),
+            nclx: None,
+        };
+        if !write(lib, &enc, &make, &path) {
+            return;
+        }
+        let good = std::fs::read(&path).unwrap();
+        let primary = primary_item(&good);
+        let (at, len) = other_extent(&good, primary);
+        assert!(at + len <= good.len() && len >= 16, "a coded thumbnail");
+        let mut broken = good.clone();
+        broken[at..at + len].fill(0xFF);
+        std::fs::write(&path, &broken).unwrap();
+        // The precondition: the thumbnail alone really fails here.
+        {
+            let ctx = Ctx::from_file(library().unwrap(), &path).unwrap();
+            let primary = ctx.primary().unwrap();
+            let thumbs = primary.thumbnails();
+            assert_eq!(thumbs.len(), 1);
+            assert!(thumbs[0].decode().is_err(), "the thumbnail must not decode");
+        }
+        let got = decode_path_at(&path, Some(16)).unwrap();
+        assert_eq!(
+            (got.samples.width(), got.samples.height()),
+            (W as u32, H as u32),
+            "the image, not the thumbnail"
+        );
+        let whole = decode_path_at(&path, None).unwrap();
+        assert_eq!(got.samples.to_rgb8(), whole.samples.to_rgb8());
+        // The picture cap still holds on the image the fallback reads:
+        // the primary's declared size is made past the cap, in the
+        // thumbnail's own shape, so the thumbnail is still the one
+        // chosen and the image is refused.
+        let ispes: Vec<usize> = broken
+            .windows(4)
+            .enumerate()
+            .filter(|&(_, w)| w == b"ispe")
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(ispes.len(), 1);
+        broken[ispes[0] + 8..ispes[0] + 16]
+            .copy_from_slice(&[60000u32.to_be_bytes(), 40000u32.to_be_bytes()].concat());
+        let claps: Vec<usize> = broken
+            .windows(4)
+            .enumerate()
+            .filter(|&(_, w)| w == b"clap")
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(claps.len(), 2);
+        broken[claps[0] + 4..claps[0] + 8].copy_from_slice(&60000u32.to_be_bytes());
+        broken[claps[0] + 12..claps[0] + 16].copy_from_slice(&40000u32.to_be_bytes());
+        std::fs::write(&path, &broken).unwrap();
+        let err = decode_path_at(&path, Some(16)).err().unwrap();
+        assert!(err.to_string().contains("megapixels"), "{err}");
+        crate::testing::remove_dir_retry(path.parent().unwrap());
+    }
+
+    /// A thumbnail that decodes is read alone: the primary's coded
+    /// extent is spoiled, and a long-edge read still gives the
+    /// thumbnail, its size and its profile.
+    #[test]
+    fn a_thumbnail_is_read_without_the_image() {
+        let Some((lib, enc)) = encoder() else { return };
+        let path = scratch("thumb-alone.heic");
+        let icc = p3();
+        let make = Make {
+            bits: 8,
+            orientation: 1,
+            icc: Some(&icc),
+            exif: None,
+            thumbnail: Some(24),
+            nclx: None,
+        };
+        if !write(lib, &enc, &make, &path) {
+            return;
+        }
+        let good = std::fs::read(&path).unwrap();
+        let primary = primary_item(&good);
+        let extents = item_extents(&good);
+        let (_, at, len) = extents.iter().find(|&&(id, _, _)| id == primary).unwrap();
+        let mut broken = good.clone();
+        broken[*at..*at + *len].fill(0xFF);
+        std::fs::write(&path, &broken).unwrap();
+        let small = decode_path_at(&path, Some(16)).unwrap();
+        assert_eq!(
+            (small.samples.width(), small.samples.height()),
+            (24, 16),
+            "the thumbnail"
+        );
+        assert_eq!(small.icc.as_deref(), Some(icc.as_slice()));
+        assert!(decode_path_at(&path, None).is_err(), "the image is spoiled");
         crate::testing::remove_dir_retry(path.parent().unwrap());
     }
 

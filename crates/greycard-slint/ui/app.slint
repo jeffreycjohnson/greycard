@@ -2819,6 +2819,8 @@ export component App inherits Window {
     // begins, as a Path's commands; empty when there is none to show.
     in property <string> patch-outline: "";
     in property <string> patch-feather-outline: "";
+    // A heal or clone's edge moved to its source.
+    in property <string> patch-source-outline: "";
     // The edges of the Fill patches whose fills are still to come, on
     // any tab; and how far the fill at work has got, 0 to 1, below
     // nothing when none is.
@@ -4404,6 +4406,7 @@ export component App inherits Window {
                 patch-handles <=> root.patch-handles;
                 patch-outline: root.patch-outline;
                 patch-feather-outline: root.patch-feather-outline;
+                patch-source-outline: root.patch-source-outline;
                 pending-outline: root.pending-outline;
                 fill-fraction: root.fill-fraction;
                 patch-changed(a) => { root.patch-changed(a); }

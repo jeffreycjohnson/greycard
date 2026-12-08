@@ -314,8 +314,8 @@ fn a_field_taken_away_while_open_hands_the_keys_back() {
 #[test]
 fn every_slider_takes_its_steps_from_the_table() {
     let dir = std::path::Path::new(greycard_slint::PANEL_DIR);
-    let controls = std::fs::read_to_string(dir.parent().unwrap().join("controls.slint"))
-        .expect("the controls' source")
+    let controls = std::fs::read_to_string(dir.parent().unwrap().join("kit/slider.slint"))
+        .expect("the slider's source")
         .replace("\r\n", "\n");
     let at = controls.find("export global Steps {").expect("the table");
     let table = block(&controls[at + "export global Steps {".len()..]);

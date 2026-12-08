@@ -1,0 +1,357 @@
+import { Theme, ScrollBars } from "../theme.slint";
+
+// A scroll bar over the edge of something scrolled: the grid's sheet
+// down its right edge, the strip along its foot, and a `ScrollPane`'s
+// lists and panels. A thin thumb that widens on a track under the
+// pointer, as thick as `ScrollBars` says. Not the widget: the offset
+// stays the owner's, and every move the bar makes goes through
+// `scroll-to`. There whenever anything scrolls, faded at rest where
+// it `fades`, so a hover over the band finds it, and drawn with its
+// track at rest when the bars are set to stay; a press in the band is
+// the bar's and never what is under it.
+export component ScrollBand inherits TouchArea {
+    /// Along the foot rather than down the right edge.
+    in property <bool> horizontal;
+    /// How far the owner is scrolled, and how far it can be.
+    in property <length> scroll;
+    in property <length> max;
+    /// What a screen reader calls the bar.
+    in property <string> label;
+    /// Whether the thumb fades away at rest; false keeps it drawn,
+    /// as a list's bar is. A bar set to stay never fades.
+    in property <bool> fades: true;
+    /// From the band's outer edge to its track and to its thumb, and
+    /// the most either may be across: a band laid over another's margin
+    /// (the left pane's) keeps them to a strip of it.
+    in property <length> track-inset: 2px;
+    in property <length> thumb-inset: 4px;
+    in property <length> most: 1000px;
+    /// A drag of the thumb or a press in the track: the offset wanted,
+    /// which the owner holds to its range as it holds the wheel's.
+    callback scroll-to(length);
+    /// The wheel over the band: its two deltas, and whether Ctrl is
+    /// held.
+    callback wheel(length, length, bool);
+    /// The thumb's length and place, and where a drag lands, asked of
+    /// the grid's arithmetic, the band's length standing for the
+    /// sheet's height.
+    pure callback bar-length(length, length) -> length;
+    pure callback bar-offset(length, length, length) -> length;
+    pure callback bar-drag(length, length, length, length) -> length;
+    /// Whether the frame menu is up: a press that closes it is nothing
+    /// more.
+    pure callback menu-shown() -> bool;
+    /// A press of a mouse's back or forward button, which the owner may
+    /// take: true when it did, and the press is then nothing else.
+    callback side-press(PointerEvent) -> bool;
+    callback focus-keys();
+    /// Shown at full strength while the owner scrolls and a moment
+    /// after, then faded: every change of the scroll stamps it, and the
+    /// timer below lets it sleep once a tick has passed with no new
+    /// stamp. The timer runs only while it is awake, so a sheet at rest
+    /// asks for no frame.
+    in-out property <bool> awake;
+    property <int> stamp;
+    property <int> seen;
+    function wake() {
+        root.stamp += 1;
+        root.awake = true;
+    }
+    changed scroll => { root.wake(); }
+    Timer {
+        interval: 600ms;
+        running: root.awake;
+        triggered => {
+            if (root.seen == root.stamp && !root.pressed) {
+                root.awake = false;
+            }
+            root.seen = root.stamp;
+        }
+    }
+    /// The band's length, and the pointer along it.
+    property <length> span: root.horizontal ? root.width : root.height;
+    property <length> along: root.horizontal ? root.mouse-x : root.mouse-y;
+    // While the thumb is held it follows the pointer at once, ahead of
+    // the owner, which catches up at the next step below.
+    property <length> thumb-at: root.bar-offset(root.span, root.max,
+        root.dragging ? root.want : root.scroll);
+    property <length> thumb-len: root.bar-length(root.span, root.max);
+    property <bool> lit: root.has-hover || root.pressed;
+    property <bool> dragging;
+    property <length> from;
+    property <length> press-at;
+    property <bool> took;
+    /// Where the held thumb puts the owner, and whether it has yet to
+    /// be moved there. A fast mouse sends several moves a frame, and
+    /// each move that lands the grid more than a screen away re-makes
+    /// every cell and puts their pictures on again, 6 to 7 ms on a
+    /// 2,000-frame folder: the moves only note the scroll, and the
+    /// timer below applies the last of them, so the owner moves and
+    /// reports at most once a frame.
+    property <length> want;
+    property <bool> pending;
+    function apply() {
+        root.pending = false;
+        root.scroll-to(root.want);
+    }
+    visible: root.max > 0;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: root.max / 1px;
+    accessible-value: round(root.scroll / 1px);
+    // Lingers a moment after the pointer leaves, as after a scroll.
+    changed has-hover => {
+        if (!self.has-hover) { root.wake(); }
+    }
+    // A screen reader's step is a page, as a press in the track is.
+    accessible-action-increment => { root.scroll-to(root.scroll + root.span); }
+    accessible-action-decrement => { root.scroll-to(root.scroll - root.span); }
+    pointer-event(e) => {
+        if (root.side-press(e)) { return; }
+        // A press that closes a menu is nothing more, and leaves the
+        // focus to the menu's closing; any other press in the band
+        // gives the keys theirs back, as the pane's controls do.
+        if (e.kind == PointerEventKind.down) {
+            root.took = !root.menu-shown();
+            if (root.took) { root.focus-keys(); }
+        }
+        if (e.button != PointerEventButton.left) { return; }
+        if (e.kind == PointerEventKind.up) {
+            if (root.pending) { root.apply(); }
+            root.dragging = false;
+            // Again at the release, after a drag: only a release whose
+            // press was the bar's, so a press that closed a menu is
+            // still nothing.
+            if (root.took) { root.focus-keys(); }
+            return;
+        }
+        if (e.kind != PointerEventKind.down) { return; }
+        root.dragging = false;
+        if (!root.took) { return; }
+        // Before the thumb or past it, a page that way; on it, the
+        // thumb taken.
+        if (root.along < root.thumb-at) {
+            root.scroll-to(root.scroll - root.span);
+        } else if (root.along >= root.thumb-at + root.thumb-len) {
+            root.scroll-to(root.scroll + root.span);
+        } else {
+            root.dragging = true;
+            root.from = root.scroll;
+            root.want = root.scroll;
+            root.press-at = root.along;
+        }
+    }
+    moved => {
+        if (root.dragging && root.pressed) {
+            root.want = root.bar-drag(root.span, root.max, root.from, root.along - root.press-at);
+            root.pending = true;
+        }
+    }
+    // Runs only while a step waits, so a held thumb at rest asks for
+    // nothing.
+    Timer {
+        interval: 16ms;
+        running: root.pending;
+        triggered => { root.apply(); }
+    }
+    // The wheel over the bar scrolls as anywhere.
+    scroll-event(e) => {
+        if (e.delta-x != 0px || e.delta-y != 0px) {
+            root.wheel(e.delta-x, e.delta-y, e.modifiers.control);
+        }
+        return accept;
+    }
+    Rectangle {
+        opacity: ScrollBars.stay || !root.fades || root.awake || root.lit ? 1 : 0;
+        animate opacity { duration: 200ms; }
+        // The track, round ended, as wide as the widened thumb and 2 px
+        // more each side, so it keeps to the outer edge of the band and
+        // a list's padding clears it.
+        Rectangle {
+            property <length> across: min(ScrollBars.lit + 4px, root.most);
+            property <length> edge: (root.horizontal ? parent.height : parent.width) - root.track-inset;
+            x: root.horizontal ? 0 : self.edge - self.across;
+            y: root.horizontal ? self.edge - self.across : 0;
+            width: root.horizontal ? parent.width : self.across;
+            height: root.horizontal ? self.across : parent.height;
+            border-radius: self.across / 2;
+            background: root.lit ? Theme.scrollbar-track
+                : ScrollBars.stay ? Theme.scrollbar-track-rest : transparent;
+        }
+        thumb := Rectangle {
+            // On whole device pixels, so a 2 px thumb is crisp at a
+            // fractional scale: its thickness across the band, 4 px in
+            // from the outer edge, and its place and length along it.
+            property <length> thick: round(min(root.lit ? ScrollBars.lit : ScrollBars.rest, root.most) / 1phx) * 1phx;
+            property <length> at: round(root.thumb-at / 1phx) * 1phx;
+            property <length> long: round(root.thumb-len / 1phx) * 1phx;
+            property <length> edge: round(((root.horizontal ? parent.height : parent.width) - root.thumb-inset) / 1phx) * 1phx;
+            animate thick { duration: 150ms; easing: ease-out; }
+            x: root.horizontal ? self.at : self.edge - self.thick;
+            y: root.horizontal ? self.edge - self.thick : self.at;
+            width: root.horizontal ? self.long : self.thick;
+            height: root.horizontal ? self.thick : self.long;
+            border-radius: self.thick / 2;
+            background: root.lit ? Theme.scrollbar-thumb-hover : Theme.scrollbar-thumb;
+        }
+    }
+}
+
+// A view that scrolls what it holds, with `ScrollBand`s down its right
+// edge and along its foot in place of the std widgets' bars, so a
+// list's and a panel's bar look, stay, and size as the grid's does.
+// The thumb stays drawn at rest here: a view whose bar faded would
+// hide that it holds more below. The thumb's arithmetic is the
+// grid's: 4 px from the ends, no shorter than 24 px.
+export component ScrollPane {
+    out property <length> visible-width <=> flick.width;
+    out property <length> visible-height <=> flick.height;
+    in-out property <length> content-width <=> flick.content-width;
+    in-out property <length> content-height <=> flick.content-height;
+    in-out property <length> content-x <=> flick.content-x;
+    in-out property <length> content-y <=> flick.content-y;
+    min-height: 50px;
+    min-width: 50px;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    preferred-height: 100%;
+    preferred-width: 100%;
+    property <length> max-x: max(0px, flick.content-width - flick.width);
+    property <length> max-y: max(0px, flick.content-height - flick.height);
+    // Content that gets shorter under a scroll near its foot (a section
+    // folded, a mask's body changed) or a view that gets taller leaves
+    // the scroll past the content's reach: room empty below it and its
+    // top out of reach above. Slint's Flickable puts itself back only
+    // while its content-y has no binding. The alias above is merged
+    // away, but an owner's two-way binding from outside the component
+    // (the right pane's `panel-scroll`, from inside an `if`) is one, so
+    // we put it back here, once a change has taken it out. Where no
+    // owner binds it, Slint does the same, and whichever runs first
+    // leaves the other nothing to do.
+    // An owner's pane on its way out (hidden, squeezed to its least
+    // width until its `if` is torn down) is not kept: its content,
+    // rewrapped, is shorter for a frame, and a pull then would move the
+    // owner's scroll the next pane is built with.
+    in property <bool> keep-in-reach: true;
+    // The width of the band down the right edge that takes the bar's
+    // presses. The content pads clear of it, unless it lays the band
+    // over a margin of its own (the left pane's, §669).
+    in property <length> band-width: ScrollBars.band;
+    // Where the bar down the right edge draws in its band, as
+    // `ScrollBand` takes them.
+    in property <length> bar-track-inset: 2px;
+    in property <length> bar-thumb-inset: 4px;
+    in property <length> bar-most: 1000px;
+    // Counted up at each scroll the user makes: the wheel or a flick
+    // on the view, a press or a drag on a bar. A move of the view with
+    // no such input (Slint revealing an item that took the focus, an
+    // owner's own scroll, the content changing height) leaves it.
+    out property <int> user-scrolls: 0;
+    property <bool> past-y: flick.content-y < -root.max-y || flick.content-y > 0px;
+    property <bool> past-x: flick.content-x < -root.max-x || flick.content-x > 0px;
+    changed past-y => {
+        if (self.past-y && root.keep-in-reach) { flick.content-y = clamp(flick.content-y, -root.max-y, 0px); }
+    }
+    changed past-x => {
+        if (self.past-x && root.keep-in-reach) { flick.content-x = clamp(flick.content-x, -root.max-x, 0px); }
+    }
+    // Built anew (a pane hidden and shown) with an owner's scroll that
+    // its content no longer reaches: a first value is no change, so we
+    // look once, after the first layout has given the content its
+    // height. At build its height is not laid out yet, and a look then
+    // would take a good scroll back to the top.
+    property <bool> looked;
+    Timer {
+        interval: 1ms;
+        running: !root.looked && root.keep-in-reach;
+        triggered => {
+            root.looked = true;
+            if (root.past-y) { flick.content-y = clamp(flick.content-y, -root.max-y, 0px); }
+            if (root.past-x) { flick.content-x = clamp(flick.content-x, -root.max-x, 0px); }
+        }
+    }
+    pure function track(span: length) -> length {
+        return max(0px, span - 8px);
+    }
+    pure function thumb-length(span: length, far: length) -> length {
+        if (far <= 0px || span <= 0px) { return 0px; }
+        return max(root.track(span) * span / (span + far), min(24px, root.track(span)));
+    }
+    pure function room(span: length, far: length) -> length {
+        return root.track(span) - root.thumb-length(span, far);
+    }
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: parent.width;
+        height: parent.height;
+        // At the input event itself, before an animated wheel moves it.
+        flicked => { root.user-scrolls += 1; }
+        @children
+    }
+    ScrollBand {
+        x: parent.width - self.width;
+        width: root.band-width;
+        track-inset: root.bar-track-inset;
+        thumb-inset: root.bar-thumb-inset;
+        most: root.bar-most;
+        height: root.max-x > 0 ? parent.height - ScrollBars.band : parent.height;
+        fades: false;
+        // Spoken by a screen reader: a scroll bar
+        label: @tr("Scroll");
+        scroll: -flick.content-y;
+        max: root.max-y;
+        scroll-to(to) => {
+            root.user-scrolls += 1;
+            flick.content-y = -clamp(to, 0px, root.max-y);
+        }
+        wheel(dx, dy, ctrl) => {
+            if (dy != 0px) {
+                root.user-scrolls += 1;
+                flick.content-y = clamp(flick.content-y + dy, -root.max-y, 0px);
+            }
+        }
+        bar-length(span, far) => { return root.thumb-length(span, far); }
+        bar-offset(span, far, at) => {
+            if (far <= 0px) { return 4px; }
+            return 4px + max(0px, root.room(span, far)) * clamp(at / far, 0, 1);
+        }
+        bar-drag(span, far, from, by) => {
+            if (far <= 0px) { return 0px; }
+            if (root.room(span, far) <= 0px) { return clamp(from, 0px, far); }
+            return clamp(from + by * far / root.room(span, far), 0px, far);
+        }
+    }
+    ScrollBand {
+        horizontal: true;
+        x: 0px;
+        y: parent.height - self.height;
+        height: ScrollBars.band;
+        width: root.max-y > 0 ? parent.width - ScrollBars.band : parent.width;
+        fades: false;
+        label: @tr("Scroll");
+        scroll: -flick.content-x;
+        max: root.max-x;
+        scroll-to(to) => {
+            root.user-scrolls += 1;
+            flick.content-x = -clamp(to, 0px, root.max-x);
+        }
+        wheel(dx, dy, ctrl) => {
+            let by = dx != 0px ? dx : dy;
+            if (by != 0px) {
+                root.user-scrolls += 1;
+                flick.content-x = clamp(flick.content-x + by, -root.max-x, 0px);
+            }
+        }
+        bar-length(span, far) => { return root.thumb-length(span, far); }
+        bar-offset(span, far, at) => {
+            if (far <= 0px) { return 4px; }
+            return 4px + max(0px, root.room(span, far)) * clamp(at / far, 0, 1);
+        }
+        bar-drag(span, far, from, by) => {
+            if (far <= 0px) { return 0px; }
+            if (root.room(span, far) <= 0px) { return clamp(from, 0px, far); }
+            return clamp(from + by * far / root.room(span, far), 0px, far);
+        }
+    }
+}

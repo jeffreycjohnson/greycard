@@ -1,0 +1,101 @@
+// A handle of the crop: reports the pointer's travel since the press
+// in window coordinates, so the handle may move under the pointer
+// without the travel counting twice.
+export component CropHandle inherits TouchArea {
+    in property <int> id;
+    in property <MouseCursor> cursor: MouseCursor.move;
+    callback grabbed(int);
+    callback dragged(int, length, length);
+    callback dropped();
+    // Alt as the window reports it on this pointer event: a move
+    // carries button `other`, not `left`, so this is set before the
+    // left-button check below rather than inside it — a caller that
+    // cares (a linear gradient's end) reads it fresh on every move; a
+    // crop handle just leaves it alone.
+    out property <bool> alt: false;
+    // Shift likewise, fresh on every move, for a caller whose hold
+    // follows Shift through the drag.
+    out property <bool> shift: false;
+    // The keys held at the press, for a caller that reads them in its
+    // `grabbed`.
+    out property <KeyboardModifiers> press-modifiers;
+    property <length> press-x;
+    property <length> press-y;
+    /// The middle button's press, its moves, and its release, at the
+    /// point in the window: the view's, which pans or zooms by them
+    /// under a handle as anywhere else on the picture.
+    callback middle(PointerEvent, length, length);
+    // A middle press not in a drag of the handle, whose moves and
+    // release are the view's; and a left press while it is held,
+    // which is neither a grab nor a drop.
+    property <bool> middle-held;
+    property <bool> left-ignored;
+    mouse-cursor: self.middle-held ? MouseCursor.grabbing : root.cursor;
+    pointer-event(e) => {
+        self.alt = e.modifiers.alt;
+        self.shift = e.modifiers.shift;
+        if (e.button == PointerEventButton.middle) {
+            if (e.kind == PointerEventKind.down && !self.pressed) {
+                self.middle-held = true;
+                root.middle(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if (e.kind == PointerEventKind.up && self.middle-held) {
+                self.middle-held = false;
+                root.middle(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if (e.kind == PointerEventKind.up && self.pressed && !self.left-ignored) {
+                // In a drag of the handle, its release takes the
+                // window's hold on the drag with it: the drag ends
+                // here, and the left release, if it comes, is none.
+                self.left-ignored = true;
+                root.dropped();
+            }
+            return;
+        }
+        if (self.middle-held && e.kind == PointerEventKind.move) {
+            root.middle(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            return;
+        }
+        if (self.middle-held && e.kind == PointerEventKind.cancel) {
+            self.middle-held = false;
+            root.middle(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+            if (self.middle-held) {
+                self.left-ignored = true;
+                return;
+            }
+            // Whatever an earlier ignored press left behind.
+            self.left-ignored = false;
+        }
+        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.left-ignored) {
+            self.left-ignored = false;
+            // Its release takes the window's hold on the pan too.
+            if (self.middle-held) {
+                self.middle-held = false;
+                root.middle(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            return;
+        }
+        // Cancel carries button `other`, always, so it is read ahead
+        // of the left-button filter below or a grab the window took
+        // back mid-drag would never call `dropped`.
+        if (e.kind == PointerEventKind.cancel) {
+            self.left-ignored = false;
+            root.dropped();
+            return;
+        }
+        if (e.button != PointerEventButton.left) { return; }
+        if (e.kind == PointerEventKind.down) {
+            self.press-x = self.absolute-position.x + self.mouse-x;
+            self.press-y = self.absolute-position.y + self.mouse-y;
+            root.press-modifiers = e.modifiers;
+            root.grabbed(root.id);
+        } else if (e.kind == PointerEventKind.up) {
+            root.dropped();
+        }
+    }
+    moved => {
+        if (self.pressed && !self.left-ignored) {
+            root.dragged(root.id, self.absolute-position.x + self.mouse-x - self.press-x, self.absolute-position.y + self.mouse-y - self.press-y);
+        }
+    }
+}

@@ -1,0 +1,235 @@
+import { Theme } from "../theme.slint";
+import { ButtonKeys } from "globals.slint";
+import { TipArea } from "tip.slint";
+
+// A switch on its own, smaller than a Toggle's, for a header.
+export component Switch inherits Rectangle {
+    in-out property <bool> checked: true;
+    in property <bool> enabled: true;
+    // Its name to a screen reader: the section's title.
+    in property <string> label;
+    // Shown off whatever `checked` says: for a switch another
+    // section has taken over, which keeps what it was set to for
+    // when it is handed back.
+    in property <bool> force-off: false;
+    callback toggled();
+    width: 28px;
+    height: 16px;
+    border-radius: 8px;
+    property <bool> shown: root.checked && !root.force-off;
+    // To a screen reader a switch, on or off as it shows, and whether
+    // it takes a hand: a dead one is heard as disabled.
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.shown;
+    accessible-enabled: root.enabled;
+    // A screen reader's press is a click.
+    accessible-action-default => {
+        if (root.enabled) {
+            fs.focus();
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+    property <bool> active: enabled && (ta.has-hover || ta.pressed || fs.has-focus);
+    background: !root.enabled ? Theme.border
+        : root.shown ? (root.active ? Theme.accent-hover : Theme.fill)
+        : (root.active ? Theme.hover : Theme.border-strong);
+    border-width: fs.has-focus ? 2px : 0;
+    border-color: Theme.focus-ring;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: root.shown ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.enabled ? Theme.knob : Theme.text-muted;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        // Disabled while it held the focus (a FocusScope keeps it):
+        // its own keys are taken and do nothing, so none acts on the
+        // window or a sheet behind it either.
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    root.checked = !root.checked;
+                    root.toggled();
+                }
+                return accept;
+            }
+            return ButtonKeys.pass(e) ? accept : reject;
+        }
+    }
+    // Enabled either way: a disabled switch takes the press and does
+    // nothing, so it never falls through to the header row under it,
+    // which would fold the section.
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.enabled) {
+                fs.focus();
+                root.checked = !root.checked;
+                root.toggled();
+            }
+        }
+    }
+}
+
+// A switch with a label: the switch a gap after the label, or at the
+// row's right edge with the label against it (`switch-at-end`), or
+// where a label column ends, as a slider's track starts (`column`).
+// With `follows`, `checked` is the owner's binding to keep: a click or
+// a key only asks, through `toggled`, and the switch shows whatever
+// the owner's state comes to.
+export component Toggle inherits Rectangle {
+    in property <string> label;
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <bool> follows: false;
+    callback toggled();
+    // To a screen reader a switch named by its label, on or off, and
+    // whether it takes a hand; the label's Text says nothing itself,
+    // so the name is heard once.
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    // A screen reader's press is a click: a greyed switch, tip or
+    // not, flips nothing.
+    accessible-action-default => {
+        if (!root.enabled) { return; }
+        fs.focus();
+        if (!root.follows) {
+            root.checked = !root.checked;
+        }
+        root.toggled();
+    }
+    /// Why the switch stands down, when that wants saying: at the
+    /// pointer after a rest, greyed or not, and to a screen reader.
+    in property <string> tip;
+    accessible-description: root.tip;
+    // A label wrapped on a column makes the row as tall as its lines.
+    height: root.on-column ? max(Theme.control-height, lbl.preferred-height) : Theme.control-height;
+    property <bool> active: enabled && (ta.has-hover || ta.pressed || fs.has-focus);
+    /// The switch at the row's right edge, the label up against it on
+    /// its left, rather than the switch beside the label at the left.
+    /// With no label the switch keeps the right edge either way.
+    in property <bool> switch-at-end: false;
+    /// The label's column, in a section whose sliders share one: the
+    /// switch starts where it ends, as an `EditSlider`'s track does,
+    /// and a label longer than it wraps onto a second line rather than
+    /// lose its words (only a word wider than the column is cut). None
+    /// at 0, and none with `switch-at-end` or without a label.
+    in property <length> column: 0px;
+    property <bool> on-column: root.column > 0 && !root.switch-at-end && root.label != "";
+    // Where the parts landed, for the tests to read.
+    out property <length> label-x: lbl.x;
+    out property <length> label-width: lbl.width;
+    // The label's width uncut, for rows that share a column of their own:
+    // measured on one line apart from the label, whose wrapping follows
+    // the column such a row sets from it.
+    out property <length> label-preferred: measure.preferred-width;
+    out property <length> switch-x: knob-track.x;
+    out property <length> target-x: ta.x;
+    out property <length> target-width: ta.width;
+    property <length> gap: root.label == "" ? 0 : Theme.space-2;
+    // The room the label has: the row less the switch and the gap, so
+    // a label too long for it is cut and the switch never leaves it;
+    // on a column, the column less the gap, as a slider's label has.
+    property <length> room: max(0, (root.on-column
+        ? min(root.column, root.width - knob-track.width)
+        : root.width - knob-track.width) - root.gap);
+
+    lbl := Text {
+        accessible-role: none;
+        x: root.switch-at-end || root.label == "" ? max(0, knob-track.x - root.gap - self.width) : 0;
+        width: root.label == "" ? 0 : min(self.preferred-width, root.room);
+        visible: self.width > 0;
+        text: root.label;
+        color: root.enabled ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        wrap: root.on-column ? word-wrap : no-wrap;
+        overflow: elide;
+        height: 100%;
+    }
+    measure := Text {
+        accessible-role: none;
+        visible: false;
+        width: 0;
+        text: root.label;
+        font-size: Theme.font-sm;
+    }
+    knob-track := Rectangle {
+        x: root.switch-at-end || root.label == "" ? max(0, root.width - self.width)
+            : min(root.on-column ? root.column : lbl.width + root.gap, max(0, root.width - self.width));
+        y: (root.height - self.height) / 2;
+        width: 34px;
+        height: 18px;
+        border-radius: 9px;
+        background: !root.enabled ? Theme.border
+            : root.checked ? (root.active ? Theme.accent-hover : Theme.fill)
+            : (root.active ? Theme.hover : Theme.border-strong);
+        border-width: fs.has-focus ? 2px : 0;
+        border-color: Theme.focus-ring;
+        animate background { duration: Theme.quick; }
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 2px : 2px;
+            y: 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.enabled ? Theme.knob : Theme.text-muted;
+            animate x { duration: 120ms; easing: ease-out; }
+        }
+    }
+    // Over the click's target alone, as the TouchArea is: a click on
+    // the row's empty run falls through to what is behind, focus and
+    // all, rather than taking the keys for a switch it did not flip.
+    fs := FocusScope {
+        x: ta.x;
+        width: ta.width;
+        enabled: root.enabled;
+        // Disabled while it held the focus: its own keys taken and
+        // nothing done, as a Switch's.
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) {
+                    if (!root.follows) {
+                        root.checked = !root.checked;
+                    }
+                    root.toggled();
+                }
+                return accept;
+            }
+            return ButtonKeys.pass(e) ? accept : reject;
+        }
+    }
+    // The words at the pointer: the tip, or else the whole label where
+    // the row cuts it short.
+    property <string> words: root.tip != "" ? root.tip
+        : lbl.preferred-width > lbl.width ? root.label : "";
+    // The click's target, and the pointer's: the label, the gap, and
+    // the switch, never the empty run of the row past them. A greyed
+    // switch with words still hears the pointer, for them alone.
+    ta := TipArea {
+        x: min(lbl.x, knob-track.x);
+        width: knob-track.x + knob-track.width - self.x;
+        words: root.words;
+        enabled: root.enabled || root.words != "";
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (!root.enabled) { return; }
+            fs.focus();
+            if (!root.follows) {
+                root.checked = !root.checked;
+            }
+            root.toggled();
+        }
+    }
+}

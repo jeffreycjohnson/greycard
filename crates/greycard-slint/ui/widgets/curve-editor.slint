@@ -1,0 +1,85 @@
+import { Theme } from "../theme.slint";
+import { Typing, HeldKeys } from "../kit/globals.slint";
+
+// A point curve over a picture of it. The host draws the picture
+// (grid, histogram, curve, points) and owns the points; this maps the
+// pointer to curve coordinates, x and y in 0 to 1, y up.
+export component CurveEditor inherits Rectangle {
+    in property <image> picture;
+    in property <bool> enabled: true;
+    callback pressed(float, float);
+    callback moved(float, float);
+    callback released();
+    callback double-clicked(float, float);
+    // Its width in physical pixels as laid out, at its first layout
+    // and at every change, the window's scale's among them: the
+    // picture is drawn at that size.
+    callback resized(float);
+    property <float> physical-width: self.width / 1phx;
+    // The keys as the window reported them on the last pointer event,
+    // the press's and each move's: Slint calls `pointer-event` with
+    // them just ahead of `moved`, so a caller reads them fresh in its
+    // `pressed` and its `moved` alike.
+    out property <KeyboardModifiers> modifiers;
+    // Whether a press of its own is held: false again at the release,
+    // and gone with the editor if a view change takes it away mid-drag,
+    // which no release then reaches.
+    out property <bool> held: ta.held;
+    // A key gone down or up while a press of its own is held, the
+    // pointer still or not: `modifiers` are the window's then. Only a
+    // live, held editor hears it, so a drag its editor did not outlive
+    // hears nothing.
+    callback keys-changed();
+    property <int> keys-seen: HeldKeys.count;
+    changed keys-seen => {
+        if (ta.held) {
+            root.modifiers = HeldKeys.modifiers;
+            root.keys-changed();
+        }
+    }
+    height: self.width;
+    init => { root.resized(self.physical-width); }
+    changed physical-width => { root.resized(self.physical-width); }
+    border-radius: Theme.radius-sm;
+    clip: true;
+    background: Theme.base;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.picture;
+        image-fit: fill;
+        image-rendering: smooth;
+        opacity: root.enabled ? 1 : 0.4;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.crosshair;
+        // Whether the press was this area's: the release of a press
+        // that closed a menu comes here without one.
+        property <bool> held;
+        pointer-event(e) => {
+            root.modifiers = e.modifiers;
+            // Cancel carries button `other`: read ahead of the filter,
+            // it ends a drag the window took back.
+            if (e.kind == PointerEventKind.cancel) {
+                if (self.held) { root.released(); }
+                self.held = false;
+            } else if (e.button == PointerEventButton.left) {
+                if (e.kind == PointerEventKind.down) {
+                    self.held = true;
+                    Typing.close-all();
+                    root.pressed(self.mouse-x / root.width, 1 - self.mouse-y / root.height);
+                } else if (e.kind == PointerEventKind.up && self.held) {
+                    self.held = false;
+                    root.released();
+                }
+            }
+        }
+        moved => {
+            if (self.pressed) { root.moved(self.mouse-x / root.width, 1 - self.mouse-y / root.height); }
+        }
+        double-clicked => {
+            root.double-clicked(self.mouse-x / root.width, 1 - self.mouse-y / root.height);
+        }
+    }
+}

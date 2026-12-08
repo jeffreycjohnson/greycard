@@ -1,0 +1,49 @@
+import { Theme } from "../theme.slint";
+import { Typing } from "globals.slint";
+
+// A row of color swatches, one chosen: the mixer's bands.
+export component Swatches inherits Rectangle {
+    in property <[color]> colors;
+    in-out property <int> current: 0;
+    in property <bool> enabled: true;
+    // A hairline round each swatch, for shades one of which may be the
+    // ground's own (a canvas grey on a section's box).
+    in property <bool> ringed: false;
+    /// The row's name to a screen reader, as `Segmented`'s, and each
+    /// swatch's words by index: a color is nothing it can say.
+    in property <string> name;
+    in property <[string]> names;
+    callback selected(int);
+    height: Theme.control-height;
+    accessible-role: radio-group;
+    accessible-label: root.name;
+    accessible-value: root.current < root.names.length ? root.names[root.current] : "";
+    HorizontalLayout {
+        spacing: Theme.space-1;
+        for color[i] in root.colors: Rectangle {
+            accessible-role: radio-button;
+            accessible-label: i < root.names.length ? root.names[i] : "";
+            accessible-checkable: true;
+            accessible-checked: on;
+            accessible-enabled: root.enabled;
+            accessible-action-default => {
+                if (root.enabled) { Typing.close-all(); root.current = i; root.selected(i); }
+            }
+            property <bool> on: i == root.current;
+            // A pale swatch (the white canvas) under a ring of the
+            // text's color would show none on a dark theme.
+            property <bool> pale: color.to-hsv().value > 0.5 && color.to-hsv().saturation < 0.2;
+            border-radius: self.height / 2;
+            background: color;
+            border-width: on ? 2px : root.ringed ? 1px : 0;
+            border-color: !on ? Theme.border-strong : self.pale ? Theme.over-plate-dense : Theme.text;
+            opacity: !root.enabled ? 0.3 : (on || t.has-hover) ? 1 : 0.55;
+            animate opacity { duration: Theme.quick; }
+            t := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { Typing.close-all(); root.current = i; root.selected(i); }
+            }
+        }
+    }
+}
