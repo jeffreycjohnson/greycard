@@ -22,7 +22,8 @@
 //! the reference's on the CPU, and the Bayer demosaics: AMaZE
 //! ([`Context::demosaic_amaze`]), RCD, VNG4, and their duals
 //! ([`Context::demosaic_rcd`], [`Context::demosaic_vng4`],
-//! [`Context::demosaic_rcd_dual`]).
+//! [`Context::demosaic_rcd_dual`]), and Markesteijn's on X-Trans
+//! ([`Context::demosaic_markesteijn`]).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +55,7 @@ mod local_contrast;
 mod plumbing;
 mod sharpen;
 mod transfer;
+mod xtrans;
 
 pub use denoise::DenoiseTerms;
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
@@ -345,6 +347,9 @@ pub struct Context {
     /// still runs every other op.
     demosaic: OnceLock<std::result::Result<demosaic::Pipelines, String>>,
     amaze: OnceLock<std::result::Result<amaze::Pipelines, String>>,
+    /// Markesteijn's X-Trans demosaic's pipelines, built on their first
+    /// use as the X-Trans CA's are.
+    xtrans: OnceLock<std::result::Result<xtrans::Pipelines, String>>,
     denoise: OnceLock<std::result::Result<denoise::Pipelines, String>>,
     /// At most this many rows a demosaic band, where not zero: for the
     /// tests ([`Context::limit_demosaic_bands`]).
@@ -463,6 +468,7 @@ impl Context {
             dehaze,
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),
+            xtrans: OnceLock::new(),
             denoise: OnceLock::new(),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),
             demosaic_frame_rows: std::sync::atomic::AtomicUsize::new(0),
@@ -529,6 +535,17 @@ impl Context {
             &self.device,
             "building AMaZE's pipelines",
             || amaze::Pipelines::new(&self.device),
+        )
+    }
+
+    /// Markesteijn's pipelines, as [`Context::demosaic_pipelines`] are
+    /// built.
+    fn xtrans_pipelines(&self) -> Result<&xtrans::Pipelines> {
+        build_once(
+            &self.xtrans,
+            &self.device,
+            "building Markesteijn's pipelines",
+            || xtrans::Pipelines::new(&self.device),
         )
     }
 

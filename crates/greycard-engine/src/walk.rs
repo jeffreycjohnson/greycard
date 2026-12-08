@@ -22,6 +22,7 @@ use greycard_core::develop::sharpen::{
     SharpenOptions, SharpenStats, sharpen_delta, sharpen_with_delta, sharpen_with_mask,
 };
 use greycard_core::develop::warp::{WarpPlacement, apply_warps};
+use greycard_core::develop::xtrans::Passes;
 use greycard_core::develop::{
     self as core_develop, DemosaicMethod, DevelopSettings, Prepared, demosaic_prepared,
     prepare_with,
@@ -2953,6 +2954,12 @@ fn device_run(
                 }
                 DemosaicMethod::AmazeVng4 => {
                     ctx.demosaic_amaze_dual(samples, w, h, pattern, contrast())?
+                }
+                DemosaicMethod::Markesteijn1 => {
+                    ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::One)?
+                }
+                DemosaicMethod::Markesteijn3 => {
+                    ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::Three)?
                 }
                 m => {
                     return Err(greycard_gpu::Error::Unsupported(format!(

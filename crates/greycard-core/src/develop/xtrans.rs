@@ -58,14 +58,16 @@ use crate::error::{Error, Result};
 use crate::raw::CfaPattern;
 
 /// Tile size, as in the reference.
-const TS: usize = 114;
+pub const TS: usize = 114;
 /// Half the tile: the green bounds keep one entry a pair of columns.
-const TSH: usize = TS / 2;
+pub const TSH: usize = TS / 2;
 /// Pixels in one direction's tile.
 const PLANE: usize = TS * TS;
 /// Below this either way there is no room for a tile: the whole frame
 /// takes the border interpolation.
-const MIN_SIZE: usize = 32;
+pub const MIN_SIZE: usize = 32;
+/// The step from one tile to the next: they overlap by 16.
+pub const STEP: usize = TS - 16;
 
 /// How many passes of Markesteijn's algorithm to run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,16 +80,21 @@ pub enum Passes {
 }
 
 impl Passes {
-    fn count(self) -> usize {
+    pub fn count(self) -> usize {
         match self {
             Passes::One => 1,
             Passes::Three => 3,
         }
     }
 
+    /// The directions a tile keeps: four, or eight with three passes.
+    pub fn directions(self) -> usize {
+        4 << usize::from(self.count() > 1)
+    }
+
     /// The border the tiles leave to [`border_interpolate`], as the
     /// reference has it.
-    fn border(self) -> usize {
+    pub fn border(self) -> usize {
         match self {
             Passes::One => 11,
             Passes::Three => 8,
@@ -116,7 +123,7 @@ pub fn demosaic_markesteijn(
             samples.len()
         )));
     }
-    let ceiling = samples.iter().copied().fold(1.0f32, f32::max);
+    let ceiling = ceiling(samples);
     let layout = Layout::new(pattern, width);
     let mut out = vec![0.0f32; width * height * 3];
     if width < MIN_SIZE || height < MIN_SIZE {
@@ -129,6 +136,85 @@ pub fn demosaic_markesteijn(
     Ok(out)
 }
 
+/// Where the result is clamped: the largest sample, and at least 1.
+pub fn ceiling(samples: &[f32]) -> f32 {
+    samples.iter().copied().fold(1.0f32, f32::max)
+}
+
+/// Where the tiles start along an edge of `size`, rows or columns, on a
+/// frame of at least [`MIN_SIZE`] each way.
+pub fn tile_starts(size: usize) -> std::iter::StepBy<std::ops::Range<usize>> {
+    (3..size - 19).step_by(STEP)
+}
+
+/// The rows (or columns) of the frame a tile at `start` writes along an
+/// edge of `size`. The tiles' writes meet without a gap or an overlap
+/// and leave the border to [`fill_border`].
+pub fn tile_writes(start: usize, size: usize) -> std::ops::Range<usize> {
+    let (_, end) = written(start, size);
+    start + start.min(8)..start + end
+}
+
+/// The border of a frame of at least [`MIN_SIZE`] each way, filled and
+/// clamped as [`demosaic_markesteijn`] has it, into `out` (interleaved
+/// RGB), which keeps everything else: for a version that makes the
+/// tiles' interior elsewhere.
+pub fn fill_border(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    passes: Passes,
+    out: &mut [f32],
+) {
+    let layout = Layout::new(pattern, width);
+    let border = passes.border();
+    border_interpolate(samples, width, height, &layout, border, out);
+    let ceiling = ceiling(samples);
+    out.par_chunks_mut(width * 3)
+        .enumerate()
+        .for_each(|(row, line)| {
+            let inner_row = row >= border && row + border < height;
+            for (col, px) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                if !inner_row || col < border || col + border >= width {
+                    for v in px {
+                        *v = v.clamp(0.0, ceiling);
+                    }
+                }
+            }
+        });
+}
+
+/// The pattern as a device version of the algorithm reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Geometry {
+    /// 0 red, 1 green, 2 blue, by row and column of the 6x6 period.
+    pub colors: [[usize; 6]; 6],
+    /// The hexagon round each site of the 3x3 phase, by its row and
+    /// column there: eight steps, each rows then columns.
+    pub hex: [[[[isize; 2]; 8]; 3]; 3],
+    /// The solitary green's row and column in the 3x3 phase.
+    pub solitary: (usize, usize),
+    /// The rows of the 3x3 phase with two greens.
+    pub right_shift: [bool; 3],
+}
+
+/// The geometry of an X-Trans `pattern` as the algorithm lays it out.
+pub fn geometry(pattern: &CfaPattern) -> Result<Geometry> {
+    if !pattern.is_xtrans() {
+        return Err(Error::Unsupported(format!(
+            "Markesteijn needs the 6x6 X-Trans pattern, got {pattern}"
+        )));
+    }
+    let layout = Layout::new(pattern, MIN_SIZE);
+    Ok(Geometry {
+        colors: layout.colors,
+        hex: layout.steps,
+        solitary: (layout.sgrow, layout.sgcol),
+        right_shift: layout.right_shift,
+    })
+}
+
 /// The pattern as the algorithm reads it, and the hexagons round each
 /// phase of it.
 struct Layout {
@@ -137,6 +223,8 @@ struct Layout {
     /// Offsets of the green hexagon round each site of the 3x3 phase:
     /// `[0]` in the mosaic's strides, `[1]` in a tile's.
     allhex: [[[[isize; 8]; 3]; 3]; 2],
+    /// The same hexagons as steps, rows then columns.
+    steps: [[[[isize; 2]; 8]; 3]; 3],
     /// The solitary green's phase: the center of a 3x3 block.
     sgrow: usize,
     sgcol: usize,
@@ -159,6 +247,7 @@ impl Layout {
             [0, 1, 0, -2, 1, 0, -2, 0, 1, 1, -2, -2, 1, -1, -1, 1],
         ];
         let mut allhex = [[[[0isize; 8]; 3]; 3]; 2];
+        let mut steps = [[[[0isize; 2]; 8]; 3]; 3];
         let (mut sgrow, mut sgcol) = (0, 0);
         for row in 0..3 {
             for col in 0..3 {
@@ -187,6 +276,7 @@ impl Layout {
                             let at = c ^ ((gint * 2) & d);
                             allhex[0][row][col][at] = h + v * width as isize;
                             allhex[1][row][col][at] = h + v * TS as isize;
+                            steps[row][col][at] = [v, h];
                         }
                     }
                 }
@@ -197,6 +287,7 @@ impl Layout {
         Self {
             colors,
             allhex,
+            steps,
             sgrow,
             sgcol,
             right_shift,
@@ -241,14 +332,13 @@ fn interior(
     passes: Passes,
     out: &mut [f32],
 ) {
-    let bands: Vec<Band> = (3..height - 19)
-        .step_by(TS - 16)
+    let bands: Vec<Band> = tile_starts(height)
         .map(|top| {
-            let (_, end) = written(top, height);
+            let rows = tile_writes(top, height);
             Band {
                 top,
-                start: top + top.min(8),
-                end: top + end,
+                start: rows.start,
+                end: rows.end,
             }
         })
         .collect();
@@ -263,7 +353,7 @@ fn interior(
     }
     bands.par_iter().zip(slices).for_each(|(band, slice)| {
         let mut scratch = Scratch::new(passes);
-        for left in (3..width - 19).step_by(TS - 16) {
+        for left in tile_starts(width) {
             scratch.tile(samples, (width, height), layout, band, left, slice);
         }
     });
