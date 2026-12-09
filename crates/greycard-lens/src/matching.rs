@@ -145,6 +145,13 @@ pub fn score(file: &[String], db: &[String]) -> Option<f32> {
     Some(s - if ignored { 0.001 } else { 0.0 })
 }
 
+/// Whether every token of `part` is in `whole` in the same order, with
+/// any of `whole`'s others between them.
+fn in_order(part: &[String], whole: &[String]) -> bool {
+    let mut rest = whole.iter();
+    part.iter().all(|t| rest.any(|w| w == t))
+}
+
 #[cfg(feature = "testing")]
 thread_local! {
     static CAMERA_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -181,10 +188,12 @@ impl Database {
                 // The same name, or one that has a word more (a
                 // camera's own name has a maker's flourish or two the
                 // database left out); a mark or a generation more is
-                // another camera.
+                // another camera. In order, unlike a lens's: a body's
+                // tokens are its name, and the same ones moved are
+                // another body (the X100T is not the X-T100).
                 let s = if db == file {
                     1.0
-                } else if db.iter().all(|t| file.contains(t)) {
+                } else if in_order(&db, &file) {
                     db.len() as f32 / file.len().max(1) as f32
                 } else {
                     continue;
@@ -1075,6 +1084,28 @@ mod tests {
                 .name(),
             "Summilux-TL 1:1.4/35 Asph."
         );
+    }
+
+    /// The X-T100's tokens are the X100T's moved: as a bag they were
+    /// the same, and the X100T, a compact listed first, took the
+    /// interchangeable body and gave it its fixed lens.
+    #[test]
+    fn a_body_is_not_another_of_its_tokens_in_another_order() {
+        let mut db = Database::default();
+        db.read_xml(
+            r#"<lensdatabase version="2">
+            <camera><maker>Fujifilm</maker><model>X100T</model>
+                <mount>fujix100</mount><cropfactor>1.53</cropfactor></camera>
+            <camera><maker>Fujifilm</maker><model>X-T100</model>
+                <mount>Fujifilm X</mount><cropfactor>1.529</cropfactor></camera>
+            </lensdatabase>"#,
+        )
+        .unwrap();
+        let mount = |model| db.camera("FUJIFILM", model).map(|c| c.mount.as_str());
+        assert_eq!(mount("X-T100"), Some("Fujifilm X"));
+        assert_eq!(mount("X100T"), Some("fujix100"));
+        assert!(in_order(&tokens("EOS R6"), &tokens("Canon EOS R6")));
+        assert!(!in_order(&tokens("X100T"), &tokens("X-T100")));
     }
 
     #[test]
