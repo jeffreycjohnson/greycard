@@ -5044,10 +5044,12 @@ fn the_wide_mean_is_not_read_for_another_full_size() {
 }
 
 /// The text of the WGSL function `name` in `wgsl`, from its `fn` to
-/// its closing brace.
+/// its closing brace and the end of that line, whichever line ending
+/// the checkout gave the file.
 fn wgsl_fn<'a>(wgsl: &'a str, name: &str) -> &'a str {
     let start = wgsl.find(&format!("fn {name}(")).expect(name);
-    let end = start + wgsl[start..].find("\n}\n").expect(name) + 3;
+    let close = start + wgsl[start..].find("\n}").expect(name) + 2;
+    let end = close + wgsl[close..].find('\n').expect(name) + 1;
     &wgsl[start..end]
 }
 

@@ -385,7 +385,9 @@ fn a_tall_frames_raster_goes_up_within_every_devices_textures() {
 fn mapping_free_shader() -> String {
     let shader = include_str!("../viewport.wgsl");
     let start = shader.find("fn to_texture(").expect("to_texture");
-    let end = start + shader[start..].find("\n}\n").expect("its end") + 3;
+    // Its closing brace's line, `\n` or `\r\n` as the checkout made it.
+    let close = start + shader[start..].find("\n}").expect("its end") + 2;
+    let end = close + shader[close..].find('\n').expect("its end") + 1;
     format!(
         "{}fn to_texture(s: vec2<f32>) -> vec2<f32> {{\n    return s;\n}}\n{}",
         &shader[..start],

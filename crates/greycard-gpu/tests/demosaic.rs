@@ -131,13 +131,22 @@ const STEP: f32 = 0.05;
 /// The share of values that may step past the rounding's tolerance.
 const STEPPED: f64 = 1e-3;
 
+/// How many values one tipped decision may step: RCD's later passes
+/// read the greens and ratios of a 5×5 neighborhood, so a decision
+/// that tipped moves the pixels around it too, in each channel. On a
+/// small frame that is more than [`STEPPED`]'s share, so the budget is
+/// never under one decision's reach. (An RX 9070 XT tips one at the
+/// middle of the 64×48 GRBG frame, stepping 13 values in a 5×5 patch.)
+const ONE_DECISION: usize = 5 * 5 * 3;
+
 /// Whether the GPU's result is the reference's under `tolerance`, with
 /// the steps a tipped decision may make; says why not.
 fn holds(cpu: &[f32], gpu: &[f32], w: usize, tolerance: f32, what: &str) {
     let (worst, at, over) = apart(cpu, gpu, w, tolerance);
     println!("{what}: largest {worst:e} at {at:?}, {over} past {tolerance:e}");
+    let budget = (cpu.len() as f64 * STEPPED).max(ONE_DECISION as f64);
     assert!(
-        worst <= STEP && (over as f64) <= cpu.len() as f64 * STEPPED,
+        worst <= STEP && (over as f64) <= budget,
         "{what}: {over} values past {tolerance:e}, the largest {worst} at {at:?}"
     );
 }
