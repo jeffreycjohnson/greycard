@@ -184,6 +184,10 @@ export component App inherits Window {
     /// it current first when it is not in the selection
     /// (`selection::right_click`), and fills the menu's checks.
     callback frame-menu-asked(int);
+    /// The words over a frame's picture in the strip or the grid, by its
+    /// row, asked as they go up: its name and what the index knows of
+    /// its taking (`picture_tip`).
+    callback picture-tip(int) -> string;
     /// How many frames the menu acts on.
     in property <int> menu-count: 1;
     /// How many of them a paste goes onto.
@@ -5818,6 +5822,7 @@ export component App inherits Window {
             }
             frame-menu(r, x, y) => { root.frame-menu-at(r, x, y); }
             stack-clicked(r) => { root.stack-badge(r); }
+            picture-tip(r) => { return root.picture-tip(r); }
             menu-shown => { return root.menu-shown(); }
             ctrl-click-menu: root.ctrl-click-menu;
             menu-at: root.grid-open ? -1 : root.menu-at;
@@ -6009,6 +6014,7 @@ export component App inherits Window {
         }
         frame-menu(r, x, y) => { root.frame-menu-at(r, x, y); }
         stack-clicked(r) => { root.stack-badge(r); }
+        picture-tip(r) => { return root.picture-tip(r); }
         menu-shown => { return root.menu-shown(); }
         side-visit(back) => { root.visit-folder(back); }
         ctrl-click-menu: root.ctrl-click-menu;

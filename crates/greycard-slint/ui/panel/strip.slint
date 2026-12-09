@@ -23,6 +23,9 @@ export component Filmstrip inherits Rectangle {
     /// A click on a stack's badge: the stack of that row opened or
     /// closed.
     callback stack-clicked(int);
+    /// The words of a frame's picture tip, by its row: its name and
+    /// what the index knows of its taking, asked as the tip goes up.
+    callback picture-tip(int) -> string;
     /// Whether the frame menu is up: a press that closes it reaches
     /// the cell under it too, and is not a click there.
     pure callback menu-shown() -> bool;
@@ -256,6 +259,32 @@ export component Filmstrip inherits Rectangle {
                         hover: tt.has-hover
                             && tt.mouse-x >= frame.x + self.x && tt.mouse-x < frame.x + self.x + self.width
                             && tt.mouse-y >= self.y && tt.mouse-y < self.y + self.height;
+                        pointer-x: tt.mouse-x;
+                        pointer-y: tt.mouse-y;
+                        downs: tt.downs;
+                        scroll: strip.content-x;
+                        quiet: root.menu-shown();
+                    }
+                    // Over the picture, what the index knows of the
+                    // frame, as the grid has it; kept off the marks,
+                    // which say their own.
+                    NameTip {
+                        x: ring;
+                        y: ring;
+                        width: photo-w;
+                        height: photo-h;
+                        name: t.version + "/" + t.name;
+                        ask: true;
+                        asked => { return root.picture-tip(i); }
+                        cut: true;
+                        row-hover: tt.has-hover;
+                        shape: root.shape;
+                        hover: tt.has-hover
+                            && tt.mouse-x >= frame.x + self.x && tt.mouse-x < frame.x + self.x + self.width
+                            && tt.mouse-y >= self.y && tt.mouse-y < self.y + self.height
+                            && !(marks.visible
+                                && tt.mouse-x >= frame.x + marks.x && tt.mouse-x < frame.x + marks.x + marks.width
+                                && tt.mouse-y >= marks.y && tt.mouse-y < marks.y + marks.height);
                         pointer-x: tt.mouse-x;
                         pointer-y: tt.mouse-y;
                         downs: tt.downs;

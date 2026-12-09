@@ -64,6 +64,9 @@ export component GridSheet inherits Rectangle {
     /// A click on a stack's badge: the stack of that row opened or
     /// closed.
     callback stack-clicked(int);
+    /// The words of a frame's picture tip, by its row, as the strip
+    /// has them: asked as the tip goes up.
+    callback picture-tip(int) -> string;
     /// Whether the frame menu is up: a press that closes it reaches
     /// the cell under it too, and is not a click there.
     pure callback menu-shown() -> bool;
@@ -1105,45 +1108,79 @@ export component GridSheet inherits Rectangle {
                         glyph: clamp(root.grid-cell / 16, 9px, 18px);
                         light-ground: root.ground-light;
                     }
-                    if !root.lightbox: cell-marks := ThumbMarks {
-                        // On the picture's top right corner, held
-                        // inside the cell as the badges are; the
-                        // badges are at the bottom left.
-                        x: clamp(
-                            Theme.space-1 + (parent.box-w + parent.shown-w) / 2
-                                - self.width - Theme.space-1,
-                            Theme.space-1,
-                            max(Theme.space-1, Theme.space-1 + parent.box-w - self.width));
-                        y: clamp(
-                            Theme.space-1 + (parent.box-h - parent.shown-h) / 2 + Theme.space-1,
-                            Theme.space-1,
-                            max(Theme.space-1, Theme.space-1 + parent.box-h - self.height));
-                        edited: t.edited;
-                        exported: t.exported || t.queue-done;
-                        collected: t.collected;
-                        paired: t.paired;
-                        behind: t.behind;
-                        unmade: t.unmade;
-                        shows: t.shows;
-                        glyph: clamp(root.grid-cell / 16, 9px, 18px);
-                        // Under the pointer, what the marks say of the
-                        // picture: the cell's press reads the pointer,
-                        // so the plate takes none.
+                    // The marks and the picture's own tip together, the
+                    // tip kept off the marks, which say their own.
+                    if !root.lightbox: Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        // Over the picture, what the index knows of the
+                        // frame: its name, when it was taken, the body
+                        // and lens, the exposure. Read as it goes up.
                         NameTip {
-                            width: 100%;
-                            height: 100%;
-                            name: cell-marks.tip;
+                            x: Theme.space-1 + (cell.box-w - cell.shown-w) / 2;
+                            y: Theme.space-1 + (cell.box-h - cell.shown-h) / 2;
+                            width: cell.shown-w;
+                            height: cell.shown-h;
+                            name: t.version + "/" + t.name;
+                            ask: true;
+                            asked => { return root.picture-tip(i); }
                             cut: true;
                             row-hover: ct.has-hover;
                             shape: root.grid-shape;
                             hover: ct.has-hover
-                                && ct.mouse-x >= cell-marks.x && ct.mouse-x < cell-marks.x + cell-marks.width
-                                && ct.mouse-y >= cell-marks.y && ct.mouse-y < cell-marks.y + cell-marks.height;
+                                && ct.mouse-x >= self.x && ct.mouse-x < self.x + self.width
+                                && ct.mouse-y >= self.y && ct.mouse-y < self.y + self.height
+                                && !(cell-marks.visible
+                                    && ct.mouse-x >= cell-marks.x && ct.mouse-x < cell-marks.x + cell-marks.width
+                                    && ct.mouse-y >= cell-marks.y && ct.mouse-y < cell-marks.y + cell-marks.height);
                             pointer-x: ct.mouse-x;
                             pointer-y: ct.mouse-y;
                             downs: ct.downs;
                             scroll: root.grid-scroll;
                             quiet: root.menu-shown();
+                        }
+                        cell-marks := ThumbMarks {
+                            // On the picture's top right corner, held
+                            // inside the cell as the badges are; the
+                            // badges are at the bottom left.
+                            x: clamp(
+                                Theme.space-1 + (cell.box-w + cell.shown-w) / 2
+                                    - self.width - Theme.space-1,
+                                Theme.space-1,
+                                max(Theme.space-1, Theme.space-1 + cell.box-w - self.width));
+                            y: clamp(
+                                Theme.space-1 + (cell.box-h - cell.shown-h) / 2 + Theme.space-1,
+                                Theme.space-1,
+                                max(Theme.space-1, Theme.space-1 + cell.box-h - self.height));
+                            edited: t.edited;
+                            exported: t.exported || t.queue-done;
+                            collected: t.collected;
+                            paired: t.paired;
+                            behind: t.behind;
+                            unmade: t.unmade;
+                            shows: t.shows;
+                            glyph: clamp(root.grid-cell / 16, 9px, 18px);
+                            // Under the pointer, what the marks say of the
+                            // picture: the cell's press reads the pointer,
+                            // so the plate takes none.
+                            NameTip {
+                                width: 100%;
+                                height: 100%;
+                                name: cell-marks.tip;
+                                cut: true;
+                                row-hover: ct.has-hover;
+                                shape: root.grid-shape;
+                                hover: ct.has-hover
+                                    && ct.mouse-x >= cell-marks.x && ct.mouse-x < cell-marks.x + cell-marks.width
+                                    && ct.mouse-y >= cell-marks.y && ct.mouse-y < cell-marks.y + cell-marks.height;
+                                pointer-x: ct.mouse-x;
+                                pointer-y: ct.mouse-y;
+                                downs: ct.downs;
+                                scroll: root.grid-scroll;
+                                quiet: root.menu-shown();
+                            }
                         }
                     }
                     // The frame the export queue is writing now: the

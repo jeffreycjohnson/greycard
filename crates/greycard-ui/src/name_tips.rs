@@ -157,10 +157,11 @@ fn the_strips_names_cut_short_come_up_whole() {
         .last()
         .expect("the short name in the strip");
     says_the_whole(&app, long, Some(short), LONG, PointerEventButton::Left);
-    // The picture above the name says nothing.
+    // The picture above the name says its own tip, which for a frame
+    // the index has not reached is its name, whole (`picture_tip`).
     let picture = crate::testing::strip_cell(&app, 0);
     rest(&app, picture);
-    assert_eq!(app.get_tip_text(), "", "nothing over the picture");
+    assert_eq!(app.get_tip_text(), LONG, "the picture's own tip");
     away(&app);
     // A press held on the picture and slid onto the name is no rest
     // on the name.
@@ -239,9 +240,9 @@ fn the_grids_names_and_folders_cut_short_come_up_whole() {
         .iter()
         .find(|p| p.1 > 100.0)
         .expect("the long name in the grid");
-    // The picture above the name says nothing.
+    // The picture above the name says its own tip, the name whole.
     rest(&app, (long.0, long.1 - 40.0));
-    assert_eq!(app.get_tip_text(), "", "nothing over the picture");
+    assert_eq!(app.get_tip_text(), LONG, "the picture's own tip");
     // A re-flow, a picture's shape come in, moves the cells under a
     // still pointer: the name goes with it.
     rest(&app, long);

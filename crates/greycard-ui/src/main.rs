@@ -43,6 +43,7 @@ mod open_note;
 mod owners;
 mod panel;
 mod panes;
+mod picture_tip;
 mod preparing;
 mod report;
 mod roots;
@@ -1209,6 +1210,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::prefs::install(app, &state, &worker);
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
+    picture_tip::install(app, &state);
     panel::edit_in::install(app, &state, &worker);
     panel::versions::install(app, &state, &worker);
     panel::import::install(app, &state, &worker);

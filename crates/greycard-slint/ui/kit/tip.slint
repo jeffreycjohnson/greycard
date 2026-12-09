@@ -82,6 +82,13 @@ export component NameTip {
     in property <int> downs;
     /// A menu or a sheet is up: nothing is put up.
     in property <bool> quiet;
+    /// The words are asked of `asked` as they go up rather than held
+    /// in `name`, for words that cost a read (a frame's capture data,
+    /// from the index): only a tip that shows is read. `name` still
+    /// takes the tip down when it changes. Empty words put up nothing,
+    /// and nothing is asked again until the pointer leaves the row.
+    in property <bool> ask;
+    callback asked() -> string;
     property <bool> tipped;
     property <bool> spent;
     property <bool> moved;
@@ -121,10 +128,15 @@ export component NameTip {
     Timer {
         interval: Tips.rest;
         running: root.hover && root.cut && !root.quiet && !root.tipped && !root.spent && !root.moved
-            && root.name != "";
+            && (root.ask || root.name != "");
         triggered => {
+            let words = root.ask ? root.asked() : root.name;
+            if (words == "") {
+                root.spent = true;
+                return;
+            }
             root.tipped = true;
-            Tips.show(root.name, root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+            Tips.show(words, root.absolute-position.x, root.absolute-position.y + root.height + 2px);
         }
     }
 }
