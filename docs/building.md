@@ -353,6 +353,9 @@ kept where `cargo test` keeps a passing test's output (`-- --nocapture`
 shows it). `GREYCARD_REQUIRE_ORT=1`, which the CI sets, makes each of
 them fail instead.
 
+The tests build without debug info. To step through one in a
+debugger, run it with `CARGO_PROFILE_TEST_DEBUG=true` set.
+
 `hooks/pre-push` runs the first two for you on a push that touches
 code, and lets a push of docs alone through at once. The tests it
 leaves to you and to the CI, which runs them on three platforms.

@@ -156,6 +156,14 @@ opt-level = 3
 [profile.dev.package.greycard-slint]
 debug = "line-tables-only"
 
+# No debug info in a test build; a failing test still names its file
+# and line. greycard-slint needs its own line, as test inherits dev's
+# package overrides. CARGO_PROFILE_TEST_DEBUG=true for a debugger.
+[profile.test]
+debug = false
+[profile.test.package.greycard-slint]
+debug = false
+
 # scripts/ort-dylib.sh runs its helper in the dev profile; unoptimized,
 # unpacking the Windows archive's 928 MB through LZMA2 and hashing the
 # download would take minutes rather than seconds.
