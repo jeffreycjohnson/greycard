@@ -25,6 +25,13 @@ in the same order, with the file's other words allowed between them:
 "EOS R6" still fits "Canon EOS R6", and a maker's flourish still costs
 only score. Lens matching (`score`) is unchanged.
 
+A database token the same as the one before it may take that one's
+match, and counts once toward the score. lensfun files the Olympus
+Stylus 1s as "Stylus1,1s", `stylus 1 1 s`, and the camera writes
+"Stylus1s", with one 1: the bag let the repeat through, and in order
+the second 1 would find nothing. Counted twice, it would score 4/3 and
+outrank a name the same outright.
+
 Over the 1692 body names in lensfun's database as fetched on
 2026-12-08, looked up by their own maker and name, 24 found another
 body before and 2 after. Besides the X-T100, the change sets right the
@@ -34,3 +41,7 @@ the PowerShot G5 X and G7 X in 3:2 (found as the G3 X). The two left,
 AEE's "DV" and Sony's NEX-F3, failed the same way before and are not
 order: "AEE DV" loses both tokens to the maker's name, and the NEX-F3's
 `f` is read as an aperture's.
+
+Over the 1606 names rawler reports, the review found the same: the
+Nikon 1 and EOS bodies above set right, and, before the repeat rule,
+the Stylus 1s the one lost.
