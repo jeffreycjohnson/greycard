@@ -147,8 +147,11 @@ pub fn apply(
                 }
             }
             let sigma = (region.radius() / 2.0).max(1.5);
-            let src_low = blur(&src, w, h, sigma, None);
             let outside: Vec<f32> = region.cover.iter().map(|c| 1.0 - c).collect();
+            // One after the other: each blur is bound by memory, not
+            // threads, so running them together saves no time and holds
+            // a third window of floats.
+            let src_low = blur(&src, w, h, sigma, None);
             let dst_low = blur(&dst, w, h, sigma, Some(&outside));
             src.iter()
                 .zip(&src_low)
@@ -188,27 +191,33 @@ pub fn apply_replacement(
 /// `weight` the blur is normalized by the blurred weight, so pixels
 /// weighted nothing take their value from those around them.
 fn blur(data: &[f32], w: usize, h: usize, sigma: f32, weight: Option<&[f32]>) -> Vec<f32> {
+    use rayon::prelude::*;
     let r = (((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0)
         .round()
         .max(1.0) as usize;
     let mut v: Vec<f32> = match weight {
         Some(wt) => data
-            .iter()
+            .par_iter()
             .enumerate()
             .map(|(i, d)| d * wt[i / 3])
             .collect(),
         None => data.to_vec(),
     };
     let mut wt: Option<Vec<f32>> = weight.map(|w| w.to_vec());
+    let mut scratch = vec![0.0f32; v.len()];
     for _ in 0..3 {
-        v = box_pass(&v, w, h, 3, r);
-        if let Some(m) = wt.take() {
-            wt = Some(box_pass(&m, w, h, 1, r));
+        box_pass(&mut v, &mut scratch, w, h, 3, r);
+    }
+    if let Some(m) = &mut wt {
+        scratch.truncate(m.len());
+        for _ in 0..3 {
+            box_pass(m, &mut scratch, w, h, 1, r);
         }
     }
+    drop(scratch);
     match wt {
         Some(m) => v
-            .iter()
+            .par_iter()
             .enumerate()
             .map(|(i, x)| x / m[i / 3].max(1e-6))
             .collect(),
@@ -216,38 +225,90 @@ fn blur(data: &[f32], w: usize, h: usize, sigma: f32, weight: Option<&[f32]>) ->
     }
 }
 
-/// One box blur, rows then columns, `ch` channels, window clamped at
-/// the edges.
-fn box_pass(src: &[f32], w: usize, h: usize, ch: usize, r: usize) -> Vec<f32> {
-    let mut rows = vec![0.0f32; src.len()];
-    for y in 0..h {
-        for c in 0..ch {
-            let mut sum = vec![0.0f32; w + 1];
-            for x in 0..w {
-                sum[x + 1] = sum[x] + src[(y * w + x) * ch + c];
-            }
-            for x in 0..w {
-                let a = x.saturating_sub(r);
-                let b = (x + r + 1).min(w);
-                rows[(y * w + x) * ch + c] = (sum[b] - sum[a]) / (b - a) as f32;
-            }
+/// How many floats of a row the column pass of [`box_pass`] takes at
+/// once: each strip's rows are read and written whole.
+const STRIP: usize = 128;
+
+/// One box blur of `data` in place, rows then columns, `ch` channels,
+/// window clamped at the edges, `scratch` (as long as `data`) holding
+/// the rows' pass: each output the mean of its window, taken as the
+/// difference of two running sums. Rows are summed one per task; the
+/// columns a strip of [`STRIP`] floats at a time, down the rows in
+/// order, keeping only the running sums the window still reaches. Every
+/// sum adds the same values in the same order as one column summed
+/// alone, so the result is that one's to the bit (the tests'
+/// `box_pass_plain`, the pass as it was).
+fn box_pass(data: &mut [f32], scratch: &mut [f32], w: usize, h: usize, ch: usize, r: usize) {
+    use rayon::prelude::*;
+    let stride = w * ch;
+    if stride == 0 || h == 0 {
+        return;
+    }
+    scratch
+        .par_chunks_mut(stride)
+        .zip(data.par_chunks(stride))
+        .for_each_init(
+            // Every channel's running sums at once, interleaved as the
+            // row is.
+            || vec![0.0f32; stride + ch],
+            |sum, (out, row)| {
+                for i in 0..stride {
+                    sum[i + ch] = sum[i] + row[i];
+                }
+                for x in 0..w {
+                    let a = x.saturating_sub(r);
+                    let b = (x + r + 1).min(w);
+                    let count = (b - a) as f32;
+                    for c in 0..ch {
+                        out[x * ch + c] = (sum[b * ch + c] - sum[a * ch + c]) / count;
+                    }
+                }
+            },
+        );
+    // Each strip of whole pixels: its piece of every row of `data`,
+    // written by that strip's task alone.
+    let sw = (STRIP / ch).max(1) * ch;
+    let mut strips: Vec<Vec<&mut [f32]>> = (0..stride.div_ceil(sw))
+        .map(|_| Vec::with_capacity(h))
+        .collect();
+    for row in data.chunks_mut(stride) {
+        for (k, piece) in row.chunks_mut(sw).enumerate() {
+            strips[k].push(piece);
         }
     }
-    let mut out = vec![0.0f32; src.len()];
-    for x in 0..w {
-        for c in 0..ch {
-            let mut sum = vec![0.0f32; h + 1];
-            for y in 0..h {
-                sum[y + 1] = sum[y] + rows[(y * w + x) * ch + c];
-            }
-            for y in 0..h {
+    // The running sums from row a to row b, b - a at most 2r + 1: a
+    // ring of 2r + 2 of them, or every one for a short picture.
+    let held = (h + 1).min(2 * r + 2);
+    let scratch = &*scratch;
+    strips.into_par_iter().enumerate().for_each_init(
+        Vec::new,
+        |ring: &mut Vec<f32>, (k, mut out)| {
+            let x0 = k * sw;
+            let n = out[0].len();
+            ring.clear();
+            ring.resize(held * n, 0.0);
+            // The sums at rows 0 to `made` are made, row i's in slot
+            // i % held.
+            let mut made = 0;
+            for (y, piece) in out.iter_mut().enumerate() {
                 let a = y.saturating_sub(r);
                 let b = (y + r + 1).min(h);
-                out[(y * w + x) * ch + c] = (sum[b] - sum[a]) / (b - a) as f32;
+                while made < b {
+                    let row = &scratch[made * stride + x0..made * stride + x0 + n];
+                    let (from, to) = ((made % held) * n, ((made + 1) % held) * n);
+                    for j in 0..n {
+                        ring[to + j] = ring[from + j] + row[j];
+                    }
+                    made += 1;
+                }
+                let count = (b - a) as f32;
+                let (sa, sb) = ((a % held) * n, (b % held) * n);
+                for (j, o) in piece.iter_mut().enumerate() {
+                    *o = (ring[sb + j] - ring[sa + j]) / count;
+                }
             }
-        }
-    }
-    out
+        },
+    );
 }
 
 #[cfg(test)]
@@ -347,6 +408,69 @@ mod tests {
         let (dx, dy) = find_source(&image, &region);
         assert!(dx.abs() <= 2, "offset ({dx}, {dy}) should be vertical");
         assert!(dy.abs() >= 10);
+    }
+
+    /// [`box_pass`] as it was, one column at a time on one thread:
+    /// the reference the parallel one is held to, bit for bit.
+    fn box_pass_plain(src: &[f32], w: usize, h: usize, ch: usize, r: usize) -> Vec<f32> {
+        let mut rows = vec![0.0f32; src.len()];
+        for y in 0..h {
+            for c in 0..ch {
+                let mut sum = vec![0.0f32; w + 1];
+                for x in 0..w {
+                    sum[x + 1] = sum[x] + src[(y * w + x) * ch + c];
+                }
+                for x in 0..w {
+                    let a = x.saturating_sub(r);
+                    let b = (x + r + 1).min(w);
+                    rows[(y * w + x) * ch + c] = (sum[b] - sum[a]) / (b - a) as f32;
+                }
+            }
+        }
+        let mut out = vec![0.0f32; src.len()];
+        for x in 0..w {
+            for c in 0..ch {
+                let mut sum = vec![0.0f32; h + 1];
+                for y in 0..h {
+                    sum[y + 1] = sum[y] + rows[(y * w + x) * ch + c];
+                }
+                for y in 0..h {
+                    let a = y.saturating_sub(r);
+                    let b = (y + r + 1).min(h);
+                    out[(y * w + x) * ch + c] = (sum[b] - sum[a]) / (b - a) as f32;
+                }
+            }
+        }
+        out
+    }
+
+    /// The box pass in strips and on every thread gives what the plain
+    /// one gives, to the bit: one and three channels, widths that are
+    /// and are not a whole number of strips, a radius past the picture.
+    #[test]
+    fn the_box_pass_is_the_plain_ones_to_the_bit() {
+        let noise = |n: usize| -> Vec<f32> {
+            (0..n as u32)
+                .map(|i| (i.wrapping_mul(2654435761) >> 8) as f32 / (1 << 24) as f32 * 3.0 - 0.5)
+                .collect()
+        };
+        for (w, h) in [(1, 1), (1, 37), (37, 1), (21, 64), (64, 21), (130, 97)] {
+            for ch in [1, 3] {
+                let src = noise(w * h * ch);
+                for r in [1, 4, 50] {
+                    let bits = |v: Vec<f32>| v.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+                    assert_eq!(
+                        bits({
+                            let (mut data, mut scratch) = (src.clone(), vec![0.0; src.len()]);
+                            box_pass(&mut data, &mut scratch, w, h, ch, r);
+                            data
+                        }),
+                        bits(box_pass_plain(&src, w, h, ch, r)),
+                        "{w}x{h}, {ch} channels, radius {r}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

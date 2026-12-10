@@ -1442,6 +1442,99 @@ mod tests {
         }
     }
 
+    /// The retouch step's parts on a 45 MP frame, each the best of three:
+    /// the frame's copy, a patch's region, its source chosen, and it
+    /// applied by Heal and by Clone.
+    #[test]
+    #[ignore = "a measurement, run with --release --ignored --nocapture"]
+    fn the_retouch_step_timed() {
+        use std::time::{Duration, Instant};
+        let (w, h) = (8256usize, 5504usize);
+        let mut image = greycard_core::image::WorkingImage {
+            width: w,
+            height: h,
+            data: (0..(w * h) as u32)
+                .flat_map(|i| {
+                    let v = (i.wrapping_mul(2654435761) >> 24) as f32 / 255.0;
+                    [v, v * 0.9, v * 0.8]
+                })
+                .collect(),
+        };
+        let best = |f: &mut dyn FnMut()| -> Duration {
+            (0..3)
+                .map(|_| {
+                    let t = Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let copy = best(&mut || {
+            std::hint::black_box(image.clone());
+        });
+        eprintln!("frame copy {w}x{h}: {copy:?}");
+        let diagonal = |n: usize, from: Pos, to: Pos| -> Vec<Pos> {
+            (0..n)
+                .map(|k| {
+                    let t = k as f32 / (n - 1).max(1) as f32;
+                    [
+                        from[0] + (to[0] - from[0]) * t,
+                        from[1] + (to[1] - from[1]) * t,
+                    ]
+                })
+                .collect()
+        };
+        let cases = [
+            ("spot r 0.02", vec![[0.5, 0.35]], 0.02),
+            ("spot r 0.1", vec![[0.5, 0.35]], 0.1),
+            (
+                "stroke r 0.01, 40 points, 30% across",
+                diagonal(40, [0.3, 0.2], [0.6, 0.4]),
+                0.01,
+            ),
+            (
+                "thin stroke r 0.004, 200 points, corner to corner",
+                diagonal(200, [0.03, 0.03], [0.97, 0.63]),
+                0.004,
+            ),
+        ];
+        for (name, points, radius) in cases {
+            let patch = Patch {
+                id: 1,
+                method: Method::Heal,
+                points,
+                radius,
+                ..Default::default()
+            };
+            let region = best(&mut || {
+                std::hint::black_box(patch.region_now(w, h));
+            });
+            let r = patch.region_now(w, h).unwrap();
+            let ring = r.ring.iter().filter(|&&v| v > 0.0).count();
+            forget_regions();
+            let one = Retouch {
+                enabled: true,
+                patches: vec![patch.clone()],
+            };
+            let mut chosen = Vec::new();
+            let choose = best(&mut || chosen = one.choose_sources(&image));
+            let sourced = one.with_sources(&chosen);
+            let heal = best(&mut || sourced.apply(&mut image));
+            let mut cloned = sourced.clone();
+            cloned.patches[0].method = Method::Clone;
+            let clone = best(&mut || cloned.apply(&mut image));
+            eprintln!(
+                "{name}: window {}x{} ({:.1} MP, ring {:.1} MP) | region {region:?} | \
+                 choose source {choose:?} | heal {heal:?} | clone {clone:?}",
+                r.width,
+                r.height,
+                (r.width * r.height) as f64 / 1e6,
+                ring as f64 / 1e6,
+            );
+        }
+    }
+
     /// A stroke off the picture leaves the window as the others make it.
     #[test]
     fn a_stroke_off_the_picture_does_not_widen_the_window() {
