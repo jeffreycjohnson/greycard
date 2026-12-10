@@ -40,8 +40,44 @@ pub(super) type FillMade = (
     WindowPrint,
     Engine,
     bool,
-    Vec<f32>,
+    FillData,
 );
+
+/// A fill's values as kept, in memory as on disk: at half precision,
+/// shared, so a develop that serves a kept fill blends it from where
+/// it is kept and copies nothing.
+pub type FillData = Arc<[half::f16]>;
+
+/// A fill as a develop is served it: one kept ([`FillData`]), or one
+/// read from the disk and taken down for a reduced develop, at full
+/// precision since its box filter's means are not halves.
+#[derive(Debug, Clone)]
+pub enum FillValues {
+    Kept(FillData),
+    Reduced(Vec<f32>),
+}
+
+impl From<FillData> for FillValues {
+    fn from(data: FillData) -> Self {
+        Self::Kept(data)
+    }
+}
+
+impl From<Vec<f32>> for FillValues {
+    fn from(data: Vec<f32>) -> Self {
+        Self::Reduced(data)
+    }
+}
+
+impl greycard_core::develop::retouch::Replacement for FillValues {
+    fn blend(&self, image: &mut WorkingImage, region: &Region, opacity: f32) {
+        use greycard_core::develop::retouch::apply_replacement;
+        match self {
+            Self::Kept(data) => apply_replacement(image, region, data, opacity),
+            Self::Reduced(data) => apply_replacement(image, region, data, opacity),
+        }
+    }
+}
 
 /// A fill that failed: the patch and window it was asked for, what the
 /// crop hid of the window ([`crate::shown::fingerprint`]), and why.
@@ -685,7 +721,7 @@ impl Ai {
         window: Window,
         size: (usize, usize),
         print: &[[u16; 3]],
-    ) -> Option<(Vec<f32>, Engine, bool)> {
+    ) -> Option<(FillData, Engine, bool)> {
         let hidden = self.hidden_key(window, size);
         self.fills
             .get(&(patch.id, patch.seed))
@@ -695,7 +731,7 @@ impl Ai {
                     && *k == hidden
                     && prints_agree(pr, print, PRINT_TOLERANCE, Compare::Every)
             })
-            .map(|(_, _, _, _, engine, lesser, data)| (data.clone(), *engine, *lesser))
+            .map(|(_, _, _, _, engine, lesser, data)| (Arc::clone(data), *engine, *lesser))
     }
 
     /// The fill in memory that stands in for the patch's while it is
@@ -707,7 +743,7 @@ impl Ai {
         patch: &Patch,
         region: &Region,
         image: &WorkingImage,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<FillData> {
         let (window, _) = self.window_of(patch, region, image);
         let size = (image.width, image.height);
         let hidden = self.hidden_key(window, size);
@@ -720,7 +756,7 @@ impl Ai {
                     && *k != hidden
                     && prints_agree(pr, &print, PRINT_TOLERANCE, Compare::Every)
             })
-            .map(|(.., data)| data.clone())
+            .map(|(.., data)| Arc::clone(data))
     }
 
     /// The engine the patch's fill is made by here, or why it is left
@@ -800,7 +836,7 @@ impl Ai {
         patch: &Patch,
         region: &Region,
         image: &WorkingImage,
-    ) -> Result<(Vec<f32>, Engine), NoFill> {
+    ) -> Result<(FillData, Engine), NoFill> {
         self.fill_or_run(patch, region, image, |_| true, &mut |_, _| {})
     }
 
@@ -816,7 +852,7 @@ impl Ai {
         image: &WorkingImage,
         starting: impl FnOnce(Engine) -> bool,
         told: &mut dyn FnMut(usize, usize),
-    ) -> Result<(Vec<f32>, Engine), NoFill> {
+    ) -> Result<(FillData, Engine), NoFill> {
         let (window, depth) = self.window_of(patch, region, image);
         let print = window_print(image, region, window);
         let size = (image.width, image.height);

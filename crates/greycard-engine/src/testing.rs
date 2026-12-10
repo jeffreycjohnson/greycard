@@ -157,7 +157,7 @@ impl crate::walk::Models for PlainDenoiser {
         _: &greycard_edit::retouch::Patch,
         _: &greycard_core::develop::retouch::Region,
         _: &greycard_core::image::WorkingImage,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         None
     }
 

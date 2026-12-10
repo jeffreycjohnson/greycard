@@ -445,14 +445,24 @@ pub trait Models {
 
     /// A fill's pixels for `patch` over `region` of `picture`; none
     /// leaves the patch as it was.
-    fn fill(&mut self, patch: &Patch, region: &Region, picture: &WorkingImage) -> Option<Vec<f32>>;
+    fn fill(
+        &mut self,
+        patch: &Patch,
+        region: &Region,
+        picture: &WorkingImage,
+    ) -> Option<crate::ai::FillValues>;
 
     /// What stands in for a fill [`Models::fill`] left to be made later
     /// because the crop changed what its window sees: the fill made for
     /// the same patch, window, and picture under the crop before, so a
     /// remake never shows what the patch took out. The patch is still
     /// unmade, and made at its turn.
-    fn stand_in(&mut self, _: &Patch, _: &Region, _: &WorkingImage) -> Option<Vec<f32>> {
+    fn stand_in(
+        &mut self,
+        _: &Patch,
+        _: &Region,
+        _: &WorkingImage,
+    ) -> Option<crate::ai::FillValues> {
         None
     }
 
@@ -476,7 +486,7 @@ pub trait Models {
         _factor: usize,
         _full: (usize, usize),
         _shown: Option<&crate::shown::Shown>,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         None
     }
 
@@ -521,7 +531,7 @@ impl Models for NoModels {
         Err(NoLearned::Missing(model))
     }
 
-    fn fill(&mut self, _: &Patch, _: &Region, _: &WorkingImage) -> Option<Vec<f32>> {
+    fn fill(&mut self, _: &Patch, _: &Region, _: &WorkingImage) -> Option<crate::ai::FillValues> {
         None
     }
 
@@ -5560,7 +5570,12 @@ mod tests {
             Ok(rgb)
         }
 
-        fn fill(&mut self, _: &Patch, _: &Region, _: &WorkingImage) -> Option<Vec<f32>> {
+        fn fill(
+            &mut self,
+            _: &Patch,
+            _: &Region,
+            _: &WorkingImage,
+        ) -> Option<crate::ai::FillValues> {
             None
         }
 
@@ -5972,7 +5987,7 @@ mod tests {
                 _: &Patch,
                 region: &Region,
                 before: &WorkingImage,
-            ) -> Option<Vec<f32>> {
+            ) -> Option<crate::ai::FillValues> {
                 self.0.push(crate::ai::fill_print(
                     region,
                     before,
@@ -5990,7 +6005,7 @@ mod tests {
                 factor: usize,
                 full: (usize, usize),
                 _: Option<&crate::shown::Shown>,
-            ) -> Option<Vec<f32>> {
+            ) -> Option<crate::ai::FillValues> {
                 let region = patch.region(full.0, full.1)?;
                 self.0.push(crate::ai::fill_print(
                     &region, picture, full.0, full.1, factor,

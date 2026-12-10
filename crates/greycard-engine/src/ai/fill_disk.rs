@@ -111,11 +111,12 @@ impl Ai {
         image: &WorkingImage,
         window: Window,
         made: (Engine, bool),
-        mut data: Vec<f32>,
-    ) -> Vec<f32> {
-        for v in &mut data {
-            *v = half::f16::from_f32(v.clamp(-65504.0, 65504.0)).to_f32();
-        }
+        data: Vec<f32>,
+    ) -> FillData {
+        let data: FillData = data
+            .iter()
+            .map(|v| half::f16::from_f32(v.clamp(-65504.0, 65504.0)))
+            .collect();
         let size = (image.width, image.height);
         let print = window_print(image, region, window);
         if let Some(path) = self.fill_path(patch, region, size, window) {
@@ -140,7 +141,7 @@ impl Ai {
                 print,
                 made.0,
                 made.1,
-                data.clone(),
+                Arc::clone(&data),
             ),
         );
         data
@@ -491,7 +492,7 @@ fn write_fill(
     window: Window,
     region: (usize, usize),
     print: &[[u16; 3]],
-    data: &[f32],
+    data: &[half::f16],
 ) -> bool {
     use std::io::Write;
     let part = path.with_extension("fill-part");
@@ -512,7 +513,7 @@ fn write_fill(
             }
         }
         for v in data {
-            out.write_all(&half::f16::from_f32(*v).to_le_bytes())?;
+            out.write_all(&v.to_le_bytes())?;
         }
         out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         std::fs::rename(&part, path)?;
@@ -551,7 +552,7 @@ fn read_slot(
     window: Window,
     region: (usize, usize),
     takes: impl Fn(&[[u16; 3]]) -> bool,
-) -> Option<((Engine, bool), WindowPrint, Vec<f32>)> {
+) -> Option<((Engine, bool), WindowPrint, FillData)> {
     let mut files: Vec<_> = slot_files(slot)
         .into_iter()
         .filter_map(|f| {
@@ -575,7 +576,7 @@ fn write_slot(
     window: Window,
     region: (usize, usize),
     print: &[[u16; 3]],
-    data: &[f32],
+    data: &[half::f16],
 ) -> bool {
     let files = slot_files(slot);
     let same = |f: &Path| {
@@ -619,7 +620,7 @@ fn read_fill(
     window: Window,
     region: (usize, usize),
     takes: impl FnOnce(&[[u16; 3]]) -> bool,
-) -> Option<((Engine, bool), WindowPrint, Vec<f32>)> {
+) -> Option<((Engine, bool), WindowPrint, FillData)> {
     use std::io::Read;
     // The header and the print first: a slot of another version or
     // picture is not read through on every develop.
@@ -683,7 +684,7 @@ fn read_fill(
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|b| half::f16::from_le_bytes(*b).to_f32())
+        .map(|b| half::f16::from_le_bytes(*b))
         .collect();
     Some((engine, print, data))
 }
@@ -934,7 +935,7 @@ impl FillReader {
 /// two grids are off by that side modulo the factor (at most one full
 /// pixel at two), which a thumbnail does not show.
 fn box_down(
-    data: &[f32],
+    data: &[half::f16],
     full: &Region,
     region: &Region,
     image: &WorkingImage,
@@ -955,7 +956,7 @@ fn box_down(
                     }
                     let i = ((fy - full.y) * full.width + (fx - full.x)) * 3;
                     for (s, v) in sum.iter_mut().zip(&data[i..i + 3]) {
-                        *s += v;
+                        *s += f32::from(*v);
                     }
                     n += 1;
                 }

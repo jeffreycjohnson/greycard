@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::mask::Pos;
-use greycard_core::develop::retouch::{self, Region};
+use greycard_core::develop::retouch::{self, Region, Replacement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -837,11 +837,12 @@ impl Retouch {
     /// their sources (those without one are left as they are), the
     /// fills from `fill`, which is given the patch, its region and the
     /// picture as it is by then, and answers with the region's window
-    /// in the picture's own values, or nothing to leave it.
-    pub fn apply_with(
+    /// in the picture's own values, kept in whatever it is kept in
+    /// ([`Replacement`]), or nothing to leave it.
+    pub fn apply_with<R: Replacement>(
         &self,
         image: &mut greycard_core::image::WorkingImage,
-        mut fill: impl FnMut(&Patch, &Region, &greycard_core::image::WorkingImage) -> Option<Vec<f32>>,
+        mut fill: impl FnMut(&Patch, &Region, &greycard_core::image::WorkingImage) -> Option<R>,
     ) {
         if !self.enabled {
             return;
@@ -864,7 +865,7 @@ impl Retouch {
                 }
                 None => {
                     if let Some(replacement) = fill(patch, &region, image) {
-                        retouch::apply_replacement(image, &region, &replacement, patch.opacity);
+                        replacement.blend(image, &region, patch.opacity);
                     }
                 }
             }
@@ -873,7 +874,7 @@ impl Retouch {
 
     /// Apply the sourced patches; fills are left as they are.
     pub fn apply(&self, image: &mut greycard_core::image::WorkingImage) {
-        self.apply_with(image, |_, _, _| None);
+        self.apply_with(image, |_, _, _| None::<Vec<f32>>);
     }
 
     /// Choose a source for every patch without one, from `image`;
@@ -1132,7 +1133,7 @@ mod tests {
         r.apply_with(&mut image, |p, region, _| {
             asked += 1;
             assert_eq!(p.id, 3);
-            Some(vec![0.9; region.width * region.height * 3])
+            Some(vec![0.9f32; region.width * region.height * 3])
         });
         assert_eq!(asked, 1);
         let center = (20 * 40 + 20) * 3;

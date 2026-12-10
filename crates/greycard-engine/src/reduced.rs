@@ -351,7 +351,7 @@ impl Models for ReadFills<'_> {
         patch: &greycard_edit::retouch::Patch,
         region: &greycard_core::develop::retouch::Region,
         picture: &WorkingImage,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         NoModels.fill(patch, region, picture)
     }
 
@@ -363,9 +363,10 @@ impl Models for ReadFills<'_> {
         factor: usize,
         full: (usize, usize),
         shown: Option<&crate::shown::Shown>,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         self.0?
             .fill_read_only(patch, region, picture, factor, full, shown)
+            .map(Into::into)
     }
 
     fn could_fill_more(
@@ -1393,8 +1394,11 @@ mod tests {
                 patch: &greycard_edit::retouch::Patch,
                 region: &greycard_core::develop::retouch::Region,
                 picture: &WorkingImage,
-            ) -> Option<Vec<f32>> {
-                self.0.fill(patch, region, picture).ok().map(|(d, _)| d)
+            ) -> Option<crate::ai::FillValues> {
+                self.0
+                    .fill(patch, region, picture)
+                    .ok()
+                    .map(|(d, _)| d.into())
             }
             fn could_fill_more(
                 &mut self,

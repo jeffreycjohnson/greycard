@@ -1,5 +1,70 @@
 use super::*;
 
+/// A kept fill is served shared at the half precision it is kept at,
+/// and blended from there: the picture is the one its values rounded
+/// to half and widened to f32 first gave, to the bit, when made, when
+/// served from memory, and when read back from disk.
+#[test]
+fn a_kept_fill_blends_to_the_bit_as_widened() {
+    let dir = crate::testing::scratch_dir("fill-at-half");
+    let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    ai.providers = vec![Provider::Cpu];
+    ai.forget(Some(PathBuf::from("open.CR3")));
+    let (w, h) = (200usize, 100usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: (0..(w * h * 3) as u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 8) as f32 / (1u32 << 24) as f32)
+            .collect(),
+    };
+    // A soft edge, so the blend's weights are not all one.
+    let patch = Patch {
+        id: 5,
+        method: greycard_edit::retouch::Method::Fill,
+        points: vec![[0.5, 0.5]],
+        radius: 0.08,
+        feather: 0.5,
+        opacity: 0.8,
+        ..Default::default()
+    };
+    let region = patch.region(w, h).unwrap();
+    let retouch = Retouch {
+        enabled: true,
+        patches: vec![patch.clone()],
+    };
+    // Not a half: 0.3 is kept as 0.2998...
+    let made = 0.3f32;
+    let widened = half::f16::from_f32(made).to_f32();
+    assert_ne!(widened, made);
+    let mut want = image.clone();
+    greycard_core::develop::retouch::apply_replacement(
+        &mut want,
+        &region,
+        &vec![widened; region.width * region.height * 3],
+        patch.opacity,
+    );
+    let bits = |im: &WorkingImage| im.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let develop = |ai: &mut Ai| {
+        let mut picture = image.clone();
+        retouch.apply_with(&mut picture, |p, r, b| {
+            Some(FillValues::from(ai.fill(p, r, b).expect("a fill").0))
+        });
+        picture
+    };
+    ai.fill_by_test = Some(made);
+    assert_eq!(bits(&develop(&mut ai)), bits(&want), "made");
+    // From here none is made: what is served is kept.
+    ai.fill_by_test = None;
+    assert_eq!(bits(&develop(&mut ai)), bits(&want), "from memory");
+    ai.forget(Some(PathBuf::from("open.CR3")));
+    assert_eq!(bits(&develop(&mut ai)), bits(&want), "from disk");
+    // Served twice, it is the one kept, not a copy of it.
+    let (one, _) = ai.fill(&patch, &region, &image).expect("kept");
+    let (two, _) = ai.fill(&patch, &region, &image).expect("kept");
+    assert!(Arc::ptr_eq(&one, &two));
+}
+
 /// Each choice runs where what it needs is here, and says why not
 /// otherwise; a patch drawn asks for the sticky choice and falls to
 /// the other remove, then to LaMa; the default is Fast only on

@@ -791,7 +791,7 @@ mod tests {
             _: &greycard_edit::retouch::Patch,
             _: &greycard_core::develop::retouch::Region,
             _: &WorkingImage,
-        ) -> Option<Vec<f32>> {
+        ) -> Option<crate::ai::FillValues> {
             None
         }
 

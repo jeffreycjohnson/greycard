@@ -185,7 +185,7 @@ fn a_fill_comes_back_from_disk() {
         assert!(!orphan.exists(), "{} let go", orphan.display());
     }
     for (k, m) in kept.iter().zip(&made) {
-        assert!((k - m).abs() <= m * 1e-3, "{k} against {m}");
+        assert!((f32::from(*k) - m).abs() <= m * 1e-3, "{k} against {m}");
     }
     let print = window_print(&image, &region, window);
     let slot = ai.fill_path(&patch, &region, size, window).expect("a slot");
@@ -301,7 +301,7 @@ fn a_fill_comes_back_from_disk() {
             &image,
             window,
             (Engine::Remove, lesser),
-            kept.clone(),
+            kept.iter().map(|&v| f32::from(v)).collect(),
         );
         ai.forget(Some(file.clone()));
         ai.take_stepped_down();
@@ -405,13 +405,13 @@ fn a_crop_over_a_fills_window_hides_it_and_keys_the_fill() {
     assert!(ai.fill_kept(&patch, &region, &image));
     ai.set_shown(None);
     match ai.fill(&patch, &region, &image) {
-        Ok((data, _)) => assert!((data[0] - 0.1).abs() < 1e-3, "{}", data[0]),
+        Ok((data, _)) => assert!((f32::from(data[0]) - 0.1).abs() < 1e-3, "{}", data[0]),
         Err(_) => panic!("the first fill, kept"),
     }
     // And the cropped one comes back under its crop.
     ai.set_shown(near);
     match ai.fill(&patch, &region, &image) {
-        Ok((data, _)) => assert!((data[0] - 0.2).abs() < 1e-3, "{}", data[0]),
+        Ok((data, _)) => assert!((f32::from(data[0]) - 0.2).abs() < 1e-3, "{}", data[0]),
         Err(_) => panic!("the cropped fill, kept"),
     }
     crate::testing::remove_dir_retry(&dir);
@@ -658,7 +658,9 @@ fn a_slot_keeps_its_bases_fills_in_turn() {
     };
     let served = |ai: &mut Ai, i: usize| {
         ai.forget(Some(file.clone()));
-        ai.fill(&patch, &region, &bases[i]).ok().map(|(d, _)| d[0])
+        ai.fill(&patch, &region, &bases[i])
+            .ok()
+            .map(|(d, _)| f32::from(d[0]))
     };
     let near =
         |v: Option<f32>, i: usize| v.is_some_and(|v| (v - 0.1 * (i + 1) as f32).abs() < 1e-3);
@@ -702,8 +704,8 @@ fn the_box_filter_pins_the_regions_offsets() {
     let full = region(3, 2, 4, 2);
     // Each full pixel's value is its column plus ten its row, in
     // the region.
-    let data: Vec<f32> = (0..8)
-        .flat_map(|i| [(i % 4) as f32 + 10.0 * (i / 4) as f32; 3])
+    let data: Vec<half::f16> = (0..8)
+        .flat_map(|i| [half::f16::from_f32((i % 4) as f32 + 10.0 * (i / 4) as f32); 3])
         .collect();
     let image = WorkingImage::from_data(8, 4, vec![9.0; 8 * 4 * 3]).unwrap();
     let out = box_down(&data, &full, &region(0, 1, 4, 1), &image, 2);

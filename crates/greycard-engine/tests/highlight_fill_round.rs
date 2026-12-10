@@ -386,7 +386,7 @@ impl greycard_engine::walk::Models for Watch {
         _: &greycard_edit::retouch::Patch,
         _: &greycard_core::develop::retouch::Region,
         _: &greycard_core::image::WorkingImage,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<greycard_engine::ai::FillValues> {
         None
     }
 

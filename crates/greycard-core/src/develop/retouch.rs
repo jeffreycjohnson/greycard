@@ -161,13 +161,18 @@ pub fn apply(
 }
 
 /// Blend `replacement`, the region's window in the picture's own
-/// values, into the picture under the coverage at `opacity`.
-pub fn apply_replacement(
+/// values, into the picture under the coverage at `opacity`. Its
+/// values may be kept in any element that widens to f32 exactly: a
+/// fill kept at half precision is blended from where it is kept, with
+/// no copy, to the bit as its values widened first would be.
+pub fn apply_replacement<T: Copy>(
     image: &mut WorkingImage,
     region: &Region,
-    replacement: &[f32],
+    replacement: &[T],
     opacity: f32,
-) {
+) where
+    f32: From<T>,
+{
     let w = region.width;
     for y in 0..region.height {
         for x in 0..w {
@@ -178,9 +183,43 @@ pub fn apply_replacement(
             let i = ((region.y + y) * image.width + region.x + x) * 3;
             let j = (y * w + x) * 3;
             for c in 0..3 {
-                image.data[i + c] += (replacement[j + c] - image.data[i + c]) * a;
+                image.data[i + c] += (f32::from(replacement[j + c]) - image.data[i + c]) * a;
             }
         }
+    }
+}
+
+/// A region's replacement ([`apply_replacement`]), whatever its values
+/// are kept in.
+pub trait Replacement {
+    /// Blend it into `image` under the region's coverage at `opacity`.
+    fn blend(&self, image: &mut WorkingImage, region: &Region, opacity: f32);
+}
+
+impl<T: Copy> Replacement for [T]
+where
+    f32: From<T>,
+{
+    fn blend(&self, image: &mut WorkingImage, region: &Region, opacity: f32) {
+        apply_replacement(image, region, self, opacity);
+    }
+}
+
+impl<T: Copy> Replacement for Vec<T>
+where
+    f32: From<T>,
+{
+    fn blend(&self, image: &mut WorkingImage, region: &Region, opacity: f32) {
+        apply_replacement(image, region, self, opacity);
+    }
+}
+
+impl<T: Copy> Replacement for std::sync::Arc<[T]>
+where
+    f32: From<T>,
+{
+    fn blend(&self, image: &mut WorkingImage, region: &Region, opacity: f32) {
+        apply_replacement(image, region, self, opacity);
     }
 }
 
@@ -337,6 +376,48 @@ mod tests {
             pixel(&half, 20, 32)[0],
         );
         assert!((hf - (b + f) / 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_replacement_is_blended_under_its_coverage() {
+        let (mut image, mut region) = scene();
+        let before = image.clone();
+        // Half the cover at (21, 32), and all of it at an opacity of a
+        // half.
+        region.cover[10 * region.width + 11] = 0.5;
+        let replacement = vec![1.0f32; region.width * region.height * 3];
+        apply_replacement(&mut image, &region, &replacement, 0.5);
+        let at = |im: &WorkingImage, x, y| pixel(im, x, y)[0];
+        // Covered: half way to the replacement; a quarter where the
+        // cover is a half; outside the cover, untouched.
+        let b = at(&before, 20, 32);
+        assert_eq!(at(&image, 20, 32), b + (1.0 - b) * 0.5);
+        let b = at(&before, 21, 32);
+        assert_eq!(at(&image, 21, 32), b + (1.0 - b) * 0.25);
+        assert_eq!(pixel(&image, 10, 22), pixel(&before, 10, 22));
+        assert_eq!(pixel(&image, 5, 5), pixel(&before, 5, 5));
+    }
+
+    #[test]
+    fn a_replacement_kept_narrower_blends_as_widened() {
+        // Values kept in an element narrower than f32 that widens to it
+        // exactly, as a fill kept at half precision is, blend to the
+        // bit as the same values widened first.
+        let (image, region) = scene();
+        let narrow: Vec<u16> = (0..region.width * region.height * 3)
+            .map(|i| (i * 7919 % 65536) as u16)
+            .collect();
+        let wide: Vec<f32> = narrow.iter().map(|&v| f32::from(v)).collect();
+        let bits = |im: &WorkingImage| im.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let mut from_wide = image.clone();
+        apply_replacement(&mut from_wide, &region, &wide, 0.7);
+        let mut from_narrow = image.clone();
+        apply_replacement(&mut from_narrow, &region, &narrow, 0.7);
+        assert_eq!(bits(&from_narrow), bits(&from_wide));
+        let shared: std::sync::Arc<[u16]> = narrow.into();
+        let mut from_shared = image.clone();
+        shared.blend(&mut from_shared, &region, 0.7);
+        assert_eq!(bits(&from_shared), bits(&from_wide));
     }
 
     #[test]

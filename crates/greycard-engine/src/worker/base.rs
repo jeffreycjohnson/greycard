@@ -506,14 +506,19 @@ impl crate::walk::Models for WorkerModels<'_> {
         patch: &Patch,
         region: &Region,
         picture: &WorkingImage,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<crate::ai::FillValues> {
         if !self.fills.pending.contains(&patch.id) {
             return None;
         }
-        self.ai.stand_in(patch, region, picture)
+        self.ai.stand_in(patch, region, picture).map(Into::into)
     }
 
-    fn fill(&mut self, patch: &Patch, region: &Region, picture: &WorkingImage) -> Option<Vec<f32>> {
+    fn fill(
+        &mut self,
+        patch: &Patch,
+        region: &Region,
+        picture: &WorkingImage,
+    ) -> Option<crate::ai::FillValues> {
         // A fill the model has to make is said so before it starts,
         // since it takes a while, unless the walk's budget is spent,
         // when it is left for later. The count is what the retouch had
@@ -581,7 +586,7 @@ impl crate::walk::Models for WorkerModels<'_> {
                     self.fills.seconds += started.elapsed().as_secs_f64();
                 }
                 self.fills.engines.push((patch.id, engine));
-                Some(data)
+                Some(data.into())
             }
             Err(NoFill::Missing(model)) => {
                 self.fills.missing.push((patch.name(), model));

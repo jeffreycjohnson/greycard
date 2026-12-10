@@ -48,7 +48,7 @@ fn a_fill_told_not_now_is_left_for_later() {
         )
         .expect("made");
     assert_eq!(engine, Engine::Lama);
-    assert!(made.iter().all(|v| *v == 0.25));
+    assert!(made.iter().all(|v| f32::from(*v) == 0.25));
     assert!(ai.fill_kept(&patch, &region, &image));
     assert!(ai.fills_unmade_ids(&retouch, &image).is_empty());
     ai.fill_or_run(&patch, &region, &image, |_| panic!("kept"), &mut |_, _| {})
@@ -337,7 +337,7 @@ fn a_fill_the_card_cannot_hold_is_refused_and_asked_again() {
     ai.free_memory_by_test = Some(16 << 30);
     assert_eq!(ai.fills_unmade_ids(&retouch, &image), [4]);
     let (made, _) = ai.fill(&patch, &region, &image).expect("made");
-    assert!(made.iter().all(|v| *v == 0.25));
+    assert!(made.iter().all(|v| f32::from(*v) == 0.25));
     // Not known: made as before.
     let mut other = patch.clone();
     other.id = 5;
