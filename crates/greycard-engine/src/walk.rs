@@ -2884,7 +2884,9 @@ fn cpu_op(
             let chosen = retouch.choose_sources(&image);
             let applied = retouch.with_sources(&chosen);
             walked.sources = applied.chosen_patches(&chosen);
-            let mut picture = (*image).clone();
+            // Patched in place when nothing else holds it, as every
+            // other stage on the working picture is.
+            let mut picture = owned(image);
             let mut unmade = Vec::new();
             models.shown(shown.as_ref());
             models.fills_ahead(&applied, &picture);

@@ -412,12 +412,17 @@ pub(super) fn window_print(image: &WorkingImage, region: &Region, window: Window
 /// number of bins leaves the reduced picture's pixels off the full
 /// ones by that side modulo the factor, at most one full pixel at a
 /// factor of two; the median compare takes it in.
+///
+/// Each row of blocks is summed on its own thread, its pixels added in
+/// the order one pass down the window adds them, so the print is the
+/// same to the bit on any number of threads (the tests' `print_plain`).
 fn reduced_print(
     image: &WorkingImage,
     region: &Region,
     window: Window,
     factor: usize,
 ) -> WindowPrint {
+    use rayon::prelude::*;
     let covered = |px: usize, py: usize| {
         px >= region.x
             && px < region.x + region.width
@@ -429,7 +434,6 @@ fn reduced_print(
         window.width.div_ceil(PRINT_BLOCK),
         window.height.div_ceil(PRINT_BLOCK),
     );
-    let mut sums = vec![([0.0f64; 3], 0usize); bw * bh];
     let (x0, x1) = (
         window.x / factor,
         (window.x + window.width).div_ceil(factor).min(image.width),
@@ -441,31 +445,42 @@ fn reduced_print(
             .min(image.height),
     );
     let inside = |c: usize, from: usize, len: usize| c >= from && c < from + len;
-    for ry in y0..y1 {
-        let cy = ry * factor + factor / 2;
-        if !inside(cy, window.y, window.height) {
-            continue;
-        }
-        for rx in x0..x1 {
-            let cx = rx * factor + factor / 2;
-            if !inside(cx, window.x, window.width) {
-                continue;
+    let rows: Vec<Vec<([f64; 3], usize)>> = (0..bh)
+        .into_par_iter()
+        .map(|by| {
+            // The window's rows whose blocks are this row's.
+            let top = window.y + by * PRINT_BLOCK;
+            let band = top..(top + PRINT_BLOCK).min(window.y + window.height);
+            let mut sums = vec![([0.0f64; 3], 0usize); bw];
+            for ry in y0..y1 {
+                let cy = ry * factor + factor / 2;
+                if !band.contains(&cy) {
+                    continue;
+                }
+                for rx in x0..x1 {
+                    let cx = rx * factor + factor / 2;
+                    if !inside(cx, window.x, window.width) {
+                        continue;
+                    }
+                    let hole = (0..factor).any(|dy| {
+                        (0..factor).any(|dx| covered(rx * factor + dx, ry * factor + dy))
+                    });
+                    if hole {
+                        continue;
+                    }
+                    let i = (ry * image.width + rx) * 3;
+                    let (sum, n) = &mut sums[(cx - window.x) / PRINT_BLOCK];
+                    for (s, v) in sum.iter_mut().zip(&image.data[i..i + 3]) {
+                        *s += f64::from(*v);
+                    }
+                    *n += 1;
+                }
             }
-            let hole = (0..factor)
-                .any(|dy| (0..factor).any(|dx| covered(rx * factor + dx, ry * factor + dy)));
-            if hole {
-                continue;
-            }
-            let i = (ry * image.width + rx) * 3;
-            let (sum, n) =
-                &mut sums[((cy - window.y) / PRINT_BLOCK) * bw + (cx - window.x) / PRINT_BLOCK];
-            for (s, v) in sum.iter_mut().zip(&image.data[i..i + 3]) {
-                *s += f64::from(*v);
-            }
-            *n += 1;
-        }
-    }
-    sums.iter()
+            sums
+        })
+        .collect();
+    rows.iter()
+        .flatten()
         .map(|(sum, n)| {
             if *n == 0 {
                 return [EMPTY_BLOCK; 3];

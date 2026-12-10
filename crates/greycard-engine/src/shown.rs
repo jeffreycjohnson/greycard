@@ -19,6 +19,13 @@ use greycard_edit::Geometry;
 use greycard_edit::geometry::Crop;
 use greycard_edit::retouch::{Method, Retouch};
 
+/// How far inside every edge of the outline, in its own measure
+/// (fractions of the picture, squared), a window's corners must be for
+/// [`Shown::holds`] to take the window as wholly shown: about a tenth
+/// of a pixel on a 45 MP frame, and some hundred times the rounding of
+/// [`Shown::inside`].
+const HOLDS_MARGIN: f32 = 1e-5;
+
 /// The frame's outline on the picture the retouch works on, its
 /// corners in fractions of that picture's width and height, round
 /// the frame in order.
@@ -73,10 +80,42 @@ impl Shown {
         !(neg && pos)
     }
 
+    /// Whether every pixel of `window`, in a picture `w` by `h`, is
+    /// inside the outline, told from its four corner pixels alone. The
+    /// outline is convex, and each edge's side of a point is affine in
+    /// the point, so a pixel between the corners is at least as far
+    /// inside every edge as the nearest of them; the corners are asked
+    /// to be inside by [`HOLDS_MARGIN`], well past the rounding of
+    /// [`Shown::inside`], so this never says held where that test
+    /// would find a pixel out. False only sends the window to the
+    /// pixel-by-pixel test.
+    fn holds(&self, window: Window, w: f32, h: f32) -> bool {
+        let (x0, y0) = (window.x as f32 + 0.5, window.y as f32 + 0.5);
+        let (x1, y1) = (
+            x0 + (window.width - 1) as f32,
+            y0 + (window.height - 1) as f32,
+        );
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| (x / w, y / h));
+        // Every corner inside each edge on the same side, whichever
+        // way round a mirror took the outline.
+        [1.0f32, -1.0].iter().any(|&turn| {
+            corners.iter().all(|&(x, y)| {
+                (0..4).all(|i| {
+                    let [ax, ay] = self.corners[i];
+                    let [bx, by] = self.corners[(i + 1) % 4];
+                    turn * ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) > HOLDS_MARGIN
+                })
+            })
+        })
+    }
+
     /// The pixels of `window`, in a picture of `size`, the crop hides,
     /// row by row: none when it hides none of them.
     pub fn hidden(&self, window: Window, size: (usize, usize)) -> Option<Vec<bool>> {
         let (w, h) = (size.0 as f32, size.1 as f32);
+        if window.width == 0 || window.height == 0 || self.holds(window, w, h) {
+            return None;
+        }
         let mut any = false;
         let hidden: Vec<bool> = (0..window.width * window.height)
             .map(|i| {
@@ -265,6 +304,69 @@ mod tests {
             // The picture's middle is always shown.
             assert!(shown.inside(0.5, 0.5));
         }
+    }
+
+    /// Told from its corners, a window is what the outline tested
+    /// pixel by pixel makes it: under a crop, an angle, a keystone and
+    /// a mirror, for windows wholly inside, wholly out, across an edge,
+    /// and with a corner an edge's width inside or out.
+    #[test]
+    fn a_window_held_by_its_corners_is_the_pixels_own() {
+        let (w, h) = (300usize, 200usize);
+        let geometries = [
+            cropped(0.1, 0.2, 0.8, 0.7),
+            Geometry {
+                angle: -7.5,
+                crop: Some(Crop {
+                    x: 0.2,
+                    y: 0.1,
+                    w: 0.6,
+                    h: 0.7,
+                }),
+                ..Geometry::default()
+            },
+            Geometry {
+                vertical: 12.0,
+                horizontal: -6.0,
+                flip: true,
+                ..Geometry::default()
+            },
+        ];
+        let pixel_by_pixel = |shown: &Shown, window: Window| -> Option<Vec<bool>> {
+            let hidden: Vec<bool> = (0..window.width * window.height)
+                .map(|i| {
+                    let (x, y) = (window.x + i % window.width, window.y + i / window.width);
+                    !shown.inside((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32)
+                })
+                .collect();
+            hidden.iter().any(|&o| o).then_some(hidden)
+        };
+        let mut held = 0;
+        for g in geometries {
+            let shown = Shown::of(&g, w as f32, h as f32, None).expect("hides something");
+            for y in (0..h).step_by(7) {
+                for x in (0..w).step_by(11) {
+                    for (ww, wh) in [(1, 1), (2, 3), (17, 9), (40, 40), (90, 60)] {
+                        if x + ww > w || y + wh > h {
+                            continue;
+                        }
+                        let window = Window {
+                            x,
+                            y,
+                            width: ww,
+                            height: wh,
+                        };
+                        held += usize::from(shown.holds(window, w as f32, h as f32));
+                        assert_eq!(
+                            shown.hidden(window, (w, h)),
+                            pixel_by_pixel(&shown, window),
+                            "{g:?}, {window:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(held > 100, "the corners settle most windows: {held}");
     }
 
     /// The camera's frame frames an edit with no crop, and hides what

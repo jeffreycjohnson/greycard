@@ -68,6 +68,10 @@ pub type Key = (u64, usize);
 
 pub use crate::stages::prompted;
 
+/// Each window's crop key by the window and the picture's size
+/// ([`Ai::hidden_key`]).
+type HiddenKeys = HashMap<(Window, (usize, usize)), Option<u64>>;
+
 /// The long side of the preview the models see.
 const PREVIEW: u32 = 2048;
 
@@ -145,6 +149,11 @@ pub struct Ai {
     /// reach a Fill's window, as the last walk's retouch had it
     /// ([`Ai::set_shown`]).
     shown: Option<crate::shown::Shown>,
+    /// [`Ai::hidden_key`] of each window and picture size asked under
+    /// [`Ai::shown`], let go when the crop changes: working one out
+    /// reads every pixel of the window against the outline, and a
+    /// develop asks for each Fill's several times.
+    hidden_keys: std::sync::Mutex<HiddenKeys>,
     /// Each fill refused for the card's memory, by patch id, with the
     /// patch, its window, the card's free memory then, the need, why,
     /// and whether the rest was greycard's own ([`Holder::Editor`]): neither
@@ -471,6 +480,7 @@ impl Ai {
             failed: HashMap::new(),
             windows: HashMap::new(),
             shown: None,
+            hidden_keys: Default::default(),
             refused: HashMap::new(),
             short_at_1024: HashMap::new(),
             due_at_512: HashMap::new(),
@@ -667,6 +677,7 @@ impl Ai {
         self.failed.clear();
         self.windows.clear();
         self.shown = None;
+        self.hidden_keys_kept().clear();
         self.refused.clear();
         self.short_at_1024.clear();
         self.due_at_512.clear();

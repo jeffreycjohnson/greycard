@@ -532,3 +532,202 @@ fn a_fill_is_never_made_here_only_for_what_stays() {
     let has = (true, "the card".to_string());
     assert!(!never_for(&refusal, false, Some(&has)), "a card with f16");
 }
+
+/// A window's crop key is worked out once under a crop, and again
+/// under the next: one kept under a crop is never served under
+/// another, nor under none.
+#[test]
+fn a_windows_crop_key_follows_the_crop() {
+    use greycard_edit::Geometry;
+    use greycard_edit::geometry::Crop;
+    let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::Cpu]);
+    let (w, h) = (400usize, 300usize);
+    let window = Window {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 90,
+    };
+    let crop = |x: f32| {
+        let g = Geometry {
+            crop: Some(Crop {
+                x,
+                y: 0.0,
+                w: 1.0 - x,
+                h: 1.0,
+            }),
+            ..Geometry::default()
+        };
+        crate::shown::Shown::of(&g, w as f32, h as f32, None).expect("a crop")
+    };
+    assert_eq!(ai.hidden_key(window, (w, h)), None);
+    for x in [0.1, 0.2, 0.1] {
+        let shown = crop(x);
+        ai.set_shown(Some(shown));
+        let want = crate::shown::fingerprint(shown.hidden(window, (w, h)).as_deref());
+        assert!(want.is_some(), "the crop cuts the window");
+        assert_eq!(ai.hidden_key(window, (w, h)), want, "at {x}");
+        assert_eq!(ai.hidden_key(window, (w, h)), want, "kept, at {x}");
+    }
+    ai.set_shown(None);
+    assert_eq!(ai.hidden_key(window, (w, h)), None);
+}
+
+/// A develop's retouch step on a 45 MP frame with every Fill already
+/// made and kept in memory, each part the best of three: the whole
+/// step as the walk runs it, the frame's copy, the count of fills
+/// ahead, and for each patch its window's print, the crop's key, the
+/// kept fill served, its copy, and its blend into the frame. With no
+/// crop and with one near the frame's edge.
+#[test]
+#[ignore = "a measurement, run with --release --ignored --nocapture"]
+fn the_kept_fills_timed() {
+    use greycard_edit::Geometry;
+    use greycard_edit::geometry::Crop;
+    use std::hint::black_box;
+    use std::time::{Duration, Instant};
+    let (w, h) = (8256usize, 5504usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: (0..(w * h) as u32)
+            .flat_map(|i| {
+                let v = (i.wrapping_mul(2654435761) >> 24) as f32 / 255.0;
+                [v, v * 0.9, v * 0.8]
+            })
+            .collect(),
+    };
+    let best = |f: &mut dyn FnMut()| -> Duration {
+        (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                f();
+                t.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let diagonal = |n: usize, from: [f32; 2], to: [f32; 2]| -> Vec<[f32; 2]> {
+        (0..n)
+            .map(|k| {
+                let t = k as f32 / (n - 1).max(1) as f32;
+                [
+                    from[0] + (to[0] - from[0]) * t,
+                    from[1] + (to[1] - from[1]) * t,
+                ]
+            })
+            .collect()
+    };
+    let fill = |id: u64, points: Vec<[f32; 2]>, radius: f32| Patch {
+        id,
+        method: greycard_edit::retouch::Method::Fill,
+        points,
+        radius,
+        ..Default::default()
+    };
+    let retouch = Retouch {
+        enabled: true,
+        patches: vec![
+            fill(1, vec![[0.5, 0.35]], 0.02),
+            fill(2, vec![[0.25, 0.3]], 0.1),
+            fill(3, diagonal(40, [0.3, 0.2], [0.6, 0.4]), 0.01),
+            fill(4, diagonal(200, [0.03, 0.03], [0.97, 0.63]), 0.004),
+        ],
+    };
+    let crops = [
+        ("no crop", None),
+        (
+            "a crop 2% in from each edge",
+            crate::shown::Shown::of(
+                &Geometry {
+                    crop: Some(Crop {
+                        x: 0.02,
+                        y: 0.02,
+                        w: 0.96,
+                        h: 0.96,
+                    }),
+                    ..Geometry::default()
+                },
+                w as f32,
+                h as f32,
+                None,
+            ),
+        ),
+    ];
+    let copy = best(&mut || {
+        black_box(image.clone());
+    });
+    eprintln!("{w}x{h}: frame copy {copy:?}");
+    for (crop, shown) in crops {
+        let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::Cpu]);
+        ai.fill_by_test = Some(0.25);
+        ai.set_shown(shown);
+        let mut made = image.clone();
+        retouch.apply_with(&mut made, |p, r, b| ai.fill(p, r, b).ok().map(|(d, _)| d));
+        // From here a fill not served from memory fails: no stand-in,
+        // and no model to make one.
+        ai.fill_by_test = None;
+        let step = best(&mut || {
+            let mut picture = image.clone();
+            ai.fills_unmade(&retouch, &picture);
+            retouch.apply_with(&mut picture, |p, r, b| {
+                Some(ai.fill(p, r, b).expect("kept").0)
+            });
+            black_box(picture);
+        });
+        let ahead = best(&mut || {
+            black_box(ai.fills_unmade(&retouch, &image));
+        });
+        eprintln!("{crop}: whole step {step:?} | fills ahead counted {ahead:?}");
+        // Each patch on the picture as it is when its turn comes.
+        let mut picture = image.clone();
+        for p in &retouch.patches {
+            let region = p.region(w, h).expect("on the frame");
+            let (window, _) = ai.window_of(p, &region, &picture);
+            let print = best(&mut || {
+                black_box(window_print(&picture, &region, window));
+            });
+            let key = best(&mut || {
+                black_box(ai.hidden_key(window, (w, h)));
+            });
+            let served = best(&mut || {
+                black_box(ai.fill(p, &region, &picture).expect("kept"));
+            });
+            let data = ai.fill(p, &region, &picture).expect("kept").0;
+            let cloned = best(&mut || {
+                black_box(data.clone());
+            });
+            let mut scratch = picture.clone();
+            let blend = best(&mut || {
+                greycard_core::develop::retouch::apply_replacement(
+                    &mut scratch,
+                    &region,
+                    &data,
+                    p.opacity,
+                );
+            });
+            greycard_core::develop::retouch::apply_replacement(
+                &mut picture,
+                &region,
+                &data,
+                p.opacity,
+            );
+            eprintln!(
+                "  {}: window {}x{} ({:.1} MP), region {}x{} ({:.1} MP), crop hides {} | \
+                 print {print:?} | crop key {key:?} | served {served:?} | copy {cloned:?} | blend {blend:?}",
+                p.name(),
+                window.width,
+                window.height,
+                (window.width * window.height) as f64 / 1e6,
+                region.width,
+                region.height,
+                (region.width * region.height) as f64 / 1e6,
+                if ai.hidden_key(window, (w, h)).is_some() {
+                    "some"
+                } else {
+                    "none"
+                },
+            );
+        }
+    }
+}

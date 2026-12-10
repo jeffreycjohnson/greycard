@@ -874,3 +874,110 @@ fn a_reduced_develop_reads_a_fill_kept_under_its_crop() {
     assert!(read(None).is_none(), "not under no crop");
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// [`reduced_print`] as it was, one pass down the window on one
+/// thread: the reference the print by rows of blocks is held to.
+fn print_plain(
+    image: &WorkingImage,
+    region: &Region,
+    window: Window,
+    factor: usize,
+) -> WindowPrint {
+    let covered = |px: usize, py: usize| {
+        px >= region.x
+            && px < region.x + region.width
+            && py >= region.y
+            && py < region.y + region.height
+            && region.cover[(py - region.y) * region.width + (px - region.x)] > 0.0
+    };
+    let (bw, bh) = (
+        window.width.div_ceil(PRINT_BLOCK),
+        window.height.div_ceil(PRINT_BLOCK),
+    );
+    let mut sums = vec![([0.0f64; 3], 0usize); bw * bh];
+    let (x0, x1) = (
+        window.x / factor,
+        (window.x + window.width).div_ceil(factor).min(image.width),
+    );
+    let (y0, y1) = (
+        window.y / factor,
+        (window.y + window.height)
+            .div_ceil(factor)
+            .min(image.height),
+    );
+    let inside = |c: usize, from: usize, len: usize| c >= from && c < from + len;
+    for ry in y0..y1 {
+        let cy = ry * factor + factor / 2;
+        if !inside(cy, window.y, window.height) {
+            continue;
+        }
+        for rx in x0..x1 {
+            let cx = rx * factor + factor / 2;
+            if !inside(cx, window.x, window.width) {
+                continue;
+            }
+            let hole = (0..factor)
+                .any(|dy| (0..factor).any(|dx| covered(rx * factor + dx, ry * factor + dy)));
+            if hole {
+                continue;
+            }
+            let i = (ry * image.width + rx) * 3;
+            let (sum, n) =
+                &mut sums[((cy - window.y) / PRINT_BLOCK) * bw + (cx - window.x) / PRINT_BLOCK];
+            for (s, v) in sum.iter_mut().zip(&image.data[i..i + 3]) {
+                *s += f64::from(*v);
+            }
+            *n += 1;
+        }
+    }
+    sums.iter()
+        .map(|(sum, n)| {
+            if *n == 0 {
+                return [EMPTY_BLOCK; 3];
+            }
+            sum.map(|v| half::f16::from_f64(v / *n as f64).to_bits())
+        })
+        .collect()
+}
+
+/// The print made a row of blocks to a thread is the plain one's to
+/// the bit: windows that are and are not whole blocks, at the
+/// picture's edges, the whole picture under a wide stroke, at factors
+/// one, two and three.
+#[test]
+fn the_print_by_rows_of_blocks_is_the_plain_ones() {
+    let (w, h) = (230usize, 170usize);
+    let data: Vec<f32> = (0..(w * h * 3) as u32)
+        .map(|i| (i.wrapping_mul(2654435761) >> 8) as f32 / (1 << 24) as f32 * 2.0 - 0.25)
+        .collect();
+    let full = WorkingImage::from_data(w, h, data).unwrap();
+    let fill = |points: Vec<[f32; 2]>, radius: f32| Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points,
+        radius,
+        ..Default::default()
+    };
+    let patches = [
+        fill(vec![[0.5, 0.3]], 0.05),
+        fill(vec![[0.02, 0.02]], 0.08),
+        fill(vec![[0.95, 0.7]], 0.1),
+        fill(vec![[0.05, 0.05], [0.95, 0.68]], 0.03),
+    ];
+    for patch in &patches {
+        let region = patch.region(w, h).expect("on the picture");
+        let (window, _) = super::window_for(&region, w, h);
+        for factor in [1, 2, 3] {
+            let image = if factor == 1 {
+                full.clone()
+            } else {
+                reduced_by(&full, factor)
+            };
+            assert_eq!(
+                reduced_print(&image, &region, window, factor),
+                print_plain(&image, &region, window, factor),
+                "{window:?} at factor {factor}"
+            );
+        }
+    }
+}

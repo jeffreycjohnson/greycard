@@ -659,7 +659,16 @@ impl Ai {
     /// its fills are asked for. A Fill's window takes what the crop
     /// hides as unknown, and its fill is keyed by it.
     pub fn set_shown(&mut self, shown: Option<crate::shown::Shown>) {
+        if shown != self.shown {
+            self.hidden_keys_kept().clear();
+        }
         self.shown = shown;
+    }
+
+    pub(super) fn hidden_keys_kept(&self) -> std::sync::MutexGuard<'_, HiddenKeys> {
+        self.hidden_keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The pixels of `window`, in a picture of `size`, the crop hides:
@@ -668,9 +677,22 @@ impl Ai {
         self.shown.as_ref()?.hidden(window, size)
     }
 
-    /// [`Ai::hidden`]'s fingerprint, for the fill's keys.
+    /// [`Ai::hidden`]'s fingerprint, for the fill's keys: worked out
+    /// once for the window and size under this crop.
     pub(super) fn hidden_key(&self, window: Window, size: (usize, usize)) -> Option<u64> {
-        crate::shown::fingerprint(self.hidden(window, size).as_deref())
+        self.shown?;
+        if let Some(key) = self.hidden_keys_kept().get(&(window, size)) {
+            return *key;
+        }
+        let key = crate::shown::fingerprint(self.hidden(window, size).as_deref());
+        let mut kept = self.hidden_keys_kept();
+        // A develop's Fills are a handful; one that walks many sizes
+        // or windows starts over rather than growing.
+        if kept.len() >= 256 {
+            kept.clear();
+        }
+        kept.insert((window, size), key);
+        key
     }
 
     /// The patch's fill, as it is now, kept in memory: made for this
