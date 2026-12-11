@@ -1,5 +1,5 @@
 import { Theme, LabelColumn } from "../theme.slint";
-import { SliderKeys, Typing } from "globals.slint";
+import { SliderKeys, SliderHold, Typing } from "globals.slint";
 import { NameTip } from "tip.slint";
 
 // A reading that a click turns into a text field. Enter hands the
@@ -486,6 +486,8 @@ export component EditSlider inherits Rectangle {
     }
     // Cut short, the whole label at the pointer over it.
     property <int> downs;
+    // This slider is the one `SliderHold` says is held.
+    property <bool> holding: false;
     NameTip {
         x: 0;
         width: label-words.width;
@@ -605,8 +607,18 @@ export component EditSlider inherits Rectangle {
             // move's.
             root.fine-held = e.modifiers.shift;
             if (e.kind == PointerEventKind.down) { root.downs += 1; }
+            // The hold, for the history (`SliderHold`): let go at the
+            // left's release, or at a cancel, whatever its button.
+            if (root.holding && (e.kind == PointerEventKind.cancel
+                    || (e.kind == PointerEventKind.up && e.button == PointerEventButton.left))) {
+                root.holding = false;
+                SliderHold.held = false;
+                SliderHold.released();
+            }
             if (e.button != PointerEventButton.left) { return; }
             if (e.kind == PointerEventKind.down) {
+                root.holding = true;
+                SliderHold.held = true;
                 fs.focus();
                 root.press-x = self.mouse-x;
                 root.dragging = false;

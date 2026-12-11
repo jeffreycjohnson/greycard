@@ -300,7 +300,46 @@ pub(crate) fn refused_waiting(st: &mut State, app: &App) -> bool {
     true
 }
 
-/// Write the current file's sidecar once the panel has rested.
+/// Whether the panel's rest waits for a slider to be let go: the
+/// Settings sheet's "Record history only when a slider is let go" on,
+/// and a develop slider held under the pointer.
+fn waits_for_release(app: &App) -> bool {
+    let hold = app.global::<crate::SliderHold>();
+    hold.get_on_release() && hold.get_held()
+}
+
+/// A develop slider let go: with the setting on, the step its drag
+/// waited for is recorded now, not after the rest. Nothing when no
+/// save is due, so a click that moved nothing records nothing.
+pub(crate) fn slider_released(st: &mut State, app: &App) {
+    if !app.global::<crate::SliderHold>().get_on_release() || !st.develop.save_timer.running() {
+        return;
+    }
+    st.develop.save_timer.stop();
+    save_rested(st, app);
+}
+
+/// The step the panel's rest makes: the panel recorded and the
+/// sidecar written, the history shown.
+fn save_rested(st: &mut State, app: &App) {
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    if save_edit_rested(st, edit)
+        && let Some(c) = st.current
+        && let Some(why) = crate::rows::not_kept(st, c)
+    {
+        // The panel moved over the default standing in for a frame
+        // whose sidecar is not in (its root offline, its read still
+        // out or given up on): said, since nothing of it is kept.
+        app.set_status(why.into());
+    }
+    show_history(st, app);
+}
+
+/// Write the current file's sidecar once the panel has rested. With
+/// "Record history only when a slider is let go" on, a slider still
+/// held keeps the timer going: the release records the step
+/// ([`slider_released`]), and anything that saves a due change first
+/// (a frame left, an undo) still finds it due.
 pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
     // The history's Reset to Original follows the panel at once, not
     // the step the timer records; and a wheel in hand is put down by
@@ -323,18 +362,11 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
                 return;
             };
             let mut st = state.borrow_mut();
-            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            if save_edit_rested(&mut st, edit)
-                && let Some(c) = st.current
-                && let Some(why) = crate::rows::not_kept(&st, c)
-            {
-                // The panel moved over the default standing in for a
-                // frame whose sidecar is not in (its root offline, its
-                // read still out or given up on): said, since nothing
-                // of it is kept.
-                app.set_status(why.into());
+            if waits_for_release(&app) {
+                st.develop.save_timer.restart();
+                return;
             }
-            show_history(&st, &app);
+            save_rested(&mut st, &app);
         },
     );
 }

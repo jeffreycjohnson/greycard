@@ -217,6 +217,12 @@ The bottom row, "Original", is the edit the frame started with. On a
 version, the section's head names the version, and the history is
 that version's own.
 
+A step is recorded once the controls have rested for a moment, so a
+drag that pauses along the way records a step at each pause. To have a
+drag of a slider record one step, when you let it go, turn on **Record
+history only when a slider is let go** in
+[Settings](settings.md#record-history-only-when-a-slider-is-let-go).
+
 Each step is named for what it did:
 
 | A step from | Reads like |

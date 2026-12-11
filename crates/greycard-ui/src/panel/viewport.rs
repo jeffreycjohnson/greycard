@@ -1821,6 +1821,17 @@ pub(crate) fn proof_settings(app: &App) -> Option<display::Proof> {
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
+    // A develop slider let go: the step its drag waited for, when the
+    // history records only at a release.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.global::<crate::SliderHold>().on_released(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            crate::panel::edit::slider_released(&mut state.borrow_mut(), &app);
+        });
+    }
     // A change the shader handles: redraw, and remember it.
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());

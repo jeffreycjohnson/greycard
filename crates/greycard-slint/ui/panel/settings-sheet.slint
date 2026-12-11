@@ -142,6 +142,9 @@ export component SettingsSheet inherits Rectangle {
     /// Opening one of the panel's sections folds the others.
     in-out property <bool> one-section;
     callback one-section-changed();
+    /// A history step at a slider's release, not at a pause in a drag.
+    in-out property <bool> history-on-release;
+    callback history-on-release-changed();
     // Whether any view's sections are out of their first order, and the
     // button that puts them all back.
     in property <bool> section-order-moved;
@@ -719,6 +722,12 @@ export component SettingsSheet inherits Rectangle {
                                     label: @tr("One section open at a time");
                                     checked <=> root.one-section;
                                     toggled => { root.one-section-changed(); }
+                                }
+                                Toggle {
+                                    // Interface: a history step only at a slider's release
+                                    label: @tr("Record history only when a slider is let go");
+                                    checked <=> root.history-on-release;
+                                    toggled => { root.history-on-release-changed(); }
                                 }
                                 HorizontalLayout {
                                     reset-order-button := PanelButton {

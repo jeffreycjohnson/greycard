@@ -98,6 +98,16 @@ pane's sections are not touched. Turning it on folds nothing until the
 next section opens. A section you open by its title is scrolled into
 view as the others fold: all of it if it fits, else from its title.
 
+#### Record history only when a slider is let go
+
+Off by default: a step is recorded once the controls have rested for
+a moment, so holding a slider still partway through a drag records a
+step there, and letting it go records another. On, nothing is
+recorded while you hold a slider, however long you pause, and letting
+it go records the drag as one step at once. A slider moved by the
+keys, the wheel, or a typed number still records after the moment's
+rest. See [History](presets-and-history.md#history).
+
 #### Reset section order
 
 Puts the sections of every tab and of the left pane back in their first

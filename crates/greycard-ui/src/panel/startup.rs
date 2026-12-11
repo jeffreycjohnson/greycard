@@ -632,6 +632,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     crate::panel::crop::overlay::show(&app, &remembered);
     crate::panel::crop::show_aspects(&app, &remembered.crop_saved_aspects);
     app.set_one_section(remembered.one_section);
+    app.set_history_on_release(remembered.history_on_release);
     app.set_filter_bar(remembered.filter_bar);
     app.set_actual_pixels(remembered.actual_pixels);
     app.set_camera_profiles_all(remembered.profiles_all_cameras);
@@ -2703,6 +2704,7 @@ fn merged(
         folder_tree_subfolders,
         profiles_all_cameras,
         one_section,
+        history_on_release,
         exported,
         edit_in,
         cull_move_on,
@@ -2783,6 +2785,7 @@ fn merged(
     settings.shared.copyright = copyright;
     settings.shared.models_folder = models_folder;
     settings.one_section = one_section;
+    settings.history_on_release = history_on_release;
     settings.exported = exported;
     settings.edit_in = edit_in;
     settings.cull_move_on = cull_move_on;
@@ -3088,6 +3091,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         shares: crate::panel::shares::read(app),
         // Written as the switch is flipped; the caller keeps the file's.
         one_section: false,
+        // Written as the switch is flipped; the caller keeps the file's.
+        history_on_release: false,
         grid_cell: app.get_grid_cell(),
         // Written as the switch is flipped; the caller keeps the file's.
         grid_wheel: true,

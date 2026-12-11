@@ -1191,6 +1191,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             keep(&state.borrow(), |s| s.one_section = on);
         });
     }
+    // A history step at a slider's release: kept as flipped.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_history_on_release_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let on = app.get_history_on_release();
+            keep(&state.borrow(), |s| s.history_on_release = on);
+        });
+    }
     // The aspect an uncropped frame's crop opens at: kept as chosen.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());

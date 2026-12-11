@@ -131,6 +131,16 @@ export global SliderKeys {
     in-out property <KeyEvent> passed-key;
 }
 
+// A develop slider held under the pointer, for the history. With
+// `on-release` set (Settings, "Record history only when a slider is
+// let go") the panel's rest records no step while one is held, and
+// `released`, called as the pointer lets go, records it then.
+export global SliderHold {
+    in-out property <bool> on-release: false;
+    in-out property <bool> held: false;
+    callback released();
+}
+
 // The reading of typed numbers, one place for every field: the Rust
 // side answers both callbacks, so a slider's shown text and what is
 // typed over it are read by the same code.

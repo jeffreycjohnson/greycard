@@ -1562,3 +1562,72 @@ fn crops_sections_fold_under_one_section_open() {
         assert_eq!(crop_open(&app), [open], "{header} opened alone");
     }
 }
+
+/// A drag of Exposure with a pause past the rest along it, then a
+/// release. As it always was, the pause records a step and the rest
+/// after the release another. With "Record history only when a slider
+/// is let go" on, the pause records nothing and the release records
+/// the drag's one step at once, without waiting out the rest.
+#[test]
+fn a_slider_held_records_its_step_at_the_release_when_asked() {
+    use crate::testing;
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    for on in [false, true] {
+        let app = window(1);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, _worker) = testing::state_for(&app, testing::folder(1));
+        app.invoke_select(0);
+        app.set_panel_tab("Develop".into());
+        app.set_history_on_release(on);
+        let rest = || {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+                SAVE_MS + 100,
+            ));
+            slint::platform::update_timers_and_animations();
+        };
+        rest();
+        let states = || state.borrow().sidecars[0].states();
+        let before = states();
+        let (x, y) = testing::track_middle(&app, "LightSection::exposure");
+        let at = |x: f32| slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: at(x) });
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position: at(x),
+            button,
+        });
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: at(x + 30.0),
+        });
+        assert!(app.get_exposure() > 0.0, "the drag moved Exposure");
+        assert!(app.global::<crate::SliderHold>().get_held());
+        // A pause while held.
+        rest();
+        let paused = states();
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: at(x + 60.0),
+        });
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position: at(x + 60.0),
+            button,
+        });
+        assert!(!app.global::<crate::SliderHold>().get_held());
+        let released = states();
+        rest();
+        let exposure = app.get_exposure();
+        let kept = state.borrow().sidecars[0].current().look().light.exposure;
+        if on {
+            assert_eq!(paused, before, "nothing at a pause while held");
+            assert_eq!(released, before + 1, "the step at the release");
+            assert_eq!(states(), before + 1, "and no other after the rest");
+        } else {
+            assert_eq!(paused, before + 1, "a step at the pause");
+            assert_eq!(released, before + 1, "nothing at the release itself");
+            assert_eq!(states(), before + 2, "a second step after the rest");
+        }
+        assert_eq!(kept, exposure, "the step is where the slider was let go");
+    }
+}
