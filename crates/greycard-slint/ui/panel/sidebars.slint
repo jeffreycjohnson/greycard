@@ -1,0 +1,199 @@
+// Left module strip and right tool strip: icon buttons with hover labels
+// and shortcut badges, populated from `sidebars.rs`.
+
+import { Theme } from "../theme.slint";
+import { SidebarEntry } from "../structs.slint";
+
+// Hover tooltip beside a strip icon: displays the label and shortcut key
+// after a short hover delay, positioned relative to the icon (`anchor-w`
+// by `anchor-h`) on its right, to its left (`left`), or below it aligned
+// to its right edge (`below`, for the top bar).
+export component StripCard inherits Rectangle {
+    in property <string> label;
+    in property <string> key;
+    in property <bool> hovered;
+    in property <bool> dismissed;
+    in property <bool> left: false;
+    in property <bool> below: false;
+    in property <length> anchor-w;
+    in property <length> anchor-h;
+    x: 0;
+    y: 0;
+    width: 0px;
+    height: 0px;
+    property <bool> rested: false;
+    changed hovered => { if (!self.hovered) { root.rested = false; } }
+    changed dismissed => { if (self.dismissed) { root.rested = false; } }
+    Timer {
+        interval: 350ms;
+        running: root.hovered && !root.rested && !root.dismissed;
+        triggered => { root.rested = true; }
+    }
+    property <float> shown: root.rested ? 1 : 0;
+    animate shown { duration: 140ms; easing: ease-out; }
+    if root.shown > 0: card := Rectangle {
+        property <length> slide: (1 - root.shown) * 6px;
+        x: root.below ? root.anchor-w - self.width
+            : root.left ? -self.width - Theme.space-2 + self.slide
+            : root.anchor-w + Theme.space-2 - self.slide;
+        y: root.below ? root.anchor-h + Theme.space-2 - self.slide
+            : (root.anchor-h - self.height) / 2;
+        width: card-row.preferred-width;
+        height: 32px;
+        opacity: root.shown;
+        border-radius: Theme.radius-md;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000070;
+        card-row := HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: root.key != "" ? Theme.space-2 : Theme.space-3;
+            spacing: Theme.space-3;
+            alignment: center;
+            Text {
+                text: root.label;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            if root.key != "": Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 20px;
+                width: max(22px, key-text.preferred-width + 12px);
+                border-radius: Theme.radius-sm;
+                background: Theme.base;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                key-text := Text {
+                    text: root.key;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+}
+
+// One icon button shared by the left strip, right strip, and top bar.
+export component StripIcon inherits Rectangle {
+    in property <SidebarEntry> entry;
+    in property <bool> lit;
+    /// Whether this button represents a toggle/selection state for screen readers.
+    in property <bool> checkable: true;
+    /// Open the hover card to the left (used on the right strip).
+    in property <bool> card-left: false;
+    /// Open the hover card below (used on the top bar).
+    in property <bool> card-below: false;
+    /// Screen-reader label override when different from `entry.name`.
+    in property <string> spoken: "";
+    /// Show an accent indicator dot on the strip's outer edge (for edited tools),
+    /// centered at `edge` beyond the icon button.
+    in property <bool> dot: false;
+    in property <length> edge: 0px;
+    callback chosen(string);
+    width: Theme.strip-button;
+    height: Theme.strip-button;
+    border-radius: Theme.radius-md;
+    background: root.lit ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-id: root.entry.id;
+    accessible-label: root.spoken != "" ? root.spoken : root.entry.name;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.lit;
+    accessible-description: root.entry.key;
+    accessible-action-default => { root.chosen(root.entry.id); }
+    if root.dot: Rectangle {
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        x: root.card-left ? root.width + root.edge - 3px : -root.edge - 3px;
+        y: (parent.height - self.height) / 2;
+        background: Theme.accent-text;
+    }
+    Image {
+        source: root.entry.icon;
+        colorize: root.lit ? Theme.text-strong : (ta.has-hover ? Theme.text : Theme.text-secondary);
+        width: Theme.strip-icon;
+        height: Theme.strip-icon;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.dismissed = true;
+            root.chosen(root.entry.id);
+        }
+        changed has-hover => { if (!self.has-hover) { root.dismissed = false; } }
+    }
+    property <bool> dismissed: false;
+    card := StripCard {
+        label: root.entry.name;
+        key: root.entry.key;
+        hovered: ta.has-hover;
+        dismissed: root.dismissed;
+        left: root.card-left;
+        below: root.card-below;
+        anchor-w: root.width;
+        anchor-h: root.height;
+    }
+}
+
+// Vertical icon strip along a window edge: `entries` at the top and
+// `foot` pinned to the bottom.
+export component SidebarStrip inherits Rectangle {
+    in property <[SidebarEntry]> entries;
+    in property <[SidebarEntry]> foot;
+    /// Whether `foot` entries represent toggle/selection states for screen readers.
+    in property <bool> foot-checkable: true;
+    /// Active entry id (module or open tool), or "" if none is active.
+    in property <string> lit;
+    /// Per-entry indicator dots (matching `entries` by index) for edited tools.
+    in property <[bool]> dots;
+    /// True for the right edge strip (hover cards open to the left).
+    in property <bool> right: false;
+    in property <string> label;
+    callback chosen(string);
+    background: Theme.base;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    Rectangle {
+        x: root.right ? 0px : parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+    VerticalLayout {
+        padding-top: Theme.space-2;
+        padding-bottom: Theme.space-2;
+        spacing: Theme.space-1;
+        for e[i] in root.entries: HorizontalLayout {
+            alignment: center;
+            StripIcon {
+                entry: e;
+                lit: e.id == root.lit;
+                card-left: root.right;
+                dot: i < root.dots.length && root.dots[i];
+                edge: (root.width - self.width) / 2;
+                chosen(id) => { root.chosen(id); }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        for e in root.foot: HorizontalLayout {
+            alignment: center;
+            StripIcon {
+                entry: e;
+                lit: e.id == root.lit;
+                checkable: root.foot-checkable;
+                card-left: root.right;
+                chosen(id) => { root.chosen(id); }
+            }
+        }
+    }
+}

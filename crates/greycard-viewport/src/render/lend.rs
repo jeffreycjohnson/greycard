@@ -48,7 +48,7 @@ pub const STAND_IN_SIDE: u32 = 2560;
 
 /// The most bytes read back or sent up at a time: a band of rows, so
 /// neither way holds a second copy of the whole picture in staging.
-const BAND_BYTES: u32 = 32 << 20;
+pub(super) const BAND_BYTES: u32 = 32 << 20;
 
 /// Bytes of a picture-sized texture of `size`, `texel` bytes a texel.
 fn bytes_of(size: (u32, u32), texel: u64) -> u64 {
@@ -185,9 +185,10 @@ impl Renderer {
     /// reduced by, `width` by `height` the picture's own: the lend's
     /// while lent, else the device's ([`reduce::factor`]).
     pub(super) fn source_factor(&self, width: u32, height: u32) -> u32 {
-        match &self.lent {
-            Some(lent) => lent.factor,
-            None => reduce::factor(width, height, self.most_side),
+        match (&self.lent, self.stepped) {
+            (Some(lent), _) => lent.factor,
+            (None, Some((full, k))) if full == (width, height) => k,
+            (None, _) => reduce::factor(width, height, self.most_side),
         }
     }
 
@@ -237,12 +238,28 @@ impl Renderer {
         let Some(lent) = self.lent.take() else {
             return false;
         };
-        let texture = self.texture_of(lent.texels.bytes(), lent.size, "developed");
+        // Up as a picture landing goes up: reduced further where the
+        // card, likeliest full just after a loan, has no room for it,
+        // and nothing shown past the floor, the planes not handed then.
+        let full = self.full;
+        let fits = reduce::factor(full.0, full.1, self.most_side);
+        let by = self.factor_between(lent.size, full);
+        let base: &[half::f16] = bytemuck::cast_slice(lent.texels.bytes());
+        let up = self.step_up(full, fits, (base, lent.size, by), true);
         drop(lent.texels);
-        self.show_source(texture);
         self.reduced_said = None;
         self.forget_reduced();
-        self.set_detail(planes);
+        match up {
+            Some((texture, more)) => {
+                self.set_stepped(full, fits * more, more);
+                self.show_source(Some(texture));
+                self.set_detail(planes);
+            }
+            None => {
+                self.set_stepped(full, fits, 1);
+                self.show_developed(None, full);
+            }
+        }
         true
     }
 
@@ -268,76 +285,28 @@ impl Renderer {
     }
 
     /// The stand-in of `texels`, a picture at `size`, reduced `more`
-    /// times each way.
-    fn stand_in(&self, texels: &[u8], size: (u32, u32), more: u32) -> gpu::Texture {
+    /// times each way; none where the card has no room even for that,
+    /// and nothing is shown while lent.
+    fn stand_in(&self, texels: &[u8], size: (u32, u32), more: u32) -> Option<gpu::Texture> {
         let halves: &[half::f16] = bytemuck::cast_slice(texels);
         let reduced = reduce::halves::<4>(halves, size.0 as usize, size.1 as usize, more as usize);
         let (w, h) = reduce::reduced_size(size.0, size.1, more);
-        self.texture_of(bytemuck::cast_slice(&reduced), (w, h), "developed stand-in")
+        self.developed_texture("developed stand-in", (w, h), &reduced, true)
+            .inspect_err(|e| {
+                tracing::warn!("viewport: no room on the card for the {w}x{h} stand-in ({e}); nothing shown while lent")
+            })
+            .ok()
     }
 
     /// `texture` the source, a stand-in or the picture again, of the
-    /// picture's own size as it was.
-    fn show_source(&mut self, texture: gpu::Texture) {
-        self.source = Some(texture);
+    /// picture's own size as it was; none shows nothing.
+    fn show_source(&mut self, texture: Option<gpu::Texture>) {
+        self.source = texture;
         self.encoded = false;
         self.wide_mean.forget();
         self.scopes.pixels = None;
         self.scopes.new_source();
         self.redraw = true;
-    }
-
-    /// A texture of `texels` at `size`, sent up a band of rows at a
-    /// time, each band's staging done with before the next.
-    fn texture_of(&self, texels: &[u8], (w, h): (u32, u32), label: &str) -> gpu::Texture {
-        let texture = self.device.create_texture(&gpu::TextureDescriptor {
-            label: Some(label),
-            size: gpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: gpu::TextureDimension::D2,
-            format: LENT_FORMAT,
-            usage: gpu::TextureUsages::TEXTURE_BINDING
-                | gpu::TextureUsages::COPY_DST
-                | gpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let row = w * LENT_TEXEL;
-        let band = (BAND_BYTES / row).max(1);
-        for y in (0..h).step_by(band as usize) {
-            let rows = band.min(h - y);
-            let at = (y * row) as usize;
-            self.queue.write_texture(
-                gpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: gpu::Origin3d { x: 0, y, z: 0 },
-                    aspect: gpu::TextureAspect::All,
-                },
-                &texels[at..at + (rows * row) as usize],
-                gpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: Some(rows),
-                },
-                gpu::Extent3d {
-                    width: w,
-                    height: rows,
-                    depth_or_array_layers: 1,
-                },
-            );
-            self.queue.submit([]);
-            // One band's staging alive at a time.
-            if let Err(e) = crate::lost::poll(&self.device, gpu::PollType::wait_indefinitely()) {
-                tracing::warn!("viewport: sending a picture up: {e}");
-                break;
-            }
-        }
-        texture
     }
 
     /// `texture`'s texels read back, row after row without padding, a

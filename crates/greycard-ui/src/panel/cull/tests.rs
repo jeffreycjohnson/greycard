@@ -2545,7 +2545,7 @@ fn a_dropper_waits_for_the_open_frames_develop() {
     // standing in for the develop that asks for: nothing held, the
     // develop on the GPU the frame's own, and still the texture is
     // not what is on screen. The Neutral dropper waits too.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     let loaded = camera_picture(&state.borrow(), 1, (6000, 4000));
     deliver_preview(&app, loaded);
     app.invoke_cull_leave();
@@ -2581,7 +2581,7 @@ fn leaving_cull_onto_another_frame_keeps_the_last_picture_under_its_look() {
 
     // Into Cull, on to frame 1, whose camera picture never comes,
     // and out.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     app.invoke_select(1);
     app.invoke_cull_leave();
     assert_eq!(state.borrow().current, Some(1));
@@ -2602,7 +2602,7 @@ fn leaving_cull_onto_another_frame_keeps_the_last_picture_under_its_look() {
 
     // Back into Cull and out on the same frame: its own develop,
     // under its own panel, with nothing held.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     app.invoke_cull_leave();
     assert!(state.borrow().develop.held.is_none());
 }
@@ -3211,7 +3211,7 @@ fn a_turn_is_drawn_at_once_from_the_develop_on_screen() {
     // Turned under the culling loupe, which draws the camera's
     // picture: once culling is left, the develop on screen is
     // drawn turned by the same rule, measured the way up it is.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     app.invoke_frame_turned(1);
     app.invoke_cull_leave();
     {
@@ -3254,7 +3254,7 @@ fn the_measured_size_follows_a_turn_however_it_came() {
 
     // Culling, on to frame 2, and both turned together; then
     // back to frame 1 and out, with no camera picture of it.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     app.invoke_select(2);
     crate::panel::browser::turn_frames(&mut state.borrow_mut(), &app, &worker, &[1, 2], 1);
     app.invoke_select(1);
@@ -3304,7 +3304,7 @@ fn culling_entered_over_a_placeholder_takes_it_and_gives_it_back() {
         let loaded = camera_picture(&state.borrow(), 1, (6000, 4000));
         deliver_preview(&app, loaded);
         assert!(app.get_placeholder());
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(&app);
         {
             let st = state.borrow();
             assert!(
@@ -3476,15 +3476,15 @@ fn a_mask_handle_is_not_pressable_over_a_camera_picture() {
         let grabbed = grabbed.clone();
         app.on_mask_grabbed(move |_, _| grabbed.set(true));
     }
-    // A handle at these view pixels sits at 240 + x of the window,
-    // the left bar being 240 wide.
+    // A handle at these view pixels sits at edge_l + 240 + x of the window.
+    let left = app.get_edge_l() + 240.0;
     let press_handle = || {
         app.set_mask_handles(ModelRc::new(VecModel::from(vec![Pt {
             x: 360.0,
             y: 400.0,
         }])));
         grabbed.set(false);
-        click(&app, 240.0 + 360.0, 400.0);
+        click(&app, left + 360.0, crate::testing::TOP_BAR + 400.0);
         grabbed.get()
     };
     assert!(press_handle(), "a handle on the developed picture");
@@ -3512,7 +3512,7 @@ fn the_frame_on_screen_dropped_from_the_list_hands_on_to_the_next() {
     let app = window(5);
     let (state, worker) = state_for(&app, folder(5));
     app.invoke_select(2);
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(state.borrow().culling.cull.is_some());
     assert_eq!(state.borrow().current, Some(2));
     drop_files(&mut state.borrow_mut(), &app, &worker, &[2], "gone".into());
@@ -3684,9 +3684,6 @@ fn the_last_frames_deleted_pull_the_sheet_back_to_its_new_end() {
 #[test]
 fn c_enters_culling_return_and_escape_leave_it_and_v_cycles_the_compare() {
     let app = window(11);
-    let toggles = Rc::new(RefCell::new(0));
-    let counted = toggles.clone();
-    app.on_cull_toggled(move || *counted.borrow_mut() += 1);
     let leaves = Rc::new(RefCell::new(0));
     let counted = leaves.clone();
     app.on_cull_leave(move || *counted.borrow_mut() += 1);
@@ -3709,15 +3706,21 @@ fn c_enters_culling_return_and_escape_leave_it_and_v_cycles_the_compare() {
         seen.borrow_mut().push(yes);
         weak.unwrap().set_rejects_open(false);
     });
-    // C is the way in; out of the mode Return and V are nobody's.
-    press(&app, "c");
-    assert_eq!(*toggles.borrow(), 1);
+    // E from the grid asks for Library's loupe (culling); out of the mode
+    // Return and V are nobody's.
+    let asked = Rc::new(RefCell::new(0));
+    let seen = asked.clone();
+    app.on_cull_asked(move || *seen.borrow_mut() += 1);
+    app.set_grid_open(true);
+    press(&app, "e");
+    assert_eq!(*asked.borrow(), 1);
+    assert!(!app.get_grid_open());
     press(&app, Key::Return);
     press(&app, "v");
     assert_eq!(*leaves.borrow(), 0);
     assert!(compares.borrow().is_empty());
     // In it: V cycles two, four, one; the culling keys still
-    // reach the browser; Return or Escape leaves.
+    // reach the browser; Return leaves to Develop and Escape goes to the grid.
     app.set_culling(true);
     press(&app, "v");
     app.set_compare(2);
@@ -3731,27 +3734,26 @@ fn c_enters_culling_return_and_escape_leave_it_and_v_cycles_the_compare() {
     press(&app, Key::Return);
     assert_eq!(*leaves.borrow(), 1);
     press(&app, Key::Escape);
-    assert_eq!(*leaves.borrow(), 2);
+    assert!(app.get_grid_open());
     // The grid over the mode: Return closes the grid, and the
     // mode stays.
-    press(&app, "g");
-    assert!(app.get_grid_open());
     press(&app, Key::Return);
     assert!(!app.get_grid_open());
-    assert_eq!(*leaves.borrow(), 2);
+    assert_eq!(*leaves.borrow(), 1);
     // The rejects sheet takes every key it is shown; Return is
     // its Move, once, and Escape its no.
     app.set_rejects_open(true);
     a_moment_on(&app);
-    press(&app, "c");
+    let asked_before = *asked.borrow();
+    press(&app, "e");
     press(&app, "4");
-    assert_eq!(*toggles.borrow(), 1);
-    assert_eq!(*leaves.borrow(), 2);
+    assert_eq!(*asked.borrow(), asked_before, "the sheet keeps E");
+    assert_eq!(*leaves.borrow(), 1);
     assert_eq!(rated.borrow().len(), 2);
     press(&app, Key::Return);
     assert_eq!(*answers.borrow(), vec![true]);
     assert!(!app.get_rejects_open());
-    assert_eq!(*leaves.borrow(), 2);
+    assert_eq!(*leaves.borrow(), 1);
     app.set_rejects_open(true);
     a_moment_on(&app);
     press(&app, Key::Escape);
@@ -3765,7 +3767,8 @@ fn c_enters_culling_return_and_escape_leave_it_and_v_cycles_the_compare() {
     app.window().dispatch_event(WindowEvent::KeyReleased {
         text: Key::Control.into(),
     });
-    assert_eq!(*toggles.borrow(), 1);
+    assert_eq!(*asked.borrow(), asked_before);
+    assert!(!app.get_crop_mode(), "nor the crop's");
 }
 
 /// Everything the filter does to the browser, driven through the
@@ -4963,12 +4966,12 @@ fn the_move_rejects_sheet_takes_the_keys_from_the_button_that_opened_it() {
     press(&app, Key::Escape);
     assert_eq!(*answers.borrow(), [true, false]);
     assert!(!app.get_rejects_open());
-    // The keys are the window's again: C enters the mode.
-    let toggles = Rc::new(RefCell::new(0));
-    let seen = toggles.clone();
-    app.on_cull_toggled(move || *seen.borrow_mut() += 1);
-    press(&app, "c");
-    assert_eq!(*toggles.borrow(), 1);
+    // The keys are the window's again: D reaches Develop.
+    let leaves = Rc::new(RefCell::new(0));
+    let seen = leaves.clone();
+    app.on_cull_leave(move || *seen.borrow_mut() += 1);
+    press(&app, "d");
+    assert_eq!(*leaves.borrow(), 1);
 }
 
 /// The same for the archive's sheet, opened by its section button.
@@ -5021,17 +5024,17 @@ fn a_sheet_closed_from_rust_gives_the_window_its_keys() {
     // As the real handler: the answer closes the sheet from Rust.
     let weak = app.as_weak();
     app.on_rejects_answered(move |_| weak.unwrap().set_rejects_open(false));
-    let toggles = Rc::new(RefCell::new(0));
-    let seen = toggles.clone();
-    app.on_cull_toggled(move || *seen.borrow_mut() += 1);
+    let leaves = Rc::new(RefCell::new(0));
+    let seen = leaves.clone();
+    app.on_cull_leave(move || *seen.borrow_mut() += 1);
     crate::testing::click_id(&app, MOVE_REJECTS);
     a_moment_on(&app);
     assert!(app.get_rejects_open());
     app.invoke_rejects_answered(true);
     a_moment_on(&app);
     assert!(!app.get_rejects_open());
-    press(&app, "c");
-    assert_eq!(*toggles.borrow(), 1);
+    press(&app, "d");
+    assert_eq!(*leaves.borrow(), 1);
 }
 
 /// A sheet that closes in the turn another opens leaves the keys
@@ -5274,8 +5277,8 @@ fn a_quit_from_culling_writes_no_frames_edit_onto_another() {
     app.invoke_select(0);
     assert!(state.borrow().culling.cull.is_none());
     assert_eq!(app.get_exposure(), 1.5);
-    // C, then the arrow on to b.
-    press(&app, "c");
+    // Open Library's loupe (culling), then step on to b.
+    crate::testing::open_loupe(&app);
     assert!(state.borrow().culling.cull.is_some(), "culling");
     press(&app, Key::RightArrow);
     assert_eq!(state.borrow().current, Some(1));
@@ -5306,12 +5309,6 @@ fn pressed(app: &App, id: &str) -> Option<bool> {
 
 fn click_on(app: &App, id: &str) {
     crate::testing::click_id(app, id);
-}
-
-/// A click on the panel's tab `tab` (CULLING ends in a Develop
-/// button of its own, lower down).
-fn click_tab(app: &App, tab: &str) {
-    crate::testing::click_panel_tab(app, tab);
 }
 
 /// A tall window over six frames, the third one open in Develop.
@@ -5369,44 +5366,51 @@ fn seen(app: &App, state: &Rc<Shared>) -> Seen {
 fn library_shows_the_grid_and_the_left_pane_and_the_loupe_one_picture() {
     let (app, state, _worker) = modes_window();
     assert_eq!(seen(&app, &state), Seen::Develop);
-    assert_eq!(pressed(&app, "App::loupe-view-button"), Some(true));
+    assert_eq!(
+        crate::testing::workspace_tab_on(&app, "develop"),
+        Some(true)
+    );
     assert_eq!(
         crate::testing::count_id(&app, "GridSheet::lightbox-button"),
         0
     );
-    click_on(&app, "App::library-view-button");
+    crate::testing::click_workspace_tab(&app, "library");
     assert_eq!(seen(&app, &state), Seen::Library);
     assert!(!app.get_left_hidden(), "the left pane is the library's");
-    assert_eq!(pressed(&app, "App::library-view-button"), Some(true));
-    assert_eq!(pressed(&app, "App::loupe-view-button"), Some(false));
+    assert_eq!(
+        crate::testing::workspace_tab_on(&app, "library"),
+        Some(true)
+    );
+    assert_eq!(
+        crate::testing::workspace_tab_on(&app, "develop"),
+        Some(false)
+    );
     assert_eq!(
         crate::testing::count_id(&app, "GridSheet::lightbox-button"),
         1,
         "the grid's header"
     );
-    click_on(&app, "App::loupe-view-button");
+    crate::testing::click_workspace_tab(&app, "develop");
     assert_eq!(seen(&app, &state), Seen::Develop);
     assert_eq!(chosen(&app, &state), (Some(2), 2, vec![2]));
 }
 
-/// The Loupe comes back from Library in the mode it was left in,
-/// Cull or Develop, by the pane's Loupe, the grid's Loupe, a
-/// double-click on a cell, Return in the grid, G or E.
+/// Library's loupe comes back from its grid on the selected frame by
+/// double-click, Return, G, or E; G from the loupe returns to the grid.
 #[test]
 fn the_loupe_comes_back_from_library_in_the_mode_it_was_left_in() {
     let (app, state, _worker) = modes_window();
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullCamera);
-    assert_eq!(pressed(&app, "App::cull-mode-button"), Some(true));
+    assert_eq!(
+        crate::testing::workspace_tab_on(&app, "library"),
+        Some(true)
+    );
     assert!(state.borrow().culling.loupe_cull);
-    for back in ["pane", "double-click", "return", "g", "e"] {
-        click_on(&app, "App::library-view-button");
+    for back in ["double-click", "return", "g", "e"] {
+        press(&app, "g");
         assert_eq!(seen(&app, &state), Seen::Library, "{back}");
-        // The grid's header has no Loupe button of its own: the one
-        // "Loupe" is the pane's switch, the one way between the views.
-        assert_eq!(crate::testing::spoken(&app, "Loupe").len(), 1);
         match back {
-            "pane" => click_on(&app, "App::loupe-view-button"),
             "double-click" => {
                 // The cell's name (the test window's names, not the
                 // files'), as wide as the grid's cell: not the
@@ -5435,12 +5439,12 @@ fn the_loupe_comes_back_from_library_in_the_mode_it_was_left_in() {
         assert_eq!(seen(&app, &state), Seen::CullCamera, "{back}");
         assert_eq!(chosen(&app, &state), (Some(2), 2, vec![2]), "{back}");
     }
-    // Develop is kept the same way.
-    click_tab(&app, "Develop");
+    // Switching back to Develop leaves culling.
+    crate::testing::click_workspace_tab(&app, "develop");
     assert_eq!(seen(&app, &state), Seen::Develop);
     assert!(!state.borrow().culling.loupe_cull);
-    click_on(&app, "App::library-view-button");
-    click_on(&app, "App::loupe-view-button");
+    crate::testing::click_workspace_tab(&app, "library");
+    crate::testing::click_workspace_tab(&app, "develop");
     assert_eq!(seen(&app, &state), Seen::Develop);
     assert_eq!(chosen(&app, &state), (Some(2), 2, vec![2]));
 }
@@ -5451,17 +5455,20 @@ fn the_loupe_comes_back_from_library_in_the_mode_it_was_left_in() {
 fn develop_from_library_lands_in_the_loupe_in_develop_with_the_edit_panel() {
     let (app, state, _worker) = modes_window();
     app.set_panel_tab("Crop".into());
-    press(&app, "c");
+    crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullCamera);
     press(&app, "g");
     assert_eq!(seen(&app, &state), Seen::Library);
     press(&app, "d");
     assert_eq!(seen(&app, &state), Seen::Develop);
     assert_eq!(app.get_panel_tab(), "Crop", "the tab Cull was entered from");
-    assert_eq!(pressed(&app, "App::cull-mode-button"), Some(false));
+    assert_eq!(
+        crate::testing::workspace_tab_on(&app, "library"),
+        Some(false)
+    );
     assert_eq!(chosen(&app, &state), (Some(2), 2, vec![2]));
     // From the developed Cull too.
-    press(&app, "c");
+    crate::testing::open_loupe(&app);
     click_on(&app, "CullSection::developed");
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
     press(&app, "g");
@@ -5480,7 +5487,7 @@ fn d_goes_straight_to_develop_from_cull_library_and_the_lightbox() {
     press(&app, "d");
     assert_eq!(seen(&app, &state), Seen::Develop);
     for developed in [false, true] {
-        press(&app, "c");
+        crate::testing::open_loupe(&app);
         let cull = if developed {
             click_on(&app, "CullSection::developed");
             Seen::CullDeveloped
@@ -5490,21 +5497,21 @@ fn d_goes_straight_to_develop_from_cull_library_and_the_lightbox() {
         assert_eq!(seen(&app, &state), cull);
         press(&app, "d");
         assert_eq!(seen(&app, &state), Seen::Develop, "{developed}");
-        press(&app, "c");
+        crate::testing::open_loupe(&app);
         press(&app, "g");
         assert_eq!(seen(&app, &state), Seen::Library);
         press(&app, "d");
         assert_eq!(seen(&app, &state), Seen::Develop, "{developed}");
         assert_eq!(chosen(&app, &state), (Some(2), 2, vec![2]));
     }
-    press(&app, "c");
+    crate::testing::open_loupe(&app);
     app.invoke_lightbox_enter();
     assert!(app.get_lightbox());
     press(&app, "d");
     assert!(!app.get_lightbox());
     assert_eq!(seen(&app, &state), Seen::Develop);
     // A sheet takes it.
-    press(&app, "c");
+    crate::testing::open_loupe(&app);
     app.set_keys_open(true);
     press(&app, "d");
     assert_eq!(seen(&app, &state), Seen::CullDeveloped, "the sheet's key");
@@ -5525,7 +5532,7 @@ fn d_goes_straight_to_develop_from_cull_library_and_the_lightbox() {
 fn the_cull_and_develop_switch_changes_the_picture_and_the_panel() {
     let (app, state, _worker) = modes_window();
     assert_eq!(crate::testing::count_id(&app, "LightSection::exposure"), 1);
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullCamera);
     assert_eq!(pressed(&app, "CullSection::camera-jpeg"), Some(true));
     assert_eq!(pressed(&app, "CullSection::developed"), Some(false));
@@ -5540,7 +5547,7 @@ fn the_cull_and_develop_switch_changes_the_picture_and_the_panel() {
         "nothing developed"
     );
     assert!(!app.get_busy());
-    click_tab(&app, "Develop");
+    crate::testing::click_workspace_tab(&app, "develop");
     assert_eq!(seen(&app, &state), Seen::Develop);
     assert_eq!(app.get_panel_tab(), "Develop");
     assert!(
@@ -5548,10 +5555,11 @@ fn the_cull_and_develop_switch_changes_the_picture_and_the_panel() {
         "the frame develops"
     );
     assert_eq!(chosen(&app, &state), (Some(3), 3, vec![3]));
-    // C is the same switch in the Loupe.
-    press(&app, "c");
+    // G then E returns to Library's loupe; D returns to Develop.
+    press(&app, "g");
+    press(&app, "e");
     assert_eq!(seen(&app, &state), Seen::CullCamera);
-    press(&app, "c");
+    press(&app, "d");
     assert_eq!(seen(&app, &state), Seen::Develop);
 }
 
@@ -5563,13 +5571,16 @@ fn the_cull_and_develop_switch_changes_the_picture_and_the_panel() {
 #[test]
 fn the_developed_switch_inside_cull_shows_the_developed_picture_with_no_edit_panel() {
     let (app, state, _worker) = modes_window();
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     click_on(&app, "CullSection::developed");
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
     assert!(state.borrow().culling.show_developed);
     assert!(state.borrow().culling.loupe_cull);
     assert_eq!(pressed(&app, "CullSection::developed"), Some(true));
-    assert_eq!(pressed(&app, "App::cull-mode-button"), Some(true));
+    assert_eq!(
+        crate::testing::workspace_tab_on(&app, "library"),
+        Some(true)
+    );
     assert_eq!(
         crate::testing::count_id(&app, "LightSection::exposure"),
         0,
@@ -5603,11 +5614,11 @@ fn the_developed_switch_inside_cull_shows_the_developed_picture_with_no_edit_pan
     click_on(&app, "CullSection::developed");
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
     // Develop, then Cull again: developed, as the switch was left.
-    click_tab(&app, "Develop");
+    crate::testing::click_workspace_tab(&app, "develop");
     assert_eq!(seen(&app, &state), Seen::Develop);
     assert_eq!(app.get_panel_tab(), "Develop");
     assert!(!app.get_notice_on(), "the word goes with the mode");
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
     // A tab of the edit is the way out, as it is from Cull on the
     // camera's JPEG.
@@ -5624,7 +5635,7 @@ fn the_developed_switch_inside_cull_shows_the_developed_picture_with_no_edit_pan
 #[test]
 fn a_rating_in_library_works_and_moves_on_with_no_toggle() {
     let (app, state, _worker) = modes_window();
-    click_on(&app, "App::library-view-button");
+    crate::testing::click_workspace_tab(&app, "library");
     assert_eq!(seen(&app, &state), Seen::Library);
     assert!(state.borrow().culling.cull.is_none());
     press(&app, "3");
@@ -5658,20 +5669,20 @@ fn a_rating_in_library_works_and_moves_on_with_no_toggle() {
     assert_eq!(state.borrow().current, Some(0));
 }
 
-/// A rating in the Loupe's Cull moves on, from the button's way in.
+/// A rating in Library's loupe (culling) moves on.
 #[test]
 fn a_rating_in_the_loupes_cull_moves_on() {
     let (app, state, _worker) = modes_window();
     app.set_cull_move_on(true);
     app.invoke_cull_move_on_changed();
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullCamera);
     press(&app, "5");
     assert_eq!(state.borrow().sidecars[2].meta.rating, 5);
     assert_eq!(state.borrow().current, Some(3));
     assert_eq!(app.get_notice(), "5 stars");
     // In Develop it does not: the switch is culling's.
-    click_tab(&app, "Develop");
+    crate::testing::click_workspace_tab(&app, "develop");
     press(&app, "1");
     assert_eq!(state.borrow().sidecars[3].meta.rating, 1);
     assert_eq!(state.borrow().current, Some(3));
@@ -5750,21 +5761,19 @@ fn g_e_and_c_switch_the_views_and_the_modes_and_carry_the_selection() {
     app.invoke_frame_clicked(3, true, false);
     let set = chosen(&app, &state);
     assert_eq!(set.2.len(), 2, "a set of two");
-    let steps: [(&str, Seen); 14] = [
-        ("g", Seen::Library),
-        ("g", Seen::Develop),
-        ("g", Seen::Library),
-        ("e", Seen::Develop),
-        ("c", Seen::CullCamera),
+    let steps: [(&str, Seen); 12] = [
         ("g", Seen::Library),
         ("g", Seen::CullCamera),
         ("g", Seen::Library),
         ("e", Seen::CullCamera),
         ("g", Seen::Library),
+        ("g", Seen::CullCamera),
+        ("d", Seen::Develop),
+        ("e", Seen::Develop),
+        ("g", Seen::Library),
         ("d", Seen::Develop),
         ("g", Seen::Library),
-        ("c", Seen::CullCamera),
-        ("c", Seen::Develop),
+        ("e", Seen::CullCamera),
     ];
     for (key, then) in steps {
         press(&app, key);
@@ -5772,21 +5781,20 @@ fn g_e_and_c_switch_the_views_and_the_modes_and_carry_the_selection() {
         assert_eq!(chosen(&app, &state), set, "{key}: the selection carries");
     }
     // Return in Cull is Develop, from either picture.
-    press(&app, "c");
     press(&app, Key::Return);
     assert_eq!(seen(&app, &state), Seen::Develop);
-    press(&app, "c");
+    crate::testing::open_loupe(&app);
     click_on(&app, "CullSection::developed");
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
     assert_eq!(chosen(&app, &state), set);
-    // Escape lets go of the set first, then leaves Cull.
+    // Escape lets go of the set first, then goes to Library's grid.
     press(&app, Key::Escape);
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
     press(&app, Key::Escape);
-    assert_eq!(seen(&app, &state), Seen::Develop);
-    // E in the Loupe stays in the Loupe.
+    assert_eq!(seen(&app, &state), Seen::Library);
+    // E back to Library's loupe, its picture as it was left.
     press(&app, "e");
-    assert_eq!(seen(&app, &state), Seen::Develop);
+    assert_eq!(seen(&app, &state), Seen::CullDeveloped);
 }
 
 /// The command line owns the start of a capture or a timing run:
@@ -5867,20 +5875,20 @@ fn cull_developed_is_refused_beside_the_camera_culls_flags() {
 #[test]
 fn a_compare_on_the_camera_jpeg_holds_through_cull_asked_again() {
     let (app, state, _worker) = modes_window();
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     click_on(&app, "CullSection::developed");
     assert!(state.borrow().culling.show_developed);
-    click_tab(&app, "Develop");
+    crate::testing::click_workspace_tab(&app, "develop");
     assert_eq!(seen(&app, &state), Seen::Develop);
     // As Compare stack puts it up.
     enter_cull(&mut state.borrow_mut(), &app, 2);
     assert_eq!(seen(&app, &state), Seen::CullCamera);
     let generation = state.borrow().develop.generation;
-    click_on(&app, "App::cull-mode-button");
+    app.invoke_cull_asked();
     assert_eq!(seen(&app, &state), Seen::CullCamera);
     assert_eq!(app.get_compare(), 2, "the compare stands");
     press(&app, "g");
-    press(&app, "c");
+    press(&app, "e");
     assert_eq!(seen(&app, &state), Seen::CullCamera);
     assert_eq!(app.get_compare(), 2);
     assert_eq!(
@@ -5890,18 +5898,18 @@ fn a_compare_on_the_camera_jpeg_holds_through_cull_asked_again() {
     );
 }
 
-/// C in Cull leaves it even with no frame open, as after a folder
+/// D in Cull leaves it even with no frame open, as after a folder
 /// with no pictures in it.
 #[test]
 fn c_leaves_cull_with_no_frame_open() {
     let (app, state, _worker) = modes_window();
-    press(&app, "c");
+    crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullCamera);
     state.borrow_mut().current = None;
-    press(&app, "c");
+    press(&app, "d");
     assert_eq!(seen(&app, &state), Seen::Develop);
-    // And with no frame, C has nothing to cull.
-    press(&app, "c");
+    // And with no frame, cull_asked has nothing to cull.
+    app.invoke_cull_asked();
     assert_eq!(seen(&app, &state), Seen::Develop);
     assert_eq!(app.get_status(), "nothing to cull: open a folder");
 }
@@ -5918,7 +5926,7 @@ fn a_preset_in_cull_forgets_what_as_shot_replaced() {
         path: PathBuf::new(),
         preset: Preset::from_edit("Bright", &edit, &[Section::Light]),
     }];
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullCamera);
     {
         let mut st = state.borrow_mut();
@@ -5946,7 +5954,7 @@ fn an_edit_in_developed_cull_leaves_to_develop() {
         path: PathBuf::new(),
         preset: Preset::from_edit("Bright", &edit, &[Section::Light]),
     }];
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     click_on(&app, "CullSection::developed");
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
     app.invoke_meta_key("3".into());
@@ -5964,7 +5972,7 @@ fn an_edit_in_developed_cull_leaves_to_develop() {
         "the rating stays"
     );
     // The switch is still on for the next Cull.
-    click_on(&app, "App::cull-mode-button");
+    crate::testing::open_loupe(&app);
     assert_eq!(seen(&app, &state), Seen::CullDeveloped);
 }
 

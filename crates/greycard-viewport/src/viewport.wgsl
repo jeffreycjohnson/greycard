@@ -218,7 +218,8 @@ struct Params {
     tone: vec4<f32>,
     // The output sharpen (`output_sharpen.rs`): the picture's amount
     // (none while its section is off and a mask's share runs it) in x,
-    // and in w the draw's part in it: 0 none, 1 the first pass, which
+    // in y whether the last pass paints where it acts (Show mask), and
+    // in w the draw's part in it: 0 none, 1 the first pass, which
     // writes the encoded luminance and stops, 2 the last, which reads
     // its blurs across (`osharp_across`) and sharpens.
     osharp: vec4<f32>,
@@ -322,7 +323,7 @@ struct Local {
     mix_lum0: vec4<f32>,
     mix_lum1: vec4<f32>,
     // Its own midtones, in x; its Opacity, in y, which scales the
-    // weight its look goes on by and not the mask the overlay shows;
+    // weight its look goes on by, and the red the overlay shows it in;
     // its share of the output sharpen's amount, in z, which under zero
     // scales the picture's and over it adds: nothing while its Detail
     // is off.
@@ -953,6 +954,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // The output sharpen, here between the look table and the output
     // transform, as `finish_reaching` puts it: the first pass leaves
     // the luminance it reads, the last its blur down that.
+    // Where it acts, for its Show mask: the share of the difference
+    // from the blur that its threshold passes, the terms' shares
+    // weighed by their amounts (`output_sharpen::shown`).
+    var osharp_shown = 0.0;
     // #if OSHARP
     if (p.osharp.w > 0.5) {
         let l = osharp_luminance(c);
@@ -993,16 +998,20 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             }
             var amount = 0.0;
             var delta = 0.0;
+            var passed = 0.0;
             for (var t = 0; t < terms; t = t + 1) {
                 let a = amounts[t];
                 let reads = i32(p.osharp_reads[t] + 0.5);
                 if (a > 0.0 && p.osharp_reads[t] > -0.5) {
+                    let d = l - blurred[reads];
                     amount = amount + a;
-                    delta = delta + a * osharp_soft(l - blurred[reads], p.osharp_threshold[t]);
+                    delta = delta + a * osharp_soft(d, p.osharp_threshold[t]);
+                    passed = passed + a * osharp_passed(d, p.osharp_threshold[t]);
                 }
             }
             if (amount > 0.0) {
                 c = osharp_apply(c, l, delta, amount);
+                osharp_shown = passed / amount;
             }
         }
     }
@@ -1086,14 +1095,27 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             if (p.range.y > 0.5) {
                 return vec4<f32>(vec3<f32>(weights[k]), 1.0);
             }
-            d = mix(d, vec3<f32>(1.0, 0.15, 0.15), 0.6 * weights[k]);
-            overlaid = overlaid || weights[k] > 0.0;
+            // As strong as its look goes on: its Opacity too.
+            let acts = weights[k] * clamp(locals[k].tone.y, 0.0, 1.0);
+            d = mix(d, vec3<f32>(1.0, 0.15, 0.15), 0.6 * acts);
+            overlaid = overlaid || acts > 0.0;
         }
     }
     // The sharpen's mask on show, the same way.
     if (p.cubic.y > 0.5 && !bare) {
-        d = mix(d, vec3<f32>(1.0, 0.15, 0.15), 0.6 * clamp(t4.a, 0.0, 1.0));
-        overlaid = overlaid || t4.a > 0.0;
+        let shown = clamp(t4.a, 0.0, 1.0);
+        d = mix(d, vec3<f32>(1.0, 0.15, 0.15), SHOWN_RED * shown);
+        overlaid = overlaid || red_shows(shown);
+    }
+    // The output sharpen's, the same way; alone, as grey, for the
+    // GPU check.
+    if (p.osharp.y > 0.5 && !bare) {
+        let shown = clamp(osharp_shown, 0.0, 1.0);
+        if (p.range.y > 0.5) {
+            return vec4<f32>(vec3<f32>(shown), 1.0);
+        }
+        d = mix(d, vec3<f32>(1.0, 0.15, 0.15), SHOWN_RED * shown);
+        overlaid = overlaid || red_shows(shown);
     }
     // The clipping warnings, on the output's levels as `scope.wgsl`
     // rounds them: red where a channel lands in the histogram's last
@@ -1123,13 +1145,27 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(d, scope_weight(count, weights) * select(1.0, share, p.persp.w > 0.5));
 }
 
+// The red a sharpen's mask on show is mixed in at, at its full.
+const SHOWN_RED: f32 = 0.6;
+
+// Whether a sharpen's mask, on show at `shown`, moves the pixel by half
+// an 8-bit level or more. Both masks are above zero nearly everywhere
+// (the capture sharpen's sigmoid never quite reaches it, and the output
+// sharpen's knee passes any difference a little), so a pixel counts as
+// overlaid only where its red can be seen: elsewhere, under peaking, it
+// would be drawn over the paint as the picture, and the peaks vanish.
+fn red_shows(shown: f32) -> bool {
+    return SHOWN_RED * shown >= 0.5 / 255.0;
+}
+
 // The scopes weighed by a mask: its coverage in the alpha, which the
 // analysis texture holds in eight bits and `scope.wgsl` reads; one
-// otherwise.
+// otherwise. As strong as its look goes on, its Opacity too, as the
+// red of the mask on show is.
 fn scope_weight(count: u32, weights: array<f32, 16>) -> f32 {
     if (p.range.w > 0.5) {
-        let k = u32(p.range.w) - 1u;
-        return select(0.0, weights[min(k, 15u)], k < count);
+        let k = min(u32(p.range.w) - 1u, 15u);
+        return select(0.0, weights[k] * clamp(locals[k].tone.y, 0.0, 1.0), k < count);
     }
     return 1.0;
 }
@@ -2499,6 +2535,21 @@ fn osharp_soft(d: f32, t: f32) -> f32 {
         return d * d * d / (d * d + t * t);
     }
     return d;
+}
+
+// The difference under which Show mask paints weakly whatever the
+// threshold, half an 8-bit level: `output_sharpen::FAINT`.
+const OSHARP_FAINT: f32 = 0.5 / 255.0;
+
+// The share of a difference `d` from the blur that the knee under
+// threshold `t` passes, 0 to 1: what Show mask paints, as
+// `output_sharpen::passed`.
+fn osharp_passed(d: f32, t: f32) -> f32 {
+    if (!(abs(d) <= 1e30)) {
+        return 0.0;
+    }
+    let tt = max(t, 0.0);
+    return d * d / (d * d + tt * tt + OSHARP_FAINT * OSHARP_FAINT);
 }
 
 // `c` with encoded luminance `l` moved by `delta`, the terms' deltas

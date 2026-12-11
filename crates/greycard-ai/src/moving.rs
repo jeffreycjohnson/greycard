@@ -454,7 +454,7 @@ fn copy(source: &Path, dest: &Path, bytes: u64, within: &Path) -> std::io::Resul
             .create_new(true)
             .open(&part)?;
         std::io::copy(&mut from, &mut into)?;
-        into.sync_all()?;
+        greycard_core::fs::sync_file(&into, &part, true)?;
         let got = into.metadata()?.len();
         drop(into);
         if got != bytes {

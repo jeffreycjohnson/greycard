@@ -530,7 +530,8 @@ fn write_fill(
         for v in data {
             out.write_all(&v.to_le_bytes())?;
         }
-        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        let out = out.into_inner().map_err(|e| e.into_error())?;
+        greycard_core::fs::sync_file(&out, &part, true)?;
         std::fs::rename(&part, path)?;
         Ok(())
     };

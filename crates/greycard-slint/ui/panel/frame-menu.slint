@@ -50,6 +50,9 @@ export component FrameMenu inherits Rectangle {
     in property <int> back-count;
     in property <string> back-to;
     callback move-back();
+    /// Move to folder...: move the chosen frames and their sidecars
+    /// to a folder picked by the user.
+    callback move-to-folder();
     /// The collections holding some of the frames, the one open in the
     /// browser first, for Remove from each: as many as the window holds.
     in property <[CollectionHeld]> collection-held;
@@ -404,6 +407,12 @@ export component FrameMenu inherits Rectangle {
                     ? @tr("Move {n} frame back to {}" | "Move {n} frames back to {}" % root.back-count, root.back-to)
                     : @tr("Move back to {}", root.back-to);
                 activated => { root.move-back(); }
+            }
+            if !root.queue: MenuItem {
+                title: root.count > 1
+                    ? @tr("Move {n} frame to folder..." | "Move {n} frames to folder..." % root.count)
+                    : @tr("Move to folder...");
+                activated => { root.move-to-folder(); }
             }
             if root.archive-verb != "" && root.archive-choices.length == 1: MenuItem {
                 // Frame menu: {} is Back up or Bring back, then an archive's name

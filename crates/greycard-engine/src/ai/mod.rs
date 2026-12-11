@@ -404,9 +404,13 @@ pub struct Ai {
     /// A patient walk was refused a run for the card's memory, no
     /// fallback taking it ([`Ai::short_failed`]).
     short_failed: bool,
-    /// The tiling the learned denoiser last loaded ran at, by tier
-    /// ([`Ai::denoiser_tiling`]).
-    denoiser_tiling: Option<(&'static str, greycard_ai::denoise::Tiling)>,
+    /// The tiling the learned denoiser last loaded ran at, and what on,
+    /// by tier ([`Ai::denoiser_tiling`]).
+    denoiser_tiling: Option<(
+        &'static str,
+        greycard_ai::denoise::Tiling,
+        greycard_ai::denoise::Runs,
+    )>,
 }
 
 /// A raster made again on the retouched picture: the shape, the print

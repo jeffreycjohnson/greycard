@@ -50,15 +50,15 @@ in the name field to call it something you'll recognize; a name you
 type is kept.
 
 **Show mask** paints the mask red over the picture, stronger where it
-acts more. It turns on by itself while you are drawing a shape, and
-goes back to how you had it when you finish.
+acts more, and as strong as its **Opacity** lets it act. A mask with
+no edit yet shows its red: **Show mask** turns on when you choose it
+or give it a shape, and while you are drawing a shape.
 
-When you move a slider in the mask's own sections, **Show mask** turns
-off by itself, so you see the edit rather than the red. A shape's
-settings, such as **Feather** or a range, **Invert**, **Refine
-edge**, and the brush leave it showing, since those are about the
-shape. Turn it on again
-whenever you want to check the shape.
+The first move of a slider in the mask's own sections turns **Show
+mask** off, so you see the edit rather than the red; reset them and
+it turns back on. A shape's settings, such as **Feather** or a range,
+**Invert**, **Refine edge**, and the brush leave it as it is, since
+those are about the shape.
 
 **Invert** flips the whole mask: the adjustment then acts everywhere
 the shapes are not.
@@ -66,8 +66,9 @@ the shapes are not.
 **O** turns the chosen mask's **Show mask** on or off.
 
 Rest the pointer on a mask's row in the list and that mask is painted
-red too, so the one to fix is found among many; on the Retouch tab, a
-repair's row draws its outline.
+red too, so the one to fix is found among many; on a shape's row, that
+shape alone is, whether **Show mask** is on or off. On the Retouch
+tab, a repair's row draws its outline.
 
 **Refine edge** fits the whole mask's edge to the picture's, after
 its shapes are combined and inverted. At 0, the default, the mask is

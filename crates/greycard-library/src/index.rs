@@ -1916,7 +1916,7 @@ fn move_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
         .create_new(true)
         .open(to)?;
     std::io::Write::write_all(&mut file, &bytes)?;
-    file.sync_all()?;
+    greycard_core::fs::sync_file(&file, to, true)?;
     drop(file);
     std::fs::remove_file(from)
 }

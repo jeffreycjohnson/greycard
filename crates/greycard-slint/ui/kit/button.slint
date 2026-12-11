@@ -8,6 +8,9 @@ export component PanelButton inherits Rectangle {
     in property <image> icon;
     in property <bool> enabled: true;
     in property <bool> primary: false;
+    /// What it does needs a download first: a small mark at its right
+    /// edge, and the words at the pointer say so.
+    in property <bool> fetches: false;
     /// The picture's color: the text's unless a button asks for its own.
     in property <color> icon-color: !root.enabled ? Theme.text-muted : root.primary ? Theme.on-accent : Theme.text;
     /// For a button with a picture and no text: its name, a word or
@@ -68,6 +71,14 @@ export component PanelButton inherits Rectangle {
             overflow: elide;
         }
     }
+    if root.fetches: Image {
+        x: root.width - self.width - 5px;
+        y: (root.height - self.height) / 2;
+        source: @image-url("../icons/download.svg");
+        colorize: Theme.text-secondary;
+        width: 12px;
+        height: 12px;
+    }
     // The chevron's strip at the right edge, which a click there
     // opens the menu from rather than clicking the button.
     out property <length> chevron-w: Theme.icon + 2 * Theme.space-2;
@@ -110,7 +121,7 @@ export component PanelButton inherits Rectangle {
         }
     }
     ta := TipArea {
-        words: root.words;
+        words: root.words != "" ? root.words : root.fetches ? @tr("Its model is downloaded first") : "";
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         up(e) => {

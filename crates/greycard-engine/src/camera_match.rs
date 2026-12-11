@@ -1594,7 +1594,7 @@ pub(crate) fn write_look(
     let part = folder.join(format!("{stem}.cube.part"));
     let mut file = std::fs::File::create(&part)?;
     file.write_all(greycard_match::cube::cube_text(model, &title, &declared).as_bytes())?;
-    file.sync_all()?;
+    greycard_core::fs::sync_file(&file, &part, true)?;
     drop(file);
     std::fs::rename(&part, &path)?;
     Ok(path)

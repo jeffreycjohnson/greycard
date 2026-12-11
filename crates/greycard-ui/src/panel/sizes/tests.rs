@@ -24,6 +24,7 @@ fn sized(app: &App, w: f32, h: f32) {
 fn loupe() -> App {
     let app = window(40);
     sized(&app, W, H);
+    app.set_library_right_away(false);
     app
 }
 
@@ -88,24 +89,27 @@ fn view(app: &App) -> (f32, f32) {
 #[test]
 fn the_defaults_are_the_windows() {
     let app = loupe();
+    let el = app.get_edge_l();
+    let er = app.get_edge_r();
     assert_eq!(app.get_left_size(), LEFT);
     assert_eq!(app.get_right_size(), RIGHT);
     assert_eq!(app.get_strip_size(), crate::strip::PHOTO);
     assert_eq!(app.get_strip_photo(), crate::strip::PHOTO);
     // The edges sit inside the panes, along their lines.
-    assert_eq!(line(&app, "left-edge"), LEFT);
-    assert_eq!(line(&app, "right-edge"), W - RIGHT);
+    assert_eq!(line(&app, "left-edge"), el + LEFT);
+    assert_eq!(line(&app, "right-edge"), W - er - RIGHT);
     assert_eq!(line(&app, "strip-edge"), H - app.get_strip_h());
-    assert_eq!(view(&app).0, W - LEFT - RIGHT);
+    assert_eq!(view(&app).0, W - el - er - LEFT - RIGHT);
 }
 
 #[test]
 fn the_left_edge_drags_the_pane_within_its_range() {
     let app = loupe();
+    let el = app.get_edge_l();
     let (vw, vh) = view(&app);
     drag_by(&app, "left-edge", 60.0, 0.0);
     assert_eq!(app.get_left_size(), 300.0);
-    assert_eq!(line(&app, "left-edge"), 300.0);
+    assert_eq!(line(&app, "left-edge"), el + 300.0);
     // The viewport gives what the pane took, and its height stays.
     assert_eq!(view(&app), (vw - 60.0, vh));
     // Past a third of the window: held there.
@@ -123,6 +127,7 @@ fn the_left_edge_drags_the_pane_within_its_range() {
 #[test]
 fn the_left_edge_drags_over_the_grid_too() {
     let app = loupe();
+    app.set_library_right_away(true);
     app.set_grid_open(true);
     settle(&app);
     assert!(
@@ -137,10 +142,11 @@ fn the_left_edge_drags_over_the_grid_too() {
 #[test]
 fn the_develop_panels_edge_drags_it_within_its_range() {
     let app = loupe();
+    let er = app.get_edge_r();
     let (vw, _) = view(&app);
     drag_by(&app, "right-edge", -100.0, 0.0);
     assert_eq!(app.get_right_size(), RIGHT + 100.0);
-    assert_eq!(line(&app, "right-edge"), W - RIGHT - 100.0);
+    assert_eq!(line(&app, "right-edge"), W - er - RIGHT - 100.0);
     assert_eq!(view(&app).0, vw - 100.0);
     drag_by(&app, "right-edge", -600.0, 0.0);
     assert_eq!(app.get_right_size(), W / 3.0);
@@ -186,14 +192,16 @@ fn the_strips_edge_drags_its_pictures_height_within_its_range() {
 #[test]
 fn a_smaller_window_holds_the_sizes_to_its_ceilings() {
     let app = loupe();
+    let el = app.get_edge_l();
+    let er = app.get_edge_r();
     app.set_left_size(480.0);
     app.set_right_size(480.0);
     app.set_strip_size(200.0);
     settle(&app);
-    assert_eq!(line(&app, "left-edge"), 480.0);
+    assert_eq!(line(&app, "left-edge"), el + 480.0);
     sized(&app, 900.0, 600.0);
-    assert_eq!(line(&app, "left-edge"), 300.0);
-    assert_eq!(line(&app, "right-edge"), 900.0 - RIGHT);
+    assert_eq!(line(&app, "left-edge"), el + 300.0);
+    assert_eq!(line(&app, "right-edge"), 900.0 - er - RIGHT);
     // The strip a third of the window's height.
     assert!(
         (app.get_strip_h() - 200.0).abs() < 0.01,
@@ -205,8 +213,8 @@ fn a_smaller_window_holds_the_sizes_to_its_ceilings() {
     sized(&app, 900.0, 360.0);
     assert_eq!(app.get_strip_photo(), crate::strip::PHOTO);
     sized(&app, W, H);
-    assert_eq!(line(&app, "left-edge"), 480.0);
-    assert_eq!(line(&app, "right-edge"), W - 480.0);
+    assert_eq!(line(&app, "left-edge"), el + 480.0);
+    assert_eq!(line(&app, "right-edge"), W - er - 480.0);
     assert_eq!(app.get_strip_photo(), 200.0);
 }
 
@@ -231,7 +239,7 @@ fn the_sizes_are_kept_and_read_back_at_the_next_start() {
     let next = loupe();
     show(&next, &read_back);
     settle(&next);
-    assert_eq!(line(&next, "left-edge"), 290.0);
+    assert_eq!(line(&next, "left-edge"), next.get_edge_l() + 290.0);
     assert_eq!(next.get_right_size(), RIGHT);
     assert_eq!(next.get_strip_photo(), crate::strip::PHOTO + 30.0);
 }
@@ -239,6 +247,8 @@ fn the_sizes_are_kept_and_read_back_at_the_next_start() {
 #[test]
 fn a_hidden_pane_comes_back_at_its_size() {
     let app = loupe();
+    let el = app.get_edge_l();
+    let er = app.get_edge_r();
     drag_by(&app, "left-edge", 70.0, 0.0);
     drag_by(&app, "right-edge", -70.0, 0.0);
     drag_by(&app, "strip-edge", 0.0, -40.0);
@@ -250,19 +260,21 @@ fn a_hidden_pane_comes_back_at_its_size() {
     for id in ["left-edge", "right-edge", "strip-edge"] {
         assert!(at(&app, id).is_none(), "{id} goes with its pane");
     }
-    assert_eq!(view(&app).0, W);
+    assert_eq!(view(&app).0, W - el - er);
     app.set_left_hidden(false);
     app.set_right_hidden(false);
     app.set_strip_hidden(false);
     settle(&app);
-    assert_eq!(line(&app, "left-edge"), LEFT + 70.0);
-    assert_eq!(line(&app, "right-edge"), W - RIGHT - 70.0);
+    assert_eq!(line(&app, "left-edge"), el + LEFT + 70.0);
+    assert_eq!(line(&app, "right-edge"), W - er - RIGHT - 70.0);
     assert_eq!(app.get_strip_h(), strip_h);
 }
 
 #[test]
 fn the_lightbox_puts_sized_panes_away_and_back() {
     let app = loupe();
+    let el = app.get_edge_l();
+    let er = app.get_edge_r();
     drag_by(&app, "left-edge", 70.0, 0.0);
     drag_by(&app, "right-edge", -70.0, 0.0);
     drag_by(&app, "strip-edge", 0.0, -40.0);
@@ -279,8 +291,8 @@ fn the_lightbox_puts_sized_panes_away_and_back() {
     app.invoke_lightbox_leave();
     app.set_grid_open(false);
     settle(&app);
-    assert_eq!(line(&app, "left-edge"), LEFT + 70.0);
-    assert_eq!(line(&app, "right-edge"), W - RIGHT - 70.0);
+    assert_eq!(line(&app, "left-edge"), el + LEFT + 70.0);
+    assert_eq!(line(&app, "right-edge"), W - er - RIGHT - 70.0);
     assert_eq!(app.get_strip_h(), strip_h);
 }
 
@@ -355,6 +367,7 @@ fn the_culling_filter_rows_fit_at_the_default_width() {
     use slint::Model;
     let app = loupe();
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+    app.set_library_right_away(false);
     app.set_culling(true);
     app.set_panel_tab("Cull".into());
     crate::panel::cull::show_filter(&state.borrow(), &app);
@@ -410,6 +423,7 @@ fn the_wheel_leaves_a_chip_row_at_its_end() {
     let app = window(40);
     sized(&app, W, 640.0);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+    app.set_library_right_away(false);
     app.set_culling(true);
     app.set_panel_tab("Cull".into());
     app.set_right_size(280.0);
@@ -501,6 +515,7 @@ const MMS: [&str; 7] = [
 fn ranged(width: f32, names: (&str, &str)) -> (App, std::rc::Rc<crate::Shared>) {
     let app = loupe();
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+    app.set_library_right_away(false);
     app.set_culling(true);
     app.set_panel_tab("Cull".into());
     app.set_right_size(width);

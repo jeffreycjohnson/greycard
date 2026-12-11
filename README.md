@@ -134,7 +134,8 @@ prefilled GitHub issue in your browser and sends nothing itself.
 ## Feedback
 
 Bugs, feature requests, things you love or hate: please tell me. Use
-**Report a problem...** at the bottom of the left panel, or
+**Report a problem...** in the **Help** (**?**) menu at the right of
+the top bar, or
 [open an issue](https://github.com/jessolmstead/greycard/issues/new/choose).
 A raw that renders wrong, with the camera model, is the most useful
 thing you can send.

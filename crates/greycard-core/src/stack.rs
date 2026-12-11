@@ -306,6 +306,13 @@ pub struct Options {
     /// heard only above a selectivity of 0. Off, a stack of fewer than
     /// eight frames merges as it did before it.
     pub spill: bool,
+    /// Whether the report keeps the blend's weights
+    /// ([`StackReport::weights`]): each level's winning frame and its
+    /// share at every pixel, and each frame's share of the weight. Off
+    /// by default, and then nothing is held for it; a diagnostic, about
+    /// 8 bytes a pixel more while the blend runs. The picture is the
+    /// same either way.
+    pub keep_weights: bool,
 }
 
 impl Default for Options {
@@ -327,6 +334,7 @@ impl Default for Options {
             band_floor: 1e-4,
             weight_floor: 0.01,
             spill: true,
+            keep_weights: false,
         }
     }
 }
@@ -424,6 +432,26 @@ pub struct StackReport {
     /// gathered the spill ([`Options::spill`]): what a stack made again
     /// is told, so that one without is not read for it.
     pub clipped: bool,
+    /// The blend's weights, when [`Options::keep_weights`] asked: one
+    /// entry a pyramid level, full resolution first.
+    pub weights: Option<Vec<LevelWeights>>,
+}
+
+/// One pyramid level's weights as the blend took them: a diagnostic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LevelWeights {
+    pub width: usize,
+    pub height: usize,
+    /// At each pixel, the frame (its index in the stack) with the
+    /// largest weight; `u16::MAX` where no frame had any.
+    pub winner: Vec<u16>,
+    /// At each pixel, that frame's share of the weight, 0 to 1: near 1
+    /// where one frame decides, near one over the count where the
+    /// stack is averaged.
+    pub share: Vec<f32>,
+    /// Each frame's share of the level's weight, over the whole level,
+    /// by index; 0 for a frame not blended.
+    pub frame_share: Vec<f64>,
 }
 
 impl StackReport {
@@ -587,13 +615,14 @@ pub fn stack_camera_placed<E: From<Error>>(
         });
         let (w, h, frame) = frames.get(k)?;
         blend
-            .get_or_insert_with(|| Blend::new(w, h, options))
-            .add_measured(frame, transform, CAMERA_LUMA, options, &heard);
+            .get_or_insert_with(|| Blend::new(w, h, n, options))
+            .add_measured(k, frame, transform, CAMERA_LUMA, options, &heard);
     }
     let blend = blend.expect("the reference is placed");
     let (width, height, levels) = (blend.width, blend.height, blend.sizes.len());
-    let (out, coverage) = blend.finish();
+    let (out, coverage, weights) = blend.finish();
     let report = StackReport {
+        weights,
         clipped,
         width,
         height,
@@ -1127,7 +1156,7 @@ fn merge_from<E: From<Error>>(
         })
         .collect();
 
-    let mut blend = Blend::new(width, height, options);
+    let mut blend = Blend::new(width, height, n, options);
     let used = reports.iter().filter(|r| r.used()).count();
     for (k, report) in reports.iter().filter(|r| r.used()).enumerate() {
         step(Step::Blending {
@@ -1135,10 +1164,10 @@ fn merge_from<E: From<Error>>(
             of: used,
         });
         let (_, _, frame) = frames.get(report.index)?;
-        blend.add_measured(frame, report.transform, luma, options, &heard);
+        blend.add_measured(report.index, frame, report.transform, luma, options, &heard);
     }
     let levels = blend.sizes.len();
-    let (out, coverage) = blend.finish();
+    let (out, coverage, weights) = blend.finish();
 
     Ok((
         width,
@@ -1152,6 +1181,7 @@ fn merge_from<E: From<Error>>(
             levels,
             coverage,
             clipped,
+            weights,
         },
     ))
 }
@@ -1223,12 +1253,32 @@ struct Blend {
     merged: usize,
     coverage: Vec<u16>,
     ones: Vec<f32>,
+    /// The weights kept for the report ([`Options::keep_weights`]).
+    kept: Option<Kept>,
+}
+
+/// The weights a blend keeps for its report, a level at a time: the
+/// winning frame and its weight at each pixel, and each frame's weight
+/// over the level.
+struct Kept {
+    frames: usize,
+    winner: Vec<Vec<u16>>,
+    best: Vec<Vec<f32>>,
+    sums: Vec<Vec<f64>>,
 }
 
 impl Blend {
-    fn new(width: usize, height: usize, options: &Options) -> Self {
+    /// The accumulators for a stack of `frames`.
+    fn new(width: usize, height: usize, frames: usize, options: &Options) -> Self {
         let sizes = pyramid_sizes(width, height, options);
+        let kept = options.keep_weights.then(|| Kept {
+            frames,
+            winner: sizes.iter().map(|&(w, h)| vec![u16::MAX; w * h]).collect(),
+            best: sizes.iter().map(|&(w, h)| vec![0.0; w * h]).collect(),
+            sums: sizes.iter().map(|_| vec![0.0; frames]).collect(),
+        });
         Self {
+            kept,
             width,
             height,
             bands: sizes
@@ -1253,6 +1303,7 @@ impl Blend {
     /// is softened by the warp, which would tilt the ratio.
     fn add_measured(
         &mut self,
+        index: usize,
         frame: Vec<f32>,
         transform: Transform,
         luma: [f32; 3],
@@ -1287,6 +1338,7 @@ impl Blend {
             (None, None)
         };
         self.add(
+            index,
             frame,
             transform,
             luma,
@@ -1296,9 +1348,12 @@ impl Blend {
         );
     }
 
-    /// One frame, taken, in the reference's geometry by `transform`.
+    /// One frame, frame `index` of the stack, taken, in the reference's
+    /// geometry by `transform`.
+    #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
+        index: usize,
         frame: Vec<f32>,
         transform: Transform,
         luma: [f32; 3],
@@ -1432,6 +1487,9 @@ impl Blend {
                     })
                     .collect()
             };
+            if let Some(kept) = &mut self.kept {
+                kept.add(k, index, &level_weight);
+            }
             self.bands[k]
                 .par_chunks_mut(CHANNELS)
                 .zip(laplacian[k].par_chunks(CHANNELS))
@@ -1460,7 +1518,7 @@ impl Blend {
     /// every frame flat there — the plain mean of the frames' own bands
     /// stands in, which is what a merge with nothing to choose between
     /// should give and what dividing by nothing would not.
-    fn finish(self) -> (Vec<f32>, Vec<u16>) {
+    fn finish(self) -> (Vec<f32>, Vec<u16>, Option<Vec<LevelWeights>>) {
         let Self {
             sizes,
             mut bands,
@@ -1469,10 +1527,12 @@ impl Blend {
             merged,
             coverage,
             ones,
+            kept,
             ..
         } = self;
         drop(ones);
         let levels = sizes.len();
+        let kept = kept.map(|k| k.finish(&sizes, &weights));
         let share = 1.0 / merged.max(1) as f32;
         for k in 0..levels {
             bands[k]
@@ -1507,7 +1567,69 @@ impl Blend {
                 .zip(up.par_iter())
                 .for_each(|(o, u)| *o += u);
         }
-        (out, coverage)
+        (out, coverage, kept)
+    }
+}
+
+impl Kept {
+    /// Frame `index`'s weights at level `k`, as the blend took them.
+    fn add(&mut self, k: usize, index: usize, weights: &[f32]) {
+        let sum = weights
+            .par_iter()
+            .map(|&w| f64::from(w.max(0.0)))
+            .sum::<f64>();
+        self.sums[k][index] += sum;
+        self.winner[k]
+            .par_iter_mut()
+            .zip(self.best[k].par_iter_mut())
+            .zip(weights.par_iter())
+            .for_each(|((winner, best), &w)| {
+                if w > *best {
+                    *best = w;
+                    *winner = index as u16;
+                }
+            });
+    }
+
+    /// The report's weights, from the blend's sums of weight a level
+    /// (`weights`).
+    fn finish(self, sizes: &[(usize, usize)], weights: &[Vec<f32>]) -> Vec<LevelWeights> {
+        let Self {
+            frames,
+            winner,
+            best,
+            sums,
+        } = self;
+        winner
+            .into_iter()
+            .zip(best)
+            .zip(sums)
+            .enumerate()
+            .map(|(k, ((winner, best), sums))| {
+                let share = weights[k]
+                    .par_iter()
+                    .zip(best.par_iter())
+                    .map(|(&sum, &b)| {
+                        if sum > f32::MIN_POSITIVE && b > 0.0 {
+                            (b / sum).min(1.0)
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect();
+                let total: f64 = sums.iter().sum();
+                let frame_share = (0..frames)
+                    .map(|i| if total > 0.0 { sums[i] / total } else { 0.0 })
+                    .collect();
+                LevelWeights {
+                    width: sizes[k].0,
+                    height: sizes[k].1,
+                    winner,
+                    share,
+                    frame_share,
+                }
+            })
+            .collect()
     }
 }
 
@@ -3058,6 +3180,63 @@ mod tests {
                 peak_mb(),
                 peak_mb() - held
             );
+        }
+    }
+
+    /// The weights kept for the report change nothing of the picture,
+    /// to the bit, and say what the blend did: a winner of the stack at
+    /// every pixel, every frame weighing something, and the frame sharp
+    /// in a band winning it at full resolution with more than an even
+    /// share there. At a count with the stack's prior heard too.
+    #[test]
+    fn the_kept_weights_are_the_blends_and_change_nothing() {
+        let (width, height) = (240usize, 180);
+        for n in [5usize, 12] {
+            let (frames, _) = depth_stack(width, height, n);
+            let (plain, without) = stack(&frames, &Options::default()).expect("a stack");
+            assert!(without.weights.is_none());
+            let keeping = Options {
+                keep_weights: true,
+                ..Options::default()
+            };
+            let (kept, report) = stack(&frames, &keeping).expect("a stack keeping its weights");
+            let bits = |i: &WorkingImage| i.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&plain), bits(&kept), "{n} frames");
+            let levels = report.weights.expect("the weights kept");
+            assert_eq!(levels.len(), report.levels);
+            for (k, level) in levels.iter().enumerate() {
+                assert_eq!(level.winner.len(), level.width * level.height);
+                assert!(
+                    level.winner.iter().all(|&i| usize::from(i) < n),
+                    "level {k}"
+                );
+                // Every frame was blended, and weighs something.
+                assert!(level.frame_share.iter().all(|&f| f > 0.0), "level {k}");
+            }
+            // The middle of frame k's band, in the reference's geometry
+            // near enough: its winner there is k or a neighbor.
+            let full = &levels[0];
+            for k in 1..n - 1 {
+                let x = ((k as f64 + 0.5) / n as f64 * width as f64) as usize;
+                let mut wins = vec![0usize; n];
+                for y in 40..height - 40 {
+                    wins[usize::from(full.winner[y * width + x])] += 1;
+                }
+                let best = (0..n).max_by_key(|&i| wins[i]).unwrap();
+                assert!(
+                    best.abs_diff(k) <= 1,
+                    "{n} frames: frame {k}'s band won by {best}"
+                );
+                // And there it holds more than an even share.
+                let share = (40..height - 40)
+                    .map(|y| full.share[y * width + x])
+                    .sum::<f32>()
+                    / (height - 80) as f32;
+                assert!(
+                    share > 1.0 / n as f32,
+                    "{n} frames: frame {k}'s band holds {share}"
+                );
+            }
         }
     }
 }

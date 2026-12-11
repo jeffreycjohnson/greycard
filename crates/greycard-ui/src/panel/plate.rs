@@ -172,6 +172,28 @@ pub(crate) fn unstand(st: &mut State) {
     st.develop.plate.standing = None;
 }
 
+/// Any finished word up goes down now, its timer with it, whatever
+/// action it reports: the edit just moved through its history (an
+/// undo, a redo, a row clicked, a reset), and a step that needs no
+/// develop would otherwise leave the word over a state it may no
+/// longer describe. The plate goes back to the standing line as it is
+/// now, never to an earlier word; a line that stays (a warning) is not
+/// a fading word and is left up.
+pub(crate) fn take_down(st: &mut State, app: &App) {
+    let Some(up) = st.develop.plate.up.borrow_mut().take() else {
+        return;
+    };
+    st.develop.plate.timer.stop();
+    let under = standing(st, app);
+    if app.get_status() == up.word {
+        app.set_status(under.clone());
+    }
+    // A history row's preview holding the word gets the line under it.
+    if st.develop.status_kept.as_ref() == Some(&up.word) {
+        st.develop.status_kept = Some(under);
+    }
+}
+
 /// `word` up now, `under` back after the culling word's time.
 fn fade(plate: &Plate, app: &App, word: SharedString, under: SharedString) {
     app.set_status(word.clone());

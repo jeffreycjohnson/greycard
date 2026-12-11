@@ -69,6 +69,7 @@ fn stack_format(path: &std::path::Path) -> Result<StackFormat> {
 /// The color tags and the EXIF come from the frame the merge was
 /// registered onto, since the result is in its geometry and at its
 /// white balance.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn stack_files(
     files: &[PathBuf],
     output: Option<&std::path::Path>,
@@ -77,6 +78,7 @@ pub(crate) fn stack_files(
     max_residual: f32,
     uncompressed: bool,
     on_exists: OnExists,
+    dump_weights: Option<&std::path::Path>,
 ) -> Result<()> {
     if files.len() < 2 {
         anyhow::bail!("a stack wants at least two frames; got {}", files.len());
@@ -103,6 +105,7 @@ pub(crate) fn stack_files(
         uncompressed,
         out: Some(wanted),
         on_exists,
+        keep_weights: dump_weights.is_some(),
         ..Default::default()
     };
     let quiet = |_: greycard_engine::merge::Step| {};
@@ -121,6 +124,11 @@ pub(crate) fn stack_files(
             for w in &r.warnings {
                 tracing::warn!("{w}");
             }
+            // The merge is written by now; the weights after it, so a
+            // folder that cannot take them loses no merge.
+            if let Some(dir) = dump_weights {
+                write_weights(r.stack.weights.as_deref(), &r.names, dir)?;
+            }
             r.out
         }
         StackFormat::Tiff => {
@@ -134,13 +142,120 @@ pub(crate) fn stack_files(
                 stacked.developing,
                 stacked.merging,
             );
+            let mut stacked = stacked;
+            let weights = stacked.report.weights.take();
+            let names = stacked.names.clone();
             let source_name = stacked.names[stacked.report.reference].clone();
             write_tiff(stacked, &out_path, Some(&source_name))?;
+            // After the merge, as the DNG's are.
+            if let Some(dir) = dump_weights {
+                write_weights(weights.as_deref(), &names, dir)?;
+            }
             out_path
         }
     };
     println!("wrote         {}", out_path.display());
     Ok(())
+}
+
+/// The blend's weights as `--dump-weights` writes them into `dir`: for
+/// each pyramid level `k`, `winner-k.png` (the winning frame's index,
+/// 16-bit), `winner-k-view.png` (the same in color, the first frame red
+/// through the last violet, black where no frame weighed), and
+/// `share-k.png` (the winner's share of the weight, 0 to 255); and
+/// `weights.csv`, each frame's share of each level's weight and the
+/// fraction of the level it wins.
+fn write_weights(
+    levels: Option<&[greycard_core::stack::LevelWeights]>,
+    names: &[String],
+    dir: &std::path::Path,
+) -> Result<()> {
+    use anyhow::Context;
+    use std::fmt::Write as _;
+    let Some(levels) = levels else {
+        anyhow::bail!("the merge kept no weights to write");
+    };
+    std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    let n = names.len().max(1);
+    let mut csv = String::from("frame,name,level,weight_share,wins\n");
+    for (k, level) in levels.iter().enumerate() {
+        let (w, h) = (level.width as u32, level.height as u32);
+        let save = |name: String, result: image::ImageResult<()>| {
+            result.with_context(|| format!("writing {}", dir.join(name).display()))
+        };
+        let index = image::ImageBuffer::<image::Luma<u16>, _>::from_raw(w, h, level.winner.clone())
+            .context("an index plane of its level's size")?;
+        save(
+            format!("winner-{k}.png"),
+            index.save(dir.join(format!("winner-{k}.png"))),
+        )?;
+        let view: Vec<u8> = level
+            .winner
+            .iter()
+            .flat_map(|&i| {
+                if i == u16::MAX {
+                    [0, 0, 0]
+                } else {
+                    hue(f32::from(i) / n.saturating_sub(1).max(1) as f32)
+                }
+            })
+            .collect();
+        let view = image::RgbImage::from_raw(w, h, view).context("a view of its level's size")?;
+        save(
+            format!("winner-{k}-view.png"),
+            view.save(dir.join(format!("winner-{k}-view.png"))),
+        )?;
+        let share: Vec<u8> = level
+            .share
+            .iter()
+            .map(|&s| (s.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect();
+        let share =
+            image::GrayImage::from_raw(w, h, share).context("a share of its level's size")?;
+        save(
+            format!("share-{k}.png"),
+            share.save(dir.join(format!("share-{k}.png"))),
+        )?;
+        let mut wins = vec![0usize; names.len()];
+        for &i in &level.winner {
+            if let Some(c) = wins.get_mut(usize::from(i)) {
+                *c += 1;
+            }
+        }
+        let pixels = level.winner.len().max(1) as f64;
+        for (i, name) in names.iter().enumerate() {
+            let _ = writeln!(
+                csv,
+                "{i},{},{k},{:.6},{:.6}",
+                csv_field(name),
+                level.frame_share.get(i).copied().unwrap_or(0.0),
+                wins[i] as f64 / pixels
+            );
+        }
+    }
+    std::fs::write(dir.join("weights.csv"), csv)
+        .with_context(|| format!("writing {}", dir.join("weights.csv").display()))?;
+    println!("weights       {}", dir.display());
+    Ok(())
+}
+
+/// A CSV field as RFC 4180 has it: quoted, a quote inside doubled.
+fn csv_field(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// A color from red (0) through to violet (1), for an index's view.
+fn hue(t: f32) -> [u8; 3] {
+    let h = t.clamp(0.0, 1.0) * 5.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    let (r, g, b) = match h as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        _ => (x, 0.0, 1.0),
+    };
+    [r, g, b].map(|v: f32| (v * 255.0).round() as u8)
 }
 
 /// What the merge did, frame by frame, as `greycard stack` prints it.
@@ -279,6 +394,14 @@ fn write_tiff(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame's name goes into weights.csv as one field whatever is in
+    /// it: quoted, a quote inside doubled.
+    #[test]
+    fn a_name_is_one_csv_field() {
+        assert_eq!(csv_field("plain.nef"), "\"plain.nef\"");
+        assert_eq!(csv_field("a \"b\", c.nef"), "\"a \"\"b\"\", c.nef\"");
+    }
     use greycard_core::color::WORKING_SPACE;
     use greycard_core::raw::{Orientation, RawFrame};
     use greycard_core::stack;
@@ -562,6 +685,7 @@ mod tests {
             0.6,
             false,
             OnExists::Overwrite,
+            None,
         )
         .expect_err("a jpg");
         assert!(e.to_string().contains("neither"), "{e}");
@@ -603,6 +727,7 @@ mod tests {
             0.6,
             false,
             OnExists::Overwrite,
+            None,
         )
         .expect_err("a frame as the output");
         assert!(e.to_string().contains("one of the frames"), "{e}");
@@ -621,6 +746,7 @@ mod tests {
             0.6,
             false,
             OnExists::Skip,
+            None,
         )
         .expect_err("one frame");
         assert!(e.to_string().contains("at least two"), "{e}");

@@ -759,6 +759,7 @@ fn switch(st: &mut State, app: &App, to: Option<PathBuf>) -> bool {
     // Sessions opened while a move copied hold the old folder's files.
     drop_model_sessions();
     st.develop.store = greycard_ai::Store::user_in(to).ok();
+    crate::panel::mask::show_missing(st, app);
     let store = st.develop.store.as_ref();
     tracing::info!(
         "models folder: {}",

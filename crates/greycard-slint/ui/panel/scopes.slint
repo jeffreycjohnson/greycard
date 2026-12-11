@@ -55,9 +55,12 @@ export component PanelHead inherits VerticalLayout {
     /// A middle click on the Sync button: the sync at once.
     callback sync-now-asked();
 
+    /// Folded by the arrow before the file's name: the shot's lines
+    /// and the scopes away, the name and the undo buttons left.
+    in-out property <bool> folded: false;
     // While the vectorscope shows, the shot's lines fold away to make
     // room for its circle; the file's name and the undo buttons stay.
-    property <bool> shot-folded: !root.culling && root.scope == "Vector";
+    property <bool> shot-folded: root.folded || (!root.culling && root.scope == "Vector");
 
     padding-left: Theme.space-1;
     padding-right: Theme.space-1;
@@ -77,9 +80,34 @@ export component PanelHead inherits VerticalLayout {
     VerticalLayout {
         spacing: 2px;
         HorizontalLayout {
-            padding-left: Theme.space-1;
+            // The arrow where a section's is, the name a section's
+            // gap after it.
+            padding-left: 0;
             padding-right: Theme.space-1;
             spacing: Theme.space-2;
+            // The fold, as a section's: the shot's lines and the scopes.
+            Rectangle {
+                horizontal-stretch: 0;
+                width: Theme.icon;
+                Image {
+                    source: @image-url("../icons/chevron-down.svg");
+                    colorize: fold-ta.has-hover ? Theme.text : Theme.text-secondary;
+                    width: Theme.icon;
+                    height: Theme.icon;
+                    y: (parent.height - self.height) / 2;
+                    transform-rotation: root.folded ? -90deg : 0deg;
+                    animate transform-rotation { duration: Theme.quick; easing: ease-out; }
+                }
+                fold-ta := TouchArea {
+                    accessible-role: button;
+                    // Spoken by a screen reader: the arrow that folds
+                    // the frame's details and the scopes away
+                    accessible-label: @tr("Details and scopes");
+                    accessible-action-default => { root.folded = !root.folded; }
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.folded = !root.folded; }
+                }
+            }
             file-text := Text {
                 text: root.file-name;
                 color: Theme.text;
@@ -183,7 +211,7 @@ export component PanelHead inherits VerticalLayout {
     }
     // The scopes read the develop; in culling
     // there is none, and they are not shown.
-    if !root.culling: VerticalLayout {
+    if !root.culling && !root.folded: VerticalLayout {
         spacing: Theme.space-1;
         scope-box := Rectangle {
             // A waveform wants height to hold its trace apart; the

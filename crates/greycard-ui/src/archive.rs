@@ -995,6 +995,8 @@ pub fn copy_file(
         tamper: hooks.tamper,
         #[cfg(test)]
         on_sync: hooks.on_sync,
+        #[cfg(test)]
+        full_sync: None,
     };
     crate::import::land_with(
         &mut src,

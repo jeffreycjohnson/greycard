@@ -43,6 +43,13 @@ pub(crate) struct Sheets {
     /// no sidecar of those frames is written meanwhile
     /// (`panel::delete::held`).
     pub(crate) deleting: Option<std::collections::HashSet<PathBuf>>,
+    /// A move-to-folder job is out on its thread, with the frames it
+    /// is moving, any frames edited while it ran, and its cancel/progress
+    /// state: another move or delete is refused until it lands, and edits
+    /// to moving frames are flushed at their new paths when it lands.
+    pub(crate) moving: Option<panel::move_frames::InFlight>,
+    /// A cross-drive drag-and-drop waiting on the confirmation sheet.
+    pub(crate) move_confirm: Option<panel::move_frames::PendingConfirm>,
     /// What the sheet offers to fetch, and whether something is coming.
     pub(crate) fetch: Option<Fetch>,
     pub(crate) fetching: bool,

@@ -38,11 +38,24 @@ give the card up.
 Nothing is said on screen. The log has one line for the retry and one
 for the step down, with the size and how long that size is held back.
 
+## The viewport's own upload
+
+The viewport's uploads, on the window's thread, ran outside any scope
+too, so a card with no room for the developed picture ended the
+process. The picture, its stand-in, the masks' planes, and the range
+masks' picture are now made under validation and out-of-memory scopes,
+and only what was made is written. Short of room, the picture goes up
+reduced, by twice the factor at a time down to a 1024-pixel long side,
+the planes alike, on the upload and on the take back after a loan.
+Past that nothing is shown, and the picture before comes down too,
+since the window's geometry is the new frame's. While the shortage
+holds, on the engine's back-off, a picture as large goes up no larger
+than the last that fit; whole after.
+
 ## What is left
 
-- The viewport's own upload, on the window's thread, has no processor
-  path and still ends the process on an out-of-memory; it is on the
-  roadmap.
+- A reduced picture in the viewport is not said on screen; the
+  wording is undecided, and the log has the size.
 - The learned models' memory is not let go before the retry: ONNX
   Runtime's one WebGPU context gives nothing back while any model's
   session is held.

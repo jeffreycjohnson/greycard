@@ -6,7 +6,8 @@
 //!
 //! The key is what the network was given: the prepared samples
 //! themselves, their size and pattern, the gains and ceiling they
-//! carry, the noise model, the model's identity and the tiling. Any
+//! carry, the noise model, the model's identity, whether the fp16
+//! file ran ([`Runs`]), and the tiling. Any
 //! change upstream (the white balance, the highlights, a hot pixel
 //! setting) changes the samples and so the key; nothing has to
 //! enumerate the settings. Hashing 24 MP costs tens of milliseconds.
@@ -25,7 +26,7 @@ use greycard_core::develop::Prepared;
 use greycard_core::dng::{LinearDngOptions, write_linear_dng};
 use greycard_core::raw::{RawFrame, SensorLayout};
 
-use crate::denoise::Tiling;
+use crate::denoise::{Runs, Tiling};
 use crate::registry::Model;
 use crate::store::{self, Store};
 
@@ -44,6 +45,20 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// What the disk holds at most, before the oldest answers go. A 24 MP
 /// answer is about 70 MB compressed.
 pub const DEFAULT_BUDGET: u64 = 8 << 30;
+
+/// What an fp16 answer's key carries: raise its number when what makes
+/// an fp16 answer changes, so none made before is read again. 1: the
+/// strict tile checks and the run at fp32 of a tile they refuse.
+pub const FP16_KEY: &str = "fp16-checked-1";
+
+/// What an fp32 answer's key carries on a Mac, where answers of the
+/// fp16 file made before [`FP16_KEY`] were kept under the fp32 key;
+/// nothing elsewhere, where fp16 never ran.
+pub const FP32_KEY_MAC: Option<&str> = if cfg!(target_os = "macos") {
+    Some("fp32-after-fp16-checked-1")
+} else {
+    None
+};
 
 /// The identity of an answer: a hash of everything the network saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -92,18 +107,30 @@ impl Cache {
         &self.dir
     }
 
-    /// The key of `model`'s answer for `prepared`, cut by `tiling`. The
-    /// provider is not in it, nor the fp16 file Core ML may open in
-    /// place of the model's own ([`crate::registry::core_ml_file`]):
-    /// that is the same network, its answer within about 0.001 stops of
-    /// the fp32 file's (§481, §489), and kept as the tier's answer as
-    /// every provider's is, so the file arriving does not throw away a
-    /// Mac's answers.
-    pub fn key(model: &Model, tiling: Tiling, prepared: &Prepared) -> Key {
+    /// The key of `model`'s answer for `prepared`, cut by `tiling`, made
+    /// as `runs` says: with the tier's fp16 file in place of its own
+    /// (Core ML's, [`crate::registry::core_ml_file`]) or not, as it is
+    /// now ([`Runs::fp16`]). The provider is not in it: their answers
+    /// stand in for each other, as they always have, so the step down
+    /// to the CPU or the race between Core ML and WebGPU misses nothing.
+    ///
+    /// An fp16 answer and an fp32 one never stand in for each other. An
+    /// fp16 key carries [`FP16_KEY`], an fp32 one nothing more than it
+    /// always did, so the fp32 answers kept before keep being read;
+    /// except on a Mac ([`FP32_KEY_MAC`]), the only place fp16 ran,
+    /// whose fp16 answers before the tiles were checked as strictly
+    /// were kept under the same keys as its fp32 ones and cannot be told
+    /// from them: none of those is read again.
+    pub fn key(model: &Model, tiling: Tiling, runs: Runs, prepared: &Prepared) -> Key {
         let mut h = Hasher::default();
         h.str(model.id);
         for f in model.files {
             h.str(f.sha256);
+        }
+        match (runs.fp16(), FP32_KEY_MAC) {
+            (true, _) => h.str(FP16_KEY),
+            (false, Some(mark)) => h.str(mark),
+            (false, None) => {}
         }
         h.word(tiling.tile as u64);
         h.word(tiling.margin as u64);
@@ -387,6 +414,70 @@ mod tests {
         crate::registry::DENOISE_FAST
     }
 
+    fn cpu() -> Runs {
+        Runs::new(false)
+    }
+
+    /// The key as it was before fp16 was in it.
+    fn old_key(model: &Model, tiling: Tiling, prepared: &Prepared) -> Key {
+        let mut h = Hasher::default();
+        h.str(model.id);
+        for f in model.files {
+            h.str(f.sha256);
+        }
+        h.word(tiling.tile as u64);
+        h.word(tiling.margin as u64);
+        h.word(prepared.width as u64);
+        h.word(prepared.height as u64);
+        match &prepared.pattern {
+            Some(p) => h.str(&format!("{p:?}")),
+            None => h.word(0),
+        }
+        for g in prepared.gains {
+            h.word(g.to_bits().into());
+        }
+        h.word(prepared.ceiling.to_bits().into());
+        if prepared.headroom != 1.0 {
+            h.str("headroom");
+            h.word(prepared.headroom.to_bits().into());
+        }
+        match prepared.noise_model() {
+            Some(m) => {
+                for v in m.a.iter().chain(&m.b) {
+                    h.word(v.to_bits().into());
+                }
+            }
+            None => h.word(0),
+        }
+        h.floats(&prepared.samples);
+        Key(h.finish())
+    }
+
+    /// An fp32 answer kept under the key made before fp16 was in it is
+    /// still read, but on a Mac, where an fp16 answer (perhaps a bad one)
+    /// was kept under that key too; an fp16 run reads none of them, and
+    /// an fp16 answer and an fp32 one never stand in for each other.
+    #[test]
+    fn an_old_answer_is_read_only_where_it_cannot_be_fp16() {
+        let frame = frame(8);
+        let prepared = prepare(&frame, &DevelopSettings::default(), false).unwrap();
+        let cache = temp_cache();
+        let rgb = vec![0.5; prepared.width * prepared.height * 3];
+        let old = old_key(&model(), Tiling::default(), &prepared);
+        cache.write(old, &frame, &prepared, &rgb).unwrap();
+        let fp32 = Cache::key(&model(), Tiling::default(), Runs::new(false), &prepared);
+        let fp16 = Cache::key(&model(), Tiling::default(), Runs::new(true), &prepared);
+        assert_ne!(fp16, fp32);
+        assert_ne!(fp16, old);
+        assert!(cache.read(fp16, &prepared).is_none());
+        assert_eq!(fp32 == old, FP32_KEY_MAC.is_none());
+        assert_eq!(
+            cache.read(fp32, &prepared).is_some(),
+            !cfg!(target_os = "macos")
+        );
+        greycard_core::testing::remove_dir_retry(cache.dir());
+    }
+
     fn temp_cache() -> Cache {
         let dir = std::env::temp_dir().join(format!(
             "greycard-denoise-cache-{}-{:?}",
@@ -413,7 +504,7 @@ mod tests {
             })
             .collect();
         let cache = temp_cache();
-        let key = Cache::key(&model(), Tiling::default(), &prepared);
+        let key = Cache::key(&model(), Tiling::default(), cpu(), &prepared);
         assert!(cache.read(key, &prepared).is_none());
         cache.write(key, &frame, &prepared, &rgb).unwrap();
         assert!(cache.path(key).is_file());
@@ -431,11 +522,19 @@ mod tests {
         let frame = frame(8);
         let settings = DevelopSettings::default();
         let prepared = prepare(&frame, &settings, false).unwrap();
-        let key = Cache::key(&model(), Tiling::default(), &prepared);
-        assert_eq!(key, Cache::key(&model(), Tiling::default(), &prepared));
+        let key = Cache::key(&model(), Tiling::default(), cpu(), &prepared);
+        assert_eq!(
+            key,
+            Cache::key(&model(), Tiling::default(), cpu(), &prepared)
+        );
         assert_ne!(
             key,
-            Cache::key(&crate::registry::DENOISE_BEST, Tiling::default(), &prepared)
+            Cache::key(
+                &crate::registry::DENOISE_BEST,
+                Tiling::default(),
+                cpu(),
+                &prepared
+            )
         );
         assert_ne!(
             key,
@@ -445,18 +544,19 @@ mod tests {
                     tile: 512,
                     margin: 96
                 },
+                cpu(),
                 &prepared
             )
         );
         let mut other = prepared.clone();
         other.samples[5] += 1e-3;
-        assert_ne!(key, Cache::key(&model(), Tiling::default(), &other));
+        assert_ne!(key, Cache::key(&model(), Tiling::default(), cpu(), &other));
         let mut other = prepared.clone();
         other.ceiling += 1.0;
-        assert_ne!(key, Cache::key(&model(), Tiling::default(), &other));
+        assert_ne!(key, Cache::key(&model(), Tiling::default(), cpu(), &other));
         let mut other = prepared.clone();
         other.headroom = 1.15;
-        assert_ne!(key, Cache::key(&model(), Tiling::default(), &other));
+        assert_ne!(key, Cache::key(&model(), Tiling::default(), cpu(), &other));
         assert_eq!(key.name().len(), 16);
     }
 
@@ -476,7 +576,7 @@ mod tests {
         let top = prepared.ceiling * prepared.headroom;
         let rgb: Vec<f32> = (0..n * 3).map(|i| [top, top * 0.9, 0.01][i % 3]).collect();
         let cache = temp_cache();
-        let key = Cache::key(&model(), Tiling::default(), &prepared);
+        let key = Cache::key(&model(), Tiling::default(), cpu(), &prepared);
         cache.write(key, &frame, &prepared, &rgb).unwrap();
         let back = cache.read(key, &prepared).unwrap();
         let step = headroom(&prepared) * 4.0 / 65535.0;
@@ -492,7 +592,7 @@ mod tests {
         let settings = DevelopSettings::default();
         let prepared = prepare(&frame, &settings, false).unwrap();
         let cache = temp_cache();
-        let key = Cache::key(&model(), Tiling::default(), &prepared);
+        let key = Cache::key(&model(), Tiling::default(), cpu(), &prepared);
         std::fs::create_dir_all(cache.dir()).unwrap();
         std::fs::write(cache.path(key), b"not a dng").unwrap();
         assert!(cache.read(key, &prepared).is_none());

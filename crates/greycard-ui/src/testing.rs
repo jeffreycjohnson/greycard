@@ -114,6 +114,23 @@ pub(crate) fn drawing_backend() {
     });
 }
 
+/// Enter Cull, or leave it to Develop when already active. From the grid,
+/// switches to Library's Cull loupe just as `cull-asked` does.
+pub(crate) fn cull_toggled(app: &App) {
+    let library = app.get_grid_open() && !app.get_lightbox();
+    if !library && app.get_cull_mode() {
+        app.invoke_cull_leave();
+        return;
+    }
+    if library && app.get_selected() >= 0 {
+        app.set_grid_open(false);
+    }
+    app.invoke_cull_asked();
+}
+
+/// Height of the top bar above the window body.
+pub(crate) const TOP_BAR: f32 = 48.0;
+
 /// An App with a folder of eleven frames on it, shown and
 /// focused, on a backend that opens no window.
 pub(crate) fn window(count: usize) -> App {
@@ -153,6 +170,7 @@ pub(crate) fn window(count: usize) -> App {
     crate::panel::browser::tile_size(&app);
     // The sections in their first order, as a fresh install has them.
     crate::panel::order::show(&app, &Default::default());
+    crate::sidebars::show(&app);
     app.on_tab_panes(crate::panes::tab);
     app.on_bar_length(grid::bar_length);
     app.on_bar_offset(grid::bar_offset);
@@ -244,6 +262,26 @@ pub(crate) fn press(app: &App, key: impl Into<slint::SharedString>) {
         .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
     app.window()
         .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// `key` pressed with Ctrl held (Cmd on a Mac).
+pub(crate) fn press_ctrl(app: &App, key: impl Into<slint::SharedString>) {
+    let control = || slint::SharedString::from(slint::platform::Key::Control);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: control() });
+    press(app, key);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: control() });
+}
+
+/// `key` pressed with Shift held.
+pub(crate) fn press_shift(app: &App, key: impl Into<slint::SharedString>) {
+    let shift = || slint::SharedString::from(slint::platform::Key::Shift);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: shift() });
+    press(app, key);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: shift() });
 }
 
 /// A state over `files` and a no-op worker, wired to `app` exactly
@@ -1078,6 +1116,42 @@ pub(crate) fn click_id(app: &App, id: &str) {
 /// The panel's tabs, as the row `App::panel-tabs` lists its options.
 pub(crate) const PANEL_TABS: [&str; 4] = ["Develop", "Crop", "Masks", "Retouch"];
 
+/// The module strip's button for workspace `name` ("library", "develop"),
+/// if it is drawn.
+pub(crate) fn workspace_tab(
+    app: &App,
+    name: &str,
+) -> Option<i_slint_backend_testing::ElementHandle> {
+    all_by_id(app, "StripIcon::root")
+        .into_iter()
+        .find(|t| key_of(t).as_deref() == Some(name))
+}
+
+/// The workspace tab `name` clicked at its middle.
+pub(crate) fn click_workspace_tab(app: &App, name: &str) {
+    let t = workspace_tab(app, name).unwrap_or_else(|| panic!("a {name} tab"));
+    let (at, size) = (t.absolute_position(), t.size());
+    click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+}
+
+/// Library's loupe (culling), opened by `E` from Library, with Library's
+/// right sidebar open (the test window folds it by default for grid tests).
+pub(crate) fn open_loupe(app: &App) {
+    if !app.get_grid_open() && !app.get_cull_mode() {
+        app.invoke_workspace_asked("library".into());
+        settle(app);
+    }
+    press(app, "e");
+    settle(app);
+    app.set_right_hidden(false);
+    settle(app);
+}
+
+/// Whether the workspace tab `name` is the one checked.
+pub(crate) fn workspace_tab_on(app: &App, name: &str) -> Option<bool> {
+    workspace_tab(app, name).and_then(|t| t.accessible_checked())
+}
+
 /// The option `option` of the `Segmented` row `id`, by the option
 /// itself (its code, not its words), which is the key of its segment:
 /// its top left and size.
@@ -1089,6 +1163,19 @@ pub(crate) fn segment(
     app.window().dispatch_event(WindowEvent::PointerMoved {
         position: slint::LogicalPosition::new(0.0, 0.0),
     });
+    if id == "App::panel-tabs" {
+        let key = match option {
+            "Develop" => "edit",
+            "Crop" => "crop",
+            "Masks" => "masks",
+            "Retouch" => "remove",
+            "Info" => "info",
+            other => other,
+        };
+        let e = keyed(app, "StripIcon::root", key)
+            .unwrap_or_else(|| panic!("StripIcon::root has its tool {key:?} (for {option:?})"));
+        return bounds_of(&e);
+    }
     let mut found: Vec<_> = i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
         .flat_map(|row| {
             row.query_descendants()

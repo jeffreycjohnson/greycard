@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 greycard-core = { path = "../greycard-core" }
+# The registration's search, its scales and shifts across the threads.
+rayon.workspace = true
 
 [dev-dependencies]
 # The scratch folder's removal the tests share.

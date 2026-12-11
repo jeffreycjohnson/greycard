@@ -38,7 +38,7 @@
 use std::io::{Cursor, Seek, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ::rawler::formats::tiff::{DirectoryWriter, TiffWriter, Value};
+use ::rawler::formats::tiff::{DirectoryWriter, Rational, TiffWriter, Value};
 use ::rawler::imgop::Dim2;
 use ::rawler::tags::{ExifTag, TiffCommonTag};
 
@@ -1139,6 +1139,52 @@ pub fn name_lens(metadata: &mut RawMetadata, lens: &LensName) {
     }
 }
 
+/// One value of a lens specification as exiftool prints it: at most
+/// four decimals, trailing zeros dropped. None for a zero or unknown
+/// (0/0) value, which a lens with no electronics writes, and for one
+/// so near zero that it would print as 0.
+fn spec_number(r: &Rational) -> Option<String> {
+    if r.n == 0 || r.d == 0 {
+        return None;
+    }
+    let text = format!("{:.4}", f64::from(r.n) / f64::from(r.d));
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    (text != "0").then(|| text.to_string())
+}
+
+/// A lens specification (`LensSpecification`, the shortest and longest
+/// focal lengths, then the largest apertures at each) as exiftool
+/// prints `LensInfo`: "9.4-25.7mm f/1.8-2.8" for a zoom, "18.3mm
+/// f/2.8" when both ends are the same. None when any of the four
+/// values is zero or unknown.
+pub fn lens_from_spec(spec: &[Rational; 4]) -> Option<String> {
+    let [wide, tele, bright, dim] = [
+        spec_number(&spec[0])?,
+        spec_number(&spec[1])?,
+        spec_number(&spec[2])?,
+        spec_number(&spec[3])?,
+    ];
+    let range = |a: String, b: String| if a == b { a } else { format!("{a}-{b}") };
+    Some(format!("{}mm f/{}", range(wide, tele), range(bright, dim)))
+}
+
+/// `metadata` naming the lens its own `LensSpecification` describes
+/// where it names none, as `LensModel`: a reader such as iOS Photos
+/// shows a lens by that tag alone. A `LensModel` the file states always
+/// stands, and so does one [`name_lens`] gave, so this goes after it.
+/// The values are the file's own, so they cannot name the wrong lens;
+/// a specification with a zero or unknown value (what an adapted
+/// manual lens writes) names nothing. `LensMake` is left as it is.
+pub fn name_lens_from_spec(metadata: &mut RawMetadata) {
+    let blank = |s: &Option<String>| s.as_deref().is_none_or(|s| s.trim().is_empty());
+    if !blank(&metadata.exif.lens_model) {
+        return;
+    }
+    if let Some(name) = metadata.exif.lens_spec.as_ref().and_then(lens_from_spec) {
+        metadata.exif.lens_model = Some(name);
+    }
+}
+
 /// The days in month `m` (1 to 12) of year `y`, by the Gregorian rule.
 fn days_in_month(y: i64, m: u32) -> i64 {
     match m {
@@ -1375,6 +1421,106 @@ mod tests {
             (unnamed.exif.lens_make, unnamed.exif.lens_model),
             (None, None)
         );
+    }
+
+    /// The lens specification a file carries names its lens as exiftool
+    /// prints `LensInfo`, in a zoom's range or a prime's one length, and
+    /// goes into an export as `LensModel` where the source has none.
+    #[test]
+    fn the_lens_specification_names_a_lens_the_source_does_not() {
+        let spec = |v: [(u32, u32); 4]| v.map(|(n, d)| Rational::new(n, d));
+        let zoom = spec([(94, 10), (257, 10), (18, 10), (28, 10)]);
+        let prime = spec([(183, 10), (183, 10), (28, 10), (28, 10)]);
+        assert_eq!(
+            lens_from_spec(&zoom).as_deref(),
+            Some("9.4-25.7mm f/1.8-2.8")
+        );
+        assert_eq!(lens_from_spec(&prime).as_deref(), Some("18.3mm f/2.8"));
+        let whole = spec([(24, 1), (70, 1), (28, 10), (28, 10)]);
+        assert_eq!(lens_from_spec(&whole).as_deref(), Some("24-70mm f/2.8"));
+
+        let mut m = metadata();
+        m.exif.lens_model = None;
+        m.exif.lens_spec = Some(zoom);
+        name_lens_from_spec(&mut m);
+        let (_, exif) = read(
+            &payload(&Provenance {
+                metadata: &m,
+                software: "greycard test",
+                width: 2,
+                height: 1,
+                srgb: true,
+                written: None,
+                source_name: None,
+                output: None,
+                edit: None,
+                rights: &NO_RIGHTS,
+                focal_length_35mm: None,
+            })
+            .unwrap(),
+        );
+        assert_eq!(
+            text(&exif, ExifTag::LensModel).as_deref(),
+            Some("9.4-25.7mm f/1.8-2.8")
+        );
+        assert_eq!(text(&exif, ExifTag::LensMake), None, "no maker is made up");
+    }
+
+    /// A name the file states, or one named before, stands over the
+    /// specification; a blank one does not.
+    #[test]
+    fn a_lens_the_source_names_wins_over_its_specification() {
+        let zoom = [(94, 10), (257, 10), (18, 10), (28, 10)].map(|(n, d)| Rational::new(n, d));
+        let mut own = metadata();
+        own.exif.lens_spec = Some(zoom);
+        name_lens_from_spec(&mut own);
+        assert_eq!(own.exif.lens_model.as_deref(), Some("RF50mm F1.8 STM"));
+
+        let mut blank = metadata();
+        blank.exif.lens_model = Some("  ".into());
+        blank.exif.lens_spec = Some(zoom);
+        name_lens_from_spec(&mut blank);
+        assert_eq!(
+            blank.exif.lens_model.as_deref(),
+            Some("9.4-25.7mm f/1.8-2.8")
+        );
+
+        let mut named = metadata();
+        named.exif.lens_model = None;
+        named.exif.lens_spec = Some(zoom);
+        name_lens(
+            &mut named,
+            &LensName {
+                make: None,
+                model: "Found 35mm".into(),
+            },
+        );
+        name_lens_from_spec(&mut named);
+        assert_eq!(named.exif.lens_model.as_deref(), Some("Found 35mm"));
+    }
+
+    /// A zero or unknown (0/0) value, which an adapted manual lens
+    /// writes, names nothing, nor does one that would print as 0, nor
+    /// no specification.
+    #[test]
+    fn a_specification_with_a_zero_or_unknown_value_names_nothing() {
+        let good = [(94, 10), (257, 10), (18, 10), (28, 10)];
+        for at in 0..4 {
+            for bad in [(0, 1), (0, 0), (5, 0), (1, 100_000), (4, 100_000)] {
+                let mut v = good;
+                v[at] = bad;
+                let mut m = metadata();
+                m.exif.lens_model = None;
+                m.exif.lens_spec = Some(v.map(|(n, d)| Rational::new(n, d)));
+                name_lens_from_spec(&mut m);
+                assert_eq!(m.exif.lens_model, None, "value {at} is {bad:?}");
+            }
+        }
+        let mut none = metadata();
+        none.exif.lens_model = None;
+        none.exif.lens_spec = None;
+        name_lens_from_spec(&mut none);
+        assert_eq!(none.exif.lens_model, None);
     }
 
     #[test]

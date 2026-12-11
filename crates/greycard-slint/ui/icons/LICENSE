@@ -44,10 +44,12 @@ SOFTWARE.
 
 ---
 
-`keystone.svg` and `film.svg` are not Lucide icons: they are drawn
-for greycard in Lucide's shape and conventions (24 by 24, a 2 pixel
-stroke, round caps and joins), so that the set reads as one set.
-`keystone.svg` is there because Lucide has nothing that says a
-leaning wall; `film.svg` is a strip of film for the LOOK section,
-drawn here rather than taken, so it is this repository's to license.
-They are GPL-3.0-or-later with the rest of it.
+`keystone.svg`, `film.svg`, and `color-rings.svg` are not Lucide
+icons: they are drawn for greycard in Lucide's shape and conventions
+(24 by 24, a 2 pixel stroke, round caps and joins), so that the set
+reads as one set. `keystone.svg` is there because Lucide has nothing
+that says a leaning wall; `film.svg` is a strip of film for the LOOK
+section, drawn here rather than taken; `color-rings.svg`, three
+overlapping rings for the red, green, and blue that a develop mixes,
+is the Develop module's icon. They are this repository's to license,
+GPL-3.0-or-later with the rest of it.

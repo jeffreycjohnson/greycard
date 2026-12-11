@@ -446,6 +446,9 @@ fn prepare(st: &mut State, files: &[usize]) -> Option<(u64, Vec<Item>)> {
     let mut items = Vec::with_capacity(files.len());
     for &file in files {
         if !crate::sidecars::file_writable(st, file) {
+            if crate::panel::move_frames::held_file(st, file) {
+                crate::panel::move_frames::mark_dirty(st, file);
+            }
             continue;
         }
         if crate::sync::followed(st, file) {

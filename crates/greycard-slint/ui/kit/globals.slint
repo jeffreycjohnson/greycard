@@ -20,6 +20,15 @@ export global Tips {
     }
 }
 
+// Which of the mask shapes' models are not in the store: their buttons
+// say a download comes first. Set by the window.
+export global MaskModels {
+    in-out property <bool> subject-missing: false;
+    in-out property <bool> sky-missing: false;
+    in-out property <bool> object-missing: false;
+    in-out property <bool> people-missing: false;
+}
+
 // A key a focused button or switch does not take. The window's keys
 // sit beside the panel, not over it, so a key a control turned away
 // would go nowhere: the control hands it on here, as a slider does,
@@ -72,6 +81,21 @@ export global Folds {
 export global SectionDrag {
     // A stack has a header in hand: Esc is the drag's.
     in-out property <bool> active: false;
+    in-out property <int> cancels: 0;
+}
+
+// A frame (or the current selection) dragged from the grid or the
+// filmstrip onto a folder in the left pane. Esc puts it back with
+// nothing moved.
+export global FrameDrag {
+    in-out property <bool> active: false;
+    in-out property <length> x: 0px;
+    in-out property <length> y: 0px;
+    in-out property <int> source-row: -1;
+    in-out property <int> count: 0;
+    in-out property <int> target-row: -1;
+    in-out property <string> target-root: "";
+    in-out property <string> target-name: "";
     in-out property <int> cancels: 0;
 }
 

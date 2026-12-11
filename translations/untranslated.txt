@@ -27,3 +27,6 @@ camera-profile
 # and a stack's view name, compared and never shown.
 section-stacks
 view
+
+# Top bar update button's StripIcon entry id, never shown.
+"update"

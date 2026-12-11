@@ -547,8 +547,8 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     // replaced: an undo of the switch shows the custom white again,
     // and a redo of it gives back nothing.
     crate::panel::color::forget_before_as_shot(st);
-    if save && crate::sidecars::writable(st, c) {
-        crate::sidecars::save_sidecar(st, c);
+    if save {
+        crate::sidecars::save_sidecar_if_writable(st, c);
     }
     if st.culling.cull.is_some() {
         return;
@@ -695,6 +695,10 @@ fn step_edit(st: &mut State, app: &App, worker: &Worker, back: bool) {
     if !moved {
         return;
     }
+    // A finished word up reports what was just taken back; a step
+    // that develops replaces it anyway, one that does not would
+    // leave it standing.
+    crate::panel::plate::take_down(st, app);
     take_current(st, app, worker);
 }
 
@@ -950,6 +954,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             } else {
                 line.go_to(index)
             };
+            // As at an undo: a finished word up goes down, a step with
+            // no develop leaving nothing else to replace it.
+            if moved {
+                crate::panel::plate::take_down(&mut st, &app);
+            }
             st.develop.status_kept = None;
             if !moved {
                 return;

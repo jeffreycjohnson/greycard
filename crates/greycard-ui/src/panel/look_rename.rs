@@ -244,6 +244,10 @@ fn busy(st: &State) -> Option<String> {
         Some(tr!(
             "pictures are being deleted; rename the look when that is done"
         ))
+    } else if st.sheets.moving.is_some() {
+        Some(tr!(
+            "pictures are being moved; rename the look when that is done"
+        ))
     } else if st.sheets.look_removing {
         Some(tr!("a look is still being removed"))
     } else if st.camera_match.running() {

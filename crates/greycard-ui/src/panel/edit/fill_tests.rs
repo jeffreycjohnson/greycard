@@ -359,7 +359,7 @@ fn the_switch_in_cull_lays_the_fill_over_the_frame_alone() {
     state.borrow_mut().sidecars[1].record(own);
     crate::panel::deliver::deliver(&app, opened(&state, xtrans()));
     assert!(!takes_a_hand(&app));
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(state.borrow().culling.cull.is_some());
     app.invoke_select(1);
     // Develop's sections, reached from Cull.
@@ -573,7 +573,7 @@ fn the_pending_word_waits_with_the_editor() {
     assert_eq!(app.get_status(), "Portra onto 2 frames");
     crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker, false);
     assert_eq!(app.get_status(), format!("Portra onto 2 frames; {PENDING}"));
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(state.borrow().culling.cull.is_some());
     assert!(!app.get_status().contains(PENDING), "{}", app.get_status());
 }
@@ -632,6 +632,9 @@ fn hidden_the_switch_is_absent_and_a_carried_fill_stays_on() {
 #[test]
 fn hidden_the_switch_takes_no_room_in_light() {
     let (app, _state, _worker) = open(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+    crate::testing::settle(&app);
     // Read without scrolling between, so each pair shares the panel's
     // offset.
     let bounds = |id: &str| {

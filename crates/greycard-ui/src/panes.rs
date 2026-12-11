@@ -5,12 +5,13 @@
 //! The memory lives on `App` (`tab-kept`). A pane shown or put away
 //! by hand (F6, F7, F8, its button) leaves it, so a later Tab never
 //! undoes the hand; a pane shown by hand and still showing at the next
-//! Tab joins it again. Over the grid Tab is the left pane's alone and
-//! counts as a hand. The lightbox keeps the memory with the panes it
-//! puts back. It is never saved: a session opened with all three away
-//! has none, and Tab brings all three back.
+//! Tab joins it again. In Library's grid Tab toggles the left and right
+//! sidebars without touching the filmstrip; in the lightbox grid Tab is
+//! the left pane's alone and counts as a hand. The lightbox keeps the
+//! memory with the panes it puts back. It is never saved: a session
+//! opened with all three away has none, and Tab brings all three back.
 
-use crate::{Panes, TabPanes};
+use crate::{App, Panes, TabPanes};
 
 const NONE: Panes = Panes {
     left: false,
@@ -45,6 +46,81 @@ pub(crate) fn tab(hidden: Panes, kept: Panes) -> TabPanes {
             strip: !back.strip,
         },
         kept: NONE,
+    }
+}
+
+/// Views that persist sidebar fold state independently (`fold-view`):
+/// Library's grid, Cull, and Develop.
+const VIEWS: [&str; 3] = ["library", "cull", "develop"];
+
+/// Saved `[left, right]` fold state for `view`, falling back to legacy
+/// `hide_left`/`hide_right` when migrating an older settings file (with
+/// Library's Info sidebar starting closed so the grid keeps its width).
+fn kept(settings: &crate::settings::Settings, view: &str) -> [bool; 2] {
+    if let Some(pair) = settings.sidebars.get(view) {
+        return *pair;
+    }
+    let right = view == "library" || settings.hide_right;
+    [settings.hide_left, right]
+}
+
+/// Apply saved per-view sidebar folds to the window. When `all_away`
+/// (`--hide-panels`) is set, hide the active view's sidebars for this
+/// run only.
+pub(crate) fn show_folds(app: &App, settings: &crate::settings::Settings, all_away: bool) {
+    for view in VIEWS {
+        set_slot(app, view, kept(settings, view));
+    }
+    let shown = app.get_fold_view();
+    let [left, right] = kept(settings, &shown);
+    app.set_folds_for(shown);
+    app.set_left_hidden(all_away || left);
+    app.set_right_hidden(all_away || right);
+}
+
+/// Read all views' `[left, right]` fold state for saving, using the
+/// pre-lightbox values for the active view if the lightbox is open.
+pub(crate) fn folds(app: &App) -> std::collections::BTreeMap<String, [bool; 2]> {
+    let shown = app.get_folds_for();
+    VIEWS
+        .iter()
+        .map(|view| {
+            let pair = if *view == shown.as_str() {
+                if app.get_lightbox() {
+                    [app.get_lightbox_left_was(), app.get_lightbox_right_was()]
+                } else {
+                    [app.get_left_hidden(), app.get_right_hidden()]
+                }
+            } else {
+                slot(app, view)
+            };
+            (view.to_string(), pair)
+        })
+        .collect()
+}
+
+fn slot(app: &App, view: &str) -> [bool; 2] {
+    match view {
+        "library" => [app.get_library_left_away(), app.get_library_right_away()],
+        "cull" => [app.get_cull_left_away(), app.get_cull_right_away()],
+        _ => [app.get_develop_left_away(), app.get_develop_right_away()],
+    }
+}
+
+fn set_slot(app: &App, view: &str, [left, right]: [bool; 2]) {
+    match view {
+        "library" => {
+            app.set_library_left_away(left);
+            app.set_library_right_away(right);
+        }
+        "cull" => {
+            app.set_cull_left_away(left);
+            app.set_cull_right_away(right);
+        }
+        _ => {
+            app.set_develop_left_away(left);
+            app.set_develop_right_away(right);
+        }
     }
 }
 

@@ -1,0 +1,54 @@
+// Expandable frame summary card at the top of Info: filename and short
+// capture time on the first line, exposure (or camera/dimensions) on the
+// second, expanding to camera/lens, dimensions, full timestamp, and paired JPEG.
+
+import { Theme } from "../theme.slint";
+import { ExpandCard } from "../kit/expand-card.slint";
+
+export component PhotoCard inherits HorizontalLayout {
+    in property <string> file-name;
+    /// Paired camera JPEG alongside the raw file, or empty if none.
+    in property <string> file-companion;
+    in property <string> shot-camera;
+    in property <string> shot-exposure;
+    in property <string> shot-size;
+    /// Full capture timestamp (e.g. "2026-07-25 10:08:05", marked when shifted).
+    in property <string> shot-time;
+    /// Short capture timestamp for the header line (e.g. "Jul 25, 10:08").
+    in property <string> shot-when;
+    in-out property <bool> expanded: false;
+
+    pure function joined(a: string, b: string) -> string {
+        return a == "" ? b : b == "" ? a : a + " · " + b;
+    }
+
+    ExpandCard {
+        title: root.file-name;
+        aside: root.shot-when;
+        // Fall back from exposure to camera, then to dimensions for files without EXIF.
+        line: root.shot-exposure != "" ? root.shot-exposure
+            : root.shot-camera != "" ? root.shot-camera
+            : root.shot-size;
+        expanded <=> root.expanded;
+        // Show camera/lens here when exposure occupies the summary line.
+        if root.shot-camera != "" && root.shot-exposure != "": Text {
+            text: root.shot-camera;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        // Show dimensions here unless they already occupy the summary line.
+        if root.shot-size != "" && (root.shot-exposure != "" || root.shot-camera != ""): Text {
+            text: root.shot-size;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        if root.shot-time != "" || root.file-companion != "": Text {
+            text: root.joined(root.shot-time, root.file-companion);
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}

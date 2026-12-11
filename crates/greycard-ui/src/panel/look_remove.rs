@@ -1014,11 +1014,10 @@ mod tests {
         press(&app, Key::Escape);
         assert!(!app.get_look_remove_open());
         assert!(SENT.with(|s| s.borrow().is_empty()));
-        let toggles = Rc::new(RefCell::new(0));
-        let seen = toggles.clone();
-        app.on_cull_toggled(move || *seen.borrow_mut() += 1);
-        press(&app, "c");
-        assert_eq!(*toggles.borrow(), 1);
+        let was_grid = app.get_grid_open();
+        press(&app, "g");
+        assert_ne!(app.get_grid_open(), was_grid);
+        press(&app, "d");
 
         // Return: yes, once; a second Return reaches nothing.
         remove(&app);

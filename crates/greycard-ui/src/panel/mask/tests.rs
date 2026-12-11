@@ -130,9 +130,10 @@ fn a_look_change_hides_the_overlay_and_a_shape_change_does_not() {
 }
 
 /// A mask's Opacity: a new mask's is whole; the slider reads into
-/// the mask and not its look, hides the overlay as a look slider
-/// does, is named in the history, and is shown again from the
-/// edit; another mask shows its own.
+/// the mask and not its look, leaves the overlay while the mask has
+/// no edit and hides it as a look slider does once it has one, is
+/// named in the history, and is shown again from the edit; another
+/// mask shows its own.
 #[test]
 fn a_masks_opacity_reads_into_the_mask_and_is_a_look_control() {
     use greycard_edit::history::describe;
@@ -152,7 +153,7 @@ fn a_masks_opacity_reads_into_the_mask_and_is_a_look_control() {
     app.set_show_mask(true);
     app.set_mask_opacity(0.7);
     app.invoke_view_changed();
-    assert!(!app.get_show_mask(), "Opacity hides the overlay");
+    assert!(app.get_show_mask(), "no edit to see: the overlay stays");
     let after = edit();
     assert_eq!(after.adjustments[0].opacity, 0.7);
     assert_eq!(after.adjustments[0].look, before.adjustments[0].look);
@@ -163,6 +164,15 @@ fn a_masks_opacity_reads_into_the_mask_and_is_a_look_control() {
     assert_eq!(app.get_mask_opacity(), 1.0, "the second mask's");
     app.invoke_target_changed(1);
     assert_eq!(app.get_mask_opacity(), 0.7, "shown again from the edit");
+    // With an edit in the mask the Opacity changes what is seen of it,
+    // and hides the overlay as a look slider does.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    app.set_show_mask(true);
+    app.invoke_view_changed();
+    app.set_mask_opacity(0.4);
+    app.invoke_view_changed();
+    assert!(!app.get_show_mask(), "an edit to see: Opacity hides it");
 }
 
 /// A mask's Detail: its sliders read into the mask's look and not
@@ -1448,12 +1458,13 @@ fn a_handle_off_the_picture_does_not_take_the_left_bars_clicks() {
         let grabbed = grabbed.clone();
         app.on_mask_grabbed(move |_, _| grabbed.set(true));
     }
-    // A handle at these view pixels sits at `LEFT_BAR + x` of the
+    // A handle at these view pixels sits at `edge_l + LEFT_BAR + x` of the
     // window, so a negative x is over the left bar.
+    let left = app.get_edge_l() + LEFT_BAR;
     let at = |x: f32| {
         app.set_mask_handles(ModelRc::new(VecModel::from(vec![Pt { x, y: 400.0 }])));
         grabbed.set(false);
-        click(&app, LEFT_BAR + x, 400.0);
+        click(&app, left + x, crate::testing::TOP_BAR + 400.0);
         grabbed.get()
     };
     assert!(!at(-180.0), "a handle over the left bar took a click");
@@ -1486,11 +1497,12 @@ fn a_handles_press_reports_shift() {
             WindowEvent::KeyReleased { text }
         });
     };
+    let left = app.get_edge_l() + LEFT_BAR;
     shift(true);
-    click(&app, LEFT_BAR + 360.0, 400.0);
+    click(&app, left + 360.0, crate::testing::TOP_BAR + 400.0);
     shift(false);
     assert_eq!(held.get(), Some(true), "Shift held at the press");
-    click(&app, LEFT_BAR + 360.0, 400.0);
+    click(&app, left + 360.0, crate::testing::TOP_BAR + 400.0);
     assert_eq!(held.get(), Some(false), "a plain press");
 }
 
@@ -3688,9 +3700,12 @@ fn a_short_panel_keeps_its_footer_with_a_long_list() {
     let shown = |app: &App| (0..=10).filter(|i| !mask_row(app, *i).is_empty()).count();
     for scope in ["RGB", "Wave", "Vector"] {
         app.set_scope(scope.into());
+        // Heights of the body, under the top bar.
         for height in [650.0, 700.0, 800.0, 900.0] {
-            app.window()
-                .set_size(slint::LogicalSize::new(1500.0, height));
+            app.window().set_size(slint::LogicalSize::new(
+                1500.0,
+                height + crate::testing::TOP_BAR,
+            ));
             app.set_panel_tab("Develop".into());
             settle_layout(&app);
             let develop = footer_y(&app);
@@ -3727,8 +3742,10 @@ fn a_short_panel_keeps_its_footer_with_a_long_list() {
     }
     // And with the room, all six.
     app.set_scope("RGB".into());
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 1100.0));
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        1100.0 + crate::testing::TOP_BAR,
+    ));
     settle_layout(&app);
     assert_eq!(shown(&app), 6, "six rows in a tall window");
 }
@@ -4975,6 +4992,470 @@ fn a_depth_shape_without_its_model_offers_the_fetch_and_is_not_failed() {
         assert!(st.sheets.fetch.is_none());
     }
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// A learned shape added by its button with no model in the store,
+/// and every download it is offered declined. `more` shapes are put in
+/// the mask before it. The app and its state as that leaves them, or
+/// nothing where the runtime cannot be had at all.
+fn a_subject_added_and_declined(
+    name: &str,
+    more: &[&str],
+) -> Option<(App, Rc<Shared>, std::path::PathBuf)> {
+    let (app, state, dir) = a_mask_with_no_models(name)?;
+    for kind in more {
+        app.invoke_add_shape((*kind).into(), "Add".into());
+    }
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    assert!(decline_every_offer(&app, &state) > 0, "offered");
+    Some((app, state, dir))
+}
+
+/// The learned shapes of the edit asked for, as a draw would.
+fn ask_learned(app: &App, state: &Rc<Shared>) {
+    let mut st = state.borrow_mut();
+    let st = &mut *st;
+    let wants: Vec<_> = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .flat_map(|a| {
+            a.mask
+                .components
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.shape.is_learned())
+                .map(|(i, c)| ((a.id, i), c.shape.clone()))
+        })
+        .collect();
+    ask_for(st, app, wants);
+}
+
+/// The learned shapes of the edit asked for as a draw would, and each
+/// download offered for them declined, until nothing more is offered.
+/// How many were.
+fn decline_every_offer(app: &App, state: &Rc<Shared>) -> usize {
+    let mut declined = 0;
+    for _ in 0..4 {
+        ask_learned(app, state);
+        if !app.get_fetch_open() {
+            break;
+        }
+        app.invoke_fetch_answered(false);
+        declined += 1;
+    }
+    assert!(!app.get_fetch_open(), "offered for good");
+    declined
+}
+
+/// Pressed again after a "Not now": the download is offered again,
+/// since the button says one comes first, and declined again the
+/// shape is taken back out as the first time.
+#[test]
+fn a_shape_pressed_again_after_a_decline_is_offered_again() {
+    let Some((app, state, dir)) = a_subject_added_and_declined("subject-declined-again", &[])
+    else {
+        return;
+    };
+    show_missing(&state.borrow(), &app);
+    assert!(app.global::<crate::MaskModels>().get_subject_missing());
+    for _ in 0..2 {
+        app.invoke_add_shape("Subject".into(), "Add".into());
+        assert_eq!(
+            state.borrow().develop.edit.adjustments[0]
+                .mask
+                .components
+                .len(),
+            1
+        );
+        assert!(decline_every_offer(&app, &state) > 0, "offered again");
+        assert!(
+            state.borrow().develop.edit.adjustments[0]
+                .mask
+                .components
+                .is_empty()
+        );
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// "+ Mask", then Subject, and the model's download declined: the
+/// shape is not left to mask nothing. The mask stays, empty and under
+/// its own name, as "+ Mask" left it.
+#[test]
+fn a_declined_download_takes_the_shape_just_added_back_out() {
+    let Some((app, state, dir)) = a_subject_added_and_declined("subject-declined-fresh", &[])
+    else {
+        return;
+    };
+    {
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments;
+        assert_eq!(a.len(), 1, "the mask stays");
+        assert!(a[0].mask.components.is_empty());
+        assert_eq!(a[0].name, placeholder_name(a[0].id));
+        assert_eq!(st.develop.target, Some(0));
+    }
+    assert_eq!(
+        app.get_status().as_str(),
+        "without the model the shape is not added"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Subject added, and the lens offer answered before its own model's:
+/// that answer is not the shape's, which still goes when its own
+/// download is declined.
+#[test]
+fn another_offer_answered_first_leaves_the_shape_waiting_on_its_own() {
+    let Some((app, state, dir)) = a_mask_with_no_models("subject-lens-first") else {
+        return;
+    };
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    assert!(state.borrow().develop.fresh_learned.is_some());
+    crate::panel::assets::offer_lenses(&mut state.borrow_mut(), &app, false);
+    assert!(app.get_fetch_open(), "the lens offer");
+    app.invoke_fetch_answered(false);
+    assert!(
+        state.borrow().develop.fresh_learned.is_some(),
+        "still waits"
+    );
+    assert!(decline_every_offer(&app, &state) > 0, "offered");
+    assert!(
+        state.borrow().develop.edit.adjustments[0]
+            .mask
+            .components
+            .is_empty()
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Into a mask that has a shape already: only the declined shape
+/// goes, and the mask keeps its name and what it had.
+#[test]
+fn a_declined_download_leaves_the_mask_its_other_shapes() {
+    let Some((app, state, dir)) =
+        a_subject_added_and_declined("subject-declined-second", &["Luminance"])
+    else {
+        return;
+    };
+    {
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments;
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].mask.components.len(), 1);
+        assert!(!a[0].mask.components[0].shape.is_learned());
+        assert_eq!(a[0].name, format!("Luminance {}", a[0].id));
+    }
+    assert_eq!(
+        app.get_status().as_str(),
+        "without the model the shape is not added"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A window on the Masks tab with a new mask chosen and no model in
+/// the store, for a shape's button to be pressed in. Nothing where the
+/// runtime cannot be had at all.
+fn a_mask_with_no_models(name: &str) -> Option<(App, Rc<Shared>, std::path::PathBuf)> {
+    let dir = crate::testing::scratch_dir(name);
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    state.borrow_mut().develop.store = empty_store(&dir);
+    if let Err(why) = greycard_ai::runtime::status() {
+        greycard_ai::runtime::absent_in_test(why);
+        crate::testing::remove_scratch(state, &dir);
+        return None;
+    }
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    Some((app, state, dir))
+}
+
+/// An Object's first pick with its model not downloaded, and the
+/// download declined: the shape goes again as a Subject does, and the
+/// picker is put down with it.
+#[test]
+fn a_declined_download_takes_an_object_just_picked_back_out() {
+    let Some((app, state, dir)) = a_mask_with_no_models("object-declined") else {
+        return;
+    };
+    app.invoke_add_shape("Object".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Object");
+    app.invoke_place_pressed(300.0, 200.0, false);
+    app.invoke_place_released();
+    assert_eq!(
+        state.borrow().develop.edit.adjustments[0]
+            .mask
+            .components
+            .len(),
+        1
+    );
+    assert!(decline_every_offer(&app, &state) > 0, "offered");
+    {
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments;
+        assert_eq!(a.len(), 1, "the mask stays");
+        assert!(a[0].mask.components.is_empty());
+        assert_eq!(a[0].name, placeholder_name(a[0].id));
+        assert!(st.develop.placing.is_none());
+    }
+    assert_eq!(app.get_placing(), "", "the picker is put down");
+    assert_eq!(
+        app.get_status().as_str(),
+        "without the model the shape is not added"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Landscape and People ask for their download before any shape is
+/// made: declined, the mask is as it was, with nothing in it.
+#[test]
+fn a_declined_landscape_or_people_adds_no_shape() {
+    for kind in ["Landscape", "People"] {
+        let Some((app, state, dir)) = a_mask_with_no_models("found-declined") else {
+            return;
+        };
+        if kind == "Landscape" {
+            app.invoke_find_landscape("Add".into());
+        } else {
+            app.invoke_add_part("Lips".into(), "Add".into());
+        }
+        assert!(app.get_fetch_open(), "{kind}: offered");
+        app.invoke_fetch_answered(false);
+        assert_eq!(decline_every_offer(&app, &state), 0, "{kind}: once");
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments;
+        assert_eq!(a.len(), 1, "{kind}: the mask stays");
+        assert!(a[0].mask.components.is_empty(), "{kind}");
+        assert_eq!(a[0].name, placeholder_name(a[0].id), "{kind}");
+        drop(st);
+        crate::testing::remove_scratch(state, &dir);
+    }
+}
+
+/// Subject added, its download declined, then Undo: the shape does not
+/// come back. It was never a step of the edit's history, however long
+/// the question stood.
+#[test]
+fn an_undo_after_a_declined_download_does_not_bring_the_shape_back() {
+    let dir = crate::testing::scratch_dir("subject-declined-undo");
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    state.borrow_mut().develop.store = empty_store(&dir);
+    if let Err(why) = greycard_ai::runtime::status() {
+        greycard_ai::runtime::absent_in_test(why);
+        crate::testing::remove_scratch(state, &dir);
+        return;
+    }
+    // The save timer's rest.
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ));
+        slint::platform::update_timers_and_animations();
+    };
+    // A learned shape in the edit's recorded state, and in the panel's.
+    let recorded = |state: &Rc<Shared>| {
+        state.borrow().sidecars[0]
+            .current()
+            .adjustments
+            .iter()
+            .flat_map(|a| &a.mask.components)
+            .any(|c| c.shape.is_learned())
+    };
+    let learned = |state: &Rc<Shared>| {
+        let in_panel = state
+            .borrow()
+            .develop
+            .edit
+            .adjustments
+            .iter()
+            .flat_map(|a| &a.mask.components)
+            .any(|c| c.shape.is_learned());
+        in_panel || recorded(state)
+    };
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    rest();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    // Each question left standing past the save's rest before its
+    // "Not now".
+    let mut asked = 0;
+    for _ in 0..4 {
+        ask_learned(&app, &state);
+        if !app.get_fetch_open() {
+            break;
+        }
+        rest();
+        assert!(!recorded(&state), "no step while the question stands");
+        app.invoke_fetch_answered(false);
+        asked += 1;
+    }
+    assert!(asked > 0, "offered");
+    rest();
+    assert!(!learned(&state), "declined");
+    app.invoke_undo();
+    rest();
+    assert!(!learned(&state), "undone");
+    app.invoke_redo();
+    rest();
+    assert!(!learned(&state), "redone");
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Show mask follows the chosen mask's edit, as Lightroom's overlay
+/// does, and the toggle is the one thing that says whether the red is
+/// up. A mask with no edit shows; a look slider moved turns the toggle
+/// off; the slider put back, no edit again, turns it on. Thrown by hand
+/// (the toggle, or its key) it stands until the next such move.
+#[test]
+fn show_mask_follows_whether_the_mask_has_an_edit() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    let shown = || shown_mask(&app, state.borrow().develop.target);
+    // The frame loop's turn, once the tool is down.
+    let down = || tool_down(&mut state.borrow_mut(), &app);
+    let by_hand = |on: bool| {
+        app.set_show_mask(on);
+        app.invoke_show_mask_toggled();
+        app.invoke_view_changed();
+    };
+
+    // A new mask has no edit: on, and its shape leaves it on.
+    assert!(!app.get_show_mask());
+    app.invoke_new_mask();
+    assert!(app.get_show_mask(), "no edit: on");
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.invoke_stop_placing();
+    down();
+    assert!(app.get_show_mask());
+    assert_eq!(shown(), Some(0));
+
+    // By hand it goes off and stays off, with no edit still.
+    by_hand(false);
+    down();
+    assert!(!app.get_show_mask(), "the toggle is the last word");
+    assert_eq!(shown(), None);
+    by_hand(true);
+    assert_eq!(shown(), Some(0));
+
+    // A shape placed with a tool: the red the tool put up stays.
+    app.invoke_add_shape("Radial".into(), "Add".into());
+    app.invoke_place_pressed(300.0, 200.0, false);
+    app.invoke_place_dragged(380.0, 260.0);
+    app.invoke_place_released();
+    down();
+    assert!(app.get_show_mask(), "no edit yet: it stays");
+
+    // A look slider moved: off. Put back: on again.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    assert!(!app.get_show_mask(), "an edit to see");
+    app.set_exposure(0.0);
+    app.invoke_view_changed();
+    assert!(app.get_show_mask(), "no edit again");
+    assert_eq!(shown(), Some(0));
+
+    // On by hand over an edit, the next move hides it again; off by
+    // hand with no edit, the next edit and its reset turn it on.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    by_hand(true);
+    app.set_exposure(0.6);
+    app.invoke_view_changed();
+    assert!(!app.get_show_mask(), "every move over an edit hides it");
+    app.set_exposure(0.0);
+    app.invoke_view_changed();
+    by_hand(false);
+    app.set_exposure(0.3);
+    app.invoke_view_changed();
+    app.set_exposure(0.0);
+    app.invoke_view_changed();
+    assert!(app.get_show_mask(), "back to no edit: on");
+
+    // With an edit in the mask, a tool put down gives the toggle back
+    // as it was.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    app.invoke_add_shape("Radial".into(), "Add".into());
+    assert!(app.get_show_mask(), "a tool in hand shows the mask");
+    app.invoke_stop_placing();
+    down();
+    assert!(!app.get_show_mask(), "an edit: the toggle as it was");
+
+    // Another mask chosen: one with no edit shows, one with an edit
+    // leaves the toggle as it is.
+    app.invoke_new_mask();
+    assert!(app.get_show_mask(), "the new one has no edit");
+    app.invoke_target_changed(1);
+    assert!(app.get_show_mask(), "an edit: left as it was");
+    by_hand(false);
+    app.invoke_target_changed(2);
+    assert!(app.get_show_mask(), "no edit: on");
+}
+
+/// A shape's row under the pointer shows that shape alone, added
+/// and whole, whether Show mask is on or off; the pointer gone, the
+/// view shows what it showed before.
+#[test]
+fn pointing_at_a_shapes_row_shows_that_shape_alone() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.invoke_stop_placing();
+    app.invoke_add_shape("Luminance".into(), "Subtract".into());
+    app.invoke_stop_placing();
+    let (edit, target) = {
+        let st = state.borrow();
+        (
+            read_edit(&app, &st.develop.edit, st.develop.target),
+            st.develop.target,
+        )
+    };
+    assert_eq!(target, Some(0));
+    let shapes = &edit.adjustments[0].mask.components;
+    assert_eq!(shapes.len(), 2);
+    assert_eq!(shapes[1].mode, Mode::Subtract);
+    // What the frame loop paints: the lit shape, else the mask shown.
+    let painted =
+        |locals: &mut Vec<Local>| lit_shape(&app, target, locals).or(shown_mask(&app, target));
+    let baked = || {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        bake_locals(
+            &edit,
+            &mut st.develop.rasters,
+            &mut st.develop.learned,
+            1.5,
+            None,
+        )
+        .0
+    };
+    for show in [false, true] {
+        app.set_show_mask(show);
+        app.set_shape_lit(1);
+        let mut locals = baked();
+        assert_eq!(painted(&mut locals), Some(1), "Show mask {show}");
+        let alone = &locals[1];
+        assert_eq!(alone.mask.components.len(), 1);
+        assert_eq!(alone.mask.components[0].shape, shapes[1].shape);
+        assert_eq!(alone.mask.components[0].mode, Mode::Add);
+        assert_eq!(alone.opacity, 1.0);
+        app.set_shape_lit(-1);
+        let mut locals = baked();
+        assert_eq!(
+            painted(&mut locals),
+            show.then_some(0),
+            "left, Show mask {show}"
+        );
+        assert_eq!(locals.len(), 1, "nothing added once left");
+    }
 }
 
 /// The Depth model's fetch declined: as a Sky's model declined, it

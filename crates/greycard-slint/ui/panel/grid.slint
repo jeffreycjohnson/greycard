@@ -4,7 +4,7 @@
 
 import { Theme, MenuFit } from "../theme.slint";
 import { Thumb, ThumbCell, FilterChip, FacetRow, FacetRange, FolderTile, SortMenu, GridHead, GridPlace } from "../structs.slint";
-import { ButtonKeys, NameTip, PanelButton, ScrollBand, SizeSlider, ThumbBadges, ThumbMarks, ThumbStack, ThumbTag, TipArea } from "../controls.slint";
+import { ButtonKeys, FrameDrag, NameTip, PanelButton, ScrollBand, SizeSlider, ThumbBadges, ThumbMarks, ThumbStack, ThumbTag, TipArea } from "../controls.slint";
 import { FilterBar, HeaderRanges, SortButton } from "filter.slint";
 import { LoadingCard } from "loading.slint";
 
@@ -192,6 +192,14 @@ export component GridSheet inherits Rectangle {
     /// A frame dragged from its row to before the row of the slot, or
     /// to the end for a slot past the last.
     callback frame-moved(int, int);
+    /// How many frames dragging `row` would move (1 or selection size).
+    pure callback drag-count(int) -> int;
+    /// A frame (or selection) dropped onto a folder row in the tree.
+    callback frame-dropped-on-folder(int, int);
+    /// A frame (or selection) dropped onto a root row by its path.
+    callback frame-dropped-on-root(int, string);
+    /// A frame drag ended (dropped or canceled), so spring-loaded state restores.
+    callback frame-drag-ended();
     /// The slot a drag is over, -1 for none.
     property <int> drop-slot: -1;
     /// The slot under a point of the sheet: the gap nearest the point
@@ -1234,18 +1242,36 @@ export component GridSheet inherits Rectangle {
                         property <bool> dragged;
                         property <length> down-x;
                         property <length> down-y;
+                        property <int> drag-cancels: FrameDrag.cancels;
+                        changed drag-cancels => {
+                            if (self.dragging) {
+                                self.dragging = false;
+                                self.dragged = true;
+                                root.drop-slot = -1;
+                            }
+                        }
                         /// A middle press, as the strip's cell has it.
                         property <bool> middle;
                         /// Presses of any button, for the name's tip.
                         property <int> downs;
                         mouse-cursor: self.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
                         moved => {
-                            if (!root.reorder || self.menu || !self.pressed) { return; }
-                            if (!self.dragging && abs(self.mouse-x - self.down-x) + abs(self.mouse-y - self.down-y) > 6px) {
+                            if (root.queue-view || self.menu || !self.pressed) { return; }
+                            let thresh = root.reorder ? 6px : 8px;
+                            if (!self.dragging && abs(self.mouse-x - self.down-x) + abs(self.mouse-y - self.down-y) > thresh) {
                                 self.dragging = true;
+                                FrameDrag.source-row = i;
+                                FrameDrag.count = root.drag-count(i);
+                                FrameDrag.active = true;
                             }
                             if (self.dragging) {
-                                root.drop-slot = root.slot-at(cell.x + self.mouse-x, cell.y + self.mouse-y);
+                                FrameDrag.x = self.absolute-position.x + self.mouse-x;
+                                FrameDrag.y = self.absolute-position.y + self.mouse-y;
+                                if (root.reorder) {
+                                    root.drop-slot = (FrameDrag.target-row >= 0 || FrameDrag.target-root != "")
+                                        ? -1
+                                        : root.slot-at(cell.x + self.mouse-x, cell.y + self.mouse-y);
+                                }
                             }
                         }
                         pointer-event(e) => {
@@ -1254,6 +1280,16 @@ export component GridSheet inherits Rectangle {
                             if (root.side-press(e)) { return; }
                             if (e.kind == PointerEventKind.cancel) {
                                 self.middle = false;
+                                if (self.dragging) {
+                                    self.dragging = false;
+                                    root.drop-slot = -1;
+                                    FrameDrag.active = false;
+                                    FrameDrag.target-row = -1;
+                                    FrameDrag.target-root = "";
+                                    FrameDrag.target-name = "";
+                                    FrameDrag.source-row = -1;
+                                    root.frame-drag-ended();
+                                }
                             }
                             if (e.button == PointerEventButton.middle) {
                                 if (e.kind == PointerEventKind.down) {
@@ -1268,11 +1304,25 @@ export component GridSheet inherits Rectangle {
                                 }
                             }
                             if (e.kind == PointerEventKind.up && self.dragging) {
+                                let target = FrameDrag.target-row;
+                                let target-root = FrameDrag.target-root;
+                                let slot = root.drop-slot;
                                 self.dragging = false;
                                 self.dragged = true;
-                                let slot = root.drop-slot;
                                 root.drop-slot = -1;
-                                if (slot >= 0) { root.frame-moved(i, slot); }
+                                FrameDrag.active = false;
+                                FrameDrag.target-row = -1;
+                                FrameDrag.target-root = "";
+                                FrameDrag.target-name = "";
+                                FrameDrag.source-row = -1;
+                                if (target >= 0) {
+                                    root.frame-dropped-on-folder(i, target);
+                                } else if (target-root != "") {
+                                    root.frame-dropped-on-root(i, target-root);
+                                } else if (root.reorder && slot >= 0) {
+                                    root.frame-moved(i, slot);
+                                }
+                                root.frame-drag-ended();
                                 return;
                             }
                             if (e.kind == PointerEventKind.down) {

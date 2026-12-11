@@ -1272,3 +1272,18 @@ fn capture_the_header_resets() {
     shot("fr-280-masks");
     slint::select_bundled_translation("").unwrap();
 }
+
+#[test]
+fn the_tool_strips_dots_follow_the_panel() {
+    use slint::Model;
+    let dots = |app: &App| app.get_develop_tool_dots().iter().collect::<Vec<_>>();
+    let mut edit = Edit::default();
+    edit.geometry.angle = 3.0;
+    let (app, _state) = open_with(edit);
+    assert_eq!(dots(&app), [false, true, false, false]);
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    assert_eq!(dots(&app), [true, true, false, false]);
+    app.invoke_select(1);
+    assert_eq!(dots(&app), [false; 4]);
+}

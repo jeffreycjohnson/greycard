@@ -362,9 +362,10 @@ fn the_bin_asks_and_the_remove_removes() {
     // the list is one of the first things in it with the
     // navigator folded, so a short sweep finds the first row's
     // bin well short of anything below the list.
+    let el = app.get_edge_l() as i32;
     let mut bin = None;
     'sweep: for y in (60..280).step_by(3) {
-        for x in (150..240).step_by(6) {
+        for x in ((el + 150)..(el + 240)).step_by(6) {
             crate::testing::click(&app, x as f32, y as f32);
             // A section header in the way folds its section:
             // unfolded again, so the layout holds still.

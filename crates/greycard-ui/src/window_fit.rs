@@ -792,7 +792,10 @@ mod tests {
 
     const MARGIN: (f32, f32) = (MARGIN_WIDTH, MARGIN_HEIGHT);
     /// The layout's least today, which the last test reads.
+    /// A least size for the planning tests to work with.
     const LEAST: (f32, f32) = (560.0, 509.0);
+    /// The layout's least today, which the last test reads.
+    const LAYOUT_LEAST: (f32, f32) = (670.0, 483.0);
     /// The preferred size, which the last test reads.
     const ASKED: (f32, f32) = (1500.0, 800.0);
 
@@ -1357,11 +1360,11 @@ mod tests {
         assert_eq!((size.width, size.height), ASKED);
         let (w, h) = (app.get_least_width(), app.get_least_height());
         assert!(
-            (LEAST.0 - 60.0..=LEAST.0 + 60.0).contains(&w),
+            (LAYOUT_LEAST.0 - 60.0..=LAYOUT_LEAST.0 + 60.0).contains(&w),
             "least width {w}"
         );
         assert!(
-            (LEAST.1 - 60.0..=LEAST.1 + 60.0).contains(&h),
+            (LAYOUT_LEAST.1 - 60.0..=LAYOUT_LEAST.1 + 60.0).contains(&h),
             "least height {h}"
         );
     }

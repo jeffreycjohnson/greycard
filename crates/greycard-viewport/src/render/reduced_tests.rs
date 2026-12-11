@@ -21,6 +21,125 @@ fn small_device(what: &str, side: u32) -> Option<(gpu::Device, gpu::Queue)> {
     )
 }
 
+/// A count of the errors that reach `device`'s uncaptured handler,
+/// whose default panics.
+fn uncaptured(device: &gpu::Device) -> Arc<std::sync::atomic::AtomicUsize> {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    device.on_uncaptured_error(Arc::new(move |e| {
+        eprintln!("uncaptured: {e}");
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    count
+}
+
+/// A picture the card has no room for goes up reduced by twice the
+/// factor at a time and draws (issue 195), the planes beside it reduced
+/// alike; while the shortage holds, one as large goes up reduced at once
+/// and a smaller one whole; after it, whole again. Nothing reaches the
+/// device's uncaptured handler.
+#[test]
+fn a_picture_the_card_has_no_room_for_goes_up_reduced() {
+    let Some((device, queue)) = device("an upload short of room") else {
+        return;
+    };
+    let count = uncaptured(&device);
+    let (w, h) = (2560usize, 1600usize);
+    let halves = Halves::from_image(&marked(w, h, (1200, 700)), None);
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.refuse_upload_from = (w * h) as u64;
+    assert!(renderer.upload(&halves));
+    let texture = renderer.developed().expect("a picture up");
+    assert_eq!((texture.width(), texture.height()), (1280, 800));
+    assert_eq!(renderer.developed_size(), Some((2560, 1600)));
+    assert_eq!(renderer.reduced_by(), 2);
+    assert_eq!(renderer.source_factor(2560, 1600), 2, "the planes alike");
+    let v = view_of(w, h, 0.1, (1280.0, 800.0));
+    let shot = renderer.render(256, 160, &v).0;
+    renderer.read_back(&shot).expect("drawn");
+
+    // The card has room again, but the shortage holds a while.
+    renderer.refuse_upload_from = 0;
+    renderer.upload(&halves);
+    assert_eq!(renderer.reduced_by(), 2, "as large goes up reduced at once");
+    let smaller = Halves::from_image(&marked(2000, 1250, (900, 500)), None);
+    renderer.upload(&smaller);
+    assert_eq!(renderer.reduced_by(), 1, "a smaller one whole");
+    assert_eq!(renderer.source_factor(2000, 1250), 1);
+    // A larger picture while it holds goes up no larger than the last
+    // that fit, short of the floor: 3200x2000 halved is 1600x1000, and
+    // quartered would pass under it.
+    renderer.upload(&Halves::from_image(&marked(3200, 2000, (900, 500)), None));
+    assert_eq!(renderer.reduced_by(), 2);
+    renderer.shortage.expire();
+    renderer.upload(&halves);
+    assert_eq!(renderer.reduced_by(), 1, "whole again after the while");
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// A card with no room even for the picture at the floor's side takes
+/// the picture before down too and shows none, says so in the log, and
+/// takes planes of the new picture's size without a fault; never a
+/// panic, and nothing reaches the uncaptured handler.
+#[test]
+fn a_card_with_no_room_at_the_floor_shows_nothing() {
+    let Some((device, queue)) = device("an upload short of room at the floor") else {
+        return;
+    };
+    let count = uncaptured(&device);
+    let mut renderer = Renderer::new(&device, &queue);
+    let before = Halves::from_image(&marked(400, 300, (100, 100)), None);
+    assert!(renderer.upload(&before));
+    renderer.refuse_upload_from = 1;
+    let (w, h) = (2560usize, 1600usize);
+    assert!(!renderer.upload(&Halves::from_image(&marked(w, h, (1200, 700)), None)));
+    assert!(renderer.developed().is_none(), "the picture before is down");
+    let planes = Arc::new(super::tests::parity_planes(w, h));
+    renderer.set_detail(Some(&planes));
+    let v = view_of(w, h, 0.1, (1280.0, 800.0));
+    let shot = renderer.render(256, 160, &v).0;
+    renderer.read_back(&shot).expect("drawn");
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// A picture taken back after a loan, when the card it was lent to has
+/// no room for it, goes up as a landing picture does: reduced further,
+/// the planes alike, and the shortage noted; past the floor nothing is
+/// shown and no planes go up. A real refusal of wgpu's each time, and
+/// nothing reaches the uncaptured handler.
+#[test]
+fn a_picture_taken_back_to_a_card_with_no_room_steps_down() {
+    let Some((device, queue)) = device("a take back short of room") else {
+        return;
+    };
+    let count = uncaptured(&device);
+    let (w, h) = (3200usize, 2000usize);
+    let halves = Halves::from_image(&marked(w, h, (1500, 900)), None);
+    let planes = Arc::new(super::tests::parity_planes(w, h));
+    for (refuse, up) in [((w * h) as u64, Some((1600, 1000))), (1, None)] {
+        let mut renderer = Renderer::new(&device, &queue);
+        assert!(renderer.upload(&halves));
+        assert!(!renderer.lend().is_empty(), "lent");
+        renderer.refuse_upload_from = refuse;
+        assert!(renderer.take_back(Some(&planes)));
+        let texture = renderer.developed().map(|t| (t.width(), t.height()));
+        assert_eq!(texture, up);
+        match up {
+            Some(_) => {
+                assert_eq!(renderer.reduced_by(), 2);
+                assert_eq!(renderer.source_factor(3200, 2000), 2, "the planes alike");
+                assert!(renderer.detail_up());
+                assert!(renderer.shortage.left((w * h) as u64).is_some());
+            }
+            None => assert!(!renderer.detail_up(), "no planes without a picture"),
+        }
+        let v = view_of(w, h, 0.08, (1600.0, 1000.0));
+        let shot = renderer.render(256, 160, &v).0;
+        renderer.read_back(&shot).expect("drawn");
+    }
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
 /// A smooth picture with a sharp block at a known place: a ramp each
 /// way, a slow ripple, and a bright square from (`bx`, `by`) 40
 /// pixels a side, so a draw in the wrong place shows.

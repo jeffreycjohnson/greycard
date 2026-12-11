@@ -1,0 +1,179 @@
+// Top bar across the window above the strips and body: update indicator
+// (when a newer release is available) and Help menu on the right.
+
+import { Theme } from "../theme.slint";
+import { PanelButton } from "../kit/button.slint";
+import { StripIcon } from "sidebars.slint";
+
+export component TopBar inherits Rectangle {
+    /// Help menu item chosen: "keys", "guide", or "report".
+    callback help-picked(string);
+    /// Fired when the Help button is clicked so the window can focus keys.
+    callback help-opened();
+    /// Set by Rust (e.g. `--sheet help`) to open the Help menu; `help-taken` clears it.
+    in property <bool> help-asked;
+    callback help-taken();
+    changed help-asked => {
+        if (self.help-asked) {
+            root.help-taken();
+            self.help-due = true;
+        }
+    }
+    // Defer opening the native menu to a timer so its modal event loop
+    // does not start inside a property-change handler.
+    property <bool> help-due;
+    Timer {
+        interval: 1ms;
+        running: root.help-due;
+        triggered => {
+            root.help-due = false;
+            help-menu.show({ x: 0, y: 0 });
+        }
+    }
+    /// Version string of a newer release, or "" when none is available.
+    in property <string> update-version;
+    callback update-open();
+    callback update-dismissed();
+
+    background: Theme.base;
+    accessible-role: groupbox;
+    // Top bar landmark for screen readers
+    accessible-label: @tr("Top bar");
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        alignment: end;
+        // Align the rightmost button's center with the right tool strip.
+        padding-right: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        spacing: Theme.space-1;
+        if root.update-version != "": Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: update-button.width;
+            height: update-button.height;
+            update-button := StripIcon {
+                entry: {
+                    id: "update",
+                    // Top bar update popup: a newer version is available; {} is its version
+                    name: @tr("{} is available", root.update-version),
+                    key: "",
+                    icon: @image-url("../icons/circle-arrow-up.svg"),
+                };
+                checkable: false;
+                card-below: true;
+                lit: update-list.is-open;
+                chosen => { update-list.show(); }
+            }
+            Rectangle {
+                x: parent.width - self.width - 3px;
+                y: 3px;
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.accent;
+            }
+        }
+        help := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "help",
+                name: @tr("Help"),
+                key: "",
+                icon: @image-url("../icons/circle-help.svg"),
+            };
+            checkable: false;
+            spoken: @tr("Help menu");
+            card-below: true;
+            chosen => {
+                root.help-opened();
+                help-menu.show({ x: 0, y: 0 });
+            }
+        }
+    }
+    update-list := PopupWindow {
+        width: min(320px, root.width - 2 * Theme.space-2);
+        x: root.width - self.width - Theme.space-2;
+        y: root.height + Theme.space-1;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.raised;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            HorizontalLayout {
+                padding: Theme.space-1 + 2px;
+                update-row := Rectangle {
+                    height: 40px;
+                    border-radius: Theme.radius-md;
+                    background: update-ta.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: @tr("{} is available", root.update-version);
+                    accessible-action-default => { root.update-open(); update-list.close(); }
+                    update-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.update-open(); update-list.close(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: Theme.space-2;
+                        padding-right: Theme.space-1;
+                        spacing: Theme.space-2;
+                        Image {
+                            source: @image-url("../icons/sparkles.svg");
+                            colorize: Theme.accent-text;
+                            width: 16px;
+                            height: 16px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            // Top bar update popup: a newer version is available; {} is its version
+                            text: @tr("{} is available", root.update-version);
+                            font-size: Theme.font-sm;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        update-dismiss := PanelButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("../icons/x.svg");
+                            accessible-role: button;
+                            // Top bar update popup: dismisses the version notice
+                            accessible-label: @tr("Not now: do not offer {} again", root.update-version);
+                            words: @tr("Not now");
+                            width: Theme.control-height;
+                            horizontal-stretch: 0;
+                            clicked => { root.update-dismissed(); update-list.close(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    help-menu := ContextMenuArea {
+        x: help.x;
+        y: root.height;
+        width: 0px;
+        height: 0px;
+        enabled: false;
+        Menu {
+            MenuItem {
+                // Help menu: opens the keyboard shortcuts sheet
+                title: @tr("Keys (?)");
+                activated => { root.help-picked("keys"); }
+            }
+            MenuItem {
+                title: @tr("User guide");
+                activated => { root.help-picked("guide"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Report a problem...");
+                activated => { root.help-picked("report"); }
+            }
+        }
+    }
+}

@@ -1677,13 +1677,13 @@ fn a_crops_edge_handles_are_not_under_the_edge_arrows() {
         crate::testing::click(&app, x, mid);
         assert_eq!(*pressed.borrow(), [id], "the side handle at {x}");
     }
-    assert!(!app.get_right_hidden());
-    let (at, arrow) = crate::testing::by_id(&app, "App::right-arrow");
+    assert!(!app.get_left_hidden());
+    let (at, arrow) = crate::testing::by_id(&app, "App::left-arrow");
     crate::testing::click(&app, at.x + arrow.width / 2.0, at.y + arrow.height / 2.0);
-    assert!(app.get_right_hidden(), "the arrow, moved, still works");
+    assert!(app.get_left_hidden(), "the arrow, moved, still works");
     // A crop the view's whole height: its bottom handle is under
     // the strip's arrow, which moves along the foot the same way.
-    app.set_right_hidden(false);
+    app.set_left_hidden(false);
     app.set_crop_left(size.width / 2.0 - 100.0);
     app.set_crop_top(0.0);
     app.set_crop_width(200.0);
@@ -1912,7 +1912,7 @@ fn a_late_fit_due_on_one_frame_is_not_made_on_another() {
     app.invoke_select(0);
     press_crop(&app);
     assert!(state.borrow().develop.crop_fit_due.is_some());
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     app.invoke_select(1);
     app.invoke_cull_leave();
     assert_eq!(state.borrow().current, Some(1));

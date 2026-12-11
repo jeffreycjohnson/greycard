@@ -49,7 +49,7 @@ pub fn declined_for_room(why: &str) -> bool {
 /// The card's last shortage, and the test's seam.
 #[derive(Default)]
 pub(crate) struct Short {
-    held: Mutex<Option<Held>>,
+    held: Shortage,
     /// The pixels of the picture an op last asked room for: what a
     /// shortage the test makes is weighed against.
     asked: AtomicU64,
@@ -69,6 +69,57 @@ struct Held {
     wait: Duration,
 }
 
+/// The last picture size the card had no room for, and the while a
+/// picture at least as large is not asked of it: the engine's ops keep
+/// one in their context, the viewport's upload one of its own.
+#[derive(Default)]
+pub struct Shortage(Mutex<Option<Held>>);
+
+impl Shortage {
+    /// How much longer a `pixels` picture is not to be asked of the
+    /// card: none where it may be.
+    pub fn left(&self, pixels: u64) -> Option<Duration> {
+        let held = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        held.filter(|h| pixels >= h.pixels && now < h.until)
+            .map(|h| h.until - now)
+    }
+
+    /// Note a `pixels` picture the card had no room for: how long one
+    /// at least as large is now not asked of it.
+    pub fn note(&self, pixels: u64) -> Duration {
+        self.note_at(pixels, Instant::now())
+    }
+
+    /// End the while now, as if it had run out, its length kept for the
+    /// next shortage's: for the tests.
+    #[doc(hidden)]
+    pub fn expire(&self) {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(h) = held.as_mut() {
+            h.until = Instant::now();
+        }
+    }
+
+    fn note_at(&self, pixels: u64, now: Instant) -> Duration {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (pixels, wait) = match *held {
+            // Short again soon after the last while ran out: twice as
+            // long, and as small as either.
+            Some(h) if now < h.until + h.wait => {
+                (h.pixels.min(pixels), (h.wait * 2).min(MOST_WAIT))
+            }
+            _ => (pixels, FIRST_WAIT),
+        };
+        *held = Some(Held {
+            pixels,
+            until: now + wait,
+            wait,
+        });
+        wait
+    }
+}
+
 impl Short {
     /// Whether a `width` by `height` picture may be asked of the card:
     /// [`Error::Unsupported`] while one at most as large was short of
@@ -76,15 +127,12 @@ impl Short {
     pub(crate) fn room(&self, width: usize, height: usize) -> Result<()> {
         let pixels = width as u64 * height as u64;
         self.asked.store(pixels, Ordering::Relaxed);
-        let held = *self.held.lock().unwrap_or_else(|e| e.into_inner());
-        match held {
-            Some(h) if pixels >= h.pixels && Instant::now() < h.until => {
-                Err(Error::Unsupported(format!(
-                    "{NO_ROOM_LATELY}; a {width}x{height} one is the CPU's for {:.0} s more",
-                    (h.until - Instant::now()).as_secs_f64().ceil()
-                )))
-            }
-            _ => Ok(()),
+        match self.held.left(pixels) {
+            Some(left) => Err(Error::Unsupported(format!(
+                "{NO_ROOM_LATELY}; a {width}x{height} one is the CPU's for {:.0} s more",
+                left.as_secs_f64().ceil()
+            ))),
+            None => Ok(()),
         }
     }
 
@@ -106,21 +154,7 @@ impl Short {
     /// Note a `pixels` picture the card had no room for, now: how long
     /// one at least as large now goes to the CPU.
     fn note(&self, pixels: u64, now: Instant) -> Duration {
-        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        let (pixels, wait) = match *held {
-            // Short again soon after the last while ran out: twice as
-            // long, and as small as either.
-            Some(h) if now < h.until + h.wait => {
-                (h.pixels.min(pixels), (h.wait * 2).min(MOST_WAIT))
-            }
-            _ => (pixels, FIRST_WAIT),
-        };
-        *held = Some(Held {
-            pixels,
-            until: now + wait,
-            wait,
-        });
-        wait
+        self.held.note_at(pixels, now)
     }
 }
 

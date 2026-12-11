@@ -74,12 +74,21 @@ pub(crate) fn picture_up(develop: &mut owners::Develop, landed: &crate::panel::d
     let Some(renderer) = develop.renderer.as_mut() else {
         return;
     };
-    match &landed.image {
+    let up = match &landed.image {
         Developed::Halves(halves) => renderer.upload_shared(halves),
-        Developed::Texture(texture) => match landed.full {
-            Some(full) => renderer.set_source_sized(texture.clone(), full),
-            None => renderer.set_source(texture.clone()),
-        },
+        Developed::Texture(texture) => {
+            match landed.full {
+                Some(full) => renderer.set_source_sized(texture.clone(), full),
+                None => renderer.set_source(texture.clone()),
+            }
+            true
+        }
+    };
+    // A card with no room for the picture even reduced took the one
+    // before down too and shows none: no guide or planes to go with it,
+    // and the opening note is not told a picture went up.
+    if !up {
+        return;
     }
     crate::open_note::put_up();
     renderer.set_guide(&landed.guide);
@@ -1897,6 +1906,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 show_hover(&mut st, &app);
                 app.window().request_redraw();
             }
+        });
+    }
+    // The head unfolded: the scopes it did not draw while folded, from
+    // the bins last read.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_head_unfolded(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if let Some(renderer) = state.borrow_mut().develop.renderer.as_mut() {
+                renderer.show_scopes_again();
+            }
+            app.window().request_redraw();
         });
     }
     // The pointer over the view: the color under it, on the scope.

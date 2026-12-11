@@ -128,11 +128,12 @@ mod tests {
     fn f11_goes_full_screen_and_back_in_every_view() {
         let (app, _state, _worker) = develop_window();
         type InView = dyn Fn(&App) -> bool;
-        let views: [(&str, &InView); 6] = [
+        let views: [(&str, &InView); 5] = [
             ("g", &|a| a.get_grid_open()),
             ("l", &|a| a.get_lightbox()),
-            ("e", &|a| !a.get_grid_open() && !a.get_lightbox()),
-            ("c", &|a| a.get_cull_mode()),
+            ("e", &|a| {
+                a.get_cull_mode() && !a.get_grid_open() && !a.get_lightbox()
+            }),
             ("d", &|a| !a.get_cull_mode() && !a.get_grid_open()),
             ("r", &|a| a.get_crop_mode()),
         ];
@@ -267,6 +268,9 @@ mod tests {
     #[test]
     fn f11_in_a_field_is_as_the_panes_keys_are() {
         let (app, _state, _worker) = develop_window();
+        // The title is on the Info tab.
+        app.set_panel_tab("Info".into());
+        crate::testing::settle(&app);
         let (at, size) = crate::testing::by_id(&app, "MetaSection::title-field");
         click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         type_text(&app, "Du");

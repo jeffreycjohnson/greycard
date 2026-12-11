@@ -97,7 +97,21 @@ use crate::worker::ThumbCache;
 /// the full develop's masks' tap. The reduced develop's models see
 /// their picture through it, but only with Texture on, and as at 7 a
 /// raster keeps its key rather than every mask be made again.
-pub const EDITED_RECIPE: u16 = 0x800f;
+///
+/// On a Mac it also carries [`FP16_CHECKED_MAC`].
+pub const EDITED_RECIPE: u16 = 0x800f | FP16_CHECKED_MAC;
+
+/// What a Mac's [`EDITED_RECIPE`] carries beside the low bits: the
+/// learned denoiser's fp16 file, which ran on Core ML only, answered
+/// some chips with blocks of black and white that passed its tile
+/// check, and the pictures made from those answers are kept under the
+/// recipe the others are; since its tiles are checked strictly
+/// (`greycard_ai::denoise`), none kept before is read again on a Mac.
+/// Nothing elsewhere, where fp16 never ran, so no picture there is
+/// made again. A bit the edit's recipes never use otherwise (their low
+/// bits are small), so a raise of the low bits never meets it. Not in
+/// [`REDUCED_RECIPE`]: the reduced develop runs no denoise.
+pub const FP16_CHECKED_MAC: u16 = if cfg!(target_os = "macos") { 0x4000 } else { 0 };
 
 /// The recipe the pictures the reduced develop made are kept under
 /// (`reduced`): the edit's too, and looked up after
@@ -1714,7 +1728,7 @@ pub mod tests {
     fn the_edits_recipes_are_new_and_apart() {
         // Raised for this build's process (`greycard_edit::key::PROCESS_KEYED`),
         // unless each process since was the DNG decode's to re-key.
-        assert_eq!(RECIPE_FOR_PROCESS.1, EDITED_RECIPE);
+        assert_eq!(RECIPE_FOR_PROCESS.1, EDITED_RECIPE & !FP16_CHECKED_MAC);
         let by_decode = |p| {
             greycard_edit::key::PROCESS_BY_DNG_DECODE
                 .iter()
@@ -1732,6 +1746,31 @@ pub mod tests {
             assert_ne!(recipe, crate::worker::THUMB_RECIPE);
             assert!(!RETIRED_RECIPES.contains(&recipe), "{recipe:#x} was used");
         }
+    }
+
+    /// A Mac's edited pictures made before the fp16 tiles were checked
+    /// strictly are never read again, and no other platform's are
+    /// made again: the recipe differs on a Mac only, by a bit no recipe
+    /// of the edit's, retired or in use, or the camera's, holds.
+    #[test]
+    fn a_macs_edited_pictures_are_made_again_and_no_others() {
+        let before = RECIPE_FOR_PROCESS.1;
+        assert_eq!(EDITED_RECIPE == before, !cfg!(target_os = "macos"));
+        assert_eq!(FP16_CHECKED_MAC != 0, cfg!(target_os = "macos"));
+        let mac = before | 0x4000;
+        for held in
+            RETIRED_RECIPES
+                .into_iter()
+                .chain([before, REDUCED_RECIPE, crate::worker::THUMB_RECIPE])
+        {
+            assert_eq!(held & 0x4000, 0, "{held:#x}");
+            assert_ne!(mac, held);
+        }
+        assert_eq!(
+            REDUCED_RECIPE & 0x4000,
+            0,
+            "the reduced develop runs no denoise"
+        );
     }
 
     /// A CR3's pictures are keyed with the headroom's version, as its

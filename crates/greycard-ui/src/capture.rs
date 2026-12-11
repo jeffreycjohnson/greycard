@@ -126,7 +126,7 @@ pub(crate) enum Shown {
     Sort,
     /// The keys sheet, as ? opens it.
     Keys,
-    /// The Help menu at the left pane's foot, open.
+    /// The Help menu under the top bar's help button, open.
     Help,
     /// The Fit button's menu of zooms, open.
     Zoom,

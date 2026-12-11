@@ -241,16 +241,61 @@ pub(crate) fn time_words(st: &mut State, file: usize) -> String {
     }
 }
 
-/// The panel's capture-time line for the frame on screen.
+/// Format a capture timestamp for the Info card header ("Jul 25, 10:08"
+/// for "2026-07-25 10:08:05", with `*` when shifted), returning `time`
+/// unchanged if it does not match.
+pub(crate) fn short_when(time: &str, shifted: bool) -> String {
+    let month = time.get(5..7).and_then(|m| m.parse::<u8>().ok());
+    let day = time.get(8..10).and_then(|d| d.parse::<u8>().ok());
+    let clock = time.get(11..16);
+    let (Some(month), Some(day), Some(clock)) = (month, day, clock) else {
+        return time.to_string();
+    };
+    // A month's short name, for the short time on Info's card
+    let month = match month {
+        1 => tr!("short month" => "Jan"),
+        2 => tr!("short month" => "Feb"),
+        3 => tr!("short month" => "Mar"),
+        4 => tr!("short month" => "Apr"),
+        5 => tr!("short month" => "May"),
+        6 => tr!("short month" => "Jun"),
+        7 => tr!("short month" => "Jul"),
+        8 => tr!("short month" => "Aug"),
+        9 => tr!("short month" => "Sep"),
+        10 => tr!("short month" => "Oct"),
+        11 => tr!("short month" => "Nov"),
+        12 => tr!("short month" => "Dec"),
+        _ => return time.to_string(),
+    };
+    // Info's card, first line: when the frame was taken, short; the
+    // order of month, day, and clock may be changed for the language
+    let when = tr!(
+        "{month} {day}, {clock}",
+        month = month,
+        day = day,
+        clock = clock
+    );
+    if shifted { format!("{when}*") } else { when }
+}
+
+/// The panel's capture-time line for the frame on screen, whole and
+/// short.
 pub(crate) fn show_shot_time(st: &mut State, app: &App) {
-    let words = match st.current {
+    let (words, short) = match st.current {
         Some(c) => {
             let file = st.file_of(c);
-            time_words(st, file)
+            let words = time_words(st, file);
+            let shifted = st
+                .sidecars
+                .get(file)
+                .is_some_and(|s| s.meta.time_shift != 0);
+            let short = short_when(&words, shifted);
+            (words, short)
         }
-        None => String::new(),
+        None => (String::new(), String::new()),
     };
     app.set_shot_time(words.into());
+    app.set_shot_when(short.into());
 }
 
 /// The selection's shift was just written (`set_meta`, or culling's
@@ -724,6 +769,7 @@ mod tests {
         st.sidecars[0].meta.set_time_shift(300);
         show_shot_time(&mut st, &app);
         assert_eq!(app.get_shot_time(), "2026-05-01 10:05:00 (shifted +5:00)");
+        assert_eq!(app.get_shot_when(), "May 1, 10:05*");
     }
 
     fn asked(camera: Option<&str>, shift: i64, count: usize) -> Asked {
@@ -774,5 +820,15 @@ mod tests {
             frame_line(&a)
         );
         assert!(frame_line(&a).contains("the other 2 frames move with it"));
+    }
+
+    /// The card's short time: the month's short name, the day, the
+    /// minute; marked when shifted; and anything else as it came.
+    #[test]
+    fn the_short_time_is_month_day_and_minute() {
+        assert_eq!(short_when("2026-07-25 10:08:05", false), "Jul 25, 10:08");
+        assert_eq!(short_when("2026-01-02 00:01:00", true), "Jan 2, 00:01*");
+        assert_eq!(short_when("", false), "");
+        assert_eq!(short_when("yesterday", false), "yesterday");
     }
 }

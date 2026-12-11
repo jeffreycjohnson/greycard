@@ -261,8 +261,8 @@ fn the_scroll_bar_s_thumb_is_dragged_beside_the_bar() {
     into_lightbox(&app);
     assert!(app.get_lightbox_bar_up());
     assert_eq!(app.get_grid_scroll(), 0.0);
-    let band = app.global::<crate::Theme>().get_scrollbar_band();
-    let x = 1500.0 - band / 2.0;
+    let (band_at, band_sz) = crate::testing::by_id(&app, "GridSheet::band");
+    let x = band_at.x + band_sz.width / 2.0;
     move_to(&app, x, 16.0);
     assert!(app.get_lightbox_bar_up());
     down(&app, x, 16.0);
@@ -568,7 +568,8 @@ fn the_header_keeps_its_words_beside_the_slider_at_1366() {
             Some(p) if l.ends_with(" px") => format!("{}\u{b7} N px", &l[..p]),
             _ => l.to_string(),
         };
-        // The header's top row's words, right of the left pane: each
+        // The header's top row's words, under the top bar and right of
+        // the left pane: each
         // as `sized` names it, its words, its left, and its width.
         let header_texts = |app: &App| -> Vec<(String, String, f32, f32)> {
             crate::testing::settle(app);
@@ -576,7 +577,7 @@ fn the_header_keeps_its_words_beside_the_slider_at_1366() {
             ElementHandle::find_by_element_type_name(app, "Text")
                 .filter(|e| {
                     let p = e.absolute_position();
-                    p.y < 40.0 && p.x >= sheet - 0.5
+                    p.y < crate::testing::TOP_BAR + 40.0 && p.x >= sheet - 0.5
                 })
                 .filter_map(|e| {
                     e.accessible_label().map(|l| {

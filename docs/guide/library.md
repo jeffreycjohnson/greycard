@@ -41,25 +41,16 @@ own and leaves the window alone.
   canvas, for judging a set side by side. Press **L**. See
   [the lightbox](culling.md#the-lightbox).
 
-**Library** and **Loupe** at the top of the left pane switch
-between the grid and the loupe, and the one you are in is lit. In the
-grid, a double-click on a frame, **E**, **Enter**, or **Esc** also go
-to the loupe. (With several frames
-selected, the first **Esc** clears the selection.)
+**Library** and **Develop** in the left module strip (or **Ctrl+1**
+and **Ctrl+2**) switch workspaces. In the grid, a double-click on a
+frame, **E**, **Enter**, or **G** opens Library's loupe (culling);
+**Esc** clears a multi-frame selection, or leaves Library's loupe back
+to the grid.
 
-The loupe has two modes, **Cull** and **Develop**, first in the right
-panel's tab row (Cull, then Develop's tabs): Cull for rating a shoot
-fast, Develop for editing (see
-[Culling mode](culling.md#culling-mode)). The loupe comes back in the
-mode you left it in, and greycard remembers it for the next session.
-The grid has no mode of its own: the rating, flag and label keys, and
-**Move on**, work there whichever mode the loupe is in.
-
-**G** goes from the loupe to the grid, and from the grid back to the
-loupe in the mode you left it in; **E** goes from the grid to the loupe
-the same way. **D** goes straight to Develop, from the grid or the
-loupe. **C** goes from the grid to the loupe in Cull; in the loupe it
-switches between Cull and Develop.
+**G** switches between Library's grid and its culling loupe. **E** opens
+Library's loupe from the grid (or selects the Edit tool in Develop).
+**D** opens Develop from anywhere, and **I** opens and closes the Info
+sidebar (or Develop's Info tab).
 
 In the grid:
 
@@ -90,10 +81,11 @@ Drag the left pane's right edge or the right panel's left edge to
 set its width, and the filmstrip's top edge to set the size of its
 pictures; double-click an edge to put it back. The sizes are kept
 between sessions. **F7** puts the left pane away, **F6** the
-filmstrip, and **F8** the right panel. **Tab** hides all of them
-and brings back the ones it hid, or all three when it hid none; over
-the grid it is the left pane alone. **F11** takes the window full
-screen and back, in any view; on a Mac the window's green button
+filmstrip, and **F8** the right panel. **Tab** hides all of them and brings back the ones it hid, or all
+three when it hid none; over the grid it toggles the left pane and
+Info. **Tab** also hides the edge strips and top bar so the frame
+fills the window, just as in the lightbox. **F11** takes the window
+full screen and back, in any view; on a Mac the window's green button
 does.
 
 ### Thumbnails show the edit
@@ -561,8 +553,8 @@ edits not saved; click it to try again.
 ### A hidden folder instead
 
 If you would rather not see a `.gcd` beside every raw, open
-**Settings...** at the bottom of the left pane (or press **Ctrl+,**)
-and set **Edits go** to **Hidden folder**. Edits then go into a hidden
+**Settings** at the bottom of the left strip (or press **Ctrl+,**) and
+set **Edits go** to **Hidden folder**. Edits then go into a hidden
 `.greycard` folder inside the shoot's folder, which travels with the
 shoot the same way.
 

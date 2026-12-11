@@ -138,6 +138,8 @@ pub(crate) fn reset_onto(
             // too: one write, one revision.
             let written = st.file_at(c).is_some_and(|f| files.contains(&f));
             st.develop.status_kept = None;
+            // As an undo: a finished word up reports what was reset.
+            crate::panel::plate::take_down(st, app);
             take_current_with(st, app, worker, !written);
             moved.push(c);
             moved.sort_unstable();
@@ -182,6 +184,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let recorded = record_panel(&mut st, &app);
             if reset_line(&mut st, c) || recorded {
                 st.develop.status_kept = None;
+                crate::panel::plate::take_down(&mut st, &app);
                 take_current(&mut st, &app, &worker);
             }
         });

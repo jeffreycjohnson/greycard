@@ -28,11 +28,6 @@ gethostname = "1"
 # through them.
 testing = []
 
-[target.'cfg(unix)'.dependencies]
-# The errors a sync gives on a volume that cannot sync. Already in the
-# tree through greycard-ai and greycard-ui.
-libc.workspace = true
-
 [target.'cfg(windows)'.dependencies]
 # For the hidden attribute on the sidecar folder; a leading dot hides
 # nothing on Windows.

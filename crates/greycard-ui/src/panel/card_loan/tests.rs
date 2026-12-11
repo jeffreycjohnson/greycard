@@ -329,3 +329,56 @@ fn an_originals_picture_landing_is_said_once() {
     );
     assert_eq!(freed.lent[0].1, (w * h * 8) as u64);
 }
+
+/// A develop landing on a card with no room for it even reduced to the
+/// floor (issue 195), over a picture of another size up: nothing is
+/// shown, and the new frame's guide and planes are not handed to a
+/// picture they are not of. Before, the planes met the old picture,
+/// which a debug build ends on and a release build draws the masks'
+/// Detail wrong with.
+#[test]
+fn a_picture_the_card_has_no_room_for_hands_no_planes() {
+    let Some((_app, state, _unset)) = window_with_picture() else {
+        return;
+    };
+    let mut st = state.borrow_mut();
+    let before = st.develop.renderer.as_ref().unwrap().developed_size();
+    let (w, h) = (2560usize, 1600usize);
+    assert_ne!(before, Some((w as u32, h as u32)));
+    let image = greycard_core::image::WorkingImage::new(w, h);
+    let planes = crate::detail::DetailPlanes {
+        width: w,
+        height: h,
+        data: vec![half::f16::ZERO; w * h * 4].into(),
+        sharpen: None,
+        sample: None,
+        meta: crate::detail::DetailMeta {
+            airlight: [0.9, 0.86, 0.8],
+            clip_level: 1.0,
+            sharpened: false,
+            pedestal: 0.0,
+        },
+        wants: greycard_edit::DetailWants {
+            texture: true,
+            ..Default::default()
+        },
+    };
+    let landed = crate::panel::deliver::Landed {
+        image: Developed::Halves(Arc::new(greycard_render::halves::Halves::from_image(
+            &image, None,
+        ))),
+        kind: st.develop.drawn_kind,
+        guide: Arc::new(crate::finish::Guide::NONE),
+        planes: Some(Arc::new(planes)),
+        white: crate::worker::WhiteBase::IDENTITY,
+        generation: 7,
+        full: None,
+    };
+    let renderer = st.develop.renderer.as_mut().unwrap();
+    renderer.refuse_uploads_from(Some(1));
+    crate::panel::viewport::picture_up(&mut st.develop, &landed);
+    let renderer = st.develop.renderer.as_ref().unwrap();
+    assert!(renderer.developed().is_none(), "nothing shown");
+    assert!(!renderer.detail_up(), "no planes handed");
+    assert_eq!(st.develop.drawn_generation, 7);
+}

@@ -320,6 +320,7 @@ pub(super) fn merge(
             levels,
             coverage,
             clipped: false,
+            weights: None,
         },
     ))
 }

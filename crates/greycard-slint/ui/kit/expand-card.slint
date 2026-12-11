@@ -1,0 +1,124 @@
+// Two-line expandable card: a title with a right-aligned meta label on the
+// first line, a summary line with a chevron on the second, and a collapsible
+// body separated by a divider.
+
+import { Theme } from "../theme.slint";
+import { NameTip } from "tip.slint";
+
+export component ExpandCard inherits Rectangle {
+    /// Primary label (also the accessible button name).
+    in property <string> title;
+    /// Right-aligned secondary label on the first line (e.g. "Jul 25, 10:08").
+    in property <string> aside;
+    /// Second-line summary text beside the chevron.
+    in property <string> line;
+    in-out property <bool> expanded: false;
+
+    function toggle() {
+        root.expanded = !root.expanded;
+    }
+
+    height: col.preferred-height;
+    background: ta.has-hover ? Theme.raised : Theme.base;
+    animate background { duration: Theme.quick; }
+    border-radius: Theme.radius-sm;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-description: root.line == "" ? root.aside
+        : root.aside == "" ? root.line : root.line + ", " + root.aside;
+    accessible-expandable: true;
+    accessible-expanded: root.expanded;
+    accessible-action-default => { root.toggle(); }
+    accessible-action-expand => { root.toggle(); }
+
+    // The whole card is the button.
+    ta := TouchArea {
+        property <int> downs;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggle(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { self.downs += 1; }
+        }
+    }
+    col := VerticalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        padding-top: Theme.space-1 + 2px;
+        padding-bottom: Theme.space-1 + 2px;
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            title-text := Text {
+                // The card's name.
+                accessible-role: none;
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                // Cut short, the whole title at the pointer.
+                NameTip {
+                    width: 100%;
+                    height: 100%;
+                    name: root.title;
+                    cut: title-text.preferred-width > title-text.width;
+                    row-hover: ta.has-hover;
+                    hover: ta.has-hover && ta.mouse-x >= title-text.x + col.padding-left
+                        && ta.mouse-x < title-text.x + col.padding-left + title-text.width
+                        && ta.mouse-y < title-text.y + col.padding-top + title-text.height;
+                    pointer-x: ta.mouse-x;
+                    pointer-y: ta.mouse-y;
+                    downs: ta.downs;
+                }
+            }
+            if root.aside != "": Text {
+                accessible-role: none;
+                text: root.aside;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-1;
+            Text {
+                // The card's description.
+                accessible-role: none;
+                text: root.line;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Image {
+                accessible-role: none;
+                source: @image-url("../icons/chevron-down.svg");
+                colorize: ta.has-hover ? Theme.text : Theme.text-muted;
+                width: 10px;
+                height: 10px;
+                y: (parent.height - self.height) / 2;
+                transform-rotation: root.expanded ? 180deg : 0deg;
+                animate transform-rotation { duration: Theme.quick; easing: ease-out; }
+            }
+        }
+        // Slint does not allow `@children` inside an `if` block, so collapse
+        // the body by setting `visible: false` (hiding it from rendering and
+        // accessibility) and zero height.
+        body := Rectangle {
+            visible: root.expanded;
+            height: root.expanded ? body-col.preferred-height : 0px;
+            clip: true;
+            body-col := VerticalLayout {
+                y: 0;
+                padding-top: Theme.space-1;
+                spacing: 2px;
+                Rectangle { height: 1px; background: Theme.border; }
+                Rectangle { height: Theme.space-1 - 2px; }
+                @children
+            }
+        }
+    }
+}

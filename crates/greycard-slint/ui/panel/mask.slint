@@ -5,7 +5,7 @@
 
 import { LineEdit } from "std-widgets.slint";
 import { Theme, LabelColumn } from "../theme.slint";
-import { Tips, TipArea, Section, EditSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys } from "../controls.slint";
+import { Tips, TipArea, Section, EditSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, MaskModels } from "../controls.slint";
 
 // The list: Global, then each mask with its switch, the chosen one
 // with its bin; then New mask. It never scrolls with the sections
@@ -55,9 +55,9 @@ export component AdjustmentsList inherits Section {
     // The height between the panel's tab bar and its footer. How many
     // rows show before the list scrolls follows it: as many as leave
     // the sections a view of at least 214 px, about six sliders, from
-    // one to six. On a window 800 px high that is one row, a view of
-    // 214 px where three rows left 154 (issue 157); from 1000 px up,
-    // six. The list gives up rows before the sections' view and the
+    // one to six. With 800 px under the top bar that is one row, a
+    // view of 214 px where three rows left 154 (issue 157); from
+    // 1000 px up, six. The list gives up rows before the sections' view and the
     // footer are squeezed.
     in property <length> room: 1000px;
     property <int> max-rows: 6;
@@ -332,6 +332,11 @@ export component AdjustmentsSection inherits Section {
     in property <[bool]> shape-failed;
     callback retry-shape(int);
     in-out property <int> component;
+    // The shape whose row is under the pointer, or -1: the view shows
+    // it alone in red, whatever Show mask says.
+    in-out property <int> shape-lit: -1;
+    callback shape-lit-changed();
+    changed component-names => { root.shape-lit = -1; root.shape-lit-changed(); }
     in-out property <bool> placing-into;
     in-out property <string> component-kind;
     in property <string> component-heading;
@@ -504,6 +509,14 @@ export component AdjustmentsSection inherits Section {
                             accessible-action-default => { root.component-changed(i); }
                             mouse-cursor: MouseCursor.pointer;
                             clicked => { root.component-changed(i); }
+                            changed has-hover => {
+                                if (self.has-hover) {
+                                    root.shape-lit = i;
+                                } else if (root.shape-lit == i) {
+                                    root.shape-lit = -1;
+                                }
+                                root.shape-lit-changed();
+                            }
                         }
                         HorizontalLayout {
                             padding-left: Theme.space-2;
@@ -1105,6 +1118,7 @@ export component AdjustmentsSection inherits Section {
                         shape-subject := PanelButton {
                             text: @tr("Subject");
                             icon: @image-url("../icons/user-round.svg");
+                            fetches: MaskModels.subject-missing;
                             clicked => { root.add-shape("Subject", root.shape-mode); }
                         }
                         // The Subject model's complement: everything a look
@@ -1112,6 +1126,7 @@ export component AdjustmentsSection inherits Section {
                         shape-background := PanelButton {
                             text: @tr("Background");
                             icon: @image-url("../icons/image.svg");
+                            fetches: MaskModels.subject-missing;
                             clicked => { root.add-shape("Background", root.shape-mode); }
                         }
                     }
@@ -1121,6 +1136,7 @@ export component AdjustmentsSection inherits Section {
                         PanelButton {
                             text: root.component-kind == "Sky" ? @tr("picker" => "Pick") : @tr("Sky");
                             icon: @image-url("../icons/cloud.svg");
+                            fetches: MaskModels.sky-missing;
                             primary: root.placing == "Sky" && root.placing-into;
                             clicked => { root.add-shape("Sky", root.shape-mode); }
                         }
@@ -1147,6 +1163,7 @@ export component AdjustmentsSection inherits Section {
                             }
                             text: @tr("Landscape");
                             icon: @image-url("../icons/mountain.svg");
+                            fetches: MaskModels.sky-missing;
                             clicked => { root.find-landscape(root.shape-mode); }
                             landscape-menu := ContextMenuArea {
                                 width: 0px;
@@ -1166,6 +1183,7 @@ export component AdjustmentsSection inherits Section {
                         PanelButton {
                             text: root.component-kind == "Object" ? @tr("picker" => "Pick") : @tr("Object");
                             icon: @image-url("../icons/mouse-pointer-click.svg");
+                            fetches: MaskModels.object-missing;
                             primary: root.placing == "Object" && root.placing-into;
                             clicked => { root.add-shape("Object", root.shape-mode); }
                         }
@@ -1185,6 +1203,7 @@ export component AdjustmentsSection inherits Section {
                             }
                             text: @tr("People");
                             icon: @image-url("../icons/users-round.svg");
+                            fetches: MaskModels.people-missing;
                             primary: root.placing == "Part";
                             clicked => {
                                 root.menu-opening();

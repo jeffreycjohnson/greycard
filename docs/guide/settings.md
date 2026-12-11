@@ -11,8 +11,8 @@ soft proof profiles, and the export's format and color space. A
 change in either place shows in both. This chapter lists each choice
 in the order the sheet shows it, then where greycard keeps its files.
 
-Open it with **Settings...** at the bottom of the left panel, or press
-**Ctrl+,**. Close it with **Done**, Esc or a click outside. A number
+Open it with **Settings** at the bottom of the left strip, or press
+**Ctrl+,**. Close it with **Done**, Esc, or a click outside. A number
 you typed is taken when you press Enter or close the sheet; anything
 but a whole number puts the field back as it was.
 
@@ -97,6 +97,15 @@ Grading, Tint, and Detail) is folded or open on both at once. The left
 pane's sections are not touched. Turning it on folds nothing until the
 next section opens. A section you open by its title is scrolled into
 view as the others fold: all of it if it fits, else from its title.
+
+#### Hide panel arrows until hovered
+
+Off by default. Each panel has a small arrow on the edge of the
+picture that puts it away or brings it back. On, the arrows are hidden
+until the pointer is over them, whether their panels are showing or
+put away, as all three are after **Tab**. Move the pointer to the
+middle of an edge to find its arrow; **F6**, **F7**, **F8**, and
+**Tab** work as before.
 
 #### Reset section order
 

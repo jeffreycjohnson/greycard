@@ -323,6 +323,12 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            // A shape waiting on its download's answer is no step yet:
+            // declined it goes again (`mask::drop_fresh`), and an undo
+            // must not bring it back. The answer saves what is left.
+            if st.develop.fresh_learned.is_some() && st.sheets.fetch.is_some() {
+                return;
+            }
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
             if save_edit_rested(&mut st, edit)
                 && let Some(c) = st.current
@@ -476,9 +482,7 @@ fn save_edit_with(st: &mut State, edit: Edit, rested: bool) -> bool {
     if !recorded {
         return false;
     }
-    if crate::sidecars::writable(st, c) {
-        crate::sidecars::save_sidecar(st, c);
-    }
+    crate::sidecars::save_sidecar_if_writable(st, c);
     false
 }
 
@@ -508,9 +512,7 @@ pub(crate) fn take_sources(st: &mut State, sources: &[greycard_edit::retouch::Pa
     if !st.line_mut(c).is_some_and(|mut l| l.take_sources(sources)) {
         return false;
     }
-    if crate::sidecars::writable(st, c) {
-        crate::sidecars::save_sidecar(st, c);
-    }
+    crate::sidecars::save_sidecar_if_writable(st, c);
     true
 }
 

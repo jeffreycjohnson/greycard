@@ -821,8 +821,10 @@ fn period_keeps_the_keys_down_to_the_vignettes_amount() {
     // The panel builds the sections in its view: the exposure is
     // found and focused in a tall window, which then gets short.
     let app = crate::testing::window(3);
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        950.0 + crate::testing::TOP_BAR,
+    ));
     let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
     frames(60);

@@ -1135,7 +1135,7 @@ fn laid(
             },
         )?;
         writer.flush()?;
-        writer.get_ref().sync_all()?;
+        greycard_core::fs::sync_file(writer.get_ref(), to, true)?;
         drop(writer);
         Ok(())
     })();

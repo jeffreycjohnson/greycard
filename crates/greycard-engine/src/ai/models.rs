@@ -586,11 +586,12 @@ impl Ai {
             let denoiser = Denoiser::from_store(&store, model, &self.providers)
                 .map_err(|e| NoDenoiser::Failed(e.to_string()))?;
             core_ml_loaded(model.id);
-            self.denoiser_tiling = Some((model.id, denoiser.tiling()));
+            self.denoiser_tiling = Some((model.id, denoiser.tiling(), denoiser.runs()));
             self.denoiser = Some((model.id, denoiser));
             let wants = self.providers.contains(&Provider::CoreMl)
                 && greycard_ai::registry::core_ml_file(model).is_some()
-                && !greycard_ai::denoise::fp32_refused();
+                && !greycard_ai::denoise::fp32_refused()
+                && !greycard_ai::denoise::fp16_off();
             if wants && !had {
                 self.awaiting_fp16 = Some(model.id);
             }
@@ -605,16 +606,19 @@ impl Ai {
             .1)
     }
 
-    /// The tiling the learned denoiser `model` ran at, kept after its
-    /// session is dropped: the disk cache's key, read without loading
-    /// it again.
-    pub fn denoiser_tiling(&self, model: &'static Model) -> Option<greycard_ai::denoise::Tiling> {
+    /// The tiling the learned denoiser `model` ran at, and what on,
+    /// kept after its session is dropped: the disk cache's key, read
+    /// without loading it again.
+    pub fn denoiser_tiling(
+        &self,
+        model: &'static Model,
+    ) -> Option<(greycard_ai::denoise::Tiling, greycard_ai::denoise::Runs)> {
         match &self.denoiser {
-            Some((id, d)) if *id == model.id => Some(d.tiling()),
+            Some((id, d)) if *id == model.id => Some((d.tiling(), d.runs())),
             _ => self
                 .denoiser_tiling
-                .filter(|(id, _)| *id == model.id)
-                .map(|(_, t)| t),
+                .filter(|(id, ..)| *id == model.id)
+                .map(|(_, t, r)| (t, r)),
         }
     }
 }

@@ -463,9 +463,9 @@ impl crate::walk::Models for WorkerModels<'_> {
         if self.ai.denoiser_tiling(model).is_none() {
             self.denoiser(model)?;
         }
-        if let (Some(c), Some(tiling)) = (cache, self.ai.denoiser_tiling(model)) {
+        if let (Some(c), Some((tiling, runs))) = (cache, self.ai.denoiser_tiling(model)) {
             let start = Instant::now();
-            if let Some(rgb) = cached(c, model, tiling, prepared) {
+            if let Some(rgb) = cached(c, model, tiling, runs, prepared) {
                 self.learned = LearnedReport::Cached {
                     seconds: start.elapsed().as_secs_f64(),
                 };
@@ -772,11 +772,12 @@ pub(crate) fn run_tiling(
 /// The learned denoiser's answer for `prepared` kept in `cache` at
 /// `tiling`, or at one of the smaller tiles a card short of it runs at
 /// ([`crate::ai::DENOISE_SMALLER_TILES`]): the same answer, kept under
-/// the tiling it ran at.
+/// the tiling it ran at. `runs` is what it ran on, which keys it too.
 pub(crate) fn cached(
     cache: &greycard_ai::DenoiseCache,
     model: &'static greycard_ai::Model,
     tiling: greycard_ai::denoise::Tiling,
+    runs: greycard_ai::denoise::Runs,
     prepared: &Prepared,
 ) -> Option<Vec<f32>> {
     let smaller = crate::ai::DENOISE_SMALLER_TILES
@@ -787,7 +788,7 @@ pub(crate) fn cached(
         .find_map(|tile| {
             let at = greycard_ai::denoise::Tiling { tile, ..tiling };
             cache.read(
-                greycard_ai::DenoiseCache::key(model, at, prepared),
+                greycard_ai::DenoiseCache::key(model, at, runs, prepared),
                 prepared,
             )
         })
@@ -818,8 +819,17 @@ pub(crate) fn network(
         .noise_model()
         .context("the learned denoiser needs the frame's noise model")?;
     let start = Instant::now();
-    let key = cache.map(|c| (c, greycard_ai::DenoiseCache::key(model, tiling, prepared)));
-    let (rgb, report) = match cache.and_then(|c| cached(c, model, tiling, prepared)) {
+    // Keyed by what it runs on before the run: an answer whose run
+    // turned fp16 off part way is kept as the fp16 run's, every tile of
+    // it checked, and an fp32 run never reads it.
+    let runs = denoiser.runs();
+    let key = cache.map(|c| {
+        (
+            c,
+            greycard_ai::DenoiseCache::key(model, tiling, runs, prepared),
+        )
+    });
+    let (rgb, report) = match cache.and_then(|c| cached(c, model, tiling, runs, prepared)) {
         Some(rgb) => (
             rgb,
             LearnedReport::Cached {
@@ -993,26 +1003,27 @@ mod learned_tests {
         ));
         crate::testing::remove_dir_retry(&dir);
         let cache = greycard_ai::DenoiseCache::at(dir.clone());
+        let cpu = greycard_ai::denoise::Runs::new(false);
         let rgb = vec![0.25f32; prepared.width * prepared.height * 3];
         let put = |tile: usize| {
-            let key = greycard_ai::DenoiseCache::key(model, at(tile), &prepared);
+            let key = greycard_ai::DenoiseCache::key(model, at(tile), cpu, &prepared);
             cache.write(key, &frame, &prepared, &rgb).unwrap();
         };
-        assert!(cached(&cache, model, at(512), &prepared).is_none());
+        assert!(cached(&cache, model, at(512), cpu, &prepared).is_none());
         put(256);
-        assert!(cached(&cache, model, at(512), &prepared).is_some());
-        assert!(cached(&cache, model, at(1024), &prepared).is_some());
-        assert!(cached(&cache, model, at(256), &prepared).is_some());
+        assert!(cached(&cache, model, at(512), cpu, &prepared).is_some());
+        assert!(cached(&cache, model, at(1024), cpu, &prepared).is_some());
+        assert!(cached(&cache, model, at(256), cpu, &prepared).is_some());
         crate::testing::remove_dir_retry(&dir);
         put(512);
-        assert!(cached(&cache, model, at(1024), &prepared).is_some());
+        assert!(cached(&cache, model, at(1024), cpu, &prepared).is_some());
         assert!(
-            cached(&cache, model, at(384), &prepared).is_none(),
+            cached(&cache, model, at(384), cpu, &prepared).is_none(),
             "never a larger tile"
         );
         crate::testing::remove_dir_retry(&dir);
         put(1024);
-        assert!(cached(&cache, model, at(512), &prepared).is_none());
+        assert!(cached(&cache, model, at(512), cpu, &prepared).is_none());
         crate::testing::remove_dir_retry(&dir);
     }
 }

@@ -207,6 +207,10 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, which: Which) {
         app.set_status(tr!("a delete is still under way").into());
         return;
     }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
+        return;
+    }
     // In the export queue's view, Delete takes the chosen frames out of
     // the queue, never their files.
     if st.views.view == crate::roots::View::Queue {
@@ -594,6 +598,10 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     }
     if st.sheets.deleting.is_some() {
         app.set_status(tr!("a delete is still under way").into());
+        return;
+    }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
         return;
     }
     // An edit of the frame on screen still to be written goes to disk

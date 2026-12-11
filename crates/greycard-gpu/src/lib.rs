@@ -60,7 +60,7 @@ mod xtrans;
 
 pub use denoise::DenoiseTerms;
 pub use local_contrast::KernelBuild;
-pub use memory::declined_for_room;
+pub use memory::{Shortage, declined_for_room};
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
 
 #[derive(Debug, thiserror::Error)]

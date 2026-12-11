@@ -2705,6 +2705,10 @@ pub(crate) fn ask_rejects(st: &State, app: &App) {
         app.set_status(tr!("a delete is still under way").into());
         return;
     }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
+        return;
+    }
     let n = reject_count(st);
     if n == 0 {
         app.set_status(tr!("no frames are flagged reject").into());
@@ -2730,6 +2734,10 @@ pub(crate) fn ask_rejects(st: &State, app: &App) {
 pub(crate) fn move_rejects(st: &mut State, app: &App, worker: &Worker) {
     if st.sheets.deleting.is_some() {
         app.set_status(tr!("a delete is still under way").into());
+        return;
+    }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
         return;
     }
     // A batch of sidecars still out lands first, or its renames would
@@ -2930,6 +2938,10 @@ pub(crate) fn show_back(st: &State, app: &App) {
 pub(crate) fn move_back(st: &mut State, app: &App, worker: &Worker) {
     if st.sheets.deleting.is_some() {
         app.set_status(tr!("a delete is still under way").into());
+        return;
+    }
+    if st.sheets.moving.is_some() {
+        app.set_status(tr!("a move is still under way").into());
         return;
     }
     let frames = back_frames(st);
@@ -3411,37 +3423,6 @@ fn apply_filter_said(state: &Rc<Shared>, app: &App, settled: bool, say_errors: b
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // Culling mode: in and out, the compare view, the browser's
     // filter, and the rejects moved out.
-    {
-        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-        // C: from Library (not the lightbox, a view of its own) the
-        // Loupe in Cull, since Cull is a mode of the Loupe; in the Loupe
-        // Cull and Develop in turn.
-        app.on_cull_toggled(move || {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let library = app.get_grid_open() && !app.get_lightbox();
-            // In the Loupe's Cull (or the lightbox over it) C leaves,
-            // with a frame or without one.
-            if !library && cull_mode(&state.borrow()) {
-                to_develop(&mut state.borrow_mut(), &app, &worker);
-                return;
-            }
-            if state.borrow().current.is_none() {
-                app.set_status(tr!("nothing to cull: open a folder").into());
-                return;
-            }
-            if library {
-                app.set_grid_open(false);
-            }
-            // A Cull already on under the grid stays as it is: a
-            // compare it holds is not ended.
-            let mut st = state.borrow_mut();
-            if !cull_mode(&st) {
-                to_cull(&mut st, &app, &worker);
-            }
-        });
-    }
     // Develop: Return or Escape in Cull, the CULLING section's Develop,
     // the Loupe's Develop and the Develop button's way from Library.
     {

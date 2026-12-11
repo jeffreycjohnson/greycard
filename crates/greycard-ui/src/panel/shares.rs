@@ -121,7 +121,7 @@ mod tests {
     fn wheel(app: &App, dy: f32) {
         app.window()
             .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-                position: slint::LogicalPosition::new(8.0, 200.0),
+                position: slint::LogicalPosition::new(app.get_edge_l() + 8.0, 200.0),
                 delta_x: 0.0,
                 delta_y: dy,
             });
@@ -642,17 +642,7 @@ mod tests {
             assert_eq!(picked.get(), 2, "the last folder {dy} px down its {size:?}");
         }
         // Its title's words, inside the fold that says them.
-        let fold = crate::testing::section_part(&app, "SnapshotsSection", "Section::row")
-            .expect("SNAPSHOTS in the left pane");
-        let (top, foot) = (
-            fold.absolute_position().y,
-            fold.absolute_position().y + fold.size().height,
-        );
-        let e = ElementHandle::find_by_element_id(&app, "Section::title-words")
-            .find(|t| {
-                let y = t.absolute_position().y + t.size().height / 2.0;
-                y >= top && y <= foot
-            })
+        let e = crate::testing::section_part(&app, "SnapshotsSection", "Section::title-words")
             .expect("SNAPSHOTS's words");
         let (at, size) = (e.absolute_position(), e.size());
         click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);

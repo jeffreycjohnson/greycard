@@ -104,6 +104,9 @@ pub(crate) struct Tree {
     /// The folder's own folders may have changed: read again at the
     /// next `want`.
     loose_stale: bool,
+    /// Temporary root previewed in FOLDERS while a frame drag hovers over
+    /// another root row (spring-loaded folder tree).
+    spring_root: Option<PathBuf>,
 }
 
 /// The tree of `root`'s folders from the index's counts of the frames
@@ -291,6 +294,9 @@ pub(crate) fn view_for(root: &Path, folder: &Path, deep: bool) -> View {
 /// itself marked. None for all the roots, files from several folders,
 /// or a folder under no root.
 pub(crate) fn shown_for(st: &State) -> Option<(&Path, &Path)> {
+    if let Some(root) = st.views.tree.spring_root.as_deref() {
+        return Some((root, root));
+    }
     match &st.views.view {
         View::Branch { root, folder, .. } => Some((root, folder)),
         View::Roots(Some(r)) => Some((r, r)),
@@ -300,6 +306,30 @@ pub(crate) fn shown_for(st: &State) -> Option<(&Path, &Path)> {
             let root = st.views.library.roots.root_of(dir)?;
             Some((root, dir))
         }
+    }
+}
+
+/// Temporarily preview `root`'s folder tree in FOLDERS while a frame
+/// drag rests over that root row (spring-loaded folder tree).
+pub(crate) fn spring_root(st: &mut State, app: &App, root: &Path) {
+    if root.as_os_str().is_empty() {
+        return;
+    }
+    if st.views.tree.spring_root.as_deref() == Some(root) {
+        return;
+    }
+    st.views.tree.spring_root = Some(root.to_path_buf());
+    app.set_collapsed_folders(false);
+    want(st, app);
+    show(st, app);
+}
+
+/// End any spring-loaded root preview in FOLDERS, restoring the tree
+/// for the currently open view.
+pub(crate) fn clear_spring_root(st: &mut State, app: &App) {
+    if st.views.tree.spring_root.take().is_some() {
+        want(st, app);
+        show(st, app);
     }
 }
 
@@ -834,9 +864,14 @@ fn bring_into_view(st: &State, app: &App, open: Option<&Path>) {
 }
 
 /// The folder of the row shown at `row`.
-fn row_folder(st: &State, row: i32) -> Option<PathBuf> {
+pub(crate) fn row_folder(st: &State, row: i32) -> Option<PathBuf> {
     let row = usize::try_from(row).ok()?;
     st.views.tree.shown.borrow().get(row).cloned()
+}
+
+#[cfg(test)]
+pub(crate) fn push_row_for_test(st: &State, dir: PathBuf) {
+    st.views.tree.shown.borrow_mut().push(dir);
 }
 
 /// The folder of the grid's tile at `tile`.

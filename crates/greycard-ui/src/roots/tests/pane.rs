@@ -554,7 +554,7 @@ fn the_pane_over_the_grid_keeps_the_strip_under_it_from_the_pointer() {
     // In the strip's first cell (12 to 190 across, 564 to 688
     // down), and with the grid up in the pane's left margin, clear
     // of its buttons.
-    let (x, y) = (14.0, 620.0);
+    let (x, y) = (app.get_edge_l() + 14.0, 620.0);
     let press_and_wheel = || {
         crate::testing::click(&app, x, y);
         app.window().dispatch_event(WindowEvent::PointerScrolled {
@@ -952,8 +952,10 @@ fn a_roots_count_changing_moves_nothing_in_the_left_pane() {
     writer.index_tree(&a, &mut |_| {}).unwrap();
     writer.index_tree(&archive, &mut |_| {}).unwrap();
     let app = window(0);
+    // Short enough that the pane scrolls, with every place watched
+    // still in view.
     app.window()
-        .set_size(slint::LogicalSize::new(1200.0, 640.0));
+        .set_size(slint::LogicalSize::new(1200.0, 580.0));
     app.set_grid_open(true);
     let (state, worker) = state_for(&app, Vec::new());
     {
@@ -1018,7 +1020,9 @@ fn a_roots_count_changing_moves_nothing_in_the_left_pane() {
     // Scrolled partway, the pane and the tree's list in it: each holds
     // more than it shows.
     let top = places();
-    wheel(100.0, 300.0, 40.0);
+    // Over All roots, not a list that scrolls itself.
+    let all = held[0].absolute_position();
+    wheel(all.x + 40.0, all.y + 10.0, 40.0);
     let before = places();
     assert!(
         before[0] < top[0] - 10.0,

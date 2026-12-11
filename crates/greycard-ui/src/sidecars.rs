@@ -31,6 +31,9 @@ pub(crate) fn write_sidecar(st: &mut State, c: usize) {
 /// written either way.
 pub(crate) fn write_file(st: &mut State, file: usize) {
     if !file_writable(st, file) {
+        if crate::panel::move_frames::held_file(st, file) {
+            crate::panel::move_frames::mark_dirty(st, file);
+        }
         return;
     }
     // Saved here, it is no longer a batch's to save.
@@ -90,6 +93,22 @@ pub(crate) fn write_files(st: &mut State, files: &[usize]) {
 /// [`save_file`] of cell `c`'s file.
 pub(crate) fn save_sidecar(st: &mut State, c: usize) -> bool {
     st.file_at(c).is_some_and(|file| save_file(st, file))
+}
+
+/// Save cell `c`'s sidecar when writable, or mark its file dirty when
+/// held by an in-flight move so [`crate::panel::move_frames::land`]
+/// flushes the edit once the file reaches its destination.
+pub(crate) fn save_sidecar_if_writable(st: &mut State, c: usize) -> bool {
+    if writable(st, c) {
+        save_sidecar(st, c)
+    } else {
+        if let Some(file) = st.file_at(c)
+            && crate::panel::move_frames::held_file(st, file)
+        {
+            crate::panel::move_frames::mark_dirty(st, file);
+        }
+        false
+    }
 }
 
 /// Write file `file`'s sidecar where it lives: for a frame the window
@@ -199,6 +218,7 @@ pub(crate) fn writable(st: &State, c: usize) -> bool {
 pub(crate) fn file_writable(st: &State, file: usize) -> bool {
     st.window.write_sidecars
         && !crate::panel::delete::held_file(st, file)
+        && !crate::panel::move_frames::held_file(st, file)
         && st.from_row.get(file).is_none_or(|r| r.read)
         && st.sidecars.get(file).is_none_or(|s| !s.read_only())
 }

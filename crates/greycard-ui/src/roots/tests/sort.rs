@@ -143,7 +143,7 @@ fn every_root_reads_by_capture_time_and_a_sort_keeps_the_frame_on_screen() {
 
     // Culling's arrows walk the list in the order chosen, and Home and
     // End go to its ends.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(state.borrow().culling.cull.is_some());
     crate::testing::press(&app, Key::RightArrow);
     assert_eq!(on_screen(&state.borrow()).as_deref(), Some("IMG_0002.tif"));

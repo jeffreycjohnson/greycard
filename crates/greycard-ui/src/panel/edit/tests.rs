@@ -236,8 +236,8 @@ fn one_section_open_folds_the_tabs_others() {
     settle(&app);
     assert!(read_folds(&app).iter().any(|f| f == "grain"));
 
-    // METADATA opened in the grid's pane shares its fold with the
-    // panel's, which the grid covers: the panel behind stays.
+    // METADATA opened in Library's right sidebar shares its fold with
+    // the Develop Info tab's, not the Develop Edit tab's sections.
     app.set_collapsed_grain(false);
     settle(&app);
     assert!(app.get_collapsed_metadata());
@@ -248,20 +248,20 @@ fn one_section_open_folds_the_tabs_others() {
     assert!(!app.get_collapsed_metadata());
     assert!(
         !app.get_collapsed_grain(),
-        "the grid's METADATA folded the panel"
+        "Library's METADATA folded the panel"
     );
-    // Back in Develop, an opening folds as before.
+    // Back in Develop, an opening folds Develop's sections, not METADATA.
     app.set_grid_open(false);
     settle(&app);
     app.set_collapsed_light(false);
     settle(&app);
-    assert!(app.get_collapsed_grain() && app.get_collapsed_metadata());
+    assert!(app.get_collapsed_grain() && !app.get_collapsed_metadata());
 }
 
 /// One section open at a time over a fold two tabs share: LIGHT
 /// opened on a mask folds Develop's SHARPEN, unmade there, so
-/// Develop comes back with LIGHT alone open (issue 143); METADATA
-/// opened on Cull folds LIGHT the same way.
+/// Develop comes back with LIGHT alone open (issue 143), and the
+/// other way round.
 #[test]
 fn a_fold_two_tabs_share_folds_the_other_tabs_sections() {
     use crate::testing::{click, settle};
@@ -303,16 +303,8 @@ fn a_fold_two_tabs_share_folds_the_other_tabs_sections() {
     settle(&app);
     assert_eq!(open(), ["light"], "Develop shows one open");
 
-    app.set_panel_tab("Cull".into());
-    settle(&app);
-    app.set_collapsed_metadata(false);
-    settle(&app);
-    app.set_panel_tab("Develop".into());
-    settle(&app);
-    assert_eq!(open(), ["metadata"], "Develop shows one open");
-
     // And back the other way: LIGHT opened on Develop folds the
-    // mask's MASK, METADATA opened on Develop Cull's CULLING.
+    // mask's MASK.
     app.set_panel_tab("Masks".into());
     settle(&app);
     app.set_collapsed_mask(false);
@@ -323,18 +315,6 @@ fn a_fold_two_tabs_share_folds_the_other_tabs_sections() {
     app.set_panel_tab("Masks".into());
     settle(&app);
     assert_eq!(open(), ["light"], "Masks shows one open");
-
-    app.set_panel_tab("Cull".into());
-    settle(&app);
-    app.set_collapsed_culling(false);
-    settle(&app);
-    app.set_panel_tab("Develop".into());
-    settle(&app);
-    app.set_collapsed_metadata(false);
-    settle(&app);
-    app.set_panel_tab("Cull".into());
-    settle(&app);
-    assert_eq!(open(), ["metadata"], "Cull shows one open");
 }
 
 /// A window for one section open at a time over the Masks tab: every
@@ -1371,6 +1351,7 @@ fn the_lightbox_in_and_out_keeps_the_panels_scroll() {
             let app = window(3);
             app.window().set_size(slint::LogicalSize::new(w, h));
             let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+            app.set_library_right_away(false);
             app.set_grid_open(true);
             for (_, _, set) in FOLDS {
                 set(&app, false);

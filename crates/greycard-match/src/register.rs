@@ -22,6 +22,7 @@
 //! clearly better, so the search stays linear.
 
 use crate::color::{decode3, luminance, srgb_encode};
+use rayon::prelude::*;
 
 /// An RGB picture in encoded sRGB, rows top down.
 #[derive(Debug, Clone, PartialEq)]
@@ -460,11 +461,23 @@ pub fn register(render: &Picture, jpeg: &Picture) -> Registration {
             .max()
             .unwrap_or(0)
             .max(8);
+        // Every placement scored across the threads, then the best
+        // picked in the order the scales and shifts are listed, as one
+        // loop through them picks it: the first of the highest, the
+        // same placement to the bit whatever the threads.
+        let scores: Vec<Vec<f32>> = scales
+            .par_iter()
+            .map(|&s| {
+                let warped = j_small.warp_to(r_small.width, r_small.height, s, 0.0, 0.0);
+                shifts
+                    .par_iter()
+                    .map(|&(dy, dx)| ncc_shifted(&warped, &r_small, dy, dx, margin, step))
+                    .collect()
+            })
+            .collect();
         let mut cand: Option<Registration> = None;
-        for &s in &scales {
-            let warped = j_small.warp_to(r_small.width, r_small.height, s, 0.0, 0.0);
-            for &(dy, dx) in &shifts {
-                let c = ncc_shifted(&warped, &r_small, dy, dx, margin, step);
+        for (&s, row) in scales.iter().zip(&scores) {
+            for (&(dy, dx), &c) in shifts.iter().zip(row) {
                 if cand.is_none_or(|b| c > b.ncc) {
                     cand = Some(Registration {
                         scale: s,
@@ -659,6 +672,31 @@ mod tests {
             }
         }
         Picture::new(jw, jh, data)
+    }
+
+    /// The search across the threads lands where one thread does, to
+    /// the bit: the scores are the same function at each placement,
+    /// and the pick goes through them in the listed order either way.
+    #[test]
+    fn the_search_across_threads_is_the_search_on_one() {
+        let render = scene(1365, 2048);
+        let jpeg = jpeg_of(1.02, 4.0, -3.0);
+        let on = |threads: usize| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| register(&render, &jpeg))
+        };
+        let one = on(1);
+        for threads in [2, 5, 8] {
+            let many = on(threads);
+            assert_eq!(
+                [one.scale, one.dy, one.dx, one.ncc].map(f32::to_bits),
+                [many.scale, many.dy, many.dx, many.ncc].map(f32::to_bits),
+                "{threads} threads: {many:?} against {one:?}"
+            );
+        }
     }
 
     /// Every pixel of `p` through `curve` on linear light.

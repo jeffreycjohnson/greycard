@@ -821,8 +821,8 @@ fn sync_now(
                 crate::panel::plate::stash(&mut st, said);
                 return;
             }
-        } else if recorded && !wrote_file_of(&st, &synced, c) && crate::sidecars::writable(&st, c) {
-            crate::sidecars::save_sidecar(&mut st, c);
+        } else if recorded && !wrote_file_of(&st, &synced, c) {
+            crate::sidecars::save_sidecar_if_writable(&mut st, c);
         }
     }
     crate::panel::plate::say(&mut st, app, said);

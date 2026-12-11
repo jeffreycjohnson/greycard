@@ -710,7 +710,10 @@ mod tests {
         press(&app, Key::Escape);
         assert!(!app.get_lightbox());
         assert!(app.get_grid_open(), "Escape leaves to the grid");
-        assert!(!app.get_left_hidden() && !app.get_right_hidden() && !app.get_strip_hidden());
+        // The grid keeps its own sidebar folds: the left pane open, Info
+        // closed as it starts, and the filmstrip as before.
+        assert!(!app.get_left_hidden() && !app.get_strip_hidden());
+        assert!(app.get_right_hidden());
         assert!(state.borrow().culling.lightbox.is_none());
         // From the grid, with the left pane put away: kept so.
         app.set_left_hidden(true);
@@ -718,7 +721,7 @@ mod tests {
         assert!(app.get_lightbox());
         press(&app, "g");
         assert!(!app.get_lightbox() && app.get_grid_open());
-        assert!(app.get_left_hidden() && !app.get_right_hidden());
+        assert!(app.get_left_hidden() && app.get_right_hidden());
         press(&app, "l");
         press(&app, "l");
         assert!(!app.get_lightbox() && app.get_grid_open());
@@ -1265,8 +1268,15 @@ mod tests {
         assert!(!app.get_lightbox_loupe());
         press(&app, Key::Escape);
         assert!(!app.get_lightbox());
-        assert_eq!(hidden(&app), (true, true, true), "as before the lightbox");
+        settle(&app);
+        assert_eq!(hidden(&app), (false, true, true), "Library's own");
         app.set_grid_open(false);
+        settle(&app);
+        assert_eq!(
+            hidden(&app),
+            (true, true, true),
+            "Develop's as before the lightbox"
+        );
         press(&app, Key::Tab);
         assert_eq!(
             hidden(&app),

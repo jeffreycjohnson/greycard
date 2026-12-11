@@ -1641,7 +1641,7 @@ fn a_preset_click_in_culling_saves_the_open_frames_sidecar() {
         let on_disk = Sidecar::path_in(&files[0], greycard_edit::Placement::Folder);
 
         app.invoke_select(0);
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(&app);
         assert!(state.borrow().culling.cull.is_some(), "{tag}");
         // The set is made once the frame is open: opening it
         // makes the set that frame alone.
@@ -1715,7 +1715,7 @@ fn a_preset_click_in_culling_on_a_fresh_dr400_frame_keeps_its_lift() {
         preset,
     }];
     app.invoke_select(0);
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(state.borrow().culling.cull.is_some());
     app.invoke_preset_applied(0);
     {
@@ -2724,7 +2724,7 @@ fn a_paste_in_culling_goes_onto_the_sidecars_and_stays_in_culling() {
         st.sidecars[2].record(edit);
     }
     app.invoke_select(0);
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(state.borrow().culling.cull.is_some());
     // In culling the copy is the sidecar's, not the panel's.
     state.borrow_mut().current = Some(2);
@@ -3882,8 +3882,11 @@ fn the_panels_sync_button_opens_the_sheet_on_the_selection() {
     assert_eq!(chosen_frames(&state.borrow()), vec![1, 3, 4]);
     assert_eq!(crate::testing::count_id(&app, "PanelHead::sync-button"), 1);
     let (at, size) = crate::testing::by_id(&app, "PanelHead::sync-button");
-    // In the panel's head, on the right, above the tabs.
-    assert!(at.x > 1500.0 - crate::panel::sizes::RIGHT, "{at:?}");
+    // In the panel's head, on the right, left of the tool strip.
+    assert!(
+        at.x > 1500.0 - app.get_edge_r() - crate::panel::sizes::RIGHT,
+        "{at:?}"
+    );
     click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     assert!(app.get_sync_open());
     assert!(!app.get_sync_paste());

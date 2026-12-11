@@ -103,40 +103,6 @@ msgstr "全部下載"
 msgid "Queued for export, shown as it will export. Edit it from its folder."
 msgstr "已排入匯出佇列，顯示的是匯出後的樣子。請到它所在的資料夾中編輯。"
 
-#. The Loupe's mode button at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint
-msgid "Cull"
-msgstr "挑片"
-
-#: crates/greycard-slint/ui/app.slint
-msgid "Cull mode"
-msgstr "挑片模式"
-
-#. Develop, Crop, Masks, and Retouch
-#: crates/greycard-slint/ui/app.slint
-msgid "Panel tabs"
-msgstr "面板分頁"
-
-#. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint
-msgid "Crop"
-msgstr "裁切"
-
-#. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint
-msgid "Develop"
-msgstr "編修"
-
-#. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint
-msgid "Masks"
-msgstr "遮色片"
-
-#. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint
-msgid "Retouch"
-msgstr "修飾"
-
 #. View menu
 #: crates/greycard-slint/ui/app.slint
 msgid "Full screen"
@@ -157,21 +123,6 @@ msgstr "匯出..."
 msgid "Stop export"
 msgstr "停止匯出"
 
-#. View menu
-#: crates/greycard-slint/ui/app.slint
-msgid "Right panel"
-msgstr "右側面板"
-
-#. View menu
-#: crates/greycard-slint/ui/app.slint
-msgid "Hide panel"
-msgstr "隱藏面板"
-
-#. View menu
-#: crates/greycard-slint/ui/app.slint
-msgid "Show panel"
-msgstr "顯示面板"
-
 #. View menu: the filmstrip
 #: crates/greycard-slint/ui/app.slint
 msgid "Filmstrip"
@@ -191,24 +142,6 @@ msgstr "顯示底片列"
 #: crates/greycard-slint/ui/app.slint
 msgid "{} to"
 msgstr "{}到"
-
-#. The view button at the top left: the grid
-#: crates/greycard-slint/ui/app.slint
-msgid "Library"
-msgstr "圖庫"
-
-#: crates/greycard-slint/ui/app.slint
-msgid "Library view"
-msgstr "圖庫檢視"
-
-#. The view button at the top left: one frame
-#: crates/greycard-slint/ui/app.slint
-msgid "Loupe"
-msgstr "放大檢視"
-
-#: crates/greycard-slint/ui/app.slint
-msgid "Loupe view"
-msgstr "放大檢視"
 
 #. File menu
 #: crates/greycard-slint/ui/app.slint
@@ -243,44 +176,17 @@ msgstr "從記憶卡或資料夾..."
 msgid "A Lightroom catalog..."
 msgstr "Lightroom 目錄..."
 
-#. Help menu: a newer version is out; {} is its number
-#: crates/greycard-slint/ui/app.slint
-msgid "{} is available"
-msgstr "{} 已推出"
-
-#. Help menu: under the version note
-#: crates/greycard-slint/ui/app.slint
-msgid "Not now: do not offer {} again"
-msgstr "以後再說：不再提示 {}"
-
-#: crates/greycard-slint/ui/app.slint
-msgid "Settings..."
-msgstr "設定..."
-
-#: crates/greycard-slint/ui/app.slint
-msgid "Help"
-msgstr "說明"
-
-#: crates/greycard-slint/ui/app.slint
-msgid "Help menu"
-msgstr "說明選單"
-
-#. Help menu: the keys sheet, with the key that opens it
-#: crates/greycard-slint/ui/app.slint
-msgid "Keys (?)"
-msgstr "快速鍵 (?)"
-
-#: crates/greycard-slint/ui/app.slint
-msgid "User guide"
-msgstr "使用者指南"
-
-#: crates/greycard-slint/ui/app.slint
-msgid "Report a problem..."
-msgstr "回報問題..."
-
 #: crates/greycard-slint/ui/app.slint
 msgid "Left panel"
 msgstr "左側面板"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Hide panel"
+msgstr "隱藏面板"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Show panel"
+msgstr "顯示面板"
 
 #. Escape and the panel's Stop export are the same stop.
 #: crates/greycard-slint/ui/app.slint
@@ -294,6 +200,16 @@ msgstr "關閉"
 #: crates/greycard-slint/ui/app.slint
 msgid "Cancel"
 msgstr "取消"
+
+#. Left module strip landmark for screen readers
+#: crates/greycard-slint/ui/app.slint
+msgid "Modules"
+msgstr ""
+
+#. Right tool strip landmark for screen readers
+#: crates/greycard-slint/ui/app.slint
+msgid "Tools"
+msgstr ""
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Search apps"
@@ -314,6 +230,23 @@ msgstr "沒有符合的封存。"
 #: crates/greycard-slint/ui/app.slint
 msgid "Edit in"
 msgstr "外部編輯"
+
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+msgid "Move {n} frame to {}"
+msgid_plural "Move {n} frames to {}"
+msgstr[0] "將 {n} 張相片移回 {}"
+
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+msgid "Move {n} frame"
+msgid_plural "Move {n} frames"
+msgstr[0] "{n} 張相片"
+
+#: crates/greycard-slint/ui/kit/button.slint
+#, fuzzy
+msgid "Its model is downloaded first"
+msgstr "未下載人物模型"
 
 #. Spoken by a screen reader: a scroll bar
 #: crates/greycard-slint/ui/kit/scroll.slint
@@ -686,6 +619,11 @@ msgstr "裁切"
 
 #. Crop section: the button that leaves the crop
 #: crates/greycard-slint/ui/panel/crop.slint
+msgid "Crop"
+msgstr "裁切"
+
+#. Crop section: the button that leaves the crop
+#: crates/greycard-slint/ui/panel/crop.slint
 msgid "Done"
 msgstr "完成"
 
@@ -976,6 +914,10 @@ msgstr "刪除選取項目..."
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid "Delete rejects folder..."
 msgstr "刪除排除資料夾..."
+
+#: crates/greycard-slint/ui/panel/cull.slint
+msgid "Develop"
+msgstr "編修"
 
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "CURVES"
@@ -1855,6 +1797,17 @@ msgstr "以其他應用程式編輯..."
 msgid "All apps..."
 msgstr "所有應用程式..."
 
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Move {n} frame to folder..."
+msgid_plural "Move {n} frames to folder..."
+msgstr[0] "將 {n} 張相片移回 {}"
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Move to folder..."
+msgstr "到此資料夾："
+
 #. Frame menu: {} is Back up or Bring back, then an archive's name
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "{} to {}..."
@@ -2528,6 +2481,10 @@ msgid_plural ""
 msgstr[0] ""
 "輸入的內容會套用到所選的全部 {n} 張相片；呈灰色的字詞只在其中部分相片上。"
 
+#: crates/greycard-slint/ui/panel/move-confirm-sheet.slint
+msgid "Move"
+msgstr "移動"
+
 #: crates/greycard-slint/ui/panel/navigator.slint
 msgid "NAVIGATOR"
 msgstr "導覽器"
@@ -2634,10 +2591,6 @@ msgstr "移動排除的相片？"
 #: crates/greycard-slint/ui/panel/rejects-sheet.slint
 msgid "Nothing is deleted; Move back undoes it."
 msgstr "不刪除任何檔案；「移回」可以復原。"
-
-#: crates/greycard-slint/ui/panel/rejects-sheet.slint
-msgid "Move"
-msgstr "移動"
 
 #: crates/greycard-slint/ui/panel/retouch.slint
 msgid "RETOUCH"
@@ -2753,6 +2706,11 @@ msgstr "+ 加入此資料夾"
 msgid "+ Add a root..."
 msgstr "+ 加入根資料夾..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "復原"
@@ -2826,6 +2784,11 @@ msgstr "編輯"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Interface"
 msgstr "介面"
+
+#. Settings: the category names on the sheet's left
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Library"
+msgstr "圖庫"
 
 #. Settings: the category names on the sheet's left
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -2919,6 +2882,11 @@ msgstr "在 200% 以上顯示實際像素"
 msgid "One section open at a time"
 msgstr "一次只展開一個區段"
 
+#. show only under the pointer
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Hide panel arrows until hovered"
+msgstr ""
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"
@@ -2949,6 +2917,10 @@ msgstr "上次的資料夾"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Start view"
 msgstr "啟動檢視"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Loupe"
+msgstr "放大檢視"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "GRID"
@@ -3136,6 +3108,10 @@ msgid "An uncropped frame's crop opens at the frame's own shape."
 msgstr "未裁切相片的裁切框依相片本身的形狀開啟。"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Retouch"
+msgstr "修飾"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Restores removed built-in presets."
 msgstr "還原已移除的內建預設集。"
 
@@ -3302,6 +3278,43 @@ msgstr "相機本身的時間會保留：「清除偏移」可回到該時間。
 #: crates/greycard-slint/ui/panel/time-shift-sheet.slint
 msgid "Clear shift"
 msgstr "清除偏移"
+
+#. Top bar landmark for screen readers
+#: crates/greycard-slint/ui/panel/top-bar.slint
+#, fuzzy
+msgid "Top bar"
+msgstr "右上"
+
+#. Top bar update popup: a newer version is available; {} is its version
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "{} is available"
+msgstr "{} 已推出"
+
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Help"
+msgstr "說明"
+
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Help menu"
+msgstr "說明選單"
+
+#. Top bar update popup: dismisses the version notice
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Not now: do not offer {} again"
+msgstr "以後再說：不再提示 {}"
+
+#. Help menu: opens the keyboard shortcuts sheet
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Keys (?)"
+msgstr "快速鍵 (?)"
+
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "User guide"
+msgstr "使用者指南"
+
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Report a problem..."
+msgstr "回報問題..."
 
 #. The word over the stand-in picture while the frame develops
 #: crates/greycard-slint/ui/panel/viewport.slint
@@ -3539,6 +3552,12 @@ msgstr "顆粒"
 #: crates/greycard-ui/src/carry.rs
 msgid "Camera profile"
 msgstr "相機描述檔"
+
+#. Tool strip: Local adjustment masks
+#: crates/greycard-ui/src/carry.rs crates/greycard-ui/src/panel/models.rs
+#: crates/greycard-ui/src/sidebars.rs
+msgid "Masks"
+msgstr "遮色片"
 
 #. Sync sheet: the color mixer's parts
 #: crates/greycard-ui/src/carry.rs
@@ -3794,7 +3813,7 @@ msgstr "所有相片"
 msgid "{} or {last}"
 msgstr "{} 或 {last}"
 
-#: crates/greycard-ui/src/import.rs
+#: crates/greycard-ui/src/import.rs crates/greycard-ui/src/move_frames.rs
 msgid "{} is not a folder"
 msgstr "{} 不是資料夾"
 
@@ -3993,12 +4012,26 @@ msgid "Library (the grid), and back to the Loupe as it was left"
 msgstr "圖庫（格點），再按一次返回離開時的放大檢視"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "The Loupe (one frame), in the mode it was left in: Cull or Develop"
-msgstr "放大檢視（單張相片），保持離開時的模式：挑片或編修"
+msgid "In Library, the Loupe on one frame; in Develop, the Edit tool"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Develop: the Loupe with the edit panel"
 msgstr "編修：附編輯面板的放大檢視"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Library, as it was left: the grid or Cull"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Develop, on the open frame"
+msgstr "為相片新增版本"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Info: the frame's metadata, and back"
+msgstr "顯示相片原來的樣子，再按一次返回"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "The lightbox, and back"
@@ -4007,10 +4040,6 @@ msgstr "燈箱，再按一次返回"
 #: crates/greycard-ui/src/keys.rs
 msgid "In the lightbox, the rating, flag, and label on the tiles, or not"
 msgstr "在燈箱中，顯示或隱藏圖塊上的星等、旗標和色標"
-
-#: crates/greycard-ui/src/keys.rs
-msgid "Cull; in the Loupe, Cull or Develop in turn"
-msgstr "挑片；在放大檢視中，在挑片和編修之間切換"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "In Cull, compare two or four frames"
@@ -4028,9 +4057,10 @@ msgstr ""
 "在格點中放大或縮小圖塊；在燈箱中每列減少或增加相片；在放大檢視中放大或縮小"
 
 #: crates/greycard-ui/src/keys.rs
+#, fuzzy
 msgid ""
 "Hide the panels and the filmstrip, and bring them back (in the grid, the "
-"left pane)"
+"sidebars; in the lightbox, the left pane)"
 msgstr "隱藏面板和底片列，再按一次還原（在格點中為左側窗格）"
 
 #: crates/greycard-ui/src/keys.rs
@@ -4057,6 +4087,11 @@ msgstr "符合視窗時在影像周圍加一圈畫布襯邊，或不加"
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "在放大檢視中，陰影和亮部剪裁警告"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "顯示相片原來的樣子，再按一次返回"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""
@@ -4143,6 +4178,10 @@ msgid "Crop, and Done"
 msgstr "裁切，及「完成」"
 
 #: crates/greycard-ui/src/keys.rs
+msgid "Retouch: heal, clone, and fill, and back"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
 msgid "White balance from a neutral patch: the pipette"
 msgstr "從中性色塊取白平衡：滴管"
 
@@ -4165,6 +4204,11 @@ msgstr "筆刷羽化，減少和增加"
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush opacity, less and more"
 msgstr "筆刷不透明度，降低和提高"
+
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
@@ -4317,6 +4361,56 @@ msgstr "圖庫索引無法使用：{e}"
 #: crates/greycard-ui/src/library.rs
 msgid "{name} isn't reachable; showing its last indexed frames"
 msgstr "{name} 無法存取；顯示上次編入索引的相片"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "{} does not exist"
+msgstr "{} 已不存在"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "no file name"
+msgstr "沒有檔名"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is in this folder already"
+msgstr "它已在排除資料夾中"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is a link"
+msgstr "{} 是連結"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is not a file"
+msgstr "{} 不是檔案"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{} is in {} already"
+msgstr "{} 已在 {} 中"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{owner} there answers to {} too"
+msgstr "那裡的 {owner} 也使用 {} 這個名稱"
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "{name} cannot be removed from source ({why})"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "source could not be removed ({why})"
+msgstr "無法移動排除的相片：{why}"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{} (it cannot be read)"
+msgstr "{}（無法讀取）"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "read-only"
+msgstr "僅限 RAW"
 
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "backing up to {label}: {done} of {total}"
@@ -5338,6 +5432,11 @@ msgid "without the model the engine's own denoise stands in"
 msgstr "沒有模型時，由引擎內建的降噪代替"
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+msgid "without the model the shape is not added"
+msgstr "沒有模型時，該形狀不選取任何區域"
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the shape masks nothing"
 msgstr "沒有模型時，該形狀不選取任何區域"
 
@@ -5832,8 +5931,16 @@ msgid_plural "a rejects folder in each of the {n} folders they are in"
 msgstr[0] "它們所在的 {n} 個資料夾中各自的排除資料夾"
 
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/delete.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 #: crates/greycard-ui/src/panel/versions.rs
 msgid "a delete is still under way"
+msgstr "刪除仍在進行中"
+
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/delete.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
+#: crates/greycard-ui/src/panel/versions.rs
+#, fuzzy
+msgid "a move is still under way"
 msgstr "刪除仍在進行中"
 
 #: crates/greycard-ui/src/panel/cull.rs
@@ -5851,16 +5958,19 @@ msgid "the rejects could not be moved: {why}"
 msgstr "無法移動排除的相片：{why}"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "moved {n} frame{companions} and {sidecars} to {folder}"
 msgid_plural "moved {n} frames{companions} and {sidecars} to {folder}"
 msgstr[0] "已將 {n} 張相片{companions}和 {sidecars}移到 {folder}"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} left where it was ({why})"
 msgid_plural "; {n} left where they were ({why}; the log has each)"
 msgstr[0] "；{n} 張留在原處（{why}；記錄檔中有每一項）"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} camera JPEG stayed behind its raw ({name}: {why})"
 msgid_plural "; {n} camera JPEGs stayed behind their raws ({name}: {why})"
 msgstr[0] "；{n} 張相機 JPEG 未隨其 RAW 檔案移動（{name}：{why}）"
@@ -6911,6 +7021,11 @@ msgid "pictures are being deleted; rename the look when that is done"
 msgstr "正在刪除相片；請在完成後再重新命名風格"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
+#, fuzzy
+msgid "pictures are being moved; rename the look when that is done"
+msgstr "正在刪除相片；請在完成後再重新命名風格"
+
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "the camera match is running; rename the look when it is done"
 msgstr "相機比對正在執行；請在完成後再重新命名風格"
 
@@ -7333,6 +7448,111 @@ msgstr "現在"
 #: crates/greycard-ui/src/panel/models.rs
 msgid "As needed"
 msgstr "需要時"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "finishing the move... the window closes once it has landed"
+msgstr "正在完成 {}...匯入完成後視窗會關閉"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved out of an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved into an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "destination is outside the library roots"
+msgstr "目標 {} 位於記憶卡上（{}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "Move {n} frame to another drive?"
+msgid_plural "Move {n} frames to another drive?"
+msgstr[0] "將 {n} 張相片移出佇列？"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid ""
+"Moving across drives copies and verifies each file before removing the "
+"original, and cannot be undone."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "move canceled"
+msgstr "已取消匯入"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "no frame to move"
+msgstr "沒有可比較的相片"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "choosing a folder to move to..."
+msgstr "正在選擇要開啟的資料夾..."
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "Move to folder"
+msgstr "到此資料夾："
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "that folder is offline"
+msgstr "沒有開啟的資料夾"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "moving {done} of {total} frames..."
+msgstr "正在匯入第 {} 張，共 {total} 張：{name}"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "moving {n} frame..."
+msgid_plural "moving {n} frames..."
+msgstr[0] "正在匯入 {n} 張相片..."
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "the move could not be started; nothing was moved"
+msgstr "無法開始移除；未移除任何內容"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "the move stopped on an error"
+msgstr "已在瀏覽器中開啟指南"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "nothing moved"
+msgstr "未移回任何相片"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "; {n} sidecar stayed behind ({name}: {why})"
+msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
+msgstr[0] "；{n} 張相機 JPEG 未隨其 RAW 檔案移動（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "; {n} source file stayed behind ({name}: {why})"
+msgid_plural "; {n} source files stayed behind ({name}: {why})"
+msgstr[0] "；{n} 張相機 JPEG 未隨其 RAW 檔案移動（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid ""
+"; {n} file stayed at the destination after rollback failed ({name}: {why})"
+msgid_plural ""
+"; {n} files stayed at the destination after rollback failed ({name}: {why})"
+msgstr[0] "；{n} 張相機 JPEG 未隨其 RAW 檔案移動（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; stopped early"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/parts.rs
 msgid "{label} is not on the People menu"
@@ -7910,6 +8130,77 @@ msgid "{now} (shifted {})"
 msgstr "{now}（偏移 {}）"
 
 #: crates/greycard-ui/src/panel/time_shift.rs
+msgctxt "short month"
+msgid "Jan"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+msgctxt "short month"
+msgid "Feb"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+#, fuzzy
+msgctxt "short month"
+msgid "Mar"
+msgstr "製造商"
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+msgctxt "short month"
+msgid "Apr"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+#, fuzzy
+msgctxt "short month"
+msgid "May"
+msgstr "日期"
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+msgctxt "short month"
+msgid "Jun"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+msgctxt "short month"
+msgid "Jul"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+msgctxt "short month"
+msgid "Aug"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+#, fuzzy
+msgctxt "short month"
+msgid "Sep"
+msgstr "設為"
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+#, fuzzy
+msgctxt "short month"
+msgid "Oct"
+msgstr "輸出"
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+#, fuzzy
+msgctxt "short month"
+msgid "Nov"
+msgstr "現在"
+
+#: crates/greycard-ui/src/panel/time_shift.rs
+msgctxt "short month"
+msgid "Dec"
+msgstr ""
+
+#. Info's card, first line: when the frame was taken, short; the
+#. order of month, day, and clock may be changed for the language
+#: crates/greycard-ui/src/panel/time_shift.rs
+msgid "{month} {day}, {clock}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/time_shift.rs
 msgid "{name}: capture time shifted"
 msgstr "{name}：拍攝時間已調整"
 
@@ -8263,22 +8554,6 @@ msgstr "它已在排除資料夾中"
 #: crates/greycard-ui/src/rejects.rs
 msgid "it is not in a rejects folder"
 msgstr "它不在排除資料夾中"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{} (it cannot be read)"
-msgstr "{}（無法讀取）"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "no file name"
-msgstr "沒有檔名"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{} is in {} already"
-msgstr "{} 已在 {} 中"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{owner} there answers to {} too"
-msgstr "那裡的 {owner} 也使用 {} 這個名稱"
 
 #: crates/greycard-ui/src/report.rs
 msgid ""
@@ -8738,6 +9013,22 @@ msgid ""
 "version of it on record; nothing is written over it"
 msgstr "找不到 {} 的附屬檔案，但圖庫中記錄了它的編輯、匯出或版本；不會覆寫它"
 
+#. Tool strip: Develop adjustment sections
+#: crates/greycard-ui/src/sidebars.rs
+#, fuzzy
+msgid "Edit"
+msgstr "已編輯"
+
+#. Tool strip: Info and Metadata sidebar
+#: crates/greycard-ui/src/sidebars.rs
+msgid "Info"
+msgstr ""
+
+#. Tool strip: Cull panel
+#: crates/greycard-ui/src/sidebars.rs
+msgid "Cull"
+msgstr "挑片"
+
 #: crates/greycard-ui/src/sidecars.rs
 msgid "its sidecar is from a newer greycard; update to save"
 msgid_plural "their sidecars are from a newer greycard; update to save"
@@ -9046,6 +9337,30 @@ msgstr "正在檢查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
+
+#~ msgid "Cull mode"
+#~ msgstr "挑片模式"
+
+#~ msgid "Panel tabs"
+#~ msgstr "面板分頁"
+
+#~ msgid "Right panel"
+#~ msgstr "右側面板"
+
+#~ msgid "Library view"
+#~ msgstr "圖庫檢視"
+
+#~ msgid "Loupe view"
+#~ msgstr "放大檢視"
+
+#~ msgid "Settings..."
+#~ msgstr "設定..."
+
+#~ msgid "The Loupe (one frame), in the mode it was left in: Cull or Develop"
+#~ msgstr "放大檢視（單張相片），保持離開時的模式：挑片或編修"
+
+#~ msgid "Cull; in the Loupe, Cull or Develop in turn"
+#~ msgstr "挑片；在放大檢視中，在挑片和編修之間切換"
 
 #, fuzzy
 #~ msgid "The edit's picture could not be made"

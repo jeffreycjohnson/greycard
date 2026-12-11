@@ -701,8 +701,10 @@ mod tests {
             })
             .collect();
         let app = crate::testing::window(0);
-        app.window()
-            .set_size(slint::LogicalSize::new(1400.0, 900.0));
+        app.window().set_size(slint::LogicalSize::new(
+            1400.0,
+            900.0 + crate::testing::TOP_BAR,
+        ));
         app.set_grid_open(true);
         let (state, worker) = crate::testing::state_for(&app, Vec::new());
         {
@@ -1283,7 +1285,7 @@ mod tests {
         open(&s);
         s.app.set_grid_open(false);
         s.app.invoke_select(0);
-        s.app.invoke_cull_toggled();
+        crate::testing::cull_toggled(&s.app);
         assert!(s.state.borrow().culling.cull.is_some());
         s.app.invoke_step(1, false);
         s.app.invoke_cull_leave();
@@ -1311,7 +1313,8 @@ mod tests {
         s.app.set_grid_open(false);
         s.app.invoke_select(0);
         assert!(s.app.get_frozen());
-        assert_eq!(crate::testing::count_id(&s.app, "App::cull-mode-button"), 0);
+        crate::testing::settle(&s.app);
+        assert_eq!(crate::testing::count_id(&s.app, "LookSection::root"), 0);
         // Rating still works from the keys over the frozen frame.
         crate::testing::press(&s.app, "3");
         {
@@ -1329,7 +1332,8 @@ mod tests {
         s.app.set_grid_open(false);
         s.app.invoke_select(1);
         assert!(!s.app.get_frozen());
-        assert_eq!(crate::testing::count_id(&s.app, "App::cull-mode-button"), 1);
+        crate::testing::settle(&s.app);
+        assert_eq!(crate::testing::count_id(&s.app, "LookSection::root"), 1);
         teardown(s);
     }
 
@@ -1343,17 +1347,6 @@ mod tests {
     /// The line in the tab bar's place over a frozen frame.
     // The note that says why the panel will not edit a queued frame.
     const WHY: &str = "App::frozen-note";
-
-    /// A click on the middle of the top's button named `label`.
-    fn press_button(s: &Setup, id: &str) {
-        use i_slint_backend_testing::ElementHandle;
-        crate::testing::count_id(&s.app, id);
-        let button = ElementHandle::find_by_element_id(&s.app, id)
-            .next()
-            .unwrap_or_else(|| panic!("no {id}"));
-        let (at, size) = (button.absolute_position(), button.size());
-        crate::testing::click(&s.app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-    }
 
     /// The top's Loupe pressed in the queue's view, over a queued
     /// frame's frozen Loupe: out of the view, back on the folder's
@@ -1381,9 +1374,9 @@ mod tests {
         s.app.set_grid_open(false);
         s.app.invoke_select(0);
         assert!(s.app.get_frozen());
-        assert_eq!(crate::testing::count_id(&s.app, "App::cull-mode-button"), 0);
+        assert_eq!(crate::testing::count_id(&s.app, "LookSection::root"), 0);
         assert_eq!(crate::testing::count_id(&s.app, WHY), 1);
-        press_button(&s, "App::loupe-view-button");
+        crate::testing::click_workspace_tab(&s.app, "develop");
         crate::roots::land_sent(&s.state, &s.app, &s.worker);
         assert_eq!(starts_on(&s), Some(s.files[1].clone()));
         s.app.invoke_select(1);
@@ -1399,7 +1392,8 @@ mod tests {
         assert!(!s.app.get_grid_open());
         assert!(!s.app.get_frozen());
         assert!(!s.app.get_queue_view_on());
-        assert_eq!(crate::testing::count_id(&s.app, "App::cull-mode-button"), 1);
+        crate::testing::settle(&s.app);
+        assert_eq!(crate::testing::count_id(&s.app, "LookSection::root"), 1);
         assert_eq!(crate::testing::count_id(&s.app, WHY), 0);
         teardown(s);
     }
@@ -1435,16 +1429,13 @@ mod tests {
             drop(st);
             assert!(!s.app.get_frozen());
         };
-        for (button, grid) in [
-            ("App::loupe-view-button", false),
-            ("App::library-view-button", true),
-        ] {
+        for (button, grid) in [("develop", false), ("library", true)] {
             // The queue the first view, or after nothing.
             open(&s);
             s.app.set_grid_open(false);
             s.app.invoke_select(0);
             assert!(s.app.get_frozen());
-            press_button(&s, button);
+            crate::testing::click_workspace_tab(&s.app, button);
             crate::roots::land_sent(&s.state, &s.app, &s.worker);
             gone(&s);
             assert_eq!(s.app.get_grid_open(), grid, "{button}");
@@ -1464,7 +1455,7 @@ mod tests {
         assert_eq!(s.state.borrow().views.view, View::Queue);
         let written = s.dir.join("IMG_0001-edited.jpg");
         std::fs::write(&written, b"").unwrap();
-        press_button(&s, "App::library-view-button");
+        crate::testing::click_workspace_tab(&s.app, "library");
         crate::roots::land_sent(&s.state, &s.app, &s.worker);
         assert_eq!(starts_on(&s), Some(s.files[1].clone()));
         {
@@ -1488,7 +1479,7 @@ mod tests {
         queue(&s, vec![entry(&s, &[0], None, "JPEG")]);
         folder_on(&s, 1);
         open(&s);
-        press_button(&s, "App::loupe-view-button");
+        crate::testing::click_workspace_tab(&s.app, "develop");
         assert!(s.app.get_grid_open(), "no Loupe before the read lands");
         assert_eq!(s.state.borrow().views.view, View::Queue);
         crate::roots::land_sent(&s.state, &s.app, &s.worker);
@@ -1497,7 +1488,7 @@ mod tests {
         // Overtaken.
         s.app.set_grid_open(true);
         open(&s);
-        press_button(&s, "App::loupe-view-button");
+        crate::testing::click_workspace_tab(&s.app, "develop");
         crate::roots::open_listing(
             &s.state,
             &s.app,
@@ -1530,7 +1521,7 @@ mod tests {
             key
         };
         open(&s);
-        press_button(&s, "App::library-view-button");
+        crate::testing::click_workspace_tab(&s.app, "library");
         crate::roots::land_sent(&s.state, &s.app, &s.worker);
         let st = s.state.borrow();
         assert_eq!(st.views.view, View::Folder);

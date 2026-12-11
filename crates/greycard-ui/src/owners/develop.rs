@@ -227,6 +227,10 @@ pub(crate) struct Develop {
     /// its shapes, or the mask "New mask" made once it has moved on
     /// to something else, is never taken by mistake.
     pub(crate) fresh_mask: Option<u64>,
+    /// A learned shape its button just added while its model is not
+    /// in the store: the download declined, the shape goes again and
+    /// the mask stays.
+    pub(crate) fresh_learned: Option<panel::mask::FreshLearned>,
     /// A mask shape being drawn in the viewport.
     pub(crate) placing: Option<Placing>,
     /// The brush row was put on Subtract by a brush asked for under

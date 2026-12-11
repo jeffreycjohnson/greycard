@@ -882,7 +882,7 @@ mod tests {
         let (state, _worker) = state_for(&app, folder(2));
         state.borrow_mut().sidecars[1].meta.add_keyword("seaside");
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
 
         // Not focused: a 2 is the rating key's.
         press(&app, "2");
@@ -931,31 +931,35 @@ mod tests {
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
     }
 
-    /// The fields are where a hand looks for them in each view: on the
-    /// Develop tab, under CULLING in culling, and in the left pane
-    /// beside the grid, which covers the panel; once in each.
+    /// The fields are where a hand looks for them in each view: on
+    /// Develop's Info tab, under CULLING in Cull, and in the Info
+    /// sidebar beside the grid, which covers the panel.
     #[test]
-    fn the_fields_are_on_the_develop_tab_in_culling_and_beside_the_grid() {
+    fn the_fields_are_on_the_info_tab_in_culling_and_beside_the_grid() {
         let app = window(2);
         app.window()
             .set_size(slint::LogicalSize::new(1500.0, 950.0));
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
+        app.set_panel_tab("Info".into());
+        testing::settle(&app);
         testing::by_id(&app, "MetaSection::keyword-field");
         assert_eq!(testing::count_id(&app, "MetaSection::title-field"), 1);
         crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
         assert_eq!(app.get_panel_tab(), "Cull");
         testing::by_id(&app, "MetaSection::keyword-field");
         assert_eq!(testing::count_id(&app, "MetaSection::keyword-field"), 1);
+        // Info beside the grid, which starts closed.
+        app.set_library_right_away(false);
         app.set_grid_open(true);
-        // The panel's own are under the grid, and one of the panel's
-        // tabs is always up: the left pane's is the second.
+        testing::settle(&app);
+        // The panel's own are under the grid, and Library's right sidebar has the second.
         assert_eq!(testing::count_id(&app, "MetaSection::keyword-field"), 2);
     }
 
     /// However many words are on a frame, the field under them keeps
     /// its own height: the section grows with the chips and the pane
-    /// scrolls, on the Develop tab and beside the grid.
+    /// scrolls, on the Info tab and beside the grid.
     #[test]
     fn the_keyword_field_keeps_its_height_under_many_words() {
         let app = window(2);
@@ -963,7 +967,7 @@ mod tests {
             .set_size(slint::LogicalSize::new(1500.0, 950.0));
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         app.set_collapsed_metadata(false);
         let empty = testing::by_id(&app, "MetaSection::keyword-field").1.height;
         assert!(empty > 10.0, "a line of its own: {empty}");
@@ -976,7 +980,8 @@ mod tests {
         testing::settle(&app);
         testing::settle(&app);
         let full = testing::by_id(&app, "MetaSection::keyword-field").1.height;
-        assert_eq!(full, empty, "on the Develop tab");
+        assert_eq!(full, empty, "on the Info tab");
+        app.set_library_right_away(false);
         app.set_grid_open(true);
         testing::settle(&app);
         testing::settle(&app);
@@ -988,7 +993,7 @@ mod tests {
         assert_eq!(
             heights.len(),
             2,
-            "the panel's under the grid, and the pane's"
+            "the panel's under the grid, and Library's right sidebar"
         );
         for h in heights {
             assert_eq!(h, empty, "beside the grid");
@@ -1005,7 +1010,7 @@ mod tests {
             .set_size(slint::LogicalSize::new(1500.0, 950.0));
         let (state, _worker) = state_for(&app, folder(3));
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         let (at, size) = testing::by_id(&app, "MetaSection::title-field");
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         type_text(&app, "Dusk");
@@ -1041,7 +1046,11 @@ mod tests {
         let app = window(2);
         app.window().set_size(slint::LogicalSize::new(
             1500.0,
-            if grid { 950.0 } else { 620.0 },
+            if grid {
+                950.0
+            } else {
+                420.0 + testing::TOP_BAR
+            },
         ));
         let (state, worker) = state_for(&app, folder(2));
         state.borrow_mut().sidecars[1].meta.set_keywords(vec![
@@ -1051,8 +1060,9 @@ mod tests {
         ]);
         app.invoke_select(0);
         if grid {
-            // The grid covers the panel; the left pane's field is the
+            // The grid covers the panel; Library's right sidebar field is the
             // second built.
+            app.set_library_right_away(false);
             crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
             testing::by_id(&app, "MetaSection::keyword-field");
             app.set_grid_open(true);
@@ -1060,10 +1070,10 @@ mod tests {
             assert_eq!(
                 testing::count_id(&app, "MetaSection::keyword-field"),
                 2,
-                "the panel's and the pane's"
+                "the panel's and the sidebar's"
             );
         } else {
-            app.set_panel_tab("Develop".into());
+            app.set_panel_tab("Info".into());
             app.set_collapsed_metadata(false);
             testing::settle(&app);
             // Down to the panel's end, where the field is at the foot.
@@ -1180,6 +1190,13 @@ mod tests {
                 "{waited}: the field in view"
             );
             let before = app.get_panel_scroll();
+            // The panel has the room to move as far as the wheel asks,
+            // so the wheel is not stopped short at the panel's head.
+            assert!(
+                before + (foot - 10.0 - y) <= 0.0,
+                "{waited}: room to wheel {} from {before}",
+                foot - 10.0 - y
+            );
             app.window()
                 .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
                     position: slint::LogicalPosition::new(
@@ -1227,7 +1244,7 @@ mod tests {
             "seafoam".into(),
         ]);
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         app.set_collapsed_metadata(false);
         app.set_panel_scroll(0.0);
         testing::settle(&app);
@@ -1269,8 +1286,8 @@ mod tests {
             &app,
             "MetaSection::keyword-field",
         )
-        .find(|f| (f.absolute_position().x - list.absolute_position().x).abs() < 20.0)
-        .expect("the field the list is under");
+        .nth(1)
+        .expect("Library's right sidebar field");
         let gap = list.absolute_position().y - (field.absolute_position().y + field.size().height);
         assert!((0.0..12.0).contains(&gap), "just under the field: {gap}");
         assert_eq!(
@@ -1297,6 +1314,8 @@ mod tests {
             .set_size(slint::LogicalSize::new(1500.0, 950.0));
         let (state, _worker) = state_for(&app, folder(3));
         app.invoke_select(0);
+        app.set_panel_tab("Info".into());
+        testing::settle(&app);
         let (at, size) = testing::by_id(&app, "MetaSection::title-field");
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         type_text(&app, "Dusk");
@@ -1552,7 +1571,7 @@ mod tests {
             .set_size(slint::LogicalSize::new(1500.0, 2400.0));
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         app.set_collapsed_metadata(false);
         testing::settle(&app);
         let (steps, generation) = {
@@ -1692,7 +1711,7 @@ mod tests {
         app.window().set_size(slint::LogicalSize::new(w, h));
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         app.set_collapsed_metadata(false);
         app.invoke_text_edited(Text::Title.index() as i32, "Fish & chips".into());
         for (_, field, text) in TYPED {

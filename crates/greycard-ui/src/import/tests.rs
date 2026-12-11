@@ -1147,7 +1147,7 @@ fn a_different_head_is_not_read_whole() {
     write(&dest.join("other.CR3"), &vec![1u8; 5000]);
     let card = root.join("IMG.CR3");
     write(&card, &vec![2u8; 5000]);
-    let mut existing = Existing::under(&dest);
+    let mut existing = Existing::under(&dest, &|| false);
     let mut c = CardFile::new(&card, 5000);
     assert_eq!(existing.holds(&mut c).unwrap(), None);
     assert!(existing.wholes.is_empty());
@@ -1594,6 +1594,40 @@ fn a_slow_upload_beats_through_its_syncs() {
     greycard_render::testing::remove_dir_retry(&root);
 }
 
+/// A share that refuses the full flush as unsupported, as SMB on
+/// macOS refuses `F_FULLFSYNC`, still takes the copy: the plain flush
+/// stands in, and the copy lands and reads back whole, on a share's
+/// stepped syncs too. A flush that fails for real still fails it.
+#[test]
+fn a_copy_lands_where_the_full_flush_is_refused() {
+    let root = dir("flush-refused");
+    let refused = || Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+    let body = noise(3 * STEP_FIRST as usize + 5, 11);
+    for far in [false, true] {
+        let to = root.join(format!("IMG_{}.CR3", u8::from(far)));
+        let how = Landing {
+            far,
+            full_sync: Some(&refused),
+            ..Landing::default()
+        };
+        let (hash, bytes) = land_with(&mut &body[..], None, None, &to, None, &how).unwrap();
+        assert_eq!(bytes, body.len() as u64);
+        assert_eq!(std::fs::read(&to).unwrap(), body);
+        assert_eq!(hash, hash_whole(&to).unwrap());
+    }
+    let lost = || Err(std::io::Error::other("lost"));
+    let bad = root.join("IMG_2.CR3");
+    let how = Landing {
+        full_sync: Some(&lost),
+        ..Landing::default()
+    };
+    let e = land_with(&mut &body[..], None, None, &bad, None, &how).unwrap_err();
+    assert!(format!("{e:#}").contains("lost"), "{e:#}");
+    assert!(!bad.exists());
+    no_temporaries(&root);
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
 /// A share on a slow link takes seconds over a read: each read of the
 /// copy and of a hash asks for no more than a quarter megabyte, so a
 /// read as slow as that (250 ms each here, against a watch of 2 s)
@@ -1723,5 +1757,85 @@ fn an_import_with_a_preset_keeps_the_camera_s_stars() {
         .unwrap();
     assert_eq!(s.current_label(), Some("Preset: Press"));
     assert_eq!(s.meta.rating, 3, "the camera's stars");
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// A stop ends the look over the destination within the folder in
+/// hand, not after the whole tree: on a slow share that tree was
+/// minutes, with Stop and the window's close waiting on it.
+#[test]
+fn a_stop_ends_the_look_over_the_destination() {
+    let root = dir("look-stop");
+    let dest = root.join("dest");
+    for i in 0..40 {
+        write(
+            &dest.join(format!("{i:02}/a/IMG_{i:04}.CR3")),
+            &[i as u8; 9],
+        );
+    }
+    let whole = Existing::under(&dest, &|| false);
+    assert_eq!(
+        (whole.folders, whole.files(), whole.stopped),
+        (81, 40, false)
+    );
+
+    let asked = std::cell::Cell::new(0);
+    let cut = Existing::under(&dest, &|| {
+        asked.set(asked.get() + 1);
+        asked.get() > 6
+    });
+    assert!(cut.stopped);
+    assert!(
+        cut.folders <= 3,
+        "{} folders read after a stop",
+        cut.folders
+    );
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// A run canceled while it looks the destination over copies nothing
+/// and says it was stopped.
+#[test]
+fn a_run_canceled_before_its_first_frame_copies_nothing() {
+    let root = dir("look-cancel");
+    let card = root.join("card/DCIM/100CANON");
+    write(&card.join("IMG_0001.CR3"), &[1u8; 500]);
+    let dest = root.join("dest");
+    write(&dest.join("old/IMG_9999.CR3"), &[2u8; 500]);
+    let o = options(&root.join("card/DCIM"), &dest);
+    let job = Job::default();
+    job.cancel();
+    let r = run(&o, &scan(&o.source).unwrap(), &job, |_, _, _| {});
+    assert_eq!((r.canceled, r.frames, r.files), (true, 0, 0), "{r:?}");
+    assert!(!dest.join("IMG_0001.CR3").exists());
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// A frame is already there under any name in any folder under the
+/// destination, a date folder other than the one it would go to
+/// included, sized as the listing gives it; one in a hidden folder is
+/// not, as before.
+#[test]
+fn a_frame_under_another_folder_of_the_destination_is_already_there() {
+    let root = dir("look-elsewhere");
+    let card = root.join("card/DCIM/100CANON");
+    write(&card.join("IMG_0001.CR3"), &vec![5u8; 2 * CHUNK + 3]);
+    write(&card.join("IMG_0002.CR3"), &vec![6u8; 700]);
+    let dest = root.join("dest");
+    write(
+        &dest.join("2023/2023-05-01/deep/renamed.CR3"),
+        &vec![5u8; 2 * CHUNK + 3],
+    );
+    write(&dest.join(".hidden/IMG_0002.CR3"), &vec![6u8; 700]);
+    let mut o = options(&root.join("card/DCIM"), &dest);
+    o.subfolder = "2026-01-01".into();
+    let r = go(&o);
+    assert_eq!(
+        (r.already, r.frames, r.error.clone()),
+        (1, 1, None),
+        "{r:?}"
+    );
+    assert!(!dest.join("2026-01-01/IMG_0001.CR3").exists());
+    assert!(dest.join("2026-01-01/IMG_0002.CR3").exists());
     greycard_render::testing::remove_dir_retry(&root);
 }

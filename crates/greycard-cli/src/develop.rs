@@ -585,9 +585,12 @@ fn develop_learned(
     let noise = prepared
         .noise_model()
         .context("the learned denoiser needs the frame's noise model")?;
-    let tiling = denoiser.tiling();
+    let (tiling, runs) = (denoiser.tiling(), denoiser.runs());
     let cache = model.and_then(|m| match greycard_ai::DenoiseCache::user() {
-        Ok(cache) => Some((cache, greycard_ai::DenoiseCache::key(m, tiling, &prepared))),
+        Ok(cache) => Some((
+            cache,
+            greycard_ai::DenoiseCache::key(m, tiling, runs, &prepared),
+        )),
         Err(e) => {
             tracing::warn!("no cache for the denoiser's answer: {e}");
             None
@@ -1147,6 +1150,7 @@ fn run_develop(
     if let Some(name) = greycard_engine::lens::named(identity, lens, db.as_ref()) {
         greycard_core::exif::name_lens(&mut metadata, &name);
     }
+    greycard_core::exif::name_lens_from_spec(&mut metadata);
     let settings = &DevelopSettings {
         demosaic: demosaic_for(&frame.layout, demosaic_asked)?,
         // A DCP's look table is read where the editor's default
@@ -1426,6 +1430,7 @@ fn run_develop_picture(
     if let Some(name) = greycard_engine::lens::named(identity, lens, db.as_ref()) {
         greycard_core::exif::name_lens(&mut p.metadata, &name);
     }
+    greycard_core::exif::name_lens_from_spec(&mut p.metadata);
     let clip_level = p.clip_level();
     let stats = correct_and_sharpen(
         &mut p.image,

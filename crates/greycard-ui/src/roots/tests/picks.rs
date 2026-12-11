@@ -2023,10 +2023,12 @@ fn a_held_undo_meets(what: &str, mark_kept: bool, meanwhile: fn(&App, &Rc<Shared
 
 #[test]
 fn a_held_undo_in_cull_is_cull_s() {
-    let rating = a_held_undo_meets("cull", false, |app, _| app.invoke_cull_toggled());
+    let rating = a_held_undo_meets("cull", false, |app, _| crate::testing::cull_toggled(app));
     assert_eq!(rating, 0, "no mark left to undo");
     // With a mark to undo, Cull's undo takes it.
-    let rating = a_held_undo_meets("cull-mark", true, |app, _| app.invoke_cull_toggled());
+    let rating = a_held_undo_meets("cull-mark", true, |app, _| {
+        crate::testing::cull_toggled(app)
+    });
     assert_eq!(rating, 0, "the mark undone, by Cull's step");
 }
 

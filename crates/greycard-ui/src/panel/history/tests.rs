@@ -465,7 +465,7 @@ fn undo_in_develop_reaches_only_the_open_frame_s_marks() {
 
     // Cull walks every frame's marks, the redone one first, then
     // those passed over in the order they were made.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(crate::panel::cull::cull_mode(&state.borrow()));
     app.invoke_undo();
     assert_eq!(ratings(&state), [3, 0, 5]);
@@ -558,7 +558,7 @@ fn a_redo_follows_an_undo_that_moved_the_window() {
 /// each, the ratings after each walk.
 fn cull_walk(app: &App, state: &Rc<Shared>, n: usize) -> (Vec<u8>, Vec<u8>) {
     if !crate::panel::cull::cull_mode(&state.borrow()) {
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(app);
     }
     for _ in 0..n {
         app.invoke_undo();
@@ -673,10 +673,10 @@ fn a_carry_ends_when_cull_steps_off_the_frame() {
     app.invoke_filter_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     crate::panel::cull::cull_select(&mut state.borrow_mut(), &app, 2);
     crate::panel::cull::cull_select(&mut state.borrow_mut(), &app, 1);
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(!crate::panel::cull::cull_mode(&state.borrow()));
     assert_eq!(state.borrow().current, Some(1));
     app.invoke_undo();
@@ -758,7 +758,7 @@ fn a_reject_in_cull_that_moved_the_window_is_undone_in_develop() {
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
         app.invoke_filter_flag_toggled(2, true);
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(&app);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(1), "{moved_on}");
         if moved_on {
@@ -766,7 +766,7 @@ fn a_reject_in_cull_that_moved_the_window_is_undone_in_develop() {
             app.invoke_select(1);
             assert_eq!(state.borrow().current, Some(2));
         }
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(&app);
         assert!(!crate::panel::cull::cull_mode(&state.borrow()));
         app.invoke_undo();
         let st = state.borrow();

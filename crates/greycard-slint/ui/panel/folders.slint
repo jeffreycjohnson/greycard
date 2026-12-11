@@ -6,7 +6,7 @@
 // offline still shows its shape.
 
 import { Theme } from "../theme.slint";
-import { NameTip, Section, Toggle, ScrollPane } from "../controls.slint";
+import { NameTip, Section, Toggle, ScrollPane, FrameDrag } from "../controls.slint";
 import { FolderRow } from "../structs.slint";
 
 export component FoldersSection inherits Section {
@@ -34,6 +34,21 @@ export component FoldersSection inherits Section {
     /// The keys take the focus back after a press: nothing here keeps it.
     callback focus-keys();
 
+    /// The row currently under a dragged frame, -1 when none.
+    property <int> drop-row: -1;
+    changed drop-row => {
+        FrameDrag.target-row = self.drop-row;
+        if (self.drop-row >= 0 && self.drop-row < root.rows.length) {
+            FrameDrag.target-name = root.rows[self.drop-row].name;
+        } else if (FrameDrag.target-root == "") {
+            FrameDrag.target-name = "";
+        }
+    }
+    property <bool> drag-active: FrameDrag.active;
+    changed drag-active => {
+        if (!self.drag-active) { root.drop-row = -1; }
+    }
+
     title: @tr("FOLDERS");
     icon: @image-url("../icons/folder-open.svg");
     collapsed <=> root.collapsed-folders;
@@ -57,6 +72,26 @@ export component FoldersSection inherits Section {
         min-height: self.floor;
         max-height: folder-list.preferred-height;
         vertical-stretch: 1;
+        // Track which folder row a dragged frame is hovering over.
+        property <int> live-drop: FrameDrag.active
+            && !root.collapsed-folders
+            && folder-pane.width > 0px
+            && folder-pane.visible-height > 0px
+            && FrameDrag.x >= folder-pane.absolute-position.x
+            && FrameDrag.x < folder-pane.absolute-position.x + folder-pane.width
+            && FrameDrag.y >= folder-pane.absolute-position.y
+            && FrameDrag.y < folder-pane.absolute-position.y + folder-pane.visible-height
+            ? folder-box.row-at(FrameDrag.y - folder-pane.absolute-position.y)
+            : -1;
+        changed live-drop => { root.drop-row = self.live-drop; }
+        function row-at(local-y: length) -> int {
+            let pitch = Theme.control-height - 8px + folder-list.spacing;
+            let y = local-y - folder-pane.content-y - folder-list.padding-top;
+            if (y < 0px) { return -1; }
+            let idx = Math.floor(y / pitch);
+            if (idx < 0 || idx >= root.rows.length) { return -1; }
+            return idx;
+        }
         // The open folder's row brought wholly into view, by the least
         // scroll, a row to spare where there is room: when a folder is
         // opened anew (the count goes up), and when the list is built.
@@ -113,7 +148,10 @@ export component FoldersSection inherits Section {
                 for row[i] in root.rows: folder-line := Rectangle {
                     height: Theme.control-height - 8px;
                     border-radius: Theme.radius-sm;
-                    background: row.open ? Theme.selection
+                    border-width: i == root.drop-row ? 1px : 0px;
+                    border-color: Theme.accent-text;
+                    background: i == root.drop-row ? Theme.accent.with-alpha(0.22)
+                        : row.open ? Theme.selection
                         : folder-row.has-hover ? Theme.hover : transparent;
                     accessible-role: button;
                     accessible-label: row.name;

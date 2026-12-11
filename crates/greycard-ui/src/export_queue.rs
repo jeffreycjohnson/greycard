@@ -193,7 +193,7 @@ pub fn save(path: &Path, entries: &[Entry]) {
         let mut f = std::fs::File::create(&partial)?;
         f.write_all(text.as_bytes())?;
         // On the disk before it takes the old one's name.
-        f.sync_all()?;
+        greycard_core::fs::sync_file(&f, &partial, true)?;
         std::fs::rename(&partial, path)
     })();
     if let Err(e) = written {

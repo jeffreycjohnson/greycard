@@ -313,3 +313,120 @@ fn two_words_in_a_row_fade_by_the_seconds_clock() {
     assert_eq!(app.get_status(), STANDING);
     crate::STATE.with(|s| *s.borrow_mut() = None);
 }
+
+/// The open frame, developed with the standing line up, and a step
+/// after it that needs no develop (the light alone is the finish's).
+fn stepped() -> (
+    App,
+    std::rc::Rc<crate::Shared>,
+    std::rc::Rc<crate::worker::Worker>,
+) {
+    let (app, state, worker) = standing();
+    app.set_exposure(0.5);
+    {
+        let mut st = state.borrow_mut();
+        let edit = crate::panel::edit::read_edit(&app, &st.develop.edit, st.develop.target);
+        crate::panel::edit::save_edit(&mut st, edit);
+    }
+    (app, state, worker)
+}
+
+/// A finished word goes down at an undo that needs no develop, back
+/// to the standing line; nothing developed meanwhile.
+#[test]
+fn an_undo_without_a_develop_takes_a_finished_word_down() {
+    let (app, state, _worker) = stepped();
+    let generation = state.borrow().develop.generation;
+    let word = "pasted to 3 frames";
+    crate::panel::plate::say_done(&mut state.borrow_mut(), &app, word);
+    after(600);
+    app.invoke_undo_edit();
+    assert_eq!(app.get_exposure(), 0.0, "undone");
+    assert_eq!(state.borrow().develop.generation, generation, "no develop");
+    assert_eq!(app.get_status(), STANDING, "the word down at the undo");
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
+/// As at a redo.
+#[test]
+fn a_redo_without_a_develop_takes_a_finished_word_down() {
+    let (app, state, _worker) = stepped();
+    let generation = state.borrow().develop.generation;
+    let word = "pasted to 3 frames";
+    app.invoke_undo_edit();
+    crate::panel::plate::say_done(&mut state.borrow_mut(), &app, word);
+    after(600);
+    app.invoke_redo_edit();
+    assert_eq!(app.get_exposure(), 0.5, "redone");
+    assert_eq!(state.borrow().develop.generation, generation, "no develop");
+    assert_eq!(app.get_status(), STANDING, "the word down at the redo");
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
+/// A click on an earlier history row takes a finished word down as
+/// an undo does.
+#[test]
+fn a_history_click_without_a_develop_takes_a_finished_word_down() {
+    let (app, state, _worker) = stepped();
+    let generation = state.borrow().develop.generation;
+    crate::panel::plate::say_done(&mut state.borrow_mut(), &app, "pasted to 3 frames");
+    let row = state.borrow().sidecars[0]
+        .row_of_state(0)
+        .expect("a row for the Original");
+    app.invoke_history_clicked(row as i32);
+    assert_eq!(app.get_exposure(), 0.0, "the earlier state");
+    assert_eq!(state.borrow().develop.generation, generation, "no develop");
+    assert_eq!(app.get_status(), STANDING);
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
+/// Reset to Original takes a finished word down as an undo does.
+#[test]
+fn a_reset_without_a_develop_takes_a_finished_word_down() {
+    let (app, state, _worker) = stepped();
+    let generation = state.borrow().develop.generation;
+    crate::panel::plate::say_done(&mut state.borrow_mut(), &app, "pasted to 3 frames");
+    app.invoke_history_reset();
+    assert_eq!(app.get_exposure(), 0.0, "reset");
+    assert_eq!(state.borrow().develop.generation, generation, "no develop");
+    assert_eq!(app.get_status(), STANDING);
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
+/// A warning is not a fading word: an undo leaves it up.
+#[test]
+fn an_undo_leaves_a_warning_up() {
+    let (app, state, _worker) = stepped();
+    let warning = "pasted to 2 of 3 frames; 1 could not be written";
+    crate::panel::plate::say(
+        &mut state.borrow_mut(),
+        &app,
+        crate::panel::plate::Said::Stays(warning.into()),
+    );
+    app.invoke_undo_edit();
+    assert_eq!(app.get_exposure(), 0.0, "undone");
+    assert_eq!(app.get_status(), warning);
+    past_the_fade();
+    assert_eq!(app.get_status(), warning);
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
+/// The word taken down at an undo takes its timer with it: the same
+/// words put up again to stay are not blanked when its time runs out.
+#[test]
+fn a_word_taken_down_at_an_undo_leaves_no_timer_behind() {
+    let (app, state, _worker) = stepped();
+    let word = "pasted to 3 frames";
+    crate::panel::plate::say_done(&mut state.borrow_mut(), &app, word);
+    after(1000);
+    app.invoke_undo_edit();
+    assert_eq!(app.get_status(), STANDING);
+    crate::panel::plate::say(
+        &mut state.borrow_mut(),
+        &app,
+        crate::panel::plate::Said::Stays(word.into()),
+    );
+    past_the_fade();
+    assert_eq!(app.get_status(), word, "the newer line stays");
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}

@@ -21,6 +21,7 @@ pub mod import;
 pub mod instance;
 pub mod log;
 pub mod mounts;
+pub mod move_frames;
 pub mod outline;
 pub mod placeholder;
 pub mod rejects;

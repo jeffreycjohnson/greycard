@@ -5,7 +5,7 @@
 // path, a new name for it, and taking it out.
 
 import { Theme } from "../theme.slint";
-import { Section, SectionDrag } from "../controls.slint";
+import { FrameDrag, Section, SectionDrag } from "../controls.slint";
 import { RootChip } from "../structs.slint";
 
 // A row: what it names, how many files at its right, muted, or
@@ -24,10 +24,15 @@ export component RootRow inherits Rectangle {
     /// Whether a right-click (or a Mac's Control+click) asks for the
     /// root's menu; All roots has none.
     in property <bool> has-menu: false;
+    /// Whether dragged frames can be dropped on this row (true for real roots).
+    in property <bool> can-drop: false;
     in property <bool> ctrl-click-menu;
     callback clicked();
     /// A right-click, where, in the window's pixels.
     callback menu(length, length);
+    /// Fired after resting on this root for 500 ms during a frame drag,
+    /// so FOLDERS previews this root's subfolders.
+    callback spring-hovered(string);
     /// Whether a menu is up: the press that closes it reaches the row
     /// under it too, and is not a press there.
     pure callback menu-shown() -> bool;
@@ -38,9 +43,41 @@ export component RootRow inherits Rectangle {
     /// A sheet is up over the window: no hover text is put up.
     in property <bool> quiet;
     property <bool> tipped;
+    property <bool> sprung: false;
+    property <bool> drag-over: root.can-drop && FrameDrag.active && !root.offline
+        && root.width > 0px && root.height > 0px
+        && FrameDrag.x >= root.absolute-position.x
+        && FrameDrag.x < root.absolute-position.x + root.width
+        && FrameDrag.y >= root.absolute-position.y
+        && FrameDrag.y < root.absolute-position.y + root.height;
+    changed drag-over => {
+        if (self.drag-over) {
+            FrameDrag.target-root = root.path;
+            FrameDrag.target-name = root.text;
+        } else {
+            self.sprung = false;
+            if (FrameDrag.target-root == root.path) {
+                FrameDrag.target-root = "";
+                if (FrameDrag.target-row < 0) {
+                    FrameDrag.target-name = "";
+                }
+            }
+        }
+    }
+    Timer {
+        interval: 500ms;
+        running: root.drag-over && !root.sprung;
+        triggered => {
+            root.sprung = true;
+            root.spring-hovered(root.path);
+        }
+    }
     height: Theme.control-height - 6px;
     border-radius: Theme.radius-sm;
-    background: root.on ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.drag-over ? 1px : 0px;
+    border-color: Theme.accent-text;
+    background: root.drag-over ? Theme.accent.with-alpha(0.22)
+        : root.on ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
     accessible-role: button;
     accessible-label: root.text;
     accessible-description: root.path;
@@ -364,6 +401,9 @@ export component RootsSection inherits Section {
     callback menu-done();
     /// A root's whole name as hover text; see `RootRow`.
     callback tip(string, length, length);
+    /// Fired when a frame drag rests on a root for 500 ms so FOLDERS
+    /// previews that root's subfolders.
+    callback spring-root(string);
     in property <bool> quiet;
     pure callback menu-shown() -> bool;
     /// The root the menu is about, and whether it is an archive.
@@ -430,9 +470,11 @@ export component RootsSection inherits Section {
             offline: r.offline;
             archive: r.archive;
             has-menu: true;
+            can-drop: !r.archive;
             path: r.path;
             quiet: root.quiet;
             tip(t, x, y) => { root.tip(t, x, y); }
+            spring-hovered(p) => { root.spring-root(p); }
             ctrl-click-menu: root.ctrl-click-menu;
             menu-shown => { return root.menu-shown(); }
             clicked => { root.picked(r.path); root.focus-keys(); }

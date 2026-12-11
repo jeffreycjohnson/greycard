@@ -1715,6 +1715,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.develop.masks_failed.clear();
             crate::panel::mask::tries_afresh(&mut st);
             st.sheets.fetch_failed.retain(|id| *id != model.id);
+            crate::panel::mask::show_missing(&st, app);
             let short = model.name.split(',').next().unwrap_or(model.name);
             app.set_status(tr!("{name} is ready", name = short).into());
             if model.id == greycard_ai::SAM3.id {

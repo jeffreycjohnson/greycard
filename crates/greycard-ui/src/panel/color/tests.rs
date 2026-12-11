@@ -567,7 +567,7 @@ fn keys_leave_the_wheels_alone(app: &App) {
 #[test]
 fn a_drag_whose_wheel_went_to_cull_hears_no_keys() {
     let (app, _state, _worker, (cx, cy)) = mid_drag();
-    crate::testing::press(&app, "c");
+    crate::testing::open_loupe(&app);
     assert_eq!(app.get_panel_tab(), crate::panel::cull::CULL_TAB);
     release_at(&app, (cx, cy));
     crate::testing::press(&app, "d");

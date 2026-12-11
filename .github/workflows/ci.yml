@@ -168,6 +168,29 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
 
+      - name: Build the tests
+        # The test binaries built apart from their run, so the step
+        # times say how much of a leg is compiling and how much testing,
+        # and with --timings, which crates the compile goes to: at
+        # opt-level 1 the workspace's own crates build on every run,
+        # since rust-cache keeps only the dependencies (issue 359). The
+        # same command and environment as the run, so nothing builds
+        # twice.
+        env:
+          GREYCARD_REQUIRE_ORT: '1'
+          GREYCARD_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
+          WGPU_BACKEND: ${{ runner.os == 'Linux' && 'vulkan' || '' }}
+        run: cargo nextest run --locked --profile ci --no-run --timings
+
+      - name: The build's timings
+        if: success() || failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cargo-timings-${{ matrix.os }}
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: cargo nextest
         # On Linux a GPU test that finds no adapter fails instead of
         # returning, so a broken lavapipe cannot pass the GPU tests by

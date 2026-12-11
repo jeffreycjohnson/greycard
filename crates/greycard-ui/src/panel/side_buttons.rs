@@ -333,6 +333,7 @@ mod tests {
         };
         let mut b = SideButtons::default();
         app.set_culling(true);
+        app.set_panel_tab("Cull".into());
         app.invoke_select(1);
         settle();
         let (at, size) = crate::testing::by_id(&app, "MetaSection::title-field");
@@ -340,6 +341,9 @@ mod tests {
         settle();
         assert_eq!(typing.get_boxes(), 1, "the box has the focus");
         app.set_help_menu_shown(true);
+        // The menu is shown from a timer a moment on.
+        settle();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(2));
         settle();
         assert_eq!(popups(), 1, "the help menu");
         assert_eq!(typing.get_boxes(), 0, "the menu took the box's focus");

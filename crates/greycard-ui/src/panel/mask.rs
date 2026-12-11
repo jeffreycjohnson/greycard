@@ -498,6 +498,167 @@ pub(crate) fn read_range(shape: &mut Shape, app: &App) {
     }
 }
 
+/// A learned shape just added, by its button or an Object's first
+/// pick, with its model yet to be downloaded ([`drop_fresh`]).
+#[derive(Debug, Clone)]
+pub(crate) struct FreshLearned {
+    /// The adjustment it went into, by id, and its place there.
+    id: u64,
+    component: usize,
+    /// The mask's name before the shape named it.
+    name: String,
+}
+
+/// The models a shape of `kind` runs on, any one of them enough.
+fn models_of(kind: &str) -> &'static [&'static greycard_ai::Model] {
+    match kind {
+        "Subject" | "Background" => &[&greycard_ai::SUBJECT_WEBGPU, &greycard_ai::SUBJECT],
+        "Sky" | "Landscape" => &[&greycard_ai::SKY],
+        "Object" => &[&greycard_ai::SAM],
+        "Part" => &[&greycard_ai::SAM3],
+        _ => &[],
+    }
+}
+
+/// Every model `shape` could be offered: a Subject's two files, and a
+/// Sky's SAM beside its own where the store has the Sky model.
+fn offered_for(shape: &Shape) -> &'static [&'static greycard_ai::Model] {
+    match shape {
+        Shape::Subject {} | Shape::Background {} => {
+            &[&greycard_ai::SUBJECT_WEBGPU, &greycard_ai::SUBJECT]
+        }
+        Shape::Sky { .. } => &[&greycard_ai::SKY, &greycard_ai::SAM],
+        Shape::Landscape { .. } => &[&greycard_ai::SKY],
+        Shape::Object { .. } => &[&greycard_ai::SAM],
+        Shape::Part { .. } => &[&greycard_ai::SAM3],
+        _ => &[],
+    }
+}
+
+/// The just-added shape `st` holds, taken, where an answer about
+/// `model` is the one it waits on; else left for its own answer.
+pub(crate) fn take_fresh_for(st: &mut State, model: &greycard_ai::Model) -> Option<FreshLearned> {
+    let fresh = st.develop.fresh_learned.as_ref()?;
+    let ours = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .find(|a| a.id == fresh.id)
+        .and_then(|a| a.mask.components.get(fresh.component))
+        .is_some_and(|c| offered_for(&c.shape).iter().any(|m| m.id == model.id));
+    ours.then(|| st.develop.fresh_learned.take()).flatten()
+}
+
+/// Whether a shape of `kind` has no model in the store to run on. Not
+/// with no store at all, where nothing can be downloaded either.
+fn model_missing(st: &State, kind: &str) -> bool {
+    let models = models_of(kind);
+    st.develop
+        .store
+        .as_ref()
+        .is_some_and(|s| !models.is_empty() && !models.iter().any(|m| s.have(m)))
+}
+
+/// The buttons say which shapes need a download first: at the start,
+/// and whenever the store gains a model or moves.
+pub(crate) fn show_missing(st: &State, app: &App) {
+    let g = app.global::<crate::MaskModels>();
+    g.set_subject_missing(model_missing(st, "Subject"));
+    g.set_sky_missing(model_missing(st, "Sky"));
+    g.set_object_missing(model_missing(st, "Object"));
+    g.set_people_missing(model_missing(st, "Part"));
+}
+
+/// A shape's button pressed with its model not in the store: a "Not
+/// now" from earlier this session is forgotten, so the press is asked
+/// again. The button says a download comes first, and pressing it all
+/// the same is asking for one. Not where a model of the kind is here:
+/// the faster file declined stays declined.
+pub(crate) fn offer_again(st: &mut State, kind: &str) {
+    if model_missing(st, kind) {
+        let models = models_of(kind);
+        st.sheets
+            .declined
+            .retain(|d| !models.iter().any(|m| m.id == *d));
+    }
+}
+
+/// The download a just-added learned shape waited on was declined: the
+/// shape is taken out again, where it would stay and mask nothing, and
+/// an Object's picker with it. The
+/// mask stays, under the name it had, as "New mask" leaves one. Only
+/// while the shape is the mask's last, as it was added, and only when
+/// nothing is left to make it: another model of its kind here, or to be
+/// offered next, keeps it (and with `gone`, the runtime declined, not
+/// even that). Whether anything went: the caller then says the view
+/// changed, once the state is let go.
+pub(crate) fn drop_fresh(
+    st: &mut State,
+    app: &App,
+    fresh: Option<FreshLearned>,
+    gone: bool,
+) -> bool {
+    let Some(fresh) = fresh else {
+        return false;
+    };
+    let shape = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .find(|a| a.id == fresh.id)
+        .filter(|a| a.mask.components.len() == fresh.component + 1)
+        .map(|a| a.mask.components[fresh.component].shape.clone());
+    let Some(shape) = shape.filter(Shape::is_learned) else {
+        return false;
+    };
+    if !gone {
+        match step_now(st, &shape) {
+            Some(Step::Ask(_)) => return false,
+            Some(Step::Offer(..)) => {
+                st.develop.fresh_learned = Some(fresh);
+                return false;
+            }
+            _ => {}
+        }
+    }
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    st.develop.edit = edit;
+    let Some(index) = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .position(|a| a.id == fresh.id)
+    else {
+        return false;
+    };
+    let a = &mut st.develop.edit.adjustments[index];
+    if a.mask.components.len() != fresh.component + 1
+        || !a.mask.components[fresh.component].shape.is_learned()
+    {
+        return false;
+    }
+    a.mask.components.remove(fresh.component);
+    a.name = fresh.name;
+    // An Object's picker still in hand has nothing left to pick for.
+    if st
+        .develop
+        .placing
+        .as_ref()
+        .is_some_and(|p| p.index == index && p.component == Some(fresh.component))
+    {
+        st.develop.placing = None;
+        app.set_placing("".into());
+        crate::panel::deliver::drop_hint(app, st);
+    }
+    shape_removed(st, fresh.id, fresh.component);
+    app.set_component(fresh.component.saturating_sub(1) as i32);
+    show_edit(st, &st.develop.edit, app, st.develop.target);
+    true
+}
+
 /// Whether a shape is made whole by its button, with no drag on the
 /// picture: a model's subject, or a range of the picture's own.
 fn made_at_once(kind: &str) -> bool {
@@ -1378,13 +1539,48 @@ pub(crate) fn fetch_failed(
 }
 
 /// A tool has gone in hand: the mask shows while its shape is placed.
-/// The toggle as it was comes back once the tool is down, unless it
-/// is thrown meanwhile, when the choice stands.
+/// The toggle as it was comes back once the tool is down
+/// ([`tool_down`]), unless it is thrown meanwhile, when the choice
+/// stands.
 pub(crate) fn tool_in_hand(st: &mut State, app: &App) {
     if st.develop.show_mask_kept.is_none() {
         st.develop.show_mask_kept = Some(app.get_show_mask());
     }
     app.set_show_mask(true);
+}
+
+/// Whether the chosen mask has no edit yet, by the panel's look: until
+/// it changes the picture, the red is all there is to see of it.
+fn unedited(st: &State, app: &App) -> bool {
+    st.develop.target.is_some() && crate::panel::edit::read_look(app) == Look::default()
+}
+
+/// The tool is down: the toggle as it was before [`tool_in_hand`]
+/// comes back, unless the mask has no edit yet, where the red the tool
+/// put up stays, with Show mask on to say so. The toggle and its key
+/// take it down as ever, and the first move of a look slider does
+/// ([`look_edited`]).
+pub(crate) fn tool_down(st: &mut State, app: &App) {
+    if st.develop.placing.is_some() {
+        return;
+    }
+    let Some(was) = st.develop.show_mask_kept.take() else {
+        return;
+    };
+    if !unedited(st, app) {
+        app.set_show_mask(was);
+    }
+}
+
+/// The chosen mask shows while it has no edit yet: a shape made at
+/// once by its button or found by a model has come into it, as one a
+/// tool placed does ([`tool_down`]), or it was just made or chosen. One
+/// with an edit leaves the toggle as it is.
+pub(crate) fn shape_landed(st: &mut State, app: &App) {
+    if unedited(st, app) {
+        st.develop.show_mask_kept = None;
+        app.set_show_mask(true);
+    }
 }
 
 /// Whatever is in hand on the picture put down: a shape being placed,
@@ -1434,22 +1630,44 @@ fn dropper_retargeted(st: &mut State, app: &App, was: Option<usize>) -> bool {
     }
 }
 
-/// A panel control has changed with a mask chosen: if it was one of the
-/// mask's look sliders, or its Opacity, and the overlay is showing, the
-/// overlay goes off so the edit is seen. Shape and range controls leave
-/// the look as it was and so leave the overlay alone.
+/// A panel control has changed with a mask chosen. Show mask follows
+/// the mask's edit, as Lightroom's overlay does: a look slider moved
+/// off its default turns it off, so the edit is seen, and the last one
+/// put back, the mask with no edit again, turns it on. Between those
+/// the toggle and its key are the user's, and what they set stands
+/// until the next such move. Shape and range controls leave the look
+/// as it was and so leave the overlay alone.
 ///
-/// Every look change hides it, not only the first: the toggle turned on
-/// by hand is for a look, and the next drag hides it again. A tool in
-/// hand has its kept toggle dropped, so the tool going down does not
-/// bring the overlay back over the edit.
+/// Every look change that leaves an edit hides it, not only the first:
+/// the toggle turned on by hand is for a look, and the next drag hides
+/// it again. A tool in hand has its kept toggle dropped, so the tool
+/// going down does not bring the overlay back over the edit.
+///
+/// The Opacity hides it as a look slider does while the mask has an
+/// edit, and leaves it while it has none: there is no edit to see, and
+/// the overlay, which is as strong as the Opacity, is the only thing
+/// the slider moves.
 pub(crate) fn look_edited(st: &mut State, app: &App) {
     let now = (crate::panel::edit::read_look(app), app.get_mask_opacity());
     let before = st.develop.look_seen.borrow_mut().replace(now.clone());
-    if st.develop.target.is_some() && before.is_some_and(|b| b != now) && app.get_show_mask() {
-        app.set_show_mask(false);
-        st.develop.show_mask_kept = None;
+    let Some(before) = before.filter(|_| st.develop.target.is_some()) else {
+        return;
+    };
+    if before == now {
+        return;
     }
+    let edited = now.0 != Look::default();
+    let show = if before.0 != now.0 {
+        !edited
+    } else if edited {
+        false
+    } else {
+        return;
+    };
+    if app.get_show_mask() != show {
+        app.set_show_mask(show);
+    }
+    st.develop.show_mask_kept = None;
 }
 
 /// Whether the panel's edit asks for a detail plane the shown develop
@@ -1541,6 +1759,82 @@ pub(crate) fn shown_mask(app: &App, target: Option<usize>) -> Option<usize> {
     lit.or(target.filter(|_| app.get_show_mask()))
 }
 
+/// A brush's raster as everything its strokes touched: what it paints
+/// and what it cuts, together. A brush that only takes away would show
+/// nothing on its own. One with no cut is itself. Kept by the raster
+/// it was made from, so a hover uploads it once and not at every frame.
+fn touched(raster: RasterRef) -> RasterRef {
+    thread_local! {
+        static KEPT: std::cell::RefCell<Option<(RasterRef, RasterRef)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    if raster.0.cut().is_none() {
+        return raster;
+    }
+    KEPT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if let Some((of, both)) = &*kept
+            && *of == raster
+        {
+            return both.clone();
+        }
+        let data = raster
+            .0
+            .data()
+            .iter()
+            .zip(raster.0.cut().unwrap_or_default())
+            .map(|(&paint, &cut)| paint.max(cut))
+            .collect();
+        let both = RasterRef(Arc::new(Raster::from_data(
+            raster.0.aspect,
+            raster.0.width,
+            data,
+        )));
+        *kept = Some((raster, both.clone()));
+        both
+    })
+}
+
+/// The shape whose row is under the pointer in the chosen mask's list,
+/// for the view to paint alone: a mask of that one shape, added, with
+/// no look and a whole Opacity, put after `locals`, and its place
+/// there. It shows whether Show mask is on or off, as a hovered mask's
+/// row does ([`shown_mask`]). A brush shows all it touched
+/// ([`touched`]). None with no shape's row under the pointer, outside
+/// the Masks tab, or with `locals` already full.
+pub(crate) fn lit_shape(
+    app: &App,
+    target: Option<usize>,
+    locals: &mut Vec<Local>,
+) -> Option<usize> {
+    let shape = usize::try_from(app.get_shape_lit())
+        .ok()
+        .filter(|_| app.get_panel_tab() == "Masks")?;
+    let of = locals.get(target?)?;
+    let component = of.mask.components.get(shape)?.clone();
+    if locals.len() >= MAX_LOCALS {
+        return None;
+    }
+    let alone = Local {
+        baked: crate::finish::Baked::of(&Look::default()),
+        mask: Mask {
+            components: vec![Component {
+                mode: Mode::Add,
+                enabled: true,
+                ..component
+            }],
+            ..Default::default()
+        },
+        enabled: true,
+        opacity: 1.0,
+        rasters: vec![of.rasters.get(shape).cloned().flatten().map(touched)],
+        refined: None,
+        depth: of.depth.clone(),
+    };
+    locals.push(alone);
+    Some(locals.len() - 1)
+}
+
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // A mask's or a patch's row under the pointer or left: the view
     // drawn again with it lit or not.
@@ -1583,11 +1877,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
             st.develop.edit = edit;
             let was = st.develop.target;
+            app.set_shape_lit(-1);
             let target = (i > 0).then(|| i as usize - 1);
             st.develop.target = target.filter(|&t| t < st.develop.edit.adjustments.len());
             let develop = dropper_retargeted(&mut st, &app, was);
             app.set_component(0);
             show_edit(&st, &st.develop.edit, &app, st.develop.target);
+            shape_landed(&mut st, &app);
             crate::panel::parts::rearm(&mut st, &app);
             drop(st);
             if develop {
@@ -1698,6 +1994,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let develop = dropper_retargeted(&mut st, &app, was);
             app.set_component(0);
             show_edit(&st, &st.develop.edit, &app, st.develop.target);
+            shape_landed(&mut st, &app);
             drop(st);
             if develop {
                 app.invoke_develop_changed();
@@ -1718,6 +2015,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(index) = st.develop.target else {
                 return;
             };
+            offer_again(&mut st, kind.as_str());
             if app.get_placing() == kind && app.get_placing_into() {
                 st.develop.placing = None;
                 app.set_placing("".into());
@@ -1754,19 +2052,31 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 let Some(a) = st.develop.edit.adjustments.get_mut(index) else {
                     return;
                 };
+                let (id, name) = (a.id, a.name.clone());
+                let shape = Shape::of_kind(kind.as_str());
                 a.mask.components.push(Component {
-                    shape: Shape::of_kind(kind.as_str()),
+                    shape: shape.clone(),
                     mode: joined,
                     invert: false,
                     enabled: true,
                 });
                 name_first_shape(a, kind.as_str());
                 let which = a.mask.components.len() - 1;
+                // Its model still to be downloaded: declined, the shape
+                // goes again (`drop_fresh`).
+                st.develop.fresh_learned = (shape.is_learned()
+                    && matches!(step_now(&st, &shape), Some(Step::Offer(..))))
+                .then_some(FreshLearned {
+                    id,
+                    component: which,
+                    name,
+                });
                 st.develop.fresh_mask = None;
                 st.develop.placing = None;
                 app.set_placing("".into());
                 app.set_component(which as i32);
                 show_edit(&st, &st.develop.edit, &app, st.develop.target);
+                shape_landed(&mut st, &app);
                 drop(st);
                 app.invoke_view_changed();
                 arm_range_pick(&app, &state, kind.as_str());
@@ -2259,8 +2569,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // Named only once it lands (`on_place_released`): a press
             // that turns out to be nothing placed must not have
             // renamed the mask on its way to being taken back.
+            let (id, name) = (a.id, a.name.clone());
+            let placed = component.shape.clone();
             a.mask.components.push(component);
             let which = a.mask.components.len() - 1;
+            // An Object's first pick with its model still to be
+            // downloaded: declined, the shape goes again
+            // (`drop_fresh`), as one made by its button does.
+            st.develop.fresh_learned = (placed.is_learned()
+                && matches!(step_now(&st, &placed), Some(Step::Offer(..))))
+            .then_some(FreshLearned {
+                id,
+                component: which,
+                name,
+            });
             placing.component = Some(which);
             placing.from = at;
             placing.boxed = false;

@@ -695,9 +695,14 @@ impl Renderer {
         // The overlays alone keep what they paint and discard every
         // other pixel, but the warnings they paint read the picture's
         // levels: with the output sharpen on, they are read on the
-        // sharpened picture, as the picture beside them is.
-        let taps = taps
-            .filter(|_| layer != Layer::Overlays || v.warn != Warn::default() || self.gamut_marks);
+        // sharpened picture, as the picture beside them is. The output
+        // sharpen's own mask is worked out in its last draw.
+        let taps = taps.filter(|_| {
+            layer != Layer::Overlays
+                || v.warn != Warn::default()
+                || self.gamut_marks
+                || v.show_output_sharpen
+        });
         // The tables as the shader has them: the tone table, then the
         // color shifts padded to vec4s.
         let mut tables = [[0.0f32; 4]; 2 * LUT_SIZE];
@@ -929,7 +934,12 @@ impl Renderer {
                 self.osharp
                     .across(&self.device, &self.queue, encoder, (&lum, &across), &t);
                 let last = Params {
-                    osharp: [t.amount, 0.0, 0.0, 2.0],
+                    osharp: [
+                        t.amount,
+                        if v.show_output_sharpen { 1.0 } else { 0.0 },
+                        0.0,
+                        2.0,
+                    ],
                     tile: params.tile,
                     ..first
                 };
@@ -1127,25 +1137,148 @@ impl Renderer {
     /// Put a developed image on the GPU: as it is, or, past the
     /// device's textures, reduced by the smallest whole factor that
     /// fits ([`reduce`]). The view stays in the picture's own pixels;
-    /// 1:1 then shows the reduced picture magnified.
-    pub fn upload(&mut self, image: &Halves) {
-        self.put_up(image, None);
+    /// 1:1 then shows the reduced picture magnified. False where the
+    /// card had no room for it even at [`FLOOR_SIDE`]: nothing is up
+    /// then, and the caller hands it no guide or planes.
+    pub fn upload(&mut self, image: &Halves) -> bool {
+        self.put_up(image, None)
     }
 
     /// [`Self::upload`] of a developed picture the caller shares: one
     /// landing while lent is kept by its handle rather than copied.
-    pub fn upload_shared(&mut self, image: &Arc<Halves>) {
-        self.put_up(image, Some(image));
+    pub fn upload_shared(&mut self, image: &Arc<Halves>) -> bool {
+        self.put_up(image, Some(image))
     }
 
-    fn put_up(&mut self, image: &Halves, shared: Option<&Arc<Halves>>) {
+    /// Put `image` up, reduced past the device's side as [`Self::upload`]
+    /// says, and further where the card has no room for it
+    /// ([`Self::step_up`]). Past the floor nothing is up: the picture
+    /// before is taken down too, since the window's geometry is the new
+    /// picture's from here.
+    fn put_up(&mut self, image: &Halves, shared: Option<&Arc<Halves>>) -> bool {
         self.redraw = true;
         let full = (image.width, image.height);
-        let k = reduce::factor(full.0, full.1, self.most_side);
-        let mut reduced = None;
-        let (w, h, halves) = if k > 1 {
+        let fits = reduce::factor(full.0, full.1, self.most_side);
+        if self.lent.is_some() {
+            let more = self.start_more(full, fits);
+            let k = fits * more;
+            let reduced = (k > 1).then(|| {
+                reduce::halves::<4>(&image.pixels, full.0 as usize, full.1 as usize, k as usize)
+            });
+            self.put_up_at(image, shared, full, (fits, more), reduced);
+            return true;
+        }
+        match self.step_up(full, fits, (&image.pixels, full, 1), false) {
+            Some((texture, more)) => {
+                self.put_up_at(image, shared, full, (fits, more), None);
+                self.show_developed(Some(texture), full);
+                true
+            }
+            None => {
+                self.put_up_at(image, shared, full, (fits, 1), None);
+                self.show_developed(None, full);
+                false
+            }
+        }
+    }
+
+    /// How many times further than `fits` a picture of `full` starts
+    /// reduced: while the card's shortage holds
+    /// ([`greycard_gpu::Shortage`]) for one as large, no larger than the
+    /// last one that fit, whatever its own size, short of the floor;
+    /// else not.
+    pub(super) fn start_more(&self, full: (u32, u32), fits: u32) -> u32 {
+        let pixels = u64::from(full.0) * u64::from(full.1);
+        let mut more = 1;
+        if self.shortage.left(pixels).is_some() {
+            while texels_at(full, fits * more) > self.short_fit
+                && above_floor(full, fits * more * 2)
+            {
+                more *= 2;
+            }
+        }
+        more
+    }
+
+    /// The developed picture of `full` on the card, reduced by `fits`
+    /// and further, by twice the factor at a time, where the card has no
+    /// room for it (issue 195), down to [`FLOOR_SIDE`] on the long side:
+    /// the texture and how many times further than `fits` it went up,
+    /// or none past the floor. `base` is the picture's texels at `size`,
+    /// reduced from `full` by `by`, 1 or a factor it went up by before (a
+    /// lend's), which every factor tried is a multiple of; `banded` sends
+    /// it up a band of rows at a time. The shortage is
+    /// noted and said in the log.
+    pub(super) fn step_up(
+        &mut self,
+        full: (u32, u32),
+        fits: u32,
+        (base, size, by): (&[half::f16], (u32, u32), u32),
+        banded: bool,
+    ) -> Option<(gpu::Texture, u32)> {
+        let pixels = u64::from(full.0) * u64::from(full.1);
+        // A base already reduced past `fits` goes up no larger.
+        let mut more = self.start_more(full, fits).max(by / fits.max(1));
+        let mut short = None;
+        loop {
+            let k = fits * more;
             let (w, h) = reduce::reduced_size(full.0, full.1, k);
+            let extra = (k / by.max(1)) as usize;
+            let reduced = (extra > 1)
+                .then(|| reduce::halves::<4>(base, size.0 as usize, size.1 as usize, extra));
+            let halves = reduced.as_deref().unwrap_or(base);
+            match self.developed_texture("developed", (w, h), halves, banded) {
+                Ok(texture) => {
+                    if let Some(error) = short {
+                        let wait = self.shortage.note(pixels);
+                        self.short_fit = texels_at(full, k);
+                        tracing::warn!(
+                            "viewport: no room on the card for the {}x{} picture ({error}); shown \
+                             {k} times smaller, {w}x{h}, and a picture as large so for {} s",
+                            full.0,
+                            full.1,
+                            wait.as_secs()
+                        );
+                    }
+                    return Some((texture, more));
+                }
+                Err(error) if above_floor(full, k * 2) => {
+                    more *= 2;
+                    short = Some(error);
+                }
+                Err(error) => {
+                    let wait = self.shortage.note(pixels);
+                    self.short_fit = texels_at(full, k).saturating_sub(1);
+                    tracing::warn!(
+                        "viewport: no room on the card for the {}x{} picture even {k} times \
+                         smaller, {w}x{h} ({error}); nothing shown, and a picture as large \
+                         tried again in {} s",
+                        full.0,
+                        full.1,
+                        wait.as_secs()
+                    );
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// The factor bookkeeping of a picture going up at `fits` times
+    /// `more`, and, while lent, its landing in memory (`reduced` its
+    /// texels where reduced).
+    fn put_up_at(
+        &mut self,
+        image: &Halves,
+        shared: Option<&Arc<Halves>>,
+        full: (u32, u32),
+        (fits, more): (u32, u32),
+        reduced: Option<Vec<half::f16>>,
+    ) {
+        let k = fits * more;
+        self.set_stepped(full, k, more);
+        if more == 1 && fits > 1 {
             if self.reduced_said != Some((full, k)) {
+                let (w, h) = reduce::reduced_size(full.0, full.1, k);
                 tracing::info!(
                     "viewport: the {}x{} picture is past the device's {} a side; shown {k} times smaller, {w}x{h}, its geometry in its own pixels",
                     full.0,
@@ -1154,17 +1287,9 @@ impl Renderer {
                 );
                 self.reduced_said = Some((full, k));
             }
-            reduced = Some(reduce::halves::<4>(
-                &image.pixels,
-                full.0 as usize,
-                full.1 as usize,
-                k as usize,
-            ));
-            (w, h, reduced.as_deref().unwrap_or_default())
-        } else {
+        } else if more == 1 {
             self.reduced_said = None;
-            (full.0, full.1, image.pixels.as_slice())
-        };
+        }
         // Landing while lent: into memory in the lent one's place, as it
         // would have gone up, and drawn through its stand-in.
         if self.lent.is_some() {
@@ -1174,11 +1299,39 @@ impl Renderer {
                 (None, Some(s)) => lend::Texels::Shared(s.clone()),
                 (None, None) => lend::Texels::Made(image.pixels.clone()),
             };
-            self.lend_landed(texels, (w, h));
-            return;
+            self.lend_landed(texels, reduce::reduced_size(full.0, full.1, k));
         }
+    }
+
+    /// The texture of a developed picture (or its stand-in, `label`
+    /// says), `w` by `h`, holding `halves`. Made under scopes for
+    /// validation and out of memory, and written only once made, the
+    /// write under one for out of memory: a card with no room for it
+    /// says so here rather than through the device's uncaptured
+    /// handler, which ends the process, and a texture that was not made
+    /// is never written to. `banded` sends it up a band of rows at a
+    /// time, each band's staging done with before the next.
+    pub(super) fn developed_texture(
+        &self,
+        label: &str,
+        (w, h): (u32, u32),
+        halves: &[half::f16],
+        banded: bool,
+    ) -> std::result::Result<gpu::Texture, String> {
+        // A test's card refuses a texture this large: asked past the
+        // device's side, so wgpu itself raises the error in the scope.
+        #[cfg(any(test, feature = "testing"))]
+        let (w, h) = if self.refuse_upload_from > 0
+            && u64::from(w) * u64::from(h) >= self.refuse_upload_from
+        {
+            (self.device.limits().max_texture_dimension_2d + 1, h)
+        } else {
+            (w, h)
+        };
+        let validation = self.device.push_error_scope(gpu::ErrorFilter::Validation);
+        let memory = self.device.push_error_scope(gpu::ErrorFilter::OutOfMemory);
         let texture = self.device.create_texture(&gpu::TextureDescriptor {
-            label: Some("developed"),
+            label: Some(label),
             size: gpu::Extent3d {
                 width: w,
                 height: h,
@@ -1193,26 +1346,92 @@ impl Renderer {
                 | gpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        self.queue.write_texture(
-            gpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: gpu::Origin3d::ZERO,
-                aspect: gpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(halves),
-            gpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 8),
-                rows_per_image: Some(h),
-            },
-            gpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.source = Some(texture);
+        // Scopes pop in the reverse of their pushes.
+        let made = [
+            pollster::block_on(memory.pop()),
+            pollster::block_on(validation.pop()),
+        ];
+        if let Some(error) = made.into_iter().flatten().next() {
+            return Err(error.to_string());
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(halves);
+        let row = w * 8;
+        let band = if banded {
+            (lend::BAND_BYTES / row).max(1)
+        } else {
+            h.max(1)
+        };
+        for y in (0..h).step_by(band as usize) {
+            let rows = band.min(h - y);
+            let at = (y * row) as usize;
+            let memory = self.device.push_error_scope(gpu::ErrorFilter::OutOfMemory);
+            self.queue.write_texture(
+                gpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: gpu::Origin3d { x: 0, y, z: 0 },
+                    aspect: gpu::TextureAspect::All,
+                },
+                &bytes[at..at + (rows * row) as usize],
+                gpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(rows),
+                },
+                gpu::Extent3d {
+                    width: w,
+                    height: rows,
+                    depth_or_array_layers: 1,
+                },
+            );
+            if let Some(error) = pollster::block_on(memory.pop()) {
+                return Err(error.to_string());
+            }
+            if banded {
+                self.queue.submit([]);
+                // One band's staging alive at a time.
+                if let Err(e) = crate::lost::poll(&self.device, gpu::PollType::wait_indefinitely())
+                {
+                    tracing::warn!("viewport: sending a picture up: {e}");
+                    break;
+                }
+            }
+        }
+        Ok(texture)
+    }
+
+    /// Whether the picture of `full` goes up reduced `k` times, `more`
+    /// of them for want of the card's room: the planes beside it go up
+    /// reduced alike, from those the window hands again.
+    pub(super) fn set_stepped(&mut self, full: (u32, u32), k: u32, more: u32) {
+        let stepped = (more > 1).then_some((full, k));
+        if stepped != self.stepped {
+            self.stepped = stepped;
+            self.detail = Self::detail_texture(&self.device, 1, 1);
+            self.sharpen = Self::sharpen_texture(&self.device, 1, 1);
+            self.detail_of = None;
+            if self.sample_of.is_some() {
+                self.drop_sample();
+            }
+        }
+    }
+
+    /// `texture` up as the source, a picture of `full`; none takes the
+    /// source down, and the planes and the range masks' picture beside
+    /// it with it.
+    pub(super) fn show_developed(&mut self, texture: Option<gpu::Texture>, full: (u32, u32)) {
+        if texture.is_none() {
+            self.detail = Self::detail_texture(&self.device, 1, 1);
+            self.sharpen = Self::sharpen_texture(&self.device, 1, 1);
+            self.detail_of = None;
+            self.detail_meta = [1.0, 1.0, 1.0, 0.0];
+            self.detail_clip = [-1.0, 0.0, 0.0, 0.0];
+            self.sample_held = None;
+            if self.sample_of.is_some() {
+                self.drop_sample();
+            }
+        }
+        self.source = texture;
         self.full = full;
         self.encoded = false;
         self.wide_mean.forget();
@@ -1222,6 +1441,14 @@ impl Renderer {
         self.scopes.pixels = None;
         self.scopes.new_source();
         self.redraw = true;
+    }
+
+    /// Make the card refuse an upload of `texels` or more, its texture
+    /// asked past the device's side (none: as the card does): for the
+    /// tests of a card with no room for the picture.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn refuse_uploads_from(&mut self, texels: Option<u64>) {
+        self.refuse_upload_from = texels.unwrap_or(0);
     }
 
     /// The whole factor the source went up reduced by: 1 for one that
@@ -1276,6 +1503,7 @@ impl Renderer {
                         locals,
                         show_mask,
                         show_sharpen,
+                        show_output_sharpen,
                         mask_alone,
                         weigh_by,
                         vignette,
@@ -1329,6 +1557,7 @@ impl Renderer {
             let overlays = v.warn != Warn::default()
                 || v.show_mask.is_some()
                 || v.show_sharpen
+                || v.show_output_sharpen
                 || self.gamut_marks
                 || v.empty_black;
             if overlays {
@@ -1422,4 +1651,17 @@ impl Renderer {
         buffer.unmap();
         image::RgbaImage::from_raw(w, h, out).context("read back size")
     }
+}
+
+/// The texels of a picture of `full` reduced `k` times each way.
+fn texels_at(full: (u32, u32), k: u32) -> u64 {
+    let (w, h) = reduce::reduced_size(full.0, full.1, k);
+    u64::from(w) * u64::from(h)
+}
+
+/// Whether a picture of `full` reduced `k` times each way is at
+/// [`FLOOR_SIDE`] on its long side or past it.
+fn above_floor(full: (u32, u32), k: u32) -> bool {
+    let (w, h) = reduce::reduced_size(full.0, full.1, k);
+    w.max(h) >= FLOOR_SIDE
 }

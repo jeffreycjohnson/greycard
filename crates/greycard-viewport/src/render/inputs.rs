@@ -379,34 +379,77 @@ impl Renderer {
         // the device's textures.
         let halves = Halves::from_image(&sample, None);
         let (w, h, pixels) = self.fitted::<4>(halves.width, halves.height, &halves.pixels);
-        self.sample = Self::sample_texture(&self.device, w, h);
-        self.queue.write_texture(
-            gpu::TexelCopyTextureInfo {
-                texture: &self.sample,
-                mip_level: 0,
-                origin: gpu::Origin3d::ZERO,
-                aspect: gpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&pixels),
-            gpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 8),
-                rows_per_image: Some(h),
-            },
-            gpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
+        let made = self.in_scope(|| {
+            let texture = Self::sample_texture(&self.device, w, h);
+            self.queue.write_texture(
+                gpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: gpu::Origin3d::ZERO,
+                    aspect: gpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&pixels),
+                gpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 8),
+                    rows_per_image: Some(h),
+                },
+                gpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            texture
+        });
+        match made {
+            Ok(texture) => self.sample = texture,
+            // Let go, so it is not asked again each frame: the range
+            // masks read the picture drawn, as with the Detail section
+            // off.
+            Err(e) => {
+                tracing::warn!(
+                    "viewport: no room on the card for the range masks' {w}x{h} picture ({e}); \
+                     they read the picture drawn"
+                );
+                self.sample_held = None;
+                return;
+            }
+        }
         self.sample_of = Some(Arc::downgrade(&sample));
         self.redraw = true;
         self.scopes.image_changed();
     }
 
+    /// `make`, which makes and writes a texture the picture's size,
+    /// under scopes for validation and out of memory: what it made, or
+    /// what the device said, a card with no room among it, rather than
+    /// through the device's uncaptured handler, which ends the process.
+    pub(super) fn in_scope<T>(&self, make: impl FnOnce() -> T) -> std::result::Result<T, String> {
+        let validation = self.device.push_error_scope(gpu::ErrorFilter::Validation);
+        let memory = self.device.push_error_scope(gpu::ErrorFilter::OutOfMemory);
+        let made = make();
+        // Scopes pop in the reverse of their pushes.
+        let caught = [
+            pollster::block_on(memory.pop()),
+            pollster::block_on(validation.pop()),
+        ];
+        match caught.into_iter().flatten().next() {
+            Some(error) => Err(error.to_string()),
+            None => Ok(made),
+        }
+    }
+
     /// Whether the range masks read a picture of their own.
     pub(super) fn has_sample(&self) -> bool {
         self.sample_of.is_some()
+    }
+
+    /// Whether the masks' detail planes are up: for the tests of what
+    /// goes up beside a picture.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn detail_up(&self) -> bool {
+        self.detail_meta[3] != 0.0
     }
 
     /// Put the masks' detail planes on the GPU, or take them down: the
@@ -471,37 +514,56 @@ impl Renderer {
             depth_or_array_layers: 1,
         };
         // The sharpen's delta, a lane of its own beside the four.
-        match &planes.sharpen {
+        let delta_up = match &planes.sharpen {
             Some(delta) => {
                 let (_, _, delta) = self.fitted::<1>(pw, ph, delta);
-                self.sharpen = Self::sharpen_texture(&self.device, w, h);
-                self.queue.write_texture(
-                    gpu::TexelCopyTextureInfo {
-                        texture: &self.sharpen,
-                        mip_level: 0,
-                        origin: gpu::Origin3d::ZERO,
-                        aspect: gpu::TextureAspect::All,
-                    },
-                    bytemuck::cast_slice(&delta),
-                    gpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(w * 2),
-                        rows_per_image: Some(h),
-                    },
-                    extent,
-                );
+                let made = self.in_scope(|| {
+                    let texture = Self::sharpen_texture(&self.device, w, h);
+                    self.queue.write_texture(
+                        gpu::TexelCopyTextureInfo {
+                            texture: &texture,
+                            mip_level: 0,
+                            origin: gpu::Origin3d::ZERO,
+                            aspect: gpu::TextureAspect::All,
+                        },
+                        bytemuck::cast_slice(&delta),
+                        gpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(w * 2),
+                            rows_per_image: Some(h),
+                        },
+                        extent,
+                    );
+                    texture
+                });
+                match made {
+                    Ok(texture) => {
+                        self.sharpen = texture;
+                        true
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "viewport: no room on the card for the sharpen's {w}x{h} delta ({e}); \
+                             the masks read none"
+                        );
+                        self.sharpen = Self::sharpen_texture(&self.device, 1, 1);
+                        false
+                    }
+                }
             }
-            None if self.detail_clip[3] != 0.0 => {
-                self.sharpen = Self::sharpen_texture(&self.device, 1, 1);
+            None => {
+                if self.detail_clip[3] != 0.0 {
+                    self.sharpen = Self::sharpen_texture(&self.device, 1, 1);
+                }
+                false
             }
-            None => {}
-        }
+        };
         // Negated over a picture never sharpened, where the shader
         // holds a mask's share at zero from below.
-        let pedestal = match (&planes.sharpen, planes.meta.sharpened) {
-            (Some(_), true) => planes.meta.pedestal,
-            (Some(_), false) => -planes.meta.pedestal,
-            (None, _) => 0.0,
+        let pedestal = match (delta_up, planes.meta.sharpened) {
+            (true, true) => planes.meta.pedestal,
+            (true, false) => -planes.meta.pedestal,
+            (false, _) => 0.0,
         };
         let a = planes.meta.airlight;
         let clip = planes.meta.clip_level;
@@ -519,27 +581,39 @@ impl Renderer {
             return;
         }
         let (_, _, bands) = self.fitted::<4>(pw, ph, &planes.data);
-        self.detail = Self::detail_texture(&self.device, w, h);
-        self.queue.write_texture(
-            gpu::TexelCopyTextureInfo {
-                texture: &self.detail,
-                mip_level: 0,
-                origin: gpu::Origin3d::ZERO,
-                aspect: gpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&bands),
-            gpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 8),
-                rows_per_image: Some(h),
-            },
-            gpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.detail_meta = [a[0], a[1], a[2], 1.0];
+        let made = self.in_scope(|| {
+            let texture = Self::detail_texture(&self.device, w, h);
+            self.queue.write_texture(
+                gpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: gpu::Origin3d::ZERO,
+                    aspect: gpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&bands),
+                gpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 8),
+                    rows_per_image: Some(h),
+                },
+                extent,
+            );
+            texture
+        });
+        match made {
+            Ok(texture) => {
+                self.detail = texture;
+                self.detail_meta = [a[0], a[1], a[2], 1.0];
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "viewport: no room on the card for the masks' {w}x{h} detail planes ({e}); \
+                     the masks' Detail is left off"
+                );
+                self.detail = Self::detail_texture(&self.device, 1, 1);
+                self.detail_meta = [a[0], a[1], a[2], 0.0];
+            }
+        }
     }
 
     /// A plane of half floats at the source's size, `C` a texel, as it

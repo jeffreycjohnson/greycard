@@ -452,6 +452,7 @@ name = "greycard-core"
 version = "0.14.0"
 dependencies = [
  "image",
+ "libc",
  "libloading 0.9.1",
  "libm",
  "log",
@@ -475,7 +476,6 @@ dependencies = [
  "dirs 7.0.0",
  "gethostname",
  "greycard-core",
- "libc",
  "log",
  "serde",
  "serde_json",

@@ -182,7 +182,12 @@ pub fn above_rejects(raw: &Path) -> Option<PathBuf> {
 /// there answer to nothing. One that is there already beside a raw of
 /// the stem is answered to all the same: what wrote it while the frame
 /// was away cannot be told from the names, so it is never written over.
-fn stem_owner(xmp: &Path, dir: &Path, arrived: &[PathBuf], raw: &Path) -> Option<String> {
+pub(crate) fn stem_owner(
+    xmp: &Path,
+    dir: &Path,
+    arrived: &[PathBuf],
+    raw: &Path,
+) -> Option<String> {
     let stem = xmp.file_stem()?.to_string_lossy().to_lowercase();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Some(tr!("{} (it cannot be read)", dir.display()));
@@ -215,7 +220,7 @@ fn stem_owner(xmp: &Path, dir: &Path, arrived: &[PathBuf], raw: &Path) -> Option
 
 /// Whether `from`, one of `raw`'s XMPs, is its short name (`IMG.xmp`)
 /// rather than its long one (`IMG.CR3.xmp`).
-fn is_short_xmp(from: &Path, raw: &Path) -> bool {
+pub(crate) fn is_short_xmp(from: &Path, raw: &Path) -> bool {
     from.extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("xmp"))
         && from.file_stem() == raw.file_stem()

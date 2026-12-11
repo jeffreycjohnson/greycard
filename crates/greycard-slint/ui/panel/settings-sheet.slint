@@ -7,7 +7,8 @@
 // profile and the soft proof's, the same choices the panel's MONITOR
 // and SOFT PROOF sections make, bound to the window's own properties
 // so a change in either place shows in both, with whether opening a
-// panel section folds the rest beside the canvas. Library: the folder a launch opens
+// panel section folds the rest and whether the panels' arrows
+// wait for the pointer beside the canvas. Library: the folder a launch opens
 // and the view it opens in; the grid's filter bar and cell size;
 // where the sidecars go and whether an XMP goes beside them, and with
 // frames open the move that puts their sidecars where the setting
@@ -142,6 +143,9 @@ export component SettingsSheet inherits Rectangle {
     /// Opening one of the panel's sections folds the others.
     in-out property <bool> one-section;
     callback one-section-changed();
+    /// The panels' arrows show only under the pointer.
+    in-out property <bool> quiet-arrows;
+    callback quiet-arrows-changed();
     // Whether any view's sections are out of their first order, and the
     // button that puts them all back.
     in property <bool> section-order-moved;
@@ -719,6 +723,13 @@ export component SettingsSheet inherits Rectangle {
                                     label: @tr("One section open at a time");
                                     checked <=> root.one-section;
                                     toggled => { root.one-section-changed(); }
+                                }
+                                Toggle {
+                                    // Interface: the panels' edge arrows
+                                    // show only under the pointer
+                                    label: @tr("Hide panel arrows until hovered");
+                                    checked <=> root.quiet-arrows;
+                                    toggled => { root.quiet-arrows-changed(); }
                                 }
                                 HorizontalLayout {
                                     reset-order-button := PanelButton {

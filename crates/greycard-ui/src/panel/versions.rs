@@ -633,6 +633,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.set_status(tr!("a delete is still under way").into());
                     return;
                 }
+                if st.sheets.moving.is_some() {
+                    app.set_status(tr!("a move is still under way").into());
+                    return;
+                }
                 let Some(c) = cell_for(&st, true) else {
                     return;
                 };

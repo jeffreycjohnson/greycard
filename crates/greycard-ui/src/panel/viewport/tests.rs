@@ -2128,17 +2128,21 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     crate::testing::press(&app, tab);
     assert_eq!(hidden(&app), (false, false, false), "a glance at the strip");
 
-    // Tab in the loupe, the grid's Tab bringing the left pane out,
-    // a frame opened, Tab twice: all three back, nothing having
-    // been put away by hand.
+    // Tab in the loupe, then Library (which keeps its own sidebars and
+    // Tab state): its Tab hides the left pane without touching the
+    // filmstrip, and back in Develop its panes are as Tab left them, so
+    // the next Tab brings all three back.
     crate::testing::press(&app, tab);
     app.set_grid_open(true);
+    crate::testing::settle(&app);
+    assert_eq!(hidden(&app), (false, true, true), "Library's own");
     crate::testing::press(&app, tab);
+    assert_eq!(hidden(&app), (true, true, true), "Library's Tab");
     app.set_grid_open(false);
-    assert_eq!(hidden(&app), (false, true, true));
+    crate::testing::settle(&app);
+    assert_eq!(hidden(&app), (true, true, true));
     crate::testing::press(&app, tab);
-    crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (false, false, false), "the grid's left pane");
+    assert_eq!(hidden(&app), (false, false, false), "Develop's Tab");
 
     // The strip's arrow, a hand like F6: shown and put away again
     // while Tab has all three away, it stays away.
@@ -2155,26 +2159,20 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     assert_eq!(hidden(&app), (false, false, true), "the arrow's hand kept");
     crate::testing::press(&app, Key::F6);
 
-    // Grid and loupe: the strip away, Tab in the loupe, the grid's
-    // Tab twice (the left pane out and away again, the hand's last
-    // word), then Tab in the loupe: the panel back, the strip and
-    // the left pane away.
+    // The loupe's Tab memory holds across a visit to Library, whatever
+    // Library's own Tab does there.
     crate::testing::press(&app, Key::F6);
     crate::testing::press(&app, tab);
+    assert_eq!(hidden(&app), (true, true, true));
     app.set_grid_open(true);
+    crate::testing::settle(&app);
     crate::testing::press(&app, tab);
     crate::testing::press(&app, tab);
     app.set_grid_open(false);
+    crate::testing::settle(&app);
     assert_eq!(hidden(&app), (true, true, true));
     crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (true, false, true), "the grid's Tab a hand");
-    crate::testing::press(&app, Key::F7);
-    // Without the grid's Tab, the loupe's memory holds across.
-    crate::testing::press(&app, tab);
-    app.set_grid_open(true);
-    app.set_grid_open(false);
-    crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (false, false, true), "kept across the grid");
+    assert_eq!(hidden(&app), (false, false, true), "kept across Library");
     crate::testing::press(&app, Key::F6);
     assert_eq!(hidden(&app), (false, false, false));
 
@@ -2185,15 +2183,32 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     assert_eq!(hidden(&app), (false, false, false), "not under a sheet");
     app.set_export_open(false);
 
-    // Over the grid, which has the window already, Tab is the
-    // left pane's alone, and F6 nobody's.
+    // In Library's grid, Tab toggles the left and right sidebars without
+    // touching the invisible filmstrip, and F6 is a no-op. Even when both
+    // sidebars are hidden and strip_hidden is false, Tab brings them back.
     app.set_grid_open(true);
-    crate::testing::press(&app, tab);
+    crate::testing::settle(&app);
+    assert_eq!(hidden(&app), (true, true, false));
     crate::testing::press(&app, Key::F6);
+    assert_eq!(hidden(&app), (true, true, false), "F6 ignored in the grid");
+    crate::testing::press(&app, tab);
     assert_eq!(
         hidden(&app),
-        (true, false, false),
-        "over the grid Tab is the left pane's alone"
+        (false, true, false),
+        "Library's Tab restores its kept sidebar without hiding the filmstrip"
+    );
+    crate::testing::press(&app, tab);
+    assert_eq!(hidden(&app), (true, true, false));
+    // Manually hide both (clearing Tab memory) while strip_hidden is false:
+    // Tab must still bring both sidebars back instead of flipping strip_hidden.
+    crate::testing::press(&app, Key::F7);
+    crate::testing::press(&app, Key::F7);
+    assert_eq!(hidden(&app), (true, true, false));
+    crate::testing::press(&app, tab);
+    assert_eq!(
+        hidden(&app),
+        (false, false, false),
+        "Tab brings sidebars back in the grid even when strip_hidden is false"
     );
 }
 
@@ -4633,60 +4648,59 @@ fn ctrl_and_a_touchpad_scroll_zooms() {
     assert_ne!(state.borrow().develop.center, before);
 }
 
-/// Library and Loupe at the left pane's top: the grid and the
-/// one frame, the one on screen pressed, in the same place in
-/// both. The Loupe's modes are `panel::cull`'s tests.
+/// The module strip's Library and Develop icons: the grid and the
+/// one frame, the one on screen checked; G agrees with them; from the
+/// lightbox, each its own way out.
 #[test]
 fn library_and_loupe_switch_the_view_and_the_one_on_screen_is_pressed() {
+    use crate::testing::{click_workspace_tab, workspace_tab_on};
     let app = window(6);
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(6));
     app.invoke_select(0);
-    let pressed = |id: &str| crate::testing::pressed_id(&app, id);
-    let middle = |id: &str| {
-        let (at, size) = crate::testing::by_id(&app, id);
-        (at.x + size.width / 2.0, at.y + size.height / 2.0, at)
-    };
     assert!(!app.get_grid_open());
-    assert_eq!(pressed("App::loupe-view-button"), Some(true));
-    assert_eq!(pressed("App::library-view-button"), Some(false));
-    let (lx, ly, library_at) = middle("App::library-view-button");
-    // The pane's top left, above everything that scrolls.
-    assert!(
-        library_at.x < 240.0 && library_at.y < 40.0,
-        "{library_at:?}"
-    );
-    click(&app, lx, ly);
+    assert_eq!(workspace_tab_on(&app, "develop"), Some(true));
+    assert_eq!(workspace_tab_on(&app, "library"), Some(false));
+    let library_at = crate::testing::workspace_tab(&app, "library")
+        .expect("library tab")
+        .absolute_position();
+    // In the left module strip, near the top.
+    assert!(library_at.x < 48.0 && library_at.y < 60.0, "{library_at:?}");
+    click_workspace_tab(&app, "library");
     assert!(app.get_grid_open());
-    assert_eq!(pressed("App::library-view-button"), Some(true));
-    assert_eq!(pressed("App::loupe-view-button"), Some(false));
-    // Where it was in the loupe.
-    let (_, _, there) = middle("App::library-view-button");
+    assert_eq!(workspace_tab_on(&app, "library"), Some(true));
+    assert_eq!(workspace_tab_on(&app, "develop"), Some(false));
+    // Where it was in Develop.
+    let there = crate::testing::workspace_tab(&app, "library")
+        .expect("library tab")
+        .absolute_position();
     assert_eq!((there.x, there.y), (library_at.x, library_at.y));
     // Library again is still the library; G agrees with the two.
-    click(&app, lx, ly);
+    click_workspace_tab(&app, "library");
     assert!(app.get_grid_open());
-    let (dx, dy, _) = middle("App::loupe-view-button");
-    click(&app, dx, dy);
+    click_workspace_tab(&app, "develop");
     assert!(!app.get_grid_open());
     crate::testing::press(&app, "g");
     assert!(app.get_grid_open());
-    assert_eq!(pressed("App::library-view-button"), Some(true));
-    // From the lightbox with the pane brought back: Loupe leaves
-    // it for the frame, Library for the grid, as its own ways out.
-    for (label, grid) in [
-        ("App::loupe-view-button", false),
-        ("App::library-view-button", true),
-    ] {
+    assert_eq!(workspace_tab_on(&app, "library"), Some(true));
+    // The lightbox has the whole window, the strips away: Ctrl+2
+    // leaves it for the frame in Develop, Ctrl+1 for the grid.
+    for (key, grid) in [("2", false), ("1", true)] {
         app.invoke_lightbox_enter();
         assert!(app.get_lightbox());
-        app.set_left_hidden(false);
-        let (x, y, _) = middle(label);
-        click(&app, x, y);
-        assert!(!app.get_lightbox(), "{label}");
-        assert_eq!(app.get_grid_open(), grid, "{label}");
+        assert_eq!(app.get_edge_l(), 0.0, "no strip in the lightbox");
+        crate::testing::press_ctrl(&app, key);
+        assert!(!app.get_lightbox(), "Ctrl+{key}");
+        assert_eq!(app.get_grid_open(), grid, "Ctrl+{key}");
     }
+    // And between the two, outside it.
+    crate::testing::press_ctrl(&app, "2");
+    assert!(!app.get_grid_open());
+    assert_eq!(app.get_workspace(), "develop");
+    crate::testing::press_ctrl(&app, "1");
+    assert!(app.get_grid_open());
+    assert_eq!(app.get_workspace(), "library");
 }
 
 /// The Help menu's two of its own: the keys sheet, and the guide,
@@ -4697,7 +4711,7 @@ fn help_has_the_keys_and_the_guide_and_a_test_opens_no_browser() {
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
-    assert_eq!(crate::testing::count_id(&app, "App::help-button"), 1);
+    assert_eq!(crate::testing::count_id(&app, "TopBar::help"), 1);
     app.invoke_guide_asked();
     assert_eq!(app.get_status(), "the guide is open in the browser");
     assert_eq!(Shown::sheet("keys"), Ok(Shown::Keys));
@@ -4710,7 +4724,7 @@ fn help_has_the_keys_and_the_guide_and_a_test_opens_no_browser() {
     // The menu asked for opens it, and the ask is spent.
     slint::platform::update_timers_and_animations();
     Shown::Help.open(&app);
-    crate::testing::count_id(&app, "App::help-button");
+    crate::testing::count_id(&app, "TopBar::help");
     slint::platform::update_timers_and_animations();
     assert!(!app.get_help_menu_shown());
 }
@@ -4831,7 +4845,7 @@ fn the_edge_arrows_and_undo_say_their_words_after_a_rest() {
     for (label, words) in [
         ("PanelHead::undo-button", "Undo"),
         ("PanelHead::redo-button", "Redo"),
-        ("App::right-arrow", "Hide panel"),
+        ("App::left-arrow", "Hide panel"),
         ("App::strip-arrow", "Hide filmstrip"),
     ] {
         assert_eq!(app.get_tip_text(), "", "no word before a rest on {label}");
@@ -4862,13 +4876,13 @@ fn the_edge_arrows_and_undo_say_their_words_after_a_rest() {
     away();
     // The press: the word, then the panel gone and the word with it,
     // and the arrow's next word is the way back.
-    let (x, y) = crate::testing::rest_on_id(&app, "App::right-arrow");
+    let (x, y) = crate::testing::rest_on_id(&app, "App::left-arrow");
     assert_eq!(app.get_tip_text(), "Hide panel");
     click(&app, x, y);
     assert_eq!(app.get_tip_text(), "", "the press took the word down");
-    assert!(app.get_right_hidden());
+    assert!(app.get_left_hidden());
     away();
-    crate::testing::rest_on_id(&app, "App::right-arrow");
+    crate::testing::rest_on_id(&app, "App::left-arrow");
     assert_eq!(app.get_tip_text(), "Show panel");
 }
 
@@ -5649,8 +5663,11 @@ fn a_droppers_button_is_where_its_section_is() {
 fn the_curves_dropper_is_one_button_on_either_tab() {
     let (app, state, _worker) = a_frame_with_a_mask();
     for tab in ["Masks", "Develop"] {
-        crate::testing::click_panel_tab(&app, tab);
-        if tab == "Masks" {
+        // Clicking the already-active tool icon collapses the sidebar.
+        if app.get_shown_tab() != tab {
+            crate::testing::click_panel_tab(&app, tab);
+        }
+        if tab == "Masks" && state.borrow().develop.target.is_none() {
             app.invoke_target_changed(1);
         }
         // Scrolled into the panel's view first: the panel builds only
@@ -5838,4 +5855,42 @@ fn of_two_tools_on_the_picture_only_the_last_is_in_hand() {
     crate::testing::remove_dir_retry(&dir);
     assert_eq!(pairs.len(), 132);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The output sharpen's Show mask reaches the view as the capture
+/// sharpen's does: on with its toggle, and off while its section is,
+/// the toggle kept for when it comes back on.
+#[test]
+fn the_output_sharpens_show_mask_reaches_the_view() {
+    use crate::panel::startup::{Drawn, develop_view};
+    let app = window(1);
+    let edit = Edit::default();
+    let view = |app: &App| {
+        develop_view(
+            app,
+            &edit,
+            Drawn {
+                zoom: 1.0,
+                center: (16.0, 12.0),
+                target: None,
+                source: (32.0, 24.0),
+                frame: edit.geometry.frame(32.0, 24.0, None),
+                white: WhiteBase::IDENTITY.matrix,
+                locals: Vec::new(),
+                kind: crate::finish::Source::SCENE,
+                tone: None,
+                lag: 0,
+            },
+        )
+        .show_output_sharpen
+    };
+    app.set_output_sharpen_enabled(true);
+    assert!(!view(&app), "off at the start");
+    app.set_show_output_sharpen_mask(true);
+    assert!(view(&app), "on with its toggle");
+    app.set_output_sharpen_enabled(false);
+    assert!(!view(&app), "off with its section");
+    assert!(app.get_show_output_sharpen_mask(), "the toggle kept");
+    app.set_output_sharpen_enabled(true);
+    assert!(view(&app));
 }

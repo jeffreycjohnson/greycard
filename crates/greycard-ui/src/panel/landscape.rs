@@ -238,6 +238,7 @@ pub(crate) fn chosen(st: &mut State, app: &App, kind: &str) -> bool {
     st.develop.target = Some(index);
     app.set_component(which as i32);
     show_edit(st, &st.develop.edit, app, st.develop.target);
+    crate::panel::mask::shape_landed(st, app);
     app.set_status(finding(kind).into());
     true
 }
@@ -255,6 +256,8 @@ pub(crate) fn menu_wanted(st: &State) -> bool {
 /// waiting and the menu's offer go.
 pub(crate) fn stopped(st: &mut State) {
     st.develop.landscape_pending = None;
+    // And a shape waiting on its model's answer is the user's to keep.
+    st.develop.fresh_learned = None;
     st.develop.landscape_offer = None;
 }
 
@@ -265,6 +268,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::mask::offer_again(&mut state.borrow_mut(), "Landscape");
             if pressed(&mut state.borrow_mut(), &app, mode.as_str()) {
                 app.invoke_develop_changed();
             }

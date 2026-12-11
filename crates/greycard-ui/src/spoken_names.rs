@@ -60,42 +60,43 @@ const COUNTED: [AccessibleRole; 3] = [
 /// switch, a row of choices' group) drops a count under its pin. Raise
 /// a pin when a place gains controls; lower one only for a control
 /// taken out on purpose.
-const LEAST: [(&str, [usize; 3]); 35] = [
-    ("Cull", [53, 26, 13]),
-    ("the Crop tab", [51, 1, 2]),
-    ("the Develop tab", [73, 26, 14]),
-    ("the Lightroom sheet", [75, 26, 14]),
-    ("the Masks tab", [77, 15, 6]),
-    ("the RawTherapee sheet", [75, 26, 14]),
-    ("the Retouch tab", [41, 1, 2]),
-    ("the archive rejects sheet", [74, 26, 14]),
-    ("the archive sheet", [75, 26, 14]),
-    ("the collection sheet", [75, 26, 14]),
-    ("the delete sheet", [75, 26, 14]),
-    ("the export sheet", [79, 27, 25]),
-    ("the grid", [68, 26, 14]),
-    ("the import sheet", [78, 27, 15]),
-    ("the keys sheet", [74, 26, 14]),
-    ("the lightbox", [63, 26, 14]),
-    ("the look remove sheet", [75, 26, 14]),
-    ("the look rename sheet", [75, 26, 14]),
-    ("the match sheet", [75, 27, 15]),
-    ("the model sheet", [75, 26, 14]),
-    ("the overwrite sheet", [76, 26, 14]),
-    ("the preset group sheet", [75, 26, 14]),
-    ("the preset report", [74, 26, 14]),
-    ("the preset sheet", [77, 26, 14]),
-    ("the rejects sheet", [75, 26, 14]),
-    ("the root sheet", [75, 26, 14]),
-    ("the settings sheet, About", [78, 27, 14]),
-    ("the settings sheet, Editing", [75, 27, 17]),
-    ("the settings sheet, Export", [76, 26, 18]),
-    ("the settings sheet, Interface", [75, 28, 22]),
-    ("the settings sheet, Keys", [114, 26, 14]),
-    ("the settings sheet, Library", [74, 30, 19]),
-    ("the settings sheet, Models", [75, 26, 14]),
-    ("the sync sheet", [77, 26, 14]),
-    ("the time shift sheet", [76, 26, 15]),
+const LEAST: [(&str, [usize; 3]); 36] = [
+    ("Cull", [50, 26, 13]),
+    ("the Crop tab", [54, 1, 1]),
+    ("the Develop tab", [75, 26, 14]),
+    ("the Info tab", [35, 0, 0]),
+    ("the Lightroom sheet", [77, 26, 14]),
+    ("the Masks tab", [81, 16, 5]),
+    ("the RawTherapee sheet", [77, 26, 14]),
+    ("the Retouch tab", [44, 1, 1]),
+    ("the archive rejects sheet", [76, 26, 14]),
+    ("the archive sheet", [77, 26, 14]),
+    ("the collection sheet", [77, 26, 14]),
+    ("the delete sheet", [77, 26, 14]),
+    ("the export sheet", [82, 27, 26]),
+    ("the grid", [61, 26, 13]),
+    ("the import sheet", [80, 27, 15]),
+    ("the keys sheet", [76, 26, 14]),
+    ("the lightbox", [49, 26, 13]),
+    ("the look remove sheet", [77, 26, 14]),
+    ("the look rename sheet", [77, 26, 14]),
+    ("the match sheet", [77, 27, 15]),
+    ("the model sheet", [77, 26, 14]),
+    ("the overwrite sheet", [78, 26, 14]),
+    ("the preset group sheet", [77, 26, 14]),
+    ("the preset report", [76, 26, 14]),
+    ("the preset sheet", [79, 26, 14]),
+    ("the rejects sheet", [77, 26, 14]),
+    ("the root sheet", [77, 26, 14]),
+    ("the settings sheet, About", [81, 27, 14]),
+    ("the settings sheet, Editing", [76, 27, 16]),
+    ("the settings sheet, Export", [77, 26, 17]),
+    ("the settings sheet, Interface", [77, 28, 21]),
+    ("the settings sheet, Keys", [121, 26, 14]),
+    ("the settings sheet, Library", [76, 30, 18]),
+    ("the settings sheet, Models", [78, 26, 14]),
+    ("the sync sheet", [79, 26, 14]),
+    ("the time shift sheet", [78, 26, 15]),
 ];
 
 /// Controls left unnamed on purpose, by element id, each with why.
@@ -404,7 +405,7 @@ fn walk() -> Vec<(String, Survey)> {
         places.push((name.to_string(), survey(app)));
     };
     let mut unwalked = Vec::new();
-    for tab in ["Develop", "Crop", "Masks", "Retouch"] {
+    for tab in ["Develop", "Crop", "Masks", "Retouch", "Info"] {
         app.set_panel_tab(tab.into());
         look(&format!("the {tab} tab"), &app);
         unwalked.extend(missing_rows(&app, tab));
@@ -415,6 +416,7 @@ fn walk() -> Vec<(String, Survey)> {
         unwalked.join("\n")
     );
     app.set_panel_tab("Develop".into());
+    app.set_library_right_away(false);
     app.set_culling(true);
     look("Cull", &app);
     app.set_culling(false);

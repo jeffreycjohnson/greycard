@@ -13,10 +13,14 @@ workspace = true
 
 # No tests of its own: the editor's tests drive this UI. A test build of
 # the library would compile all the generated code a second time, for
-# nothing, in every `cargo test` of the workspace.
+# nothing, in every `cargo test` of the workspace. No bench target
+# either: `--all-targets`, as CI's clippy and the pre-push hook run it,
+# takes the library's bench target, which checks the generated code a
+# second time in test mode, alongside the first (#359).
 [lib]
 test = false
 doctest = false
+bench = false
 
 [dependencies]
 # The workspace's Slint, the editor's whole feature list and

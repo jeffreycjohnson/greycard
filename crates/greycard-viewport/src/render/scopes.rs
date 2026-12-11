@@ -652,6 +652,14 @@ impl Renderer {
         self.scopes.pictures += 1;
     }
 
+    /// The scopes are on show again after a time nothing drew them:
+    /// the last bins read are handed out once more by the next
+    /// [`Self::analyze`].
+    pub fn show_scopes_again(&mut self) {
+        let main = &mut self.scopes.main;
+        main.fresh = main.latest.is_some();
+    }
+
     /// The tapped histogram is not wanted for now (the curve editor
     /// hidden): one on its way is let go when it lands, and the next
     /// call takes its own afresh, so it never draws bins taken before.
@@ -781,6 +789,7 @@ fn whole_frame(v: &View, weigh_by: Option<usize>, most: u32) -> View {
         center: (iw.floor() / 2.0, ih.floor() / 2.0),
         show_mask: None,
         show_sharpen: false,
+        show_output_sharpen: false,
         mask_alone: false,
         weigh_by,
         weigh_share: v.empty_black,
