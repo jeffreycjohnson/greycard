@@ -217,6 +217,11 @@ The bottom row, "Original", is the edit the frame started with. On a
 version, the section's head names the version, and the history is
 that version's own.
 
+A step is recorded once the controls have rested for a moment. A
+drag of a slider is one step however long you hold it still along the
+way: nothing is recorded while you hold it, and the step comes a
+moment after you let it go.
+
 Each step is named for what it did:
 
 | A step from | Reads like |

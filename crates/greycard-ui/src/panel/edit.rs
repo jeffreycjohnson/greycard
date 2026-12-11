@@ -306,7 +306,43 @@ pub(crate) fn refused_waiting(st: &mut State, app: &App) -> bool {
     true
 }
 
-/// Write the current file's sidecar once the panel has rested.
+/// A develop slider let go: the rest that records its drag starts
+/// over from the release, so a drag is one step however long it was
+/// held still, and a double-click's jump and reset still fall into
+/// one. Nothing when no save is due, so a click that moved nothing
+/// records nothing.
+pub(crate) fn slider_released(st: &mut State) {
+    if st.develop.save_timer.running() {
+        st.develop.save_timer.restart();
+    }
+}
+
+/// The slider held under the pointer is gone with what it showed (a
+/// tab or a frame left with it held, culling entered): no hold
+/// stands, so the rest records again. A target switched keeps it: the
+/// same slider is under the pointer, editing the new target.
+pub(crate) fn hold_dropped(app: &App) {
+    app.global::<crate::SliderHold>().set_held(false);
+}
+
+/// The window's left button let go, or its focus lost
+/// (`side_buttons`): any hold ends as its slider's release would, even
+/// a slider that went with a sheet or a tab and will never hear it.
+/// Ahead of Slint's own routing of the release, so a slider that does
+/// hear it finds the hold ended and does not release it again.
+pub(crate) fn hold_ends(app: &App) {
+    let hold = app.global::<crate::SliderHold>();
+    if hold.get_held() {
+        hold.set_held(false);
+        hold.invoke_released();
+    }
+}
+
+/// Write the current file's sidecar once the panel has rested. A
+/// slider still held keeps the timer going, so nothing is recorded
+/// mid-drag: its release starts the rest over ([`slider_released`]),
+/// and anything that saves a due change first (a frame left, an undo)
+/// still finds it due.
 pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
     // The history's Reset to Original follows the panel at once, not
     // the step the timer records; and a wheel in hand is put down by
@@ -329,6 +365,10 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            if app.global::<crate::SliderHold>().get_held() {
+                st.develop.save_timer.restart();
+                return;
+            }
             // A shape waiting on its download's answer is no step yet:
             // declined it goes again (`mask::drop_fresh`), and an undo
             // must not bring it back. The answer saves what is left.

@@ -280,6 +280,7 @@ pub(crate) fn enter_cull(st: &mut State, app: &App, compare: usize) {
     st.develop.save_timer.stop();
     st.develop.debounce.stop();
     crate::panel::mask::held_let_go(st);
+    crate::panel::edit::hold_dropped(app);
     st.develop.peek = None;
     st.develop.status_kept = None;
     st.develop.view_kept = None;

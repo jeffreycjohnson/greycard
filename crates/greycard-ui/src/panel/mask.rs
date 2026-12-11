@@ -1898,6 +1898,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            // A slider held as the tab switches (its key pressed over
+            // the drag) has gone with the tab.
+            crate::panel::edit::hold_dropped(&app);
             // A develop tab reached in culling is the way out of it,
             // on to that tab.
             if st.culling.cull.is_some() {

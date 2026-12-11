@@ -1726,3 +1726,170 @@ fn crops_sections_fold_under_one_section_open() {
         assert_eq!(crop_open(&app), [open], "{header} opened alone");
     }
 }
+
+/// The panel at rest on frame 0's Develop tab of a folder of `n`, the
+/// worker kept, and a pause past the rest that fires the save's timer.
+fn held_setup(n: usize) -> (App, Rc<Shared>, Rc<crate::worker::Worker>, impl Fn()) {
+    let app = window(n);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(n));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(SAVE_MS + 100));
+        slint::platform::update_timers_and_animations();
+    };
+    rest();
+    (app, state, worker, rest)
+}
+
+/// Exposure pressed and dragged a little, and still held: where it was
+/// pressed.
+fn hold_exposure(app: &App) -> (f32, f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (x, y) = crate::testing::track_middle(app, "LightSection::exposure");
+    let at = |x: f32| slint::LogicalPosition::new(x, y);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at(x) });
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position: at(x),
+        button: PointerEventButton::Left,
+    });
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: at(x + 30.0),
+    });
+    assert!(app.get_exposure() > 0.0, "the drag moved Exposure");
+    assert!(app.global::<crate::SliderHold>().get_held());
+    (x, y)
+}
+
+/// A drag of Exposure with a pause past the rest along it, then a
+/// release: no step at the pause, none at the release itself, and the
+/// drag's one step once the rest after the release has passed, where
+/// the slider was let go.
+#[test]
+fn a_slider_held_still_mid_drag_records_one_step() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let before = states();
+    let (x, y) = hold_exposure(&app);
+    rest();
+    assert_eq!(states(), before, "nothing at a pause while held");
+    let at = slint::LogicalPosition::new(x + 60.0, y);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at });
+    app.window().dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    assert!(!app.global::<crate::SliderHold>().get_held());
+    assert_eq!(states(), before, "nothing at the release itself");
+    rest();
+    assert_eq!(states(), before + 1, "the drag's one step after the rest");
+    let kept = state.borrow().sidecars[0].current().look().light.exposure;
+    assert_eq!(kept, app.get_exposure(), "the step is where it was let go");
+}
+
+/// A double-click on Exposure's track away from the handle: the first
+/// press jumps the value, the double-click resets it, and the two are
+/// one step, as they were before a release counted.
+#[test]
+fn a_double_click_on_a_slider_s_track_is_one_step() {
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    // Exposure off its default first, so the reset is a change.
+    let (x, y) = crate::testing::track_middle(&app, "LightSection::exposure");
+    crate::testing::drag(&app, &[(x, y), (x + 10.0, y), (x + 60.0, y)]);
+    rest();
+    assert!(app.get_exposure() > 0.0, "the drag moved Exposure");
+    let before = states();
+    // Looked up again: the drag's step may have moved the panel.
+    let (x, y) = crate::testing::track_middle(&app, "LightSection::exposure");
+    crate::testing::click(&app, x - 60.0, y);
+    crate::testing::click(&app, x - 60.0, y);
+    assert_eq!(app.get_exposure(), 0.0, "the double-click reset Exposure");
+    rest();
+    assert_eq!(states(), before + 1, "the jump and the reset are one step");
+    let kept = state.borrow().sidecars[0].current().look().light.exposure;
+    assert_eq!(kept, 0.0);
+}
+
+/// Exposure held mid-drag as the tab switches (a tool's key pressed
+/// over the drag): the slider has gone with its tab, so the hold ends
+/// with it, and the drag is recorded after the rest, not held over
+/// until the next slider's press.
+#[test]
+fn a_slider_s_hold_ends_with_its_tab() {
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let before = states();
+    hold_exposure(&app);
+    app.set_panel_tab("Crop".into());
+    app.invoke_tab_changed("Crop".into());
+    assert!(
+        !app.global::<crate::SliderHold>().get_held(),
+        "the hold ended with the tab"
+    );
+    rest();
+    assert_eq!(states(), before + 1, "the drag recorded after the rest");
+}
+
+/// Exposure held mid-drag as the frame changes: the hold was the last
+/// frame's, and ends with it; that frame keeps the drag as its step.
+#[test]
+fn a_slider_s_hold_ends_with_its_frame() {
+    let (app, state, _worker, rest) = held_setup(2);
+    let states = |i: usize| state.borrow().sidecars[i].states();
+    let before = states(0);
+    hold_exposure(&app);
+    app.invoke_select(1);
+    assert!(
+        !app.global::<crate::SliderHold>().get_held(),
+        "the hold ended with the frame"
+    );
+    rest();
+    assert_eq!(states(0), before + 1, "the last frame kept the drag");
+}
+
+/// The window's left release, heard ahead of Slint (`side_buttons`),
+/// ends a hold whose slider never hears it, as a slider gone with a
+/// sheet closed under the drag never does; the drag is one step after
+/// the rest. A slider that does hear the release afterwards finds the
+/// hold ended, and starts no rest of its own.
+#[test]
+fn the_window_s_release_ends_a_hold_its_slider_never_hears() {
+    use slint::platform::{PointerEventButton, WindowEvent as SlintEvent};
+    use slint::winit_030::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let before = states();
+    let (x, y) = hold_exposure(&app);
+    let release = WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state: ElementState::Released,
+        button: MouseButton::Left,
+    };
+    crate::panel::side_buttons::SideButtons::default().event(&app, &release);
+    assert!(
+        !app.global::<crate::SliderHold>().get_held(),
+        "the window's release ended the hold"
+    );
+    rest();
+    assert_eq!(states(), before + 1, "the drag's one step after the rest");
+    // The slider's own release, late: no second hold to end.
+    let released = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = released.clone();
+    app.global::<crate::SliderHold>()
+        .on_released(move || count.set(count.get() + 1));
+    app.window().dispatch_event(SlintEvent::PointerReleased {
+        position: slint::LogicalPosition::new(x + 30.0, y),
+        button: PointerEventButton::Left,
+    });
+    assert_eq!(released.get(), 0, "the slider released nothing again");
+    rest();
+    assert_eq!(states(), before + 1);
+}

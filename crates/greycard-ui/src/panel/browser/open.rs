@@ -526,6 +526,8 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
 pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     let row = row_of(st, i).map_or(-1, |r| r as i32);
     crate::panel::merge::left(app);
+    // A slider held as the frame changes was the last frame's.
+    crate::panel::edit::hold_dropped(app);
     // A look previewed from the list was the last frame's.
     crate::panel::look_preview::end(st, app);
     // So was a history row's.
