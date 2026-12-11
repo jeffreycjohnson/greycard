@@ -781,6 +781,7 @@ fn whole_frame(v: &View, weigh_by: Option<usize>, most: u32) -> View {
         center: (iw.floor() / 2.0, ih.floor() / 2.0),
         show_mask: None,
         show_sharpen: false,
+        show_output_sharpen: false,
         mask_alone: false,
         weigh_by,
         weigh_share: v.empty_black,

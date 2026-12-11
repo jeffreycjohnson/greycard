@@ -673,6 +673,10 @@ do not fringe.
 | **Radius** | 0.5 to 3 | The width of the edges it acts on, in pixels of the picture made: an export made smaller is sharpened at the same radius as the full frame. |
 | **Threshold** | 0 to 10% | Differences below it are mostly left alone, so smooth skin, sky, and noise stay smooth. Raise it if grain sharpens. |
 
+**Show mask** paints in red where the sharpening acts, as SHARPEN's
+does: solid on edges, clear on what the Threshold leaves alone, so
+you can raise the Threshold until the sky or skin clears.
+
 At the fit zoom you will see little of it, as with the grain; check
 it at 1:1.
 

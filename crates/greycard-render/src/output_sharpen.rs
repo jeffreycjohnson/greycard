@@ -401,6 +401,77 @@ pub fn soft(d: f32, t: f32) -> f32 {
     }
 }
 
+/// The difference from the blur, in encoded luminance, under which
+/// Show mask paints a pixel weakly whatever the threshold: half an
+/// 8-bit level, which no screen shows moved. Without it a threshold of
+/// nothing paints a flat whole, on a difference of the float's own
+/// rounding. `viewport.wgsl`'s `OSHARP_FAINT` is this.
+pub const FAINT: f32 = 0.5 / 255.0;
+
+/// The share of a difference `d` that the knee under threshold `t`
+/// passes, 0 to 1, as Show mask paints it: [`soft`] over `d`, with
+/// [`FAINT`] put under the threshold, `d² / (d² + t² + FAINT²)`.
+/// Nothing where there is no difference, or it is not a number.
+#[inline]
+pub fn passed(d: f32, t: f32) -> f32 {
+    if !d.is_finite() {
+        return 0.0;
+    }
+    let d2 = d * d;
+    d2 / (d2 + t.max(0.0).powi(2) + FAINT * FAINT)
+}
+
+/// What the output sharpen's Show mask paints at a pixel, 0 to 1:
+/// each acting term's [`passed`] share, `(amount, difference,
+/// threshold)`, weighed by its amount. Where the sharpen acts at all
+/// it is how much of the difference the thresholds let through, so a
+/// threshold is set by looking at where it falls, as the capture
+/// sharpen's mask is (§47); the amount is how strongly it acts there,
+/// and the picture shows that. Nothing where no term acts.
+pub fn shown(terms: impl IntoIterator<Item = (f32, f32, f32)>) -> f32 {
+    let (mut amount, mut passes) = (0.0f32, 0.0f32);
+    for (a, d, t) in terms {
+        if a > 0.0 {
+            amount += a;
+            passes += a * passed(d, t);
+        }
+    }
+    if amount > 0.0 { passes / amount } else { 0.0 }
+}
+
+/// The output sharpen's Show mask over a picture's colors, `w` by `h`,
+/// before the sharpen, as [`sharpen_plan_rows`] reads them: each
+/// pixel's [`shown`]. `amounts` as there, each pixel's [`Plan::terms`]
+/// amounts, term 0 at the picture's amount everywhere otherwise.
+pub fn mask(
+    colors: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    plan: &Plan,
+    amounts: Option<&[f32]>,
+) -> Vec<f32> {
+    let l: Vec<f32> = colors.par_iter().map(|c| luminance(*c)).collect();
+    let (radii, reads) = plan.blurs();
+    let blurs: Vec<Vec<f32>> = radii.iter().map(|&r| blur(&l, w, h, r)).collect();
+    let thresholds: Vec<f32> = plan.thresholds().collect();
+    let n = plan.terms();
+    let picture: Vec<f32> = std::iter::once(plan.picture.amount)
+        .chain(std::iter::repeat_n(0.0, n - 1))
+        .collect();
+    (0..w * h)
+        .into_par_iter()
+        .map(|i| {
+            let a = amounts.map_or(&picture[..], |a| &a[i * n..(i + 1) * n]);
+            shown(
+                a.iter()
+                    .zip(&reads)
+                    .zip(&thresholds)
+                    .filter_map(|((&a, read), &t)| read.map(|b| (a, l[i] - blurs[b][i], t))),
+            )
+        })
+        .collect()
+}
+
 /// `c` with luminance `l` sharpened against its blur `blurred`: the
 /// encoded luminance moved, and the linear color scaled by what that
 /// does to the linear luminance. Black stays black; a channel under
@@ -672,6 +743,54 @@ mod tests {
         // Far from the step, nothing.
         assert!((e(2) - 0.3).abs() < 1e-5 && (e(w - 3) - 0.7).abs() < 1e-5);
         assert!(px.iter().all(|c| c[0] == c[1] && c[1] == c[2]));
+    }
+
+    /// The Show mask is the share of the difference the knee passes:
+    /// [`soft`] over the difference, to within what [`FAINT`] takes,
+    /// half at the threshold, nearly all at none, nothing on a flat,
+    /// and at none a difference of the float's rounding nothing either.
+    /// Over a step it is near one at the step, nothing far off it; a
+    /// threshold over the step's contrast keeps it back; terms weigh by
+    /// their amounts; a pixel that is not a number paints nothing.
+    #[test]
+    fn the_mask_is_the_share_the_threshold_passes() {
+        let t = 0.02;
+        for i in 1..200 {
+            let d = i as f32 * 1e-3;
+            assert!((passed(d, t) - soft(d, t) / d).abs() < 0.01, "at {d}");
+            assert_eq!(passed(-d, t), passed(d, t));
+        }
+        assert!((passed(t, t) - 0.5).abs() < 0.01);
+        assert!(passed(0.05, 0.0) > 0.99);
+        assert!(passed(1e-6, 0.0) < 1e-6);
+        assert_eq!((passed(0.0, t), passed(0.0, 0.0)), (0.0, 0.0));
+        assert_eq!(passed(f32::NAN, t), 0.0);
+        // Terms by their amounts; one at none counts for nothing.
+        let half = passed(t, t);
+        let one = passed(1.0, 0.0);
+        assert!((shown([(1.0, t, t), (3.0, 1.0, 0.0)]) - (half + 3.0 * one) / 4.0).abs() < 1e-6);
+        assert_eq!(shown([(0.0, 1.0, 0.0)]), 0.0);
+        assert_eq!(shown([]), 0.0);
+
+        let (w, h) = (32, 4);
+        let plan = |threshold: f32| Plan::finishing(&on(1.0, 1.0, threshold), &[]).expect("acting");
+        let px = step(w, h, 0.3, 0.7);
+        let m = mask(&px, w, h, &plan(0.01), None);
+        assert!(m[w + w / 2] > 0.99 && m[w + w / 2 - 1] > 0.99);
+        assert!(m[w + 2] == 0.0 && m[w + w - 3] == 0.0);
+        // A step of a hundredth under a threshold of five: barely.
+        let faint = mask(&step(w, h, 0.50, 0.51), w, h, &plan(0.05), None);
+        assert!(faint[w + w / 2] < 0.05, "{}", faint[w + w / 2]);
+        // Each pixel's own amounts: none at the left half.
+        let amounts: Vec<f32> = (0..w * h)
+            .map(|i| if i % w < w / 2 { 0.0 } else { 1.0 })
+            .collect();
+        let half = mask(&px, w, h, &plan(0.01), Some(&amounts));
+        assert_eq!(half[w + w / 2 - 1], 0.0);
+        assert!(half[w + w / 2] > 0.99);
+        let mut nan = px.clone();
+        nan[w + w / 2] = [f32::NAN; 3];
+        assert_eq!(mask(&nan, w, h, &plan(0.01), None)[w + w / 2], 0.0);
     }
 
     /// Under the threshold a difference is kept back, softly: half at

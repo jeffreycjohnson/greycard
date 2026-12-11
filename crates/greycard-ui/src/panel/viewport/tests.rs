@@ -5839,3 +5839,41 @@ fn of_two_tools_on_the_picture_only_the_last_is_in_hand() {
     assert_eq!(pairs.len(), 132);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The output sharpen's Show mask reaches the view as the capture
+/// sharpen's does: on with its toggle, and off while its section is,
+/// the toggle kept for when it comes back on.
+#[test]
+fn the_output_sharpens_show_mask_reaches_the_view() {
+    use crate::panel::startup::{Drawn, develop_view};
+    let app = window(1);
+    let edit = Edit::default();
+    let view = |app: &App| {
+        develop_view(
+            app,
+            &edit,
+            Drawn {
+                zoom: 1.0,
+                center: (16.0, 12.0),
+                target: None,
+                source: (32.0, 24.0),
+                frame: edit.geometry.frame(32.0, 24.0, None),
+                white: WhiteBase::IDENTITY.matrix,
+                locals: Vec::new(),
+                kind: crate::finish::Source::SCENE,
+                tone: None,
+                lag: 0,
+            },
+        )
+        .show_output_sharpen
+    };
+    app.set_output_sharpen_enabled(true);
+    assert!(!view(&app), "off at the start");
+    app.set_show_output_sharpen_mask(true);
+    assert!(view(&app), "on with its toggle");
+    app.set_output_sharpen_enabled(false);
+    assert!(!view(&app), "off with its section");
+    assert!(app.get_show_output_sharpen_mask(), "the toggle kept");
+    app.set_output_sharpen_enabled(true);
+    assert!(view(&app));
+}

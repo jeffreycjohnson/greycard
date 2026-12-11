@@ -557,6 +557,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_scope(opening_scope(&cli, &remembered).name().into());
     app.set_scope_selection(cli.scope_selection);
     app.set_show_sharpen_mask(cli.sharpen_mask);
+    app.set_show_output_sharpen_mask(cli.output_sharpen_mask);
     show_overlays(&app, cli.clipping, &remembered);
     app.set_sync_shift_temperature(remembered.sync_shift.temperature);
     app.set_sync_shift_tint(remembered.sync_shift.tint);
@@ -2994,6 +2995,7 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         peaking: peaking_of(app),
         show_mask: crate::panel::mask::shown_mask(app, d.target),
         show_sharpen: app.get_show_sharpen_mask() && app.get_sharpen(),
+        show_output_sharpen: app.get_show_output_sharpen_mask() && app.get_output_sharpen_enabled(),
         mask_alone: false,
         weigh_by: None,
         canvas: canvas_of(app),

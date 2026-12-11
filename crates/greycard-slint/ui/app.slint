@@ -1851,6 +1851,8 @@ export component App inherits Window {
     }
     /// Paint the capture sharpening's blend mask over the picture.
     in-out property <bool> show-sharpen-mask: false;
+    /// Paint where the output sharpen acts over the picture.
+    in-out property <bool> show-output-sharpen-mask: false;
     in-out property <string> placing: "";
     // A tool taken up asks for the shapes again.
     changed placing => { if (root.placing != "") { root.handles-down = false; } }
@@ -5438,6 +5440,7 @@ export component App inherits Window {
                                     output-sharpen-amount <=> root.output-sharpen-amount;
                                     output-sharpen-radius <=> root.output-sharpen-radius;
                                     output-sharpen-threshold <=> root.output-sharpen-threshold;
+                                    show-output-sharpen-mask <=> root.show-output-sharpen-mask;
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "vignette" && root.shown-tab == "Develop": VignetteSection {

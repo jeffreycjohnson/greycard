@@ -695,9 +695,14 @@ impl Renderer {
         // The overlays alone keep what they paint and discard every
         // other pixel, but the warnings they paint read the picture's
         // levels: with the output sharpen on, they are read on the
-        // sharpened picture, as the picture beside them is.
-        let taps = taps
-            .filter(|_| layer != Layer::Overlays || v.warn != Warn::default() || self.gamut_marks);
+        // sharpened picture, as the picture beside them is. The output
+        // sharpen's own mask is worked out in its last draw.
+        let taps = taps.filter(|_| {
+            layer != Layer::Overlays
+                || v.warn != Warn::default()
+                || self.gamut_marks
+                || v.show_output_sharpen
+        });
         // The tables as the shader has them: the tone table, then the
         // color shifts padded to vec4s.
         let mut tables = [[0.0f32; 4]; 2 * LUT_SIZE];
@@ -929,7 +934,12 @@ impl Renderer {
                 self.osharp
                     .across(&self.device, &self.queue, encoder, (&lum, &across), &t);
                 let last = Params {
-                    osharp: [t.amount, 0.0, 0.0, 2.0],
+                    osharp: [
+                        t.amount,
+                        if v.show_output_sharpen { 1.0 } else { 0.0 },
+                        0.0,
+                        2.0,
+                    ],
                     tile: params.tile,
                     ..first
                 };
@@ -1276,6 +1286,7 @@ impl Renderer {
                         locals,
                         show_mask,
                         show_sharpen,
+                        show_output_sharpen,
                         mask_alone,
                         weigh_by,
                         vignette,
@@ -1329,6 +1340,7 @@ impl Renderer {
             let overlays = v.warn != Warn::default()
                 || v.show_mask.is_some()
                 || v.show_sharpen
+                || v.show_output_sharpen
                 || self.gamut_marks
                 || v.empty_black;
             if overlays {

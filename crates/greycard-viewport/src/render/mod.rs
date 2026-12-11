@@ -161,6 +161,11 @@ pub struct View {
     /// Paint the sharpen's blend mask, which the worker put in the
     /// picture's alpha.
     pub show_sharpen: bool,
+    /// Paint where the output sharpen acts: the share of the
+    /// difference from the blur its threshold passes
+    /// (`output_sharpen::passed`), worked out in the sharpen's last
+    /// draw.
+    pub show_output_sharpen: bool,
     /// Draw the shown mask's weight alone, as grey, rather than the
     /// picture under it: what the GPU check reads back.
     pub mask_alone: bool,
@@ -263,6 +268,7 @@ impl View {
             locals: Vec::new(),
             show_mask: None,
             show_sharpen: false,
+            show_output_sharpen: false,
             mask_alone: false,
             weigh_by: None,
             weigh_share: false,

@@ -607,6 +607,7 @@ export component OutputSharpenSection inherits Section {
     in-out property <float> output-sharpen-amount;
     in-out property <float> output-sharpen-radius;
     in-out property <float> output-sharpen-threshold;
+    in-out property <bool> show-output-sharpen-mask;
     callback view-changed();
 
     title: @tr("OUTPUT SHARPEN");
@@ -652,6 +653,14 @@ export component OutputSharpenSection inherits Section {
         scale: 100;
         text: round(root.output-sharpen-threshold * 1000) / 10 + "%";
         changed(v) => { root.view-changed(); }
+    }
+    show-mask-toggle := Toggle {
+        // Output sharpen: show where the sharpen lands
+        label: @tr("Show mask");
+        column: LabelColumn.width;
+        enabled: root.output-sharpen-enabled;
+        checked <=> root.show-output-sharpen-mask;
+        toggled => { root.view-changed(); }
     }
 }
 

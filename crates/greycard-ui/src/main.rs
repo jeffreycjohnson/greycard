@@ -462,6 +462,10 @@ struct Cli {
     /// screenshot
     #[arg(long)]
     sharpen_mask: bool,
+    /// Paint where the output sharpen acts over the picture, for a
+    /// screenshot
+    #[arg(long)]
+    output_sharpen_mask: bool,
     /// The scope the panel opens on: RGB, Wave, Parade or Vector.
     /// Without it, whichever was on last time
     #[arg(long)]

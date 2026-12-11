@@ -1922,8 +1922,9 @@ fn the_output_sharpen_on_the_gpu_is_the_cpus() {
 /// `whole`: masks whole over the frame, whose shares (at radii of their
 /// own or the picture's) set every pixel's terms alike; each term's
 /// blur is its own radius's, the margin the widest's. `blocks`: the
-/// setting, past 1:1 drawing picture pixels as blocks. `None` where
-/// the target shows the canvas.
+/// setting, past 1:1 drawing picture pixels as blocks. With each
+/// pixel, what its Show mask paints (`output_sharpen::shown`). `None`
+/// where the target shows the canvas.
 #[allow(clippy::too_many_arguments)]
 fn osharp_view_on_the_cpu(
     seen: &WorkingImage,
@@ -1934,9 +1935,9 @@ fn osharp_view_on_the_cpu(
     center: (f32, f32),
     (vw, vh): (usize, usize),
     to_out: &[[f32; 3]; 3],
-) -> Vec<Option<[f32; 3]>> {
+) -> Vec<Option<([f32; 3], f32)>> {
     use greycard_render::finish::{finish_pixel_display, finish_pixel_output};
-    use greycard_render::output_sharpen::{Plan, half_width, luminance, moved, soft};
+    use greycard_render::output_sharpen::{Plan, half_width, luminance, moved, shown, soft};
     let plan = Plan::finishing(&global.output_sharpen, whole)
         .unwrap()
         .holding(global.agx_railed());
@@ -2058,18 +2059,23 @@ fn osharp_view_on_the_cpu(
             let (bx, by) = blur_at(x, y);
             let here = l[y * lw + x];
             let (mut amount, mut delta) = (0.0f32, 0.0f32);
+            let mut terms = Vec::new();
             for (k, (&a, read)) in amounts.iter().zip(&reads).enumerate() {
                 if let (true, Some(b)) = (a > 0.0, read) {
                     let blurred = blur_line(taps[*b], y0, y1, &|j| across[*b][j * lw + bx], by);
                     amount += a;
                     delta += a * soft(here - blurred, thresholds[k]);
+                    terms.push((a, here - blurred, thresholds[k]));
                 }
             }
-            Some(finish_pixel_output(
-                moved(c, here, amount, delta, plan.picture.hold),
-                global,
-                None,
-                to_out,
+            Some((
+                finish_pixel_output(
+                    moved(c, here, amount, delta, plan.picture.hold),
+                    global,
+                    None,
+                    to_out,
+                ),
+                shown(terms),
             ))
         })
         .collect()
@@ -2191,7 +2197,9 @@ fn the_output_sharpen_holds_at_the_windows_edge_at_any_zoom() {
             let (mut border, mut interior, mut picture) = (0.0f32, 0.0f32, 0usize);
             for y in 0..vh {
                 for x in 0..vw {
-                    let Some(c) = cpu[y * vw + x] else { continue };
+                    let Some((c, _)) = cpu[y * vw + x] else {
+                        continue;
+                    };
                     picture += 1;
                     let g = shown.get_pixel(x as u32, y as u32);
                     let d = (0..3)
@@ -2216,6 +2224,42 @@ fn the_output_sharpen_holds_at_the_windows_edge_at_any_zoom() {
             assert!(
                 border < 1.0 / 255.0 && interior < 1.0 / 255.0,
                 "zoom {zoom}, blocks {blocks}: border {border}, interior {interior}"
+            );
+            // Its Show mask, drawn alone as grey, is the CPU's too: a
+            // quarter of a level on the mean, the read back's rounding,
+            // and under two at the worst, where the knee's slope
+            // magnifies the blur's float rounding off the pixel grid
+            // (1.2 on an RX 9070 XT at a pan of a quarter).
+            let alone = {
+                let v = View {
+                    show_output_sharpen: true,
+                    mask_alone: true,
+                    ..view.clone()
+                };
+                let target = renderer.render(vw as u32, vh as u32, &v).0;
+                renderer.read_back(&target).expect("read back")
+            };
+            let (mut worst, mut sum, mut lit) = (0.0f32, 0.0f32, 0usize);
+            for y in 0..vh {
+                for x in 0..vw {
+                    let Some((_, m)) = cpu[y * vw + x] else {
+                        continue;
+                    };
+                    let g = f32::from(alone.get_pixel(x as u32, y as u32)[0]) / 255.0;
+                    worst = worst.max((m - g).abs());
+                    sum += (m - g).abs();
+                    lit += usize::from(m > 0.5);
+                }
+            }
+            eprintln!(
+                "  its mask: worst {:.2} levels, mean {:.3}, {lit} pixels over half",
+                worst * 255.0,
+                sum / picture as f32 * 255.0
+            );
+            assert!(lit > 0, "the mask paints somewhere");
+            assert!(
+                worst < 2.0 / 255.0 && sum / (picture as f32) < 0.35 / 255.0,
+                "zoom {zoom}, blocks {blocks}: the mask's worst {worst}"
             );
         }
     }
