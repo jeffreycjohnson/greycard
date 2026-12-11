@@ -2187,6 +2187,7 @@ name = "greycard-match"
 version = "0.14.0"
 dependencies = [
  "greycard-core",
+ "rayon",
  "serde",
  "serde_json",
 ]
