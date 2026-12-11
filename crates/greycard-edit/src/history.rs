@@ -278,9 +278,19 @@ fn noise(b: &Edit, a: &Edit) -> String {
             && (skip == "learned_chroma_strength"
                 || x.learned_chroma_strength == y.learned_chroma_strength)
     };
+    // The panel's mode row moves both denoisers in one step: from the
+    // profiled to a learned tier, or back.
+    let mode_moved = x.profiled != y.profiled
+        && x.learned != y.learned
+        && x.enabled == y.enabled
+        && x.strength == y.strength
+        && x.learned_strength == y.learned_strength
+        && x.learned_chroma_strength == y.learned_chroma_strength;
     if x.enabled != y.enabled && rest_same("enabled") {
         switched("Noise", y.enabled)
-    } else if x.profiled != y.profiled && rest_same("profiled") {
+    } else if mode_moved && y.learned.tier().is_some() {
+        format!("Learned denoise {}", y.learned.name())
+    } else if x.profiled != y.profiled && (mode_moved || rest_same("profiled")) {
         switched("Denoise", y.profiled)
     } else if x.strength != y.strength && rest_same("strength") {
         format!("Denoise {:.1}", y.strength)
@@ -889,6 +899,19 @@ mod tests {
         e.noise.learned_chroma_strength = 0.4;
         assert_eq!(describe(&base, &e, &[]), "Learned denoise chroma 40%");
         assert_eq!(describe(&e, &base, &[]), "Learned denoise chroma 100%");
+        // The mode row: profiled to a learned tier and back, one step.
+        let mut profiled = base.clone();
+        profiled.noise.profiled = true;
+        let mut learned = base.clone();
+        learned.noise.learned = crate::Learned::Balanced;
+        assert_eq!(
+            describe(&profiled, &learned, &[]),
+            "Learned denoise balanced"
+        );
+        assert_eq!(
+            describe(&learned, &profiled, &[]),
+            describe(&base, &profiled, &[])
+        );
         let mut e = base.clone();
         e.detail.texture = 0.5;
         assert_eq!(describe(&base, &e, &[]), "Texture +50");

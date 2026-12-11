@@ -230,26 +230,58 @@ export component NoiseSection inherits Section {
     switchable: true;
     on <=> root.noise-enabled;
     switched => { root.develop-changed(); }
-    // The learned denoiser stands in for the
-    // demosaic and the profiled denoise both. Where it rests, a tier
-    // already set (a sync from a Bayer frame) can still be turned off,
-    // and off and that tier are all it offers: no other is reachable.
-    if !root.again: VerticalLayout {
+    // Which denoiser runs, read from the edit: the learned one stands
+    // in for the demosaic and the profiled denoise both, so a tier set
+    // is the learned mode whatever the profiled switch says. On a merge
+    // the learned tier is the row's that makes it again, never the
+    // edit's.
+    property <string> mode: root.again
+        ? (root.again-tier != "off" ? "learned" : root.denoise ? "profiled" : "off")
+        : (root.denoise-learned != "off" ? "learned" : root.denoise ? "profiled" : "off");
+    // The tier the learned mode comes back at: the last one chosen.
+    property <string> last-tier: "balanced";
+    changed denoise-learned => {
+        if (root.denoise-learned != "off") { root.last-tier = root.denoise-learned; }
+    }
+    changed again-tier => {
+        if (root.again-tier != "off") { root.last-tier = root.again-tier; }
+    }
+    function pick(m: string) {
+        if (m == root.mode) { return; }
+        root.denoise = m == "profiled";
+        if (root.again) {
+            root.again-tier = m == "learned" ? root.last-tier : "off";
+        } else {
+            root.denoise-learned = m == "learned" ? root.last-tier : "off";
+        }
+        root.develop-changed();
+    }
+    // Where the learned tiers rest, a tier already set (a sync from a
+    // Bayer frame) keeps the learned mode and can be left; the mode
+    // cannot be chosen anew.
+    VerticalLayout {
         padding-bottom: Theme.space-1;
-        Segmented {
+        mode-choice := Segmented {
             // The panel's Tab is the window's: no stop here.
             tab-stop: false;
             name: @tr("Denoise");
-            options: root.learned-unavailable == "" ? root.denoise-tiers
-                : root.denoise-learned == "off" ? ["off"] : ["off", root.denoise-learned];
-            // The tiers' names are the values; only the "off" this side
-            // adds is shown in words of its own.
-            labels: root.learned-unavailable == "" ? []
-                // Noise: the learned denoiser's choice when it is off
-                : root.denoise-learned == "off" ? [@tr("off")] : [@tr("off"), root.denoise-learned];
-            enabled: root.unavailable == "" && (root.learned-unavailable == "" || root.denoise-learned != "off");
-            current <=> root.denoise-learned;
-            selected(v) => { root.develop-changed(); }
+            options: ["off", "profiled", "learned"];
+            labels: [
+                // Noise: no denoiser
+                @tr("Off"),
+                // Noise: the engine's profiled denoiser
+                @tr("Profiled"),
+                // Noise: the learned denoiser
+                @tr("Learned")
+            ];
+            why-not: ["", "",
+                !root.again && root.learned-unavailable != "" && root.denoise-learned == "off"
+                    ? root.learned-unavailable : ""];
+            enabled: root.unavailable == "";
+            equal-width: true;
+            picks: false;
+            current: root.mode;
+            selected(m) => { root.pick(m); }
         }
         if root.learned-retry: VerticalLayout {
             padding-top: Theme.space-1;
@@ -260,9 +292,38 @@ export component NoiseSection inherits Section {
             }
         }
     }
-    luma-slider := EditSlider {
+    // Profiled: its strength alone.
+    if root.mode == "profiled": strength-slider := EditSlider {
+        label: @tr("Strength");
+        enabled: root.unavailable == "";
+        // greycard_edit::Noise::STRENGTH_MIN and STRENGTH_MAX.
+        minimum: 0.1;
+        maximum: 3;
+        default: 1.5;
+        step: 0.05;
+        steps: Steps.twentieths;
+        value <=> root.denoise-strength;
+        text: round(root.denoise-strength * 100) / 100;
+        changed(v) => { root.develop-changed(); }
+    }
+    // Learned: the tier, then the blend. Where the tiers rest, the one
+    // set is all the row shows, and it is left by the mode above.
+    if root.mode == "learned" && !root.again: VerticalLayout {
+        padding-bottom: Theme.space-1;
+        tier-choice := Segmented {
+            // The panel's Tab is the window's: no stop here.
+            tab-stop: false;
+            name: @tr("Tier");
+            options: root.learned-unavailable == "" ? root.denoise-tiers : [root.denoise-learned];
+            enabled: root.unavailable == "" && root.learned-unavailable == "";
+            equal-width: true;
+            current <=> root.denoise-learned;
+            selected(v) => { root.develop-changed(); }
+        }
+    }
+    if root.mode == "learned" && !root.again: luma-slider := EditSlider {
         label: @tr("Luma");
-        enabled: root.unavailable == "" && root.learned-unavailable == "" && root.denoise-learned != "off";
+        enabled: root.unavailable == "" && root.learned-unavailable == "";
         minimum: 0;
         maximum: 1;
         default: 1;
@@ -275,9 +336,9 @@ export component NoiseSection inherits Section {
     }
     // The blend's chroma alone: the color noise can go while the
     // grain stays.
-    chroma-slider := EditSlider {
+    if root.mode == "learned" && !root.again: chroma-slider := EditSlider {
         label: NoiseWords.chroma;
-        enabled: root.unavailable == "" && root.learned-unavailable == "" && root.denoise-learned != "off";
+        enabled: root.unavailable == "" && root.learned-unavailable == "";
         minimum: 0;
         maximum: 1;
         default: 1;
@@ -289,15 +350,16 @@ export component NoiseSection inherits Section {
         changed(v) => { root.develop-changed(); }
     }
     // The learned tier on a merge acts on no develop of it: it is the
-    // file written again, so a row of its own.
-    if root.again: VerticalLayout {
+    // file written again, so its tier and a button to make it.
+    if root.mode == "learned" && root.again: VerticalLayout {
         spacing: 4px;
-        Segmented {
+        again-tier-choice := Segmented {
             // The panel's Tab is the window's: no stop here.
             tab-stop: false;
-            name: @tr("Denoise");
+            name: @tr("Tier");
             options: root.denoise-tiers;
             enabled: root.unavailable == "" && !root.merging;
+            equal-width: true;
             current <=> root.again-tier;
         }
         merge-again-button := PanelButton {
@@ -305,26 +367,6 @@ export component NoiseSection inherits Section {
             enabled: root.unavailable == "" && !root.merging;
             clicked => { root.merge-again(); }
         }
-    }
-    denoise-toggle := Toggle {
-        label: @tr("Denoise");
-        column: LabelColumn.width;
-        enabled: root.unavailable == "" && root.denoise-learned == "off";
-        checked <=> root.denoise;
-        toggled => { root.develop-changed(); }
-    }
-    strength-slider := EditSlider {
-        label: @tr("Strength");
-        enabled: root.unavailable == "" && root.denoise && root.denoise-learned == "off";
-        // greycard_edit::Noise::STRENGTH_MIN and STRENGTH_MAX.
-        minimum: 0.1;
-        maximum: 3;
-        default: 1.5;
-        step: 0.05;
-        steps: Steps.twentieths;
-        value <=> root.denoise-strength;
-        text: round(root.denoise-strength * 100) / 100;
-        changed(v) => { root.develop-changed(); }
     }
 }
 

@@ -1478,14 +1478,23 @@ msgstr "RUIS"
 msgid "Denoise"
 msgstr "Ruis verwijderen"
 
-#. Noise: the learned denoiser's choice when it is off
+#. Noise: the engine's profiled denoiser
 #: crates/greycard-slint/ui/panel/edit.slint
-msgid "off"
-msgstr "uit"
+msgid "Profiled"
+msgstr "Geprofileerd"
+
+#. Noise: the learned denoiser
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Learned"
+msgstr "Aangeleerd"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Try again"
 msgstr "Opnieuw proberen"
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Tier"
+msgstr "Niveau"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Luma"

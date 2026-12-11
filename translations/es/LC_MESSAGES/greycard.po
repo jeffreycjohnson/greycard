@@ -1470,14 +1470,23 @@ msgstr "RUIDO"
 msgid "Denoise"
 msgstr "Reducir ruido"
 
-#. Noise: the learned denoiser's choice when it is off
+#. Noise: the engine's profiled denoiser
 #: crates/greycard-slint/ui/panel/edit.slint
-msgid "off"
-msgstr "desactivado"
+msgid "Profiled"
+msgstr "Por perfil"
+
+#. Noise: the learned denoiser
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Learned"
+msgstr "Aprendida"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Try again"
 msgstr "Reintentar"
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Tier"
+msgstr "Nivel"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Luma"

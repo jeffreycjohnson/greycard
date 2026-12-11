@@ -540,9 +540,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             .map(|d| slint::SharedString::from(d.name()))
             .collect::<Vec<_>>(),
     )));
+    // The tiers alone: off is the Noise section's mode row's.
     app.set_denoise_tiers(ModelRc::new(VecModel::from(
         Learned::ALL
             .iter()
+            .filter(|t| t.tier().is_some())
             .map(|t| slint::SharedString::from(t.name()))
             .collect::<Vec<_>>(),
     )));

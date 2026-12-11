@@ -380,7 +380,6 @@ fn the_develop_switches_start_at_the_tracks() {
         columns.push(column);
         for id in [
             "LightSection::highlight-fill-switch",
-            "NoiseSection::denoise-toggle",
             "SharpenSection::auto-radius-toggle",
             "SharpenSection::auto-threshold-toggle",
             "SharpenSection::show-mask-toggle",

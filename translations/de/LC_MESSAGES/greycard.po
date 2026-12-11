@@ -1468,14 +1468,23 @@ msgstr "RAUSCHEN"
 msgid "Denoise"
 msgstr "Entrauschen"
 
-#. Noise: the learned denoiser's choice when it is off
+#. Noise: the engine's profiled denoiser
 #: crates/greycard-slint/ui/panel/edit.slint
-msgid "off"
-msgstr "aus"
+msgid "Profiled"
+msgstr "Profiliert"
+
+#. Noise: the learned denoiser
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Learned"
+msgstr "Gelernt"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Try again"
 msgstr "Erneut versuchen"
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Tier"
+msgstr "Stufe"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Luma"

@@ -957,13 +957,20 @@ fn the_row_is_offered_on_a_merge_it_can_make_again() {
     r.app.set_collapsed_noise(false);
     r.open(&r.out);
     assert!(r.app.get_merge_again_shown());
-    // On the panel, below the learned tier's sliders.
+    // The recipe ran no tier: the section is not in its learned mode,
+    // and the row waits for it.
+    crate::testing::by_id(&r.app, "NoiseSection::mode-choice");
+    assert_eq!(crate::testing::count_id(&r.app, row), 0);
+    r.app.set_merge_again_tier("balanced".into());
+    crate::testing::settle(&r.app);
+    // On the panel, below the mode row.
     // In the panel's own terms: each lookup scrolls it its own way.
     let (at, _) = crate::testing::by_id(&r.app, row);
     let at = at.y - r.app.get_panel_scroll();
-    let (blend, _) = crate::testing::by_id(&r.app, "NoiseSection::chroma-slider");
-    let blend = blend.y - r.app.get_panel_scroll();
-    assert!(at > blend, "{at} under {blend}");
+    let (mode, _) = crate::testing::by_id(&r.app, "NoiseSection::mode-choice");
+    let mode = mode.y - r.app.get_panel_scroll();
+    assert!(at > mode, "{at} under {mode}");
+    r.app.set_merge_again_tier("off".into());
 
     r.open(&r.old);
     assert!(!r.app.get_merge_again_shown());
