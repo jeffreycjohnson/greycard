@@ -47,11 +47,18 @@ fn a_path_alone_or_nothing_takes_part_and_any_flag_does_not() {
     assert!(plain_launch(&os(&["-vv", "/photos"])));
     assert!(plain_launch(&os(&["--verbose", "--", "-odd.CR3"])));
     // The start again after a lost GPU.
-    assert!(plain_launch(&os(&["/photos/a.CR3", "--cpu-ops"])));
+    assert!(plain_launch(&os(&[
+        "/photos/a.CR3",
+        "--cpu-ops",
+        "--after-device-loss"
+    ])));
+    // The retry of the GPU, and a loss in it.
+    assert!(plain_launch(&os(&["/photos/a.CR3", "--gpu-retried"])));
     // And after a model lost it.
     assert!(plain_launch(&os(&[
         "/photos/a.CR3",
         "--cpu-ops",
+        "--after-device-loss",
         "--after-model-loss"
     ])));
     assert!(!plain_launch(&os(&["a.CR3", "b.CR3"])));

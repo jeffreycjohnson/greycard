@@ -32,6 +32,22 @@
 //! and read back, and the start again carries `--after-model-loss`: a
 //! loss in it starts no other, whatever the record says.
 //!
+//! The start again carries [`AFTER_DEVICE_LOSS`] beside `--cpu-ops`
+//! too, every time, so the run it starts knows its ops are on the CPU
+//! for a loss and not by the user's hand. That run says so in a banner
+//! in the top bar ([`offer_gpu_again`]), with Attempt to Re-Enable GPU,
+//! which quits as any close does and starts greycard once more without
+//! either (the models put off the card stay off it: that is their
+//! record's, with its own Try again), and a dismiss, for that run alone.
+//! A model kept off the card by its record alone raises no banner: the
+//! edits are still on the GPU then.
+//!
+//! The retry is offered once. The run it starts carries
+//! [`GPU_RETRIED`], and a loss in that run hands it on to its own start
+//! again, whose banner says the GPU failed again and offers no retry: a
+//! card that hangs the machine at each loss would hang it at each press.
+//! A launch by hand carries none, and offers the retry again.
+//!
 //! Until the quit, nothing on the window's thread may panic on the
 //! dead device: the viewport's waits go through its `lost::poll`, the
 //! uncaptured handler lets every error through once [`lost`] says so,
@@ -45,10 +61,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use greycard_ai::runtime::OnCard;
 use greycard_gpu::wgpu;
+use slint::ComponentHandle;
 
 /// The hidden argument a start again after a model's loss carries: a
 /// loss in that run starts no other.
 pub(crate) const AFTER_MODEL_LOSS: &str = "--after-model-loss";
+
+/// The hidden argument every start again after a loss carries beside
+/// `--cpu-ops`: its ops are on the CPU for a loss, and the window
+/// offers the GPU again ([`offer_gpu_again`]).
+pub(crate) const AFTER_DEVICE_LOSS: &str = "--after-device-loss";
+
+/// The hidden argument of a run started by Attempt to Re-Enable GPU,
+/// handed on by a loss in it: the banner of the run that loss starts
+/// offers no retry ([`Offer::FailedAgain`]).
+pub(crate) const GPU_RETRIED: &str = "--gpu-retried";
 
 /// What a loss leaves for the rest of the run.
 struct Loss<'a> {
@@ -62,6 +89,9 @@ struct Loss<'a> {
     /// The quit is under way: a device-lost callback now is the
     /// device let go, not a loss.
     leaving: AtomicBool,
+    /// The user asked for the GPU again ([`use_gpu_again`]): the quit
+    /// starts greycard again without `--cpu-ops`.
+    gpu_again: AtomicBool,
 }
 
 impl<'a> Loss<'a> {
@@ -71,6 +101,7 @@ impl<'a> Loss<'a> {
             cpu_ops: AtomicBool::new(false),
             runs: Mutex::new(Vec::new()),
             leaving: AtomicBool::new(false),
+            gpu_again: AtomicBool::new(false),
         }
     }
 
@@ -166,6 +197,78 @@ fn callback(
     }
 }
 
+/// What the top bar offers after a loss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Offer {
+    /// No banner: the run is on the GPU, or on the CPU by the user's hand.
+    Nothing,
+    /// The ops are on the CPU for a loss: the banner, with the retry.
+    Retry,
+    /// The ops are on the CPU for a loss in the run the retry started
+    /// ([`GPU_RETRIED`]): the banner says so, with no retry.
+    FailedAgain,
+}
+
+/// What this run's banner offers: none unless started again by a loss,
+/// with `--cpu-ops` and [`AFTER_DEVICE_LOSS`] (`after_device_loss`),
+/// and no retry once one has failed (`gpu_retried`).
+pub(crate) fn offer(cpu_ops: bool, after_device_loss: bool, gpu_retried: bool) -> Offer {
+    match (cpu_ops && after_device_loss, gpu_retried) {
+        (false, _) => Offer::Nothing,
+        (true, false) => Offer::Retry,
+        (true, true) => Offer::FailedAgain,
+    }
+}
+
+/// The window's banner, as `offer` says. Attempt to Re-Enable GPU
+/// ([`use_gpu_again`]) starts greycard again off `--cpu-ops`; Dismiss
+/// puts the banner down for this run.
+pub(crate) fn offer_gpu_again(app: &crate::App, offer: Offer) {
+    match offer {
+        Offer::Nothing => {}
+        Offer::Retry => {
+            tracing::info!(
+                "the ops are on the CPU after a lost GPU; the window offers the GPU again"
+            )
+        }
+        Offer::FailedAgain => tracing::warn!(
+            "the GPU was lost again after the retry; the ops stay on the CPU and no retry is offered"
+        ),
+    }
+    app.set_gpu_banner(offer != Offer::Nothing);
+    app.set_gpu_retry_failed(offer == Offer::FailedAgain);
+    {
+        let app_weak = app.as_weak();
+        app.on_gpu_banner_dismissed(move || {
+            if let Some(app) = app_weak.upgrade() {
+                app.set_gpu_banner(false);
+            }
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_gpu_again(move || {
+            if let Some(app) = app_weak.upgrade()
+                && offer == Offer::Retry
+            {
+                use_gpu_again(&app);
+            }
+        });
+    }
+}
+
+/// Attempt to Re-Enable GPU: the window is asked to close as Ctrl+Q
+/// asks it (`window_fit::install_quit`), so what any close runs runs
+/// first (an import or a frame move finishing before the window goes),
+/// and the quit starts greycard again without `--cpu-ops` and with
+/// [`GPU_RETRIED`] ([`start_again`]). Neither of those refuses the
+/// close, only puts it off, so the ask stands until the quit.
+fn use_gpu_again(app: &crate::App) {
+    tracing::info!("the GPU asked for again: greycard saves and starts again on it");
+    LOSS.gpu_again.store(true, Ordering::SeqCst);
+    app.invoke_quit_asked();
+}
+
 /// The quit is under way: the device let go from here on is no loss.
 pub(crate) fn leaving() {
     LOSS.leaving.store(true, Ordering::SeqCst);
@@ -186,32 +289,58 @@ pub(crate) fn survive<T>(run: impl FnOnce() -> T, ended: T) -> T {
     }
 }
 
-/// The arguments of the start again: this run's, `--cpu-ops` once,
-/// [`AFTER_MODEL_LOSS`] once where `after_model` (a model was put off
-/// the card), and the file given replaced by the one open now, so the
-/// start opens where the run left off. A folder given is kept: its
-/// start opens on the frame last open in it, which the quit has just
-/// remembered.
+/// The arguments of the start again: this run's, `--cpu-ops` and
+/// [`AFTER_DEVICE_LOSS`] once, [`AFTER_MODEL_LOSS`] once where
+/// `after_model` (a model was put off the card), [`GPU_RETRIED`] once
+/// where this run was the retry's, so the start offers no other, and
+/// the file given replaced by the one open now ([`carried`]).
 fn arguments(
     args: &[OsString],
     given: Option<&Path>,
     current: Option<&Path>,
     after_model: bool,
 ) -> Vec<OsString> {
+    let mut out = carried(args, given, current);
+    out.push("--cpu-ops".into());
+    out.push(AFTER_DEVICE_LOSS.into());
+    if after_model {
+        out.push(AFTER_MODEL_LOSS.into());
+    }
+    if args.iter().any(|a| a.as_os_str() == GPU_RETRIED) {
+        out.push(GPU_RETRIED.into());
+    }
+    out
+}
+
+/// The arguments of the start on the GPU again (Attempt to Re-Enable
+/// GPU): [`carried`], and [`GPU_RETRIED`], which a loss in it hands on.
+fn retried(args: &[OsString], given: Option<&Path>, current: Option<&Path>) -> Vec<OsString> {
+    let mut out = carried(args, given, current);
+    out.push(GPU_RETRIED.into());
+    out
+}
+
+/// This run's arguments without `--cpu-ops` and those a loss adds, and
+/// the file given replaced by the one open now, so the start opens
+/// where the run left off. A folder given is kept: its start opens on
+/// the frame last open in it, which the quit has just remembered.
+fn carried(args: &[OsString], given: Option<&Path>, current: Option<&Path>) -> Vec<OsString> {
     let given_file = given.filter(|g| !g.is_dir());
-    let mut out: Vec<OsString> = args
-        .iter()
-        .filter(|a| a.as_os_str() != "--cpu-ops" && a.as_os_str() != AFTER_MODEL_LOSS)
+    args.iter()
+        .filter(|a| {
+            ![
+                "--cpu-ops",
+                AFTER_MODEL_LOSS,
+                AFTER_DEVICE_LOSS,
+                GPU_RETRIED,
+            ]
+            .contains(&a.as_os_str().to_str().unwrap_or(""))
+        })
         .map(|a| match (given_file, current) {
             (Some(g), Some(c)) if Path::new(a) == g => c.as_os_str().to_owned(),
             _ => a.clone(),
         })
-        .collect();
-    out.push("--cpu-ops".into());
-    if after_model {
-        out.push(AFTER_MODEL_LOSS.into());
-    }
-    out
+        .collect()
 }
 
 /// The program to start again: the AppImage itself rather than the
@@ -258,6 +387,9 @@ enum AfterQuit {
     /// Start greycard again; `after_model` when a model was put off the
     /// card, so the start carries [`AFTER_MODEL_LOSS`].
     StartAgain { after_model: bool },
+    /// No loss, and the GPU asked for again: start greycard again
+    /// without `--cpu-ops`, with [`GPU_RETRIED`].
+    GpuAgain,
 }
 
 impl Loss<'_> {
@@ -275,7 +407,11 @@ impl Loss<'_> {
         put_off: &dyn Fn(&[OnCard]) -> Vec<String>,
     ) -> AfterQuit {
         if !self.lost.load(Ordering::SeqCst) {
-            return AfterQuit::Nothing;
+            return if self.gpu_again.load(Ordering::SeqCst) && !scripted {
+                AfterQuit::GpuAgain
+            } else {
+                AfterQuit::Nothing
+            };
         }
         let runs = std::mem::take(&mut *self.runs.lock().unwrap_or_else(|e| e.into_inner()));
         let models = put_off(&runs);
@@ -329,11 +465,13 @@ impl Loss<'_> {
             AfterQuit::StartAgain { after_model } => {
                 Start::With(arguments(args, given, current, after_model))
             }
+            AfterQuit::GpuAgain => Start::With(retried(args, given, current)),
         }
     }
 }
 
 /// The quit's last step: start greycard again if the device was lost,
+/// or on the GPU if the user asked for it again ([`use_gpu_again`]),
 /// unless the run is `scripted` (a capture or keys sent: a script waits
 /// on this process, and a capture from a child it does not see would
 /// land after it moved on), which then fails rather than start again.
@@ -460,17 +598,22 @@ mod tests {
                 Some(now),
                 false
             ),
-            os(&["/no/such/dir/IMG_2.CR3", "--grid", "--cpu-ops"])
+            os(&[
+                "/no/such/dir/IMG_2.CR3",
+                "--grid",
+                "--cpu-ops",
+                AFTER_DEVICE_LOSS
+            ])
         );
         // Nothing open now: the file given.
         assert_eq!(
             arguments(&os(&["/no/such/dir/IMG_1.CR3"]), Some(given), None, false),
-            os(&["/no/such/dir/IMG_1.CR3", "--cpu-ops"])
+            os(&["/no/such/dir/IMG_1.CR3", "--cpu-ops", AFTER_DEVICE_LOSS])
         );
         // No path given: the start finds the folder it remembers.
         assert_eq!(
             arguments(&os(&["--library", "x.sqlite"]), None, Some(now), false),
-            os(&["--library", "x.sqlite", "--cpu-ops"])
+            os(&["--library", "x.sqlite", "--cpu-ops", AFTER_DEVICE_LOSS])
         );
     }
 
@@ -576,7 +719,12 @@ mod tests {
         ];
         assert_eq!(
             arguments(&args, Some(&dir), Some(&now), false),
-            vec![dir.into_os_string(), "--grid".into(), "--cpu-ops".into()]
+            vec![
+                dir.into_os_string(),
+                "--grid".into(),
+                "--cpu-ops".into(),
+                AFTER_DEVICE_LOSS.into()
+            ]
         );
     }
 
@@ -584,14 +732,14 @@ mod tests {
     /// argument once when a model was put off the card.
     #[test]
     fn the_start_again_after_a_model_carries_the_once_only_argument() {
-        let args = os(&["--grid", "--cpu-ops", AFTER_MODEL_LOSS]);
+        let args = os(&["--grid", "--cpu-ops", AFTER_DEVICE_LOSS, AFTER_MODEL_LOSS]);
         assert_eq!(
             arguments(&args, None, None, true),
-            os(&["--grid", "--cpu-ops", AFTER_MODEL_LOSS])
+            os(&["--grid", "--cpu-ops", AFTER_DEVICE_LOSS, AFTER_MODEL_LOSS])
         );
         assert_eq!(
             arguments(&os(&["--grid"]), None, None, false),
-            os(&["--grid", "--cpu-ops"])
+            os(&["--grid", "--cpu-ops", AFTER_DEVICE_LOSS])
         );
     }
 
@@ -743,8 +891,114 @@ mod tests {
         );
         assert_eq!(
             lost(false, vec![best]).start_with(&os(&["a.CR3"]), None, None, false, &landed),
-            Start::With(os(&["a.CR3", "--cpu-ops", AFTER_MODEL_LOSS]))
+            Start::With(os(&[
+                "a.CR3",
+                "--cpu-ops",
+                AFTER_DEVICE_LOSS,
+                AFTER_MODEL_LOSS
+            ]))
         );
+    }
+
+    /// The banner is for a run a loss started again, not one under
+    /// `--cpu-ops` by hand, and offers no retry once one has failed.
+    #[test]
+    fn only_a_start_again_after_a_loss_offers_the_gpu_once() {
+        assert_eq!(offer(true, true, false), Offer::Retry);
+        assert_eq!(offer(true, true, true), Offer::FailedAgain);
+        assert_eq!(offer(true, false, false), Offer::Nothing);
+        assert_eq!(offer(false, false, true), Offer::Nothing);
+    }
+
+    /// The window's banner is up with its retry when forced, without
+    /// it once the retry failed, down for a run not forced, and down
+    /// for the rest of the run once dismissed.
+    #[test]
+    fn the_window_shows_the_banner_and_the_retry_as_offered() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = crate::testing::window(1);
+        let shown = |id: &str| ElementHandle::find_by_element_id(&app, id).next().is_some();
+        offer_gpu_again(&app, Offer::Nothing);
+        assert!(!app.get_gpu_banner());
+        offer_gpu_again(&app, Offer::Retry);
+        assert!(app.get_gpu_banner());
+        assert!(shown("TopBar::gpu-again-button"));
+        assert!(shown("TopBar::gpu-banner-dismiss"));
+        offer_gpu_again(&app, Offer::FailedAgain);
+        assert!(app.get_gpu_banner());
+        assert!(!shown("TopBar::gpu-again-button"));
+        assert!(shown("TopBar::gpu-banner-dismiss"));
+        // The retry asked for anyway does nothing.
+        app.invoke_gpu_again();
+        assert!(!LOSS.gpu_again.load(Ordering::SeqCst));
+        app.invoke_gpu_banner_dismissed();
+        assert!(!app.get_gpu_banner());
+    }
+
+    /// Attempt to Re-Enable GPU starts greycard on the file open now
+    /// with none of the arguments a loss adds and the retry's own; with
+    /// no ask, nothing starts. A loss in that run hands the retry's on.
+    #[test]
+    fn the_gpu_asked_for_again_starts_without_the_cpu_once() {
+        let none = |_: &[OnCard]| -> Vec<String> { Vec::new() };
+        let given = Path::new("/no/such/dir/IMG_1.CR3");
+        let now = Path::new("/no/such/dir/IMG_2.CR3");
+        let args = os(&[
+            "/no/such/dir/IMG_1.CR3",
+            "--grid",
+            "--cpu-ops",
+            AFTER_DEVICE_LOSS,
+            AFTER_MODEL_LOSS,
+        ]);
+        let flag = AtomicBool::new(false);
+        let loss = Loss::new(&flag);
+        assert_eq!(
+            loss.start_with(&args, Some(given), Some(now), false, &none),
+            Start::Nothing
+        );
+        loss.gpu_again.store(true, Ordering::SeqCst);
+        assert_eq!(
+            loss.start_with(&args, Some(given), Some(now), false, &none),
+            Start::With(os(&["/no/such/dir/IMG_2.CR3", "--grid", GPU_RETRIED]))
+        );
+        // A scripted run starts nothing.
+        assert_eq!(
+            loss.start_with(&args, Some(given), Some(now), true, &none),
+            Start::Nothing
+        );
+        // Lost before the quit: the loss's start again, on the CPU.
+        flag.store(true, Ordering::SeqCst);
+        let args = os(&["/no/such/dir/IMG_1.CR3", "--grid"]);
+        assert_eq!(
+            loss.start_with(&args, Some(given), Some(now), false, &none),
+            Start::With(os(&[
+                "/no/such/dir/IMG_2.CR3",
+                "--grid",
+                "--cpu-ops",
+                AFTER_DEVICE_LOSS
+            ]))
+        );
+        // Lost in the retry's run: handed on, so its start offers none.
+        let args = os(&["/no/such/dir/IMG_1.CR3", "--grid", GPU_RETRIED]);
+        let started = arguments(&args, Some(given), Some(now), false);
+        assert_eq!(
+            started,
+            os(&[
+                "/no/such/dir/IMG_2.CR3",
+                "--grid",
+                "--cpu-ops",
+                AFTER_DEVICE_LOSS,
+                GPU_RETRIED
+            ])
+        );
+        // Without the run's own flags, a start that takes part.
+        let args = os(&["/no/such/dir/IMG_1.CR3", GPU_RETRIED]);
+        assert!(crate::instance::plain_launch(&arguments(
+            &args,
+            Some(given),
+            Some(now),
+            false
+        )));
     }
 
     /// The record is written by the quit, never in the callback: the

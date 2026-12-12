@@ -61,11 +61,13 @@ const READ_WAIT: Duration = Duration::from_secs(5);
 const TOKENS: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
 
 /// Whether this command line takes part: a path alone, or nothing,
-/// with `-v` as often as it likes, `--cpu-ops`, which the start
-/// again after a lost GPU adds, and `--after-model-loss`, which one
-/// after a model lost it adds too. Any other flag is a run the command
-/// line arranges (an export, a capture, a measurement), which keeps
-/// its own window, or none, and never hands over or listens.
+/// with `-v` as often as it likes and the hidden flags greycard adds
+/// to its own start again: `--cpu-ops` with `--after-device-loss`
+/// after a lost GPU, `--after-model-loss` after a model lost it, and
+/// `--gpu-retried` after Attempt to Re-Enable GPU. Any other flag is a
+/// run the command line arranges (an export, a capture, a
+/// measurement), which keeps its own window, or none, and never hands
+/// over or listens.
 pub fn plain_launch(args: &[OsString]) -> bool {
     let mut positional = 0;
     let mut flags_over = false;
@@ -79,6 +81,8 @@ pub fn plain_launch(args: &[OsString]) -> bool {
             if bytes == b"--verbose"
                 || bytes == b"--cpu-ops"
                 || bytes == b"--after-model-loss"
+                || bytes == b"--after-device-loss"
+                || bytes == b"--gpu-retried"
                 || (bytes.len() > 1 && bytes[0] == b'-' && bytes[1..].iter().all(|&b| b == b'v'))
             {
                 continue;
