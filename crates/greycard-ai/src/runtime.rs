@@ -62,6 +62,7 @@ pub use on_card::{
 };
 
 pub use dylib::{FETCH_RUNTIME, LIBRARY, SHIPS, Unavailable, processor_name};
+pub use record::{forget_lost_device_failures, off_gpu_for_lost_device};
 
 /// An execution provider, in the order they are tried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1505,6 +1506,12 @@ pub fn open_fixed(
                     .unwrap_or_default()
             );
             tried.push(format!("{}: {reason} (remembered)", provider.name()));
+            // A lost device's: the window offers the GPU again.
+            if provider != Provider::Cpu
+                && let Some(outcome) = &remembered
+            {
+                record::passed_for_loss(&name, outcome);
+            }
             continue;
         }
         let skip_warm = skip_warm(last, provider);
@@ -1540,22 +1547,23 @@ pub fn open_fixed(
             };
             // Nothing changed since the entry already on disk: not
             // worth a write, and not worth racing another process
-            // over one.
+            // over one. Read afresh for the write (`record::update`),
+            // never from the copy read at the start of this open, so
+            // what was taken off the record meanwhile (the window's
+            // Attempt to Re-Enable GPU) is not put back.
+            let put = |now: &mut Vec<record::Entry>| {
+                if record::find(now, r.hash, provider) == Some(&entry) {
+                    return false;
+                }
+                record::upsert(now, entry.clone());
+                true
+            };
             let root = held_root.as_ref().map(|h| h.now());
             match root.filter(|root| root != r.store_root) {
                 Some(root) => {
-                    let mut there = record::read(&root);
-                    if record::find(&there, r.hash, provider) != Some(&entry) {
-                        record::upsert(&mut there, entry);
-                        record::write(&root, &there);
-                    }
+                    record::update(&root, put);
                 }
-                None => {
-                    if record::find(entries, r.hash, provider) != Some(&entry) {
-                        record::upsert(entries, entry);
-                        record::write(r.store_root, entries);
-                    }
-                }
+                None => *entries = record::update(r.store_root, put),
             }
         }
         match outcome {
@@ -1593,6 +1601,17 @@ pub fn open_fixed(
                 let why = first_line(&text);
                 log::warn!("{name} on {}: {why}", provider.name());
                 tried.push(format!("{}: {why}", provider.name()));
+                // A lost device's, read as the record keeps it (its first
+                // line): the window offers the GPU again in this run, as
+                // it does at a later launch that reads it back.
+                if provider != Provider::Cpu {
+                    record::passed_for_loss(
+                        &name,
+                        &record::Outcome::Failed {
+                            reason: why.to_string(),
+                        },
+                    );
+                }
             }
         }
     }

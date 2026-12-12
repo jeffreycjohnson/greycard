@@ -675,7 +675,7 @@ const LOST_WORDS: [&str; 6] = [
 
 /// Whether an error from a run says its device was lost
 /// ([`LOST_WORDS`]).
-fn device_lost(text: &str) -> bool {
+pub(crate) fn device_lost(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
     LOST_WORDS.iter().any(|w| t.contains(w))
 }

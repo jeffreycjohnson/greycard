@@ -3284,6 +3284,26 @@ msgstr ""
 msgid "Help menu"
 msgstr ""
 
+#. Top bar banner: an error on the GPU, so greycard has turned GPU acceleration off
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Error encountered on the GPU: Disabling GPU acceleration"
+msgstr ""
+
+#. Top bar banner: turns GPU acceleration back on
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Attempt to Re-Enable GPU"
+msgstr ""
+
+#. Top bar banner: what Attempt to Re-Enable GPU does (after a restart on the CPU it saves and restarts)
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Lets the edits and the models use the GPU again"
+msgstr ""
+
+#. Top bar banner: hides the banner for this run
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Dismiss"
+msgstr ""
+
 #. Top bar update popup: dismisses the version notice
 #: crates/greycard-slint/ui/panel/top-bar.slint
 msgid "Not now: do not offer {} again"
@@ -3796,6 +3816,11 @@ msgstr ""
 
 #: crates/greycard-ui/src/filter.rs
 msgid "{} or {last}"
+msgstr ""
+
+#. Status line: Use the GPU again in the top bar, the models to load on it
+#: crates/greycard-ui/src/gpu_lost.rs
+msgid "The models will try the GPU at their next use"
 msgstr ""
 
 #: crates/greycard-ui/src/import.rs crates/greycard-ui/src/move_frames.rs

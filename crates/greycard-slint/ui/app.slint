@@ -3421,6 +3421,13 @@ export component App inherits Window {
     in property <string> update-url: "";
     callback update-open();
     callback update-dismissed();
+    /// The top bar's banner: the ops, or a model, on the CPU after a
+    /// lost GPU.
+    in property <bool> gpu-banner: false;
+    /// Attempt to Re-Enable GPU (`gpu_lost::offer_gpu_again`).
+    callback gpu-again();
+    /// The banner dismissed for this run.
+    callback gpu-banner-dismissed();
     /// Whether a viewport tool is in hand: a shape being placed, a
     /// dropper, a perspective guide, the level, the crop's Draw. Escape
     /// puts each down.
@@ -7147,6 +7154,10 @@ export component App inherits Window {
         update-version: root.update-version;
         update-open => { root.update-open(); }
         update-dismissed => { root.update-dismissed(); }
+        gpu-banner: root.gpu-banner;
+        // The button pressed goes with the banner: the keys come back here.
+        gpu-again => { root.gpu-again(); keys.focus(); }
+        gpu-banner-dismissed => { root.gpu-banner-dismissed(); keys.focus(); }
         help-asked: root.help-menu-shown;
         help-taken => { root.help-menu-shown = false; }
         help-opened => { keys.focus(); }

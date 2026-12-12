@@ -1,5 +1,6 @@
-// Top bar across the window above the strips and body: update indicator
-// (when a newer release is available) and Help menu on the right.
+// Top bar across the window above the strips and body: the banner for a
+// lost GPU in the middle, and on the right the update indicator (when a
+// newer release is available) and the Help menu.
 
 import { Theme } from "../theme.slint";
 import { PanelButton } from "../kit/button.slint";
@@ -34,6 +35,11 @@ export component TopBar inherits Rectangle {
     in property <string> update-version;
     callback update-open();
     callback update-dismissed();
+    /// The banner: the ops are on the CPU after a lost GPU.
+    in property <bool> gpu-banner;
+    /// Attempt to Re-Enable GPU (`gpu_lost::offer_gpu_again`).
+    callback gpu-again();
+    callback gpu-banner-dismissed();
 
     background: Theme.base;
     accessible-role: groupbox;
@@ -89,6 +95,63 @@ export component TopBar inherits Rectangle {
             chosen => {
                 root.help-opened();
                 help-menu.show({ x: 0, y: 0 });
+            }
+        }
+    }
+    // A lost GPU put the ops, or a model, on the CPU: said in the
+    // middle of the bar, with the GPU to ask for again, until
+    // dismissed. As wide as its words, and never into the buttons at
+    // the right: room for two of them is kept clear on each side.
+    property <length> banner-clear: 2 * Theme.sidebar-strip + Theme.space-2;
+    if root.gpu-banner: gpu-banner := Rectangle {
+        width: min(self.preferred-width, root.width - 2 * root.banner-clear);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        height: Theme.control-height + 2 * Theme.space-1;
+        background: Theme.raised;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.warn-yellow;
+        accessible-role: groupbox;
+        // Top bar banner: an error on the GPU, so greycard has turned GPU acceleration off
+        accessible-label: @tr("Error encountered on the GPU: Disabling GPU acceleration");
+        HorizontalLayout {
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-1;
+            spacing: Theme.space-2;
+            Image {
+                source: @image-url("../icons/triangle-alert.svg");
+                colorize: Theme.warn-yellow;
+                width: Theme.icon;
+                height: Theme.icon;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                // Top bar banner: an error on the GPU, so greycard has turned GPU acceleration off
+                text: @tr("Error encountered on the GPU: Disabling GPU acceleration");
+                font-size: Theme.font-sm;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            PanelButton {
+                y: (parent.height - self.height) / 2;
+                // Top bar banner: turns GPU acceleration back on
+                text: @tr("Attempt to Re-Enable GPU");
+                // Top bar banner: what Attempt to Re-Enable GPU does (after a restart on the CPU it saves and restarts)
+                words: @tr("Lets the edits and the models use the GPU again");
+                horizontal-stretch: 0;
+                clicked => { root.gpu-again(); }
+            }
+            PanelButton {
+                y: (parent.height - self.height) / 2;
+                icon: @image-url("../icons/x.svg");
+                // Top bar banner: hides the banner for this run
+                words: @tr("Dismiss");
+                width: Theme.control-height;
+                horizontal-stretch: 0;
+                clicked => { root.gpu-banner-dismissed(); }
             }
         }
     }

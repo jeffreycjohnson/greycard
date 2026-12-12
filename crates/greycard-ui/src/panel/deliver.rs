@@ -1031,6 +1031,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // A run that lost the card in this develop put the denoiser
             // off it: its tiers rest from now.
             show_learned_unavailable(app);
+            // A model this develop opened past the GPU for a lost device
+            // on record: the top bar offers the GPU again.
+            crate::gpu_lost::show_banner(app);
             // The Original's develop is not the edit's: the section
             // keeps what the edit's last said.
             let missed = learned_missed(&learned);

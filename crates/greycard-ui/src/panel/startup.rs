@@ -1151,6 +1151,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The pane's entry from what the last check found, and this
     // launch's check if a day has gone.
     crate::update::start(&app, state.borrow().window.batch, &remembered.update);
+    // Ops on the CPU for a lost GPU: the top bar says so, with the GPU
+    // to ask for again, as for a model the record keeps off it (`gpu_lost`).
+    crate::gpu_lost::offer_gpu_again(
+        &app,
+        &state,
+        crate::gpu_lost::forced_on_cpu(cli.cpu_ops, cli.after_device_loss),
+    );
 
     // Frames drawn, said in the log on a timer from launch: a report
     // of a GPU or memory kept busy by an idle window names the cause.

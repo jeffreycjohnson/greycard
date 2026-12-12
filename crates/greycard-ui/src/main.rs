@@ -510,6 +510,10 @@ struct Cli {
     /// parser takes it.
     #[arg(long = "after-model-loss", hide = true)]
     _after_model_loss: bool,
+    /// Started again on the CPU after the GPU was lost: the window
+    /// offers the GPU again (`gpu_lost::offer_gpu_again`).
+    #[arg(long = "after-device-loss", hide = true)]
+    after_device_loss: bool,
     /// Once the first develop is on screen, move the sharpen's radius
     /// this many times, logging the time from each move to its frame,
     /// then quit with the mean

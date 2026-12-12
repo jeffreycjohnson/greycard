@@ -28,8 +28,16 @@
 //! its warm-up (see `runtime::open`), but where Core ML was raced
 //! against a GPU provider each side's timed run is kept with it
 //! (`Race`), so the next load opens the winner first and races no more.
+//!
+//! A failure whose words say the device was lost (`on_card::device_lost`)
+//! is the card's state at that load, not the model's. A load that meets
+//! one, or passes over a provider for one on record, is noted for the
+//! process ([`passed_for_loss`]), so the window can say its models are
+//! off the GPU for a loss and offer it again
+//! ([`forget_lost_device_failures`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -142,6 +150,85 @@ pub fn write(store_root: &Path, entries: &[Entry]) {
     if std::fs::rename(&tmp, &out).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+/// Held over each read, change, and write of a record by this process
+/// ([`update`]), so a load's entry and the window's taking lost
+/// devices' failures off ([`forget_lost_device_failures`]) never write
+/// over each other from copies read before.
+static UPDATING: Mutex<()> = Mutex::new(());
+
+/// The record under `store_root` read afresh, changed by `change`, and
+/// written back where `change` says it changed anything, all under
+/// [`UPDATING`]: what it holds after. Another process writing the same
+/// file is still a plain last-write-wins ([`write`]).
+pub(crate) fn update(
+    store_root: &Path,
+    change: impl FnOnce(&mut Vec<Entry>) -> bool,
+) -> Vec<Entry> {
+    let _held = UPDATING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut entries = read(store_root);
+    if change(&mut entries) {
+        write(store_root, &entries);
+    }
+    entries
+}
+
+/// The models this process opened past a provider whose record holds a
+/// lost device's failure, by name.
+static PASSED_FOR_LOSS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Whether `outcome` is a failure for a lost device.
+fn lost_device_failure(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Failed { reason } if crate::runtime::on_card::device_lost(reason))
+}
+
+/// A load of `model` passed over a provider for the failure `outcome`,
+/// remembered or met at this load: noted where it was a lost device's.
+pub(crate) fn passed_for_loss(model: &str, outcome: &Outcome) {
+    if !lost_device_failure(outcome) {
+        return;
+    }
+    let mut passed = PASSED_FOR_LOSS.lock().unwrap_or_else(|e| e.into_inner());
+    if !passed.iter().any(|m| m == model) {
+        passed.push(model.to_string());
+    }
+}
+
+/// The models this process opened past the GPU for a lost device on
+/// record, by name: empty when none was.
+pub fn off_gpu_for_lost_device() -> Vec<String> {
+    PASSED_FOR_LOSS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Every lost device's failure taken off the record under `store_root`,
+/// so each provider is tried afresh at the model's next load, and the
+/// process's note of them cleared ([`off_gpu_for_lost_device`]). How
+/// many entries went. A model already open stays where it is until its
+/// session is let go.
+pub fn forget_lost_device_failures(store_root: &Path) -> usize {
+    PASSED_FOR_LOSS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    let mut gone = 0;
+    update(store_root, |entries| {
+        let before = entries.len();
+        entries.retain(|e| !lost_device_failure(&e.outcome));
+        gone = before - entries.len();
+        gone > 0
+    });
+    if gone > 0 {
+        log::info!(
+            "{} lost-device failure(s) taken off {}",
+            gone,
+            path(store_root).display()
+        );
+    }
+    gone
 }
 
 /// The record under `from` merged into the one under `to`, each of
@@ -304,6 +391,79 @@ mod tests {
         let plain =
             serde_json::to_string(&entry("m", "h", Provider::WebGpu, Outcome::Worked)).unwrap();
         assert!(!plain.contains("race"), "{plain}");
+    }
+
+    /// A lost device's failure passed over is noted, and forgetting
+    /// takes it, and only it, off the record; any other failure and a
+    /// success stay.
+    #[test]
+    fn a_lost_devices_failure_is_noted_and_forgotten() {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-provider-record-lost-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        greycard_core::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lost = Outcome::Failed {
+            reason: "Failed to download data from buffer: [Device] is lost.".into(),
+        };
+        let split = Outcome::Failed {
+            reason: "Split node not supported".into(),
+        };
+        let entries = vec![
+            entry("best", "h1", Provider::WebGpu, lost.clone()),
+            entry("sky", "h2", Provider::WebGpu, split.clone()),
+            entry("fast", "h3", Provider::WebGpu, Outcome::Worked),
+        ];
+        write(&dir, &entries);
+        passed_for_loss("sky.onnx", &split);
+        assert!(!off_gpu_for_lost_device().contains(&"sky.onnx".to_string()));
+        passed_for_loss("best.onnx", &lost);
+        passed_for_loss("best.onnx", &lost);
+        let passed = off_gpu_for_lost_device();
+        assert_eq!(passed.iter().filter(|m| *m == "best.onnx").count(), 1);
+        assert_eq!(forget_lost_device_failures(&dir), 1);
+        assert!(off_gpu_for_lost_device().is_empty());
+        assert_eq!(read(&dir), entries[1..].to_vec());
+        // Nothing left to forget.
+        assert_eq!(forget_lost_device_failures(&dir), 0);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A load's write reads the record afresh: a lost device's failure
+    /// taken off while the load ran, from a copy read before it, is not
+    /// put back.
+    #[test]
+    fn a_loads_write_keeps_what_was_forgotten_meanwhile() {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-provider-record-update-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        greycard_core::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lost = entry(
+            "best",
+            "h1",
+            Provider::WebGpu,
+            Outcome::Failed {
+                reason: "Failed to download data from buffer: [Device] is lost.".into(),
+            },
+        );
+        write(&dir, std::slice::from_ref(&lost));
+        // The load's copy, read at its start.
+        let stale = read(&dir);
+        assert_eq!(stale, vec![lost]);
+        assert_eq!(forget_lost_device_failures(&dir), 1);
+        let worked = entry("sky", "h2", Provider::WebGpu, Outcome::Worked);
+        let after = update(&dir, |now| {
+            upsert(now, worked.clone());
+            true
+        });
+        assert_eq!(after, vec![worked.clone()]);
+        assert_eq!(read(&dir), vec![worked]);
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
