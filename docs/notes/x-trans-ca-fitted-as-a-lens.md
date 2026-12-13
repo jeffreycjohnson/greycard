@@ -1,0 +1,149 @@
+# X-Trans CA fitted as a lens (2026-12-12)
+
+The roadmap carried the X-Trans CA correction's shortfall against
+Bayer's (86% and 98% of the error left on the bench, where Bayer
+leaves 80% and 90%, §343), and blamed the green the resample reads.
+On a real frame the shortfall looked otherwise: XT506703, a tree line
+against a grey sky, keeps a purple fringe on the left flank of each
+tree and a green one on the right in the top-right corner, corrected
+or not. This section is what that came from and the three changes
+that take most of it out. All three are in `develop/ca_xtrans.rs` and
+`ca_xtrans.wgsl`; the Bayer correction is not touched.
+
+## What the bench measures
+
+The bench's "CA error left" (`--ca-error`, Kodak and McMaster
+mosaicked on X-Trans, 1.5 px at the corners) has a floor. An exact
+inverse of the aberration, applied to the mosaic, still leaves 51.2%
+of red's error and 70.7% of blue's, because the measure compares
+against the unaberrated picture and the aberrated one was resampled
+and blurred on the way. The correction as it was left 83.2% and
+93.4%. So most of the roadmap's figure is the floor, and the bench's
+pictures, 768 pixels wide and smaller, give the fit few tiles: some
+get no fit and some a wrong one. The frames are the better measure,
+and the one used below: on the frames' edges (their strongest
+gradients), the mean offset of red and
+blue against green after the correction, in pixels; and on its flat
+areas, how much the correction changed them, which a correction should
+not do.
+
+Two experiments located the rest:
+
+- On Kodak with a known uniform shift, the exact shift forced in place
+  of the fitted one and the resample's guards off leaves 6% and 3% at
+  1 px. With the guards on, 28% and 29%. The two guards, the one that
+  takes a correction only where it lessens the color difference and
+  the one that desaturates an overshoot, each cost about half the gap.
+- On XT506703 the tiles' votes swing between -3 and +3 px from one
+  tile to the next in the corners, where the trees and the sky make
+  them, and the polynomial of order four follows them. A model with
+  only the freedom a lens has removed the fringes in a render of the
+  corner, so they are lateral CA the fit missed, not purple fringing
+  the correction cannot reach.
+
+## The take guard, widened by green's change
+
+The reference takes a correction only where it lessens the color
+difference at a site. A real shift moves the difference about as much
+as the picture moves there, so at an edge a right correction often
+grows it, and the guard refused near half the sites. On X-Trans,
+whose read is softer than Bayer's, that held the correction short.
+The guard now also takes a correction that grows the difference by
+less than `change`: how much green changes between the site and the
+shifted points the read takes, their mean by the read's positive
+weights. On flat green (a defocused light's colored rim) `change` is
+near zero and the guard refuses as the reference does: that color
+does not follow green, and moving it would be wrong.
+
+## The overshoot allowance
+
+The reference desaturates where the corrected difference has the
+other sign from the old one: the mean of the two in place of the
+correction. A real shift carries the difference across zero by about
+as much as green changes there, and halving those left a fringe on
+each flank of an edge. The overshoot is now desaturated only where it
+crosses by at least `change` (`overshoots`). On flat green that is
+every crossing, as before.
+
+## The lens's shift
+
+The reference fits each color and direction on its own: a polynomial
+of order four in tile position, sixteen coefficients, to the 3x3
+medians of the votes. It is free to follow where the picture biases
+the votes, and on X-Trans, whose votes are cast on a stand-in Bayer
+mosaic of estimates, the bias is larger, worst in the corners, where
+the shift is largest.
+
+A lens's lateral CA is a shift along the radius: a magnification of
+red and of blue against green that grows toward the corners, and a
+translation where the lens sits off the sensor's center. `Radial`
+models that, for each color, as `t + u (a + b |u|^2)`, `u` the point
+from the frame's center in half diagonals: four coefficients a color
+for both directions. They are fitted by weighted least squares to the
+tiles' own votes (not their medians: the model is the smoothing), by
+each tile's weight, and reweighted twelve times by Tukey's biweight on
+the robust scale of each tile's miss, so tiles the lens does not
+explain are set aside. Past the farthest tile the fit kept, the
+magnification is held at what it is there: the cubic term, set by
+tiles nearer the center, would otherwise run on to the limit in
+corners no tile voted for. The reference's gate still decides whether
+there is a shift to correct; where the model cannot be fitted (fewer
+than eight tiles with a plausible vote, or no solution) the polynomial
+is read as before. `Fit` carries the model, and `shift_at` reads it,
+so the GPU's resample, which takes its shifts from the CPU's fit,
+follows without change; the GPU's pass calls `ca_xtrans::fit_votes`
+in place of the Bayer one.
+
+Four coefficients rather than five (a `|u|^4` term too) or three
+(no `|u|^2` term): on the frames four and five were alike, and on the
+bench five was worse (85.3% and 95.7%) and three better, the bench's
+small pictures giving the fit too few tiles for a fifth.
+
+## What it did
+
+On the frames, the mean edge offset, red and blue, in pixels, and the
+flat areas' change (RMS, times 10^4):
+
+| | November, 239 edges | flat | August, ~342 edges | flat |
+|---|---|---|---|---|
+| Polynomial, green guard | 0.260 / 0.371 | 212.6 | 0.247 / 0.397 | 193.3 |
+| Lens, green guard | 0.255 / 0.357 | 211.0 | 0.231 / 0.392 | 165.0 |
+| Lens, overshoot allowance | 0.249 / 0.347 | 206.7 | 0.205 / 0.400 | 162.6 |
+
+November is 2026-11-09, a forest and sky; August 2026-08-01, with
+defocused lights and highlights. Frame by frame the lens's shift helps
+most where the polynomial was worst (XT505643's red 0.340 to 0.167 px,
+XT505598's red 0.206 to 0.064). A few frames' blue is worse, XT505598's
+0.402 to 0.616 among them; those frames have few edges to measure.
+On XT506703's corner the largest fitted shift went from 2.0 and 2.8
+px, red and blue, to 1.1 and 1.5, and the fringes on both flanks of
+the trees are mostly gone.
+
+## Tried and dropped
+
+A guided read, the color difference taken as affine in green across
+the read's sites and evaluated at the site's green, corrects a
+synthetic two-color edge that a plain read cannot (51% of its error
+left even with the exact shift and the true green). It changed nothing
+on Kodak or on the frames, so it is not carried.
+
+## Left out
+
+- Bayer. Its votes are cast on its own samples, not a stand-in, so
+  its corners should bias the polynomial less; the lens's fit may still
+  help there, but it has not been measured, and it would move Bayer
+  off RawTherapee's bits. The March 2022 frames are where to measure
+  it. The overshoot allowance needs `change`, which Bayer's resample
+  does not make.
+- The bench's figure for the three together was not taken; the bench
+  is mostly its floor, as above. The roadmap's line asked for a
+  sharper green; that remains open, and the line's figures and
+  diagnosis want rewriting from this section.
+
+The tests, in `ca_xtrans.rs`: the take guard and the overshoot
+allowance on their own; the lens's shift fitted past a tenth of a
+6000x4000 frame's tiles voting junk out to 3 px, every tile within
+0.05 px; no lens fit from too few plausible votes; and the frame's
+correction made by the lens's shift on every pass. The GPU's tests
+against the reference (`greycard-gpu/tests/ca_xtrans.rs`) pass
+unchanged.
