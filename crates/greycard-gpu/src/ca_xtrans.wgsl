@@ -246,7 +246,9 @@ fn band_index(y: i32, x: i32) -> u32 {
 
 // The reference's resample at every site: red and blue by the color
 // differences their read takes round the point their light came from,
-// with the reference's guards, kept at or above zero; green carried.
+// with the reference's guards, the first widened and the overshoot's
+// narrowed by how much green changes there, kept at or above zero;
+// green carried.
 @compute @workgroup_size(16, 16, 1)
 fn correct(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gid.x >= p.size.x || gid.y >= p.size.y {
@@ -302,9 +304,20 @@ fn correct(@builtin(global_invocation_id) gid: vec3<u32>) {
             num += tw[i] * td[i];
         }
         var intv = num / total;
+        // How much green changes between here and the shifted points,
+        // by the read's positive part: a correction is also taken where
+        // it grows the color difference by less than that.
+        var change = 0.0;
+        var weight = 0.0;
+        for (var i = 0u; i < n; i++) {
+            let pw = max(tw[i], 0.0);
+            change += pw * abs(g0 - tg[i]);
+            weight += pw;
+        }
+        change = change / max(weight, 1e-12);
         let rbint = g0 - intv;
         if abs(rbint - here) < 0.25 * (rbint + here) {
-            if abs(old) > abs(intv) {
+            if take(old, intv, change) {
                 v = rbint;
             }
         } else {
@@ -318,16 +331,30 @@ fn correct(@builtin(global_invocation_id) gid: vec3<u32>) {
                 wden += pw;
             }
             intv = wnum / wden;
-            if abs(old) > abs(intv) {
+            if take(old, intv, change) {
                 v = g0 - intv;
             }
         }
-        // Overshot the correction: desaturate instead.
-        if old * intv < 0.0 {
+        // Overshot the correction by more than green changes there:
+        // desaturate instead.
+        if overshoots(old, intv, change) {
             v = g0 - 0.5 * (old + intv);
         }
     }
     textureStore(next, at, vec4<f32>(max(v, 0.0), 0.0, 0.0, 0.0));
+}
+
+// Whether the resample takes a correction: where it lessens the color
+// difference, or grows it by less than green changes there.
+fn take(old: f32, intv: f32, change: f32) -> bool {
+    return abs(old) > abs(intv) || abs(intv) - abs(old) < change;
+}
+
+// Whether the correction overshot, and the resample desaturates: where
+// the color difference changes sign by at least as much as green
+// changes there.
+fn overshoots(old: f32, intv: f32, change: f32) -> bool {
+    return old * intv < 0.0 && abs(intv) >= change;
 }
 
 // The reference's `shift_factor`: the old value over the new, within

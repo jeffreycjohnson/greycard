@@ -5,7 +5,7 @@
 //! `GREYCARD_REQUIRE_GPU` set that is a failure.
 
 use greycard_core::develop::ca::{self as reference, CaOptions, CaStats, fit_votes, origins};
-use greycard_core::develop::ca_xtrans::{self as xtrans, standin_votes};
+use greycard_core::develop::ca_xtrans::{self as xtrans, edges, standin_votes};
 use greycard_core::raw::{CfaColor, CfaPattern};
 use greycard_gpu::{Context, wgpu};
 
@@ -109,6 +109,34 @@ const MEAN_TOLERANCE: f64 = 1e-6;
 /// bound, its measure being the one that runs here.
 const VOTE_TOLERANCE: f32 = 1e-3;
 
+/// How far the two paths' corrections may part: the share of the
+/// samples that may step, the mean difference, and the largest shifts'.
+struct Bounds {
+    step_share: f64,
+    mean: f64,
+    shift: f32,
+}
+
+/// A lens fitted to the votes, whose two paths part by their rounding.
+const VOTES: Bounds = Bounds {
+    step_share: STEP_SHARE,
+    mean: MEAN_TOLERANCE,
+    shift: 1e-4,
+};
+
+/// A lens fitted to the edges, whose two paths part by the few edges
+/// that read otherwise ([`EDGE_SHARE`]): the lens by up to 1.5e-3 px of
+/// two pixels, which on the rings' steep edges moves most samples there
+/// by more than a ten-thousandth of themselves: a share of steps that
+/// says little here, and the mean is the bound that holds the paths
+/// together. Measured on an RX 9070 XT: 0.27% to 1.3% of the samples,
+/// the mean 1.4e-6 to 2.4e-6.
+const EDGES: Bounds = Bounds {
+    step_share: 0.03,
+    mean: 5e-6,
+    shift: LENS_TOLERANCE,
+};
+
 struct Apart {
     max: f32,
     relative: f32,
@@ -184,8 +212,8 @@ fn check_votes(ctx: &Context, what: &str, mosaic: &[f32], (w, h): (usize, usize)
     }
 }
 
-/// The stats' decisions equal, the largest shifts within 1e-4 px.
-fn check_stats(what: &str, cpu: &CaStats, gpu: &CaStats) {
+/// The stats' decisions equal, the largest shifts within `shift` px.
+fn check_stats(what: &str, cpu: &CaStats, gpu: &CaStats, shift: f32) {
     assert_eq!(
         (cpu.corrected, cpu.blocks, cpu.order),
         (gpu.corrected, gpu.blocks, gpu.order),
@@ -193,7 +221,7 @@ fn check_stats(what: &str, cpu: &CaStats, gpu: &CaStats) {
     );
     for c in 0..2 {
         assert!(
-            (cpu.max_shift[c] - gpu.max_shift[c]).abs() <= 1e-4,
+            (cpu.max_shift[c] - gpu.max_shift[c]).abs() <= shift,
             "{what}: max shift {cpu:?} {gpu:?}"
         );
     }
@@ -201,7 +229,7 @@ fn check_stats(what: &str, cpu: &CaStats, gpu: &CaStats) {
 
 /// The mosaics within [`TOLERANCE`] but for [`STEP_SHARE`] of the
 /// samples, the mean under [`MEAN_TOLERANCE`], and green untouched.
-fn check_samples(what: &str, cpu: &[f32], gpu: &[f32], w: usize, p: &CfaPattern) {
+fn check_samples(what: &str, cpu: &[f32], gpu: &[f32], w: usize, p: &CfaPattern, bounds: &Bounds) {
     let a = apart(cpu, gpu);
     println!(
         "{what}: max {:.3e} (relative {:.3e}) mean {:.3e}, {} of {} samples step",
@@ -212,11 +240,11 @@ fn check_samples(what: &str, cpu: &[f32], gpu: &[f32], w: usize, p: &CfaPattern)
         cpu.len()
     );
     assert!(
-        a.steps as f64 <= STEP_SHARE * cpu.len() as f64,
+        a.steps as f64 <= bounds.step_share * cpu.len() as f64,
         "{what}: {} samples step",
         a.steps
     );
-    assert!(a.mean <= MEAN_TOLERANCE, "{what}: mean {:.3e}", a.mean);
+    assert!(a.mean <= bounds.mean, "{what}: mean {:.3e}", a.mean);
     for (i, (a, b)) in cpu.iter().zip(gpu).enumerate() {
         if p.color_at(i / w, i % w) == CfaColor::Green {
             assert_eq!(a.to_bits(), b.to_bits(), "{what}: green at {i}");
@@ -238,8 +266,12 @@ fn check(
         .expect("the GPU correction runs");
     println!("{what}: stats cpu {cpu_stats:?} gpu {gpu_stats:?}");
     check_votes(ctx, what, mosaic, (w, h), p);
-    check_stats(what, &cpu_stats, &gpu_stats);
-    check_samples(what, &cpu, &gpu, w, p);
+    // The lens fitted to the edges where there are enough, else to
+    // the votes, whose two paths part by less.
+    let fitted_to_edges = edges::edges(&edges::measure(mosaic, w, h, p)).len() >= edges::MIN_EDGES;
+    let bounds = if fitted_to_edges { &EDGES } else { &VOTES };
+    check_stats(what, &cpu_stats, &gpu_stats, bounds.shift);
+    check_samples(what, &cpu, &gpu, w, p, bounds);
     cpu_stats
 }
 
@@ -325,6 +357,165 @@ fn the_options_and_degenerate_cases_match_the_reference() {
     );
 }
 
+/// Rings round the center, step edges 20 sites apart, mosaicked on
+/// `pattern` with red magnified by `1 + red` and blue by `1 + blue`:
+/// edges enough all round for the lens to be fitted to them.
+fn rings(width: usize, height: usize, pattern: &CfaPattern, red: f64, blue: f64) -> Vec<f32> {
+    let (cx, cy) = ((width - 1) as f64 / 2.0, (height - 1) as f64 / 2.0);
+    (0..width * height)
+        .map(|i| {
+            let (x, y) = ((i % width) as f64, (i / width) as f64);
+            let scale = match pattern.color_at(i / width, i % width) {
+                CfaColor::Red => 1.0 + red,
+                CfaColor::Blue => 1.0 + blue,
+                _ => 1.0,
+            };
+            // The rings' center a fraction of a site off the frame's, so that
+            // no two candidates of a cell mirror each other: their
+            // strengths would tie, and each path's rounding pick either.
+            let (ux, uy) = (cx + (x - cx) / scale, cy + (y - cy) / scale);
+            let d = (ux - cx - 0.37).hypot(uy - cy + 0.21);
+            (0.45 + 0.3 * (6.0 * (d * std::f64::consts::TAU / 40.0).sin()).tanh()) as f32
+        })
+        .collect()
+}
+
+/// The share of cells whose edges may differ between the paths. The
+/// GPU sums each candidate's tensor in single precision and the
+/// reference keeps running sums in double, so their normals part by a
+/// rounding: a cell's two strongest candidates that close pick either,
+/// and a site that close to a bin's boundary falls in either bin,
+/// which moves that color's position by a few hundredths. Measured
+/// 1 of the 816 cells on an RX 9070 XT, the positions read alike
+/// within 2e-5 on the rings and 7e-4 on the softer texture.
+const EDGE_SHARE: f64 = 0.015;
+/// The positions read where both paths read an edge alike, in sites.
+const POSITION_TOLERANCE: f32 = 1e-3;
+/// The lens fitted to each path's edges, its largest shift, in pixels:
+/// an edge in or out moves the robust fit (its misses' median scale
+/// and the weights it sets), by 1.5e-3 px measured for one edge of
+/// 636.
+const LENS_TOLERANCE: f32 = 5e-3;
+
+/// Each cell's edge, the reference's and the GPU's: the same site and
+/// normal, and each color's position within [`POSITION_TOLERANCE`],
+/// but for [`EDGE_SHARE`] of the cells; the edges that read cleanly as
+/// many within that share; and the lens fitted to each path's within
+/// [`LENS_TOLERANCE`].
+fn check_edges(ctx: &Context, what: &str, mosaic: &[f32], (w, h): (usize, usize), p: &CfaPattern) {
+    let cpu = edges::measure(mosaic, w, h, p);
+    let gpu = ctx.ca_edges(mosaic, w, h, p).expect("the GPU measures");
+    assert_eq!(cpu.len(), gpu.len(), "{what}: the cells");
+    let (mut differ, mut position, mut worst, mut found) = (0usize, 0f32, 0f32, 0usize);
+    for (a, b) in cpu.iter().zip(&gpu) {
+        let (Some(a), Some(b)) = (a, b) else {
+            differ += usize::from(a.is_some() != b.is_some());
+            continue;
+        };
+        found += 1;
+        let same_normal = (0..2).all(|k| (a.at.normal[k] - b.at.normal[k]).abs() < 1e-4);
+        if (a.at.y, a.at.x, a.at.out) != (b.at.y, b.at.x, b.at.out) || !same_normal {
+            differ += 1;
+            continue;
+        }
+        let mut alike = true;
+        for (pa, pb) in a.profiles.iter().zip(&b.profiles) {
+            match (pa, pb) {
+                (Some(pa), Some(pb)) => {
+                    let d = (pa.position - pb.position).abs();
+                    worst = worst.max(d);
+                    if d > POSITION_TOLERANCE {
+                        alike = false;
+                    } else {
+                        position = position.max(d);
+                    }
+                }
+                (None, None) => {}
+                _ => alike = false,
+            }
+        }
+        differ += usize::from(!alike);
+    }
+    let (ea, eb) = (edges::edges(&cpu), edges::edges(&gpu));
+    println!(
+        "{what} edges: {found} cells on both paths, {differ} differ (at worst {worst:.3e} px), \
+         the rest within {position:.3e}; {} and {} read cleanly",
+        ea.len(),
+        eb.len()
+    );
+    assert!(found > 0, "{what}: no edges");
+    let share = EDGE_SHARE * cpu.len() as f64;
+    assert!(differ as f64 <= share, "{what}: {differ} cells differ");
+    assert!(
+        position <= POSITION_TOLERANCE,
+        "{what}: positions {position:.3e} apart"
+    );
+    assert!(
+        (ea.len() as f64 - eb.len() as f64).abs() <= share,
+        "{what}: {} and {} edges",
+        ea.len(),
+        eb.len()
+    );
+    let votes = standin_votes(mosaic, w, h, p).expect("the reference measures");
+    let (fa, fb) = (
+        xtrans::fit_votes(&votes, &ea, w, h),
+        xtrans::fit_votes(&votes, &eb, w, h),
+    );
+    if let (Ok(fa), Ok(fb)) = (fa, fb) {
+        for c in 0..2 {
+            assert!(
+                (fa.max_shift[c] - fb.max_shift[c]).abs() <= LENS_TOLERANCE,
+                "{what}: the lens {:?} {:?}",
+                fa.max_shift,
+                fb.max_shift
+            );
+        }
+    }
+}
+
+/// The edges on rings, aberrated and not, and on the texture, at three
+/// phases.
+#[test]
+fn the_edges_match_the_reference() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (800, 560);
+    for (dx, dy) in PHASES {
+        let p = CfaPattern::xtrans().shifted(dx, dy);
+        for (name, mosaic) in [
+            ("rings", rings(w, h, &p, 0.004, -0.003)),
+            ("unaberrated rings", rings(w, h, &p, 0.0, 0.0)),
+            ("texture", aberrated(w, h, &p, 0.005, -0.004)),
+        ] {
+            let what = format!("{name} at ({dx}, {dy})");
+            check_edges(&ctx, &what, &mosaic, (w, h), &p);
+        }
+    }
+}
+
+/// A correction fitted to the edges, at three phases: the rings give
+/// edges enough, and the two paths' corrections agree as the votes'
+/// do.
+#[test]
+fn a_correction_fitted_to_edges_matches_the_reference() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (800, 560);
+    for (dx, dy) in PHASES {
+        let p = CfaPattern::xtrans().shifted(dx, dy);
+        let mosaic = rings(w, h, &p, 0.004, -0.003);
+        assert!(
+            edges::edges(&edges::measure(&mosaic, w, h, &p)).len() >= edges::MIN_EDGES,
+            "the rings give edges enough"
+        );
+        let what = format!("rings at ({dx}, {dy})");
+        let stats = check(&ctx, &what, &mosaic, (w, h), &p, &CaOptions::default());
+        assert!(stats.corrected, "{what}: {stats:?}");
+    }
+}
+
 /// A frame with headroom: the fit made on the mosaic cut under its
 /// brightest and applied to its own, against the reference's `fit_ca`
 /// and `apply_ca`.
@@ -350,8 +541,8 @@ fn a_correction_measured_on_another_mosaic_matches_the_reference() {
             .expect("the GPU correction runs");
         println!("{what}: stats cpu {:?} gpu {stats:?}", fit.stats);
         assert!(fit.stats.corrected, "{what}");
-        check_stats(&what, &fit.stats, &stats);
-        check_samples(&what, &cpu, &gpu, w, &p);
+        check_stats(&what, &fit.stats, &stats, VOTES.shift);
+        check_samples(&what, &cpu, &gpu, w, &p, &VOTES);
         // Not the samples' own correction: the fit is the other's.
         let (own, _) = xtrans::correct_ca(&samples, w, h, &p, &options).unwrap();
         assert_ne!(own, cpu, "{what}");

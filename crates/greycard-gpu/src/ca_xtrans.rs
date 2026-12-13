@@ -11,8 +11,13 @@
 //! A pass runs `ca_xtrans.wgsl`'s green at every site and the stand-in
 //! Bayer mosaic, then the Bayer correction's own green and votes
 //! (`ca.wgsl`) on that mosaic, which is what the reference does with
-//! its own Bayer measure. The votes are read back and the reference's
-//! `fit_votes` decides on them, as the Bayer port does. The resample
+//! its own Bayer measure. `ca_edges.wgsl` measures the edges the lens
+//! is fitted to, a workgroup a cell of the reference's
+//! `ca_xtrans::edges`, and writes each cell's edge and its colors'
+//! profiles. The votes and the cells are read back, the reference's
+//! `edges` keeps the edges that read cleanly, and its `fit_votes`
+//! decides on the votes and fits the lens's shift to the edges, or to
+//! the votes where there are too few. The resample
 //! then runs on the device with what the CPU makes from the fit by the
 //! reference's own code: each tile's shift, each tile's reads (a read
 //! for each site of the period, its weights solved in double), and the
@@ -27,18 +32,21 @@
 //! next, and read from there before it is), and the factors at a
 //! ninth: 0.8 GB at 40 MP, made for the run and dropped at its end.
 //! The reads uploaded are 148 bytes a site of the period a tile and a
-//! site of the edge band, about 45 MB a pass at 40 MP.
+//! site of the edge band, about 45 MB a pass at 40 MP; the cells read
+//! back 80 bytes a cell of 24x24 sites, 5.4 MB a pass at 40 MP.
 
 use bytemuck::Zeroable;
 use greycard_core::develop::ca::{self as reference, BlockVote, CaOptions, CaStats, Fit};
-use greycard_core::develop::ca_xtrans::{MAX_TAPS, READ_REACH, Read, Reads};
+use greycard_core::develop::ca_xtrans::edges::{self, Candidate, Measured, Profile};
+use greycard_core::develop::ca_xtrans::{self as xtrans, MAX_TAPS, READ_REACH, Read, Reads};
 use greycard_core::develop::sites::interpolation;
 use greycard_core::raw::CfaPattern;
 use rayon::prelude::*;
 
 use crate::ca::{Follower, bayer_params, blur_params, plane_texture};
 use crate::plumbing::{
-    SAMPLED, STORAGE_BUFFER_READ, Uniforms, groups, layout_at, pipeline, storage_texture, uniform,
+    SAMPLED, STORAGE_BUFFER, STORAGE_BUFFER_READ, Uniforms, groups, layout_at, pipeline,
+    storage_texture, uniform,
 };
 use crate::{Context, Error, Result};
 
@@ -55,6 +63,53 @@ struct Params {
 }
 
 const _: () = assert!(std::mem::size_of::<Params>() == 176);
+
+/// The edges shader's uniform, laid out as WGSL lays it out.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct EdgeParams {
+    size: [u32; 2],
+    cells: [u32; 2],
+    colors: [[u32; 4]; 9],
+}
+
+const _: () = assert!(std::mem::size_of::<EdgeParams>() == 160);
+
+/// A cell's edge as the edges shader writes it (its `Cell`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct EdgeCell {
+    /// The normal (column, row), out, and the radius.
+    at: [f32; 4],
+    /// Row, column, and whether the cell has an edge.
+    site: [u32; 4],
+    /// Each color's position, contrast, noise, and whether it read.
+    profiles: [[f32; 4]; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<EdgeCell>() == 80);
+
+impl EdgeCell {
+    /// The reference's reading of the cell.
+    fn measured(&self) -> Option<Measured> {
+        (self.site[2] != 0).then(|| Measured {
+            at: Candidate {
+                y: self.site[0],
+                x: self.site[1],
+                normal: [self.at[0], self.at[1]],
+                out: self.at[2],
+                radius: self.at[3],
+            },
+            profiles: self.profiles.map(|[position, contrast, noise, read]| {
+                (read != 0.0).then_some(Profile {
+                    position,
+                    contrast,
+                    noise,
+                })
+            }),
+        })
+    }
+}
 
 /// A weighted read of the mosaic, as the shader reads it.
 #[repr(C)]
@@ -128,6 +183,9 @@ pub(crate) struct Pipelines {
     correct: wgpu::ComputePipeline,
     factors: wgpu::ComputePipeline,
     apply_factors: wgpu::ComputePipeline,
+    /// The edges' kernel and its bindings.
+    edges_layout: wgpu::BindGroupLayout,
+    edges: wgpu::ComputePipeline,
 }
 
 impl Pipelines {
@@ -163,7 +221,19 @@ impl Pipelines {
         };
         let pass_pl = pipeline_layout("ca x-trans pass", &layout);
         let guard_pl = pipeline_layout("ca x-trans guard", guard_layout);
+        let edges_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ca x-trans edges"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("ca_edges.wgsl").into()),
+        });
+        let edges_layout = layout_at(
+            device,
+            "ca x-trans edges",
+            &[(0, uniform(true)), (1, SAMPLED), (2, STORAGE_BUFFER)],
+        );
+        let edges_pl = pipeline_layout("ca x-trans edges", &edges_layout);
         Self {
+            edges: pipeline(device, &edges_module, &edges_pl, "edges"),
+            edges_layout,
             green: pipeline(device, &module, &pass_pl, "green_plane"),
             standin: pipeline(device, &module, &pass_pl, "standin"),
             correct: pipeline(device, &module, &pass_pl, "correct"),
@@ -220,6 +290,8 @@ struct Work {
     shifts: wgpu::Buffer,
     reads: wgpu::Buffer,
     band: wgpu::Buffer,
+    /// Each cell's edge, as the edges shader writes it.
+    edge_cells: wgpu::Buffer,
 }
 
 impl Work {
@@ -293,6 +365,11 @@ impl Work {
                 n * 36 * std::mem::size_of::<ReadTaps>() as u64,
                 input,
             ),
+            edge_cells: buffer(
+                "ca x-trans edges",
+                edge_cell_count(width, height) * std::mem::size_of::<EdgeCell>() as u64,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            ),
             band: buffer(
                 "ca x-trans edge reads",
                 size_of(
@@ -328,6 +405,7 @@ impl Work {
             &self.shifts,
             &self.reads,
             &self.band,
+            &self.edge_cells,
         ];
         textures
             .iter()
@@ -354,6 +432,22 @@ impl Work {
             colors,
         }
     }
+
+    /// The edges shader's uniform.
+    fn edge_params(&self, pattern: &CfaPattern) -> EdgeParams {
+        let (across, down) = edges::cells(self.width as usize, self.height as usize);
+        EdgeParams {
+            size: [self.width, self.height],
+            cells: [across as u32, down as u32],
+            colors: self.params(pattern).colors,
+        }
+    }
+}
+
+/// The edges' cells on a `width` by `height` mosaic.
+fn edge_cell_count(width: u32, height: u32) -> u64 {
+    let (across, down) = edges::cells(width as usize, height as usize);
+    (across * down) as u64
 }
 
 /// The reference's interpolation table, `[site of the period][color]`.
@@ -444,6 +538,79 @@ impl Context {
             let bind = self.xtrans_group(p, &work, &uniforms, &work.original, &work.planes[0]);
             self.xtrans_votes(p, &work, &bind, &uniforms, slot, 0)
         })
+    }
+
+    /// The first pass's edges on an X-Trans mosaic, one a cell in
+    /// row-major order, for a check cell by cell against the
+    /// reference's `ca_xtrans::edges::measure`.
+    pub fn ca_edges(
+        &self,
+        samples: &[f32],
+        width: usize,
+        height: usize,
+        pattern: &CfaPattern,
+    ) -> Result<Vec<Option<Measured>>> {
+        if !pattern.is_xtrans() || samples.len() != width * height {
+            return Err(Error::Unsupported(format!(
+                "{width}x{height} {pattern} mosaic with {} samples",
+                samples.len()
+            )));
+        }
+        let (w, h) = self.ca_fits(width, height)?;
+        let p = self.ca_xtrans_pipelines()?;
+        self.scoped("measuring chromatic aberration", || {
+            let work = Work::new(self, w, h, pattern);
+            self.upload_mosaic(&work.original, samples, w, h)?;
+            let uniforms = Uniforms::new(&self.device, "ca x-trans edges params", 1);
+            self.xtrans_edges(p, &work, &uniforms, pattern, &work.original)
+        })
+    }
+
+    /// Each cell's edge on the mosaic `cur`, measured and read back.
+    fn xtrans_edges(
+        &self,
+        p: &Pipelines,
+        work: &Work,
+        uniforms: &Uniforms,
+        pattern: &CfaPattern,
+        cur: &wgpu::Texture,
+    ) -> Result<Vec<Option<Measured>>> {
+        let params = work.edge_params(pattern);
+        let slot = uniforms.push(&self.queue, &params);
+        let view = cur.create_view(&Default::default());
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ca x-trans edges"),
+            layout: &p.edges_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: work.edge_cells.as_entire_binding(),
+                },
+            ],
+        });
+        let [across, down] = params.cells;
+        let mut encoder = self.encoder("ca x-trans edges");
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_bind_group(0, &bind, &[slot]);
+            pass.set_pipeline(&p.edges);
+            pass.dispatch_workgroups(across, down, 1);
+        }
+        self.queue.submit(Some(encoder.finish()));
+        let len = u64::from(across) * u64::from(down) * std::mem::size_of::<EdgeCell>() as u64;
+        let bytes = self.read_buffer(&work.edge_cells, 0, len)?;
+        Ok(bytemuck::pod_collect_to_vec::<u8, EdgeCell>(&bytes)
+            .iter()
+            .map(EdgeCell::measured)
+            .collect())
     }
 
     /// The pass's bindings: the mosaic it reads and the plane it writes.
@@ -579,12 +746,11 @@ impl Context {
             })
             .transpose()?;
         let iterations = options.iterations.max(1);
-        // The shader's uniform once, the measure's a pass, the blur's
-        // two.
-        let uniforms = Uniforms::new(&self.device, "ca x-trans params", 3 + iterations as u64);
+        // The shader's uniform once, the measure's and the edges' a
+        // pass, the blur's two.
+        let uniforms = Uniforms::new(&self.device, "ca x-trans params", 3 + 2 * iterations as u64);
         let slot = uniforms.push(&self.queue, &work.params(pattern));
         let reads = Reads::new(pattern);
-        let tiles = work.tiles;
 
         let mut stats = CaStats::default();
         let mut current: Option<usize> = None;
@@ -593,7 +759,8 @@ impl Context {
             let next_i = current.map_or(0, |i| 1 - i);
             let bind = self.xtrans_group(p, work, &uniforms, cur, &work.planes[next_i]);
             let votes = self.xtrans_votes(p, work, &bind, &uniforms, slot, next_i)?;
-            let fit = match reference::fit_votes(&votes, tiles[1] as usize, tiles[0] as usize) {
+            let found = edges::edges(&self.xtrans_edges(p, work, &uniforms, pattern, cur)?);
+            let fit = match xtrans::fit_votes(&votes, &found, w as usize, h as usize) {
                 Ok(fit) => fit,
                 Err(no) => {
                     stats.corrected = false;
@@ -671,18 +838,22 @@ impl Context {
 mod tests {
     use super::*;
 
-    /// The shader parses and validates without a device.
+    /// The shaders parse and validate without a device.
     #[test]
-    fn the_shader_parses_and_validates() {
-        let source = include_str!("ca_xtrans.wgsl");
-        let module = naga::front::wgsl::parse_str(source)
-            .unwrap_or_else(|e| panic!("ca_xtrans.wgsl:\n{}", e.emit_to_string(source)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("ca_xtrans.wgsl: {e:?}"));
+    fn the_shaders_parse_and_validate() {
+        for (name, source) in [
+            ("ca_xtrans.wgsl", include_str!("ca_xtrans.wgsl")),
+            ("ca_edges.wgsl", include_str!("ca_edges.wgsl")),
+        ] {
+            let module = naga::front::wgsl::parse_str(source)
+                .unwrap_or_else(|e| panic!("{name}:\n{}", e.emit_to_string(source)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
     }
 
     /// The uniform and the tables sit where the WGSL puts them.

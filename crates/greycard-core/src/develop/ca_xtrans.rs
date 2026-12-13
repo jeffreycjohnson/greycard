@@ -23,8 +23,8 @@
 //! copyright (c) 2018 Ingo Weyrich for the iterated correction and the
 //! color-shift avoidance. Theirs, through [`super::ca`] unchanged: the
 //! tiles, each tile's vote for a shift of red and of blue against green,
-//! the median and the gate over the votes, the polynomial fit of the
-//! shift over the frame, the iterations, the guards of the resample
+//! the median and the gate over the votes, which decide whether there
+//! is a shift to correct, the iterations, the guards of the resample
 //! (take a correction only where it lessens the color difference, weigh
 //! the color differences by how like the green is where the plain mean
 //! strays, desaturate an overshoot), and the color-shift avoidance's
@@ -44,6 +44,11 @@
 //!   stand-in mosaic samples the 6x6 period at only some of its phases,
 //!   so those offsets would not cancel: they would be measured as
 //!   aberration.
+//! - **The fit**, once the reference's gate has found a shift to
+//!   correct, is the lens's ([`Radial`]): a translation and a radial
+//!   magnification, four coefficients a color, fitted robustly to the
+//!   tiles' votes, in place of the reference's polynomial, which
+//!   followed the votes the picture biased in the corners.
 //! - **The resample** works on the X-Trans sites. The reference takes,
 //!   at each red or blue site, green at the point the fitted shift says
 //!   the site's light came from, the color difference there, and
@@ -68,6 +73,18 @@
 //!   shift; the reference's tile buffers take a site near a seam by the
 //!   shift of the tile being corrected, so the two part by the
 //!   difference between neighboring tiles' shifts there.
+//!   The guard that takes a correction only where it lessens the color
+//!   difference also takes one that grows it by less than green changes
+//!   between the site and the shifted points (their mean, by the read's
+//!   positive part): a real shift moves the difference about as much as
+//!   the picture moves there, a defocused light's color does not follow
+//!   green. The reference's guard alone refuses near half the sites,
+//!   and on X-Trans, whose read is softer than Bayer's, it held the
+//!   correction short of Bayer's. The guard that desaturates an
+//!   overshoot (the difference crossing zero) does so only where it
+//!   crosses by at least that much: a real shift carries it across by
+//!   about as much as green changes, and halving those left a fringe on
+//!   each flank of an edge.
 //! - **The color-shift avoidance** gathers its factors on a grid of 3x3
 //!   cells, the X-Trans counterpart of the reference's 2x2 (every 3x3
 //!   holds red and blue), each cell's factor the mean of its sites',
@@ -77,17 +94,19 @@
 //! The GPU's correction (`greycard_gpu`'s `ca_xtrans.wgsl`) runs the
 //! same stages and takes from here what it does not make itself: the
 //! tiles' reads ([`Reads`]), whose weights are solved in double, and
-//! the fit.
+//! the fit ([`fit_votes`]).
 
 use rayon::prelude::*;
 
 use super::ca::{
-    BlockVote, CaFit, CaOptions, CaStats, EPS, Fit, MIN_SIDE, SHIFT_BLUR_SIGMA, STEP, fit_votes,
-    gaussian_blur_approx, measure_votes, origins, shift_factor,
+    BlockVote, CaFit, CaOptions, CaStats, EPS, Fit, MIN_SIDE, NoFit, SHIFT_BLUR_SIGMA, SHIFT_LIMIT,
+    STEP, gaussian_blur_approx, measure_votes, origins, shift_factor, solve,
 };
 use super::sites::{Phases, Tap, interpolation, planar_weights_kernel};
 use crate::error::{Error, Result};
 use crate::raw::CfaPattern;
+
+pub mod edges;
 
 /// Correct lateral CA in a white-balanced X-Trans mosaic. Returns the
 /// corrected mosaic (green untouched) and what was measured, as
@@ -120,13 +139,13 @@ pub fn fit_ca(
     let table = interpolation(pattern);
     let reads = Reads::new(pattern);
     let bayer = CfaPattern::rggb();
-    let (down, across) = (origins(height).len(), origins(width).len());
     for it in 0..options.iterations.max(1) {
         let (green, standin) = planes(&current, width, height, pattern, &table);
         let votes = measure_votes(&standin, width, height, &bayer)?;
         drop(standin);
+        let found = edges::edges(&edges::measure(&current, width, height, pattern));
         let stats = &mut fit.stats;
-        let made = match fit_votes(&votes, down, across) {
+        let made = match fit_votes(&votes, &found, width, height) {
             Ok(made) => made,
             Err(no) => {
                 stats.corrected = false;
@@ -192,6 +211,239 @@ pub fn standin_votes(
     check(samples, width, height, pattern)?;
     let (_, standin) = planes(samples, width, height, pattern, &interpolation(pattern));
     measure_votes(&standin, width, height, &CfaPattern::rggb())
+}
+
+/// One pass's fit from its votes, one a tile in row-major order, and
+/// the `edges` it measured ([`edges::edges`]), on a `width` by
+/// `height` frame: [`super::ca::fit_votes`] decides whether there is a
+/// shift to correct, and the shift is then the lens's, [`Radial`],
+/// fitted to the edges; to the votes where there are too few edges,
+/// and the polynomial's where neither fit can be made. Shared.
+pub fn fit_votes(
+    votes: &[BlockVote],
+    edges: &[edges::Edge],
+    width: usize,
+    height: usize,
+) -> std::result::Result<Fit, NoFit> {
+    let (down, across) = (origins(height).len(), origins(width).len());
+    let mut fit = super::ca::fit_votes(votes, down, across)?;
+    let radial = Radial::fit_edges(edges, width, height)
+        .or_else(|| Radial::fit(votes, across, width, height));
+    if let Some(radial) = radial {
+        fit.radial = Some(radial);
+        fit.max_shift = fit.largest_shift(down, across);
+    }
+    Ok(fit)
+}
+
+/// Coefficients of the lens's shift a color: the translation, vertical
+/// then horizontal, and the radial terms.
+const RADIAL_TERMS: usize = 4;
+
+/// Passes of the reweighting that sets aside the tiles the lens does
+/// not explain.
+const ROBUST_PASSES: usize = 12;
+
+/// Tukey's biweight's cut, in robust standard deviations: a tile whose
+/// votes miss the model by more has no weight.
+const TUKEY_CUT: f64 = 4.685;
+
+/// The lens's lateral CA as a shift of each of red and blue against
+/// green: at a point `u` from the frame's center, in half diagonals,
+/// `t + u (a + b |u|^2)`, a translation for a lens off the sensor's
+/// center and a magnification that grows to the corners. The reference
+/// fits a polynomial of order four in tile position to the 3x3 medians
+/// of the votes, each direction on its own: sixteen coefficients free
+/// to follow where the picture, not the lens, biases the votes, which
+/// on X-Trans's softer stand-in is in the corners, where the shift is
+/// largest. A lens's shift points along the radius, so this one has
+/// four a color for both directions, fitted by weighted least squares
+/// to the tiles' own votes, the tiles that miss it reweighted away
+/// (Tukey's biweight on the robust scale of the misses). Shared.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Radial {
+    /// `[color]`, red then blue: `[t_v, t_h, a, b]`.
+    coefficients: [[f64; RADIAL_TERMS]; 2],
+    /// The frame's center, row then column.
+    center: [f64; 2],
+    /// Half the frame's diagonal, the unit of `u`.
+    unit: f64,
+}
+
+impl Radial {
+    /// The model fitted to the tiles' `votes`, `across` a row, on a
+    /// `width` by `height` frame; none where too few tiles vote a
+    /// plausible shift or the equations have no solution.
+    fn fit(votes: &[BlockVote], across: usize, width: usize, height: usize) -> Option<Self> {
+        let mut model = Self::zero(width, height);
+        let half = (STEP / 2) as f64;
+        for c in 0..2 {
+            // Each voting tile's two equations, vertical then
+            // horizontal: the terms, the vote and the tile's weight.
+            let mut tiles: Vec<Vec<([f64; RADIAL_TERMS], f64)>> = Vec::new();
+            let mut weights = Vec::new();
+            for (i, vote) in votes.iter().enumerate() {
+                let s = vote.shift[c].map(f64::from);
+                if !(vote.weight > 0.0 && vote.weight.is_finite())
+                    || s.iter().any(|s| s.is_nan() || s.abs() >= SHIFT_LIMIT)
+                {
+                    continue;
+                }
+                let y = ((i / across) * STEP) as f64 + half;
+                let x = ((i % across) * STEP) as f64 + half;
+                let terms = model.terms(y, x);
+                tiles.push(vec![(terms[0], s[0]), (terms[1], s[1])]);
+                weights.push(f64::from(vote.weight));
+            }
+            if tiles.len() < 2 * RADIAL_TERMS {
+                return None;
+            }
+            model.coefficients[c] = robust_fit(&tiles, &weights, 0.0)?;
+        }
+        Some(model)
+    }
+
+    /// The model fitted to the shifts the `edges` measure, at least
+    /// [`edges::MIN_EDGES`] of them, on a `width` by `height` frame:
+    /// at each edge, the shift along its outward normal cancels the
+    /// color's offset from green there. Each edge sees the shift in
+    /// one direction only, so a little ridge holds the terms the edges
+    /// barely see (a translation across a frame whose edges all run
+    /// one way) near none.
+    fn fit_edges(edges: &[edges::Edge], width: usize, height: usize) -> Option<Self> {
+        if edges.len() < edges::MIN_EDGES {
+            return None;
+        }
+        let mut model = Self::zero(width, height);
+        for c in 0..2 {
+            let rows: Vec<Vec<([f64; RADIAL_TERMS], f64)>> = edges
+                .iter()
+                .map(|e| {
+                    let [t0, t1] = model.terms(f64::from(e.at.y), f64::from(e.at.x));
+                    let [nx, ny] = e.at.normal.map(f64::from);
+                    let out = f64::from(e.at.out);
+                    let terms = std::array::from_fn(|j| out * (ny * t0[j] + nx * t1[j]));
+                    vec![(terms, -f64::from(e.offset[c]))]
+                })
+                .collect();
+            let weights = vec![1.0; rows.len()];
+            model.coefficients[c] = robust_fit(&rows, &weights, 1e-6 * rows.len() as f64)?;
+        }
+        Some(model)
+    }
+
+    /// No shift, on a `width` by `height` frame.
+    fn zero(width: usize, height: usize) -> Self {
+        let center = [height as f64 / 2.0, width as f64 / 2.0];
+        Self {
+            coefficients: [[0.0; RADIAL_TERMS]; 2],
+            center,
+            unit: center[0].hypot(center[1]),
+        }
+    }
+
+    /// The terms of the shift at (`y`, `x`), vertical then horizontal:
+    /// each direction's shift is its terms times the coefficients.
+    fn terms(&self, y: f64, x: f64) -> [[f64; RADIAL_TERMS]; 2] {
+        let (u, r2) = self.position(y, x);
+        std::array::from_fn(|dir| {
+            let mut terms = [0.0; RADIAL_TERMS];
+            terms[dir] = 1.0;
+            terms[2] = u[dir];
+            terms[3] = u[dir] * r2;
+            terms
+        })
+    }
+
+    /// The point (`y`, `x`) from the center in half diagonals, and its
+    /// squared distance.
+    fn position(&self, y: f64, x: f64) -> ([f64; 2], f64) {
+        let u = [
+            (y - self.center[0]) / self.unit,
+            (x - self.center[1]) / self.unit,
+        ];
+        (u, u[0] * u[0] + u[1] * u[1])
+    }
+
+    /// The shift at (`y`, `x`), `[color][direction]`, clamped to
+    /// [`SHIFT_LIMIT`].
+    fn at(&self, y: f64, x: f64) -> [[f64; 2]; 2] {
+        let (u, r2) = self.position(y, x);
+        self.coefficients.map(|[tv, th, a, b]| {
+            let k = a + b * r2;
+            [
+                (tv + u[0] * k).clamp(-SHIFT_LIMIT, SHIFT_LIMIT),
+                (th + u[1] * k).clamp(-SHIFT_LIMIT, SHIFT_LIMIT),
+            ]
+        })
+    }
+
+    /// The shift at the center of the interior of tile (`v`, `h`),
+    /// counted from one as [`Fit::shift_at`] counts them.
+    pub(super) fn at_tile(&self, v: usize, h: usize) -> [[f64; 2]; 2] {
+        let half = (STEP / 2) as f64;
+        self.at(
+            ((v - 1) * STEP) as f64 + half,
+            ((h - 1) * STEP) as f64 + half,
+        )
+    }
+}
+
+/// The coefficients that best explain `groups` of equations (terms and
+/// the shift they should give), each group weighted by `weights` and
+/// by Tukey's biweight on its miss (the root of its equations' squared
+/// misses) over the robust scale of the misses, reweighted
+/// [`ROBUST_PASSES`] times; `ridge` added to the normal equations'
+/// diagonal. None where they have no solution.
+fn robust_fit(
+    groups: &[Vec<([f64; RADIAL_TERMS], f64)>],
+    weights: &[f64],
+    ridge: f64,
+) -> Option<[f64; RADIAL_TERMS]> {
+    let n = RADIAL_TERMS;
+    let mut robust = vec![1.0f64; groups.len()];
+    let mut p = [0.0f64; RADIAL_TERMS];
+    for _ in 0..ROBUST_PASSES {
+        let (mut m, mut b) = (vec![0.0f64; n * n], vec![0.0f64; n]);
+        for ((group, w), r) in groups.iter().zip(weights).zip(&robust) {
+            let w = w * r;
+            for (terms, s) in group {
+                for j in 0..n {
+                    b[j] += w * terms[j] * s;
+                    for k in 0..n {
+                        m[j * n + k] += w * terms[j] * terms[k];
+                    }
+                }
+            }
+        }
+        for j in 0..n {
+            m[j * n + j] += ridge;
+        }
+        p.copy_from_slice(&solve(n, &mut m, &mut b)?);
+        // Each group's miss, the robust scale of the misses (the median
+        // as a standard deviation), and the biweight.
+        let misses: Vec<f64> = groups
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|(terms, s)| {
+                        let e = s - terms.iter().zip(&p).map(|(t, p)| t * p).sum::<f64>();
+                        e * e
+                    })
+                    .sum::<f64>()
+                    .sqrt()
+            })
+            .collect();
+        let mut sorted = misses.clone();
+        sorted.sort_by(f64::total_cmp);
+        let scale = 1.4826 * sorted[sorted.len() / 2].max(1e-3);
+        for (r, miss) in robust.iter_mut().zip(&misses) {
+            let u = miss / (TUKEY_CUT * scale);
+            *r = if u < 1.0 { (1.0 - u * u).powi(2) } else { 0.0 };
+        }
+    }
+    Some(p)
 }
 
 /// An X-Trans mosaic of `width` by `height`, or the reason it is not
@@ -631,7 +883,8 @@ impl Site<'_> {
 
     /// The site's value after the resample, before it is kept at or
     /// above zero: the reference's guards on color differences read
-    /// from the site's color round the point its light came from.
+    /// from the site's color round the point its light came from, the
+    /// first widened by how much green changes there.
     fn resample(
         &self,
         samples: &[f32],
@@ -671,10 +924,21 @@ impl Site<'_> {
             return cur;
         }
         let mut int = taps.iter().map(|t| t.0 * t.1).sum::<f32>() / total;
+        // How much green changes between here and the shifted points,
+        // by the read's positive part: a correction is also taken where
+        // it grows the color difference by less than that, and an
+        // overshoot that small is kept.
+        let (mut change, mut weight) = (0.0f32, 0.0f32);
+        for &(w, _, gs) in taps {
+            let w = w.max(0.0);
+            change += w * (g0 - gs).abs();
+            weight += w;
+        }
+        let change = change / weight.max(1e-12);
         let rbint = g0 - int;
         let mut value = cur;
         if (rbint - cur).abs() < 0.25 * (rbint + cur) {
-            if old.abs() > int.abs() {
+            if takes(old, int, change) {
                 value = rbint;
             }
         } else {
@@ -687,16 +951,33 @@ impl Site<'_> {
                 den += p;
             }
             int = num / den;
-            if old.abs() > int.abs() {
+            if takes(old, int, change) {
                 value = g0 - int;
             }
         }
-        // Overshot the correction: desaturate instead.
-        if old * int < 0.0 {
+        if overshoots(old, int, change) {
             value = g0 - 0.5 * (old + int);
         }
         value
     }
+}
+
+/// Whether the resample takes a correction from the color difference
+/// `old` to `int`: where it lessens the difference, as the reference
+/// does, or grows it by less than `change`, how much green changes
+/// between the site and the shifted points.
+fn takes(old: f32, int: f32, change: f32) -> bool {
+    old.abs() > int.abs() || int.abs() - old.abs() < change
+}
+
+/// Whether the correction from `old` to `int` overshot, and the
+/// resample desaturates instead (the mean of the two): where the
+/// difference changes sign, as the reference has it, by at least
+/// `change`. A real shift moves the difference across zero by as much
+/// as green moves there; the reference's guard halves those, and left
+/// a fringe on each flank of an edge.
+fn overshoots(old: f32, int: f32, change: f32) -> bool {
+    old * int < 0.0 && int.abs() >= change
 }
 
 /// Keep the local average of each of red and blue what it was: the
@@ -788,7 +1069,6 @@ fn apply_color_shift(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::develop::ca::SHIFT_LIMIT;
     use crate::develop::ca::tests::{sample, texture};
     use crate::raw::CfaColor;
 
@@ -842,6 +1122,230 @@ mod tests {
     }
 
     const PHASES: [(usize, usize); 3] = [(0, 0), (2, 2), (5, 1)];
+
+    /// A correction that lessens the color difference is taken, as the
+    /// reference takes it; one that grows it is taken only while it
+    /// grows by less than green changes there, so on flat green (a
+    /// defocused light's colored rim) it is refused as the reference
+    /// refuses it.
+    #[test]
+    fn a_correction_is_taken_where_green_changes_as_much() {
+        assert!(takes(0.10, 0.04, 0.0));
+        assert!(takes(-0.10, 0.04, 0.0));
+        assert!(!takes(0.04, 0.10, 0.0));
+        assert!(!takes(0.04, 0.10, 0.05));
+        assert!(takes(0.04, 0.10, 0.07));
+        assert!(takes(0.04, -0.10, 0.07));
+        assert!(!takes(0.04, 0.04, 0.0));
+    }
+
+    /// An overshoot is desaturated where the difference crosses zero by
+    /// at least as much as green changes there, as the reference does
+    /// on flat green; one that crosses by less is the shift's, kept.
+    #[test]
+    fn an_overshoot_smaller_than_green_s_change_is_kept() {
+        assert!(overshoots(0.10, -0.04, 0.0));
+        assert!(overshoots(-0.10, 0.04, 0.04));
+        assert!(!overshoots(0.10, -0.04, 0.05));
+        assert!(!overshoots(0.10, 0.04, 0.0));
+        assert!(!overshoots(0.0, -0.04, 0.0));
+    }
+
+    /// Votes on a 6000x4000 frame's tiles from a lens's shift, a
+    /// little noise on each, and a tenth of the tiles voting what the
+    /// picture made of them (shifts out to three pixels, which the
+    /// reference's polynomial follows): the lens's shift comes back at
+    /// every tile, the tiles that missed it set aside.
+    #[test]
+    fn the_lens_s_shift_is_fitted_past_the_tiles_that_miss_it() {
+        let (w, h) = (6000, 4000);
+        let (down, across) = (origins(h).len(), origins(w).len());
+        let lens = Radial {
+            coefficients: [[0.15, -0.1, 0.6, 0.5], [-0.05, 0.2, -0.4, -0.3]],
+            center: [h as f64 / 2.0, w as f64 / 2.0],
+            unit: (h as f64 / 2.0).hypot(w as f64 / 2.0),
+        };
+        // A fixed scramble of the tile index, for noise and outliers.
+        let hash = |i: usize, k: usize| {
+            let z = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ (k as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            ((z.wrapping_mul(0x94d0_49bb_1331_11eb) >> 40) as f64) / f64::from(1u32 << 24)
+        };
+        let votes: Vec<BlockVote> = (0..down * across)
+            .map(|i| {
+                let truth = lens.at_tile(i / across + 1, i % across + 1);
+                let wrong = hash(i, 0) < 0.1;
+                let shift = std::array::from_fn(|c| {
+                    std::array::from_fn(|d| {
+                        let k = 1 + 2 * c + d;
+                        let s = if wrong {
+                            6.0 * hash(i, k) - 3.0
+                        } else {
+                            truth[c][d] + 0.1 * (hash(i, k) - 0.5)
+                        };
+                        s as f32
+                    })
+                });
+                BlockVote {
+                    shift,
+                    weight: 1.0 + hash(i, 9) as f32,
+                }
+            })
+            .collect();
+        let fitted = Radial::fit(&votes, across, w, h).expect("a fit");
+        let mut worst = 0.0f64;
+        for v in 1..=down {
+            for hh in 1..=across {
+                let (a, b) = (fitted.at_tile(v, hh), lens.at_tile(v, hh));
+                for c in 0..2 {
+                    for d in 0..2 {
+                        worst = worst.max((a[c][d] - b[c][d]).abs());
+                    }
+                }
+            }
+        }
+        assert!(worst < 0.05, "worst miss {worst} px: {fitted:?}");
+    }
+
+    /// Edges round a 6000x4000 frame, each seeing a lens's shift along
+    /// its normal with a little noise, and a tenth of them reading what
+    /// the picture made of them: the lens's shift comes back everywhere,
+    /// both directions, from the one direction each edge sees.
+    #[test]
+    fn the_lens_s_shift_is_fitted_to_the_edges() {
+        let (w, h) = (6000, 4000);
+        let lens = Radial {
+            coefficients: [[0.15, -0.1, 0.6, 0.5], [-0.05, 0.2, -0.4, -0.3]],
+            ..Radial::zero(w, h)
+        };
+        let hash = |i: usize, k: usize| {
+            let z = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ (k as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            ((z.wrapping_mul(0x94d0_49bb_1331_11eb) >> 40) as f64) / f64::from(1u32 << 24)
+        };
+        let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+        let found: Vec<edges::Edge> = (0..3000)
+            .filter_map(|i| {
+                let (x, y) = (hash(i, 0) * w as f64, hash(i, 1) * h as f64);
+                let (dx, dy) = (x - cx, y - cy);
+                let d = dx.hypot(dy);
+                if d < 0.3 * cx.hypot(cy) {
+                    return None;
+                }
+                // A normal within 30 degrees of the radius, either way.
+                let a = dy.atan2(dx) + (hash(i, 2) - 0.5) * 1.0;
+                let out = if hash(i, 3) < 0.5 { 1.0 } else { -1.0 };
+                let normal = [a.cos() * out, a.sin() * out];
+                let s = lens.at(y, x);
+                let offset = std::array::from_fn(|c| {
+                    let along = out * (normal[1] * s[c][0] + normal[0] * s[c][1]);
+                    let o = if hash(i, 4) < 0.1 {
+                        4.0 * hash(i, 5 + c) - 2.0
+                    } else {
+                        -along + 0.1 * (hash(i, 7 + c) - 0.5)
+                    };
+                    o as f32
+                });
+                Some(edges::Edge {
+                    at: edges::Candidate {
+                        y: y as u32,
+                        x: x as u32,
+                        normal: normal.map(|v| v as f32),
+                        out: out as f32,
+                        radius: (d / cx.hypot(cy)) as f32,
+                    },
+                    offset,
+                })
+            })
+            .collect();
+        let fitted = Radial::fit_edges(&found, w, h).expect("a fit");
+        let mut worst = 0.0f64;
+        for y in (0..h).step_by(100) {
+            for x in (0..w).step_by(100) {
+                let (a, b) = (fitted.at(y as f64, x as f64), lens.at(y as f64, x as f64));
+                for c in 0..2 {
+                    for d in 0..2 {
+                        worst = worst.max((a[c][d] - b[c][d]).abs());
+                    }
+                }
+            }
+        }
+        assert!(worst < 0.05, "worst miss {worst} px: {fitted:?}");
+        assert!(Radial::fit_edges(&found[..edges::MIN_EDGES - 1], w, h).is_none());
+    }
+
+    /// Rings round the center, magnified in red and shrunk in blue: the
+    /// edges are found all round, red reads outward of green by the
+    /// magnification and blue inward, and the lens fitted to them moves
+    /// each back by as much at the corner.
+    #[test]
+    fn rings_magnified_are_read_at_their_edges() {
+        let (w, h) = (800, 560);
+        let (red, blue) = (0.006f64, -0.005f64);
+        let (cx, cy) = ((w - 1) as f64 / 2.0, (h - 1) as f64 / 2.0);
+        let ring = |x: f64, y: f64| {
+            let d = (x - cx).hypot(y - cy);
+            0.45 + 0.3 * (6.0 * (d * std::f64::consts::TAU / 40.0).sin()).tanh()
+        };
+        for (dx, dy) in PHASES {
+            let p = CfaPattern::xtrans().shifted(dx, dy);
+            let samples: Vec<f32> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = ((i % w) as f64, (i / w) as f64);
+                    let scale = match p.color_at(i / w, i % w) {
+                        CfaColor::Red => 1.0 + red,
+                        CfaColor::Blue => 1.0 + blue,
+                        _ => 1.0,
+                    };
+                    ring(cx + (x - cx) / scale, cy + (y - cy) / scale) as f32
+                })
+                .collect();
+            let found = edges::edges(&edges::measure(&samples, w, h, &p));
+            assert!(
+                found.len() >= edges::MIN_EDGES,
+                "({dx}, {dy}): {} edges",
+                found.len()
+            );
+            let unit = cx.hypot(cy);
+            for (k, want) in [red, blue].into_iter().enumerate() {
+                let per: Vec<f64> = found
+                    .iter()
+                    .map(|e| f64::from(e.offset[k]) / (f64::from(e.at.radius) * unit))
+                    .collect();
+                let mean = per.iter().sum::<f64>() / per.len() as f64;
+                assert!(
+                    (mean - want).abs() < 0.15 * want.abs(),
+                    "({dx}, {dy}) {k}: {mean} for {want} over {} edges",
+                    found.len()
+                );
+            }
+            let fit = Radial::fit_edges(&found, w, h).expect("a fit");
+            // The shift at a corner cancels the magnification there.
+            let s = fit.at(0.0, 0.0);
+            for (c, m) in [red, blue].into_iter().enumerate() {
+                let want = [cy * m, cx * m];
+                for d in 0..2 {
+                    assert!(
+                        (s[c][d] - want[d]).abs() < 0.2 * want[d].abs().max(0.5),
+                        "({dx}, {dy}) {c} {d}: {s:?} for {want:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Too few tiles voting a plausible shift make no lens fit, and the
+    /// polynomial's shift is read.
+    #[test]
+    fn too_few_plausible_votes_make_no_lens_fit() {
+        let vote = |s: f32| BlockVote {
+            shift: [[s; 2]; 2],
+            weight: 1.0,
+        };
+        let mut votes = vec![vote(5.0); 40];
+        votes[..7].fill(vote(0.3));
+        assert!(Radial::fit(&votes, 8, 900, 600).is_none());
+    }
 
     #[test]
     fn an_unaberrated_mosaic_is_left_nearly_alone() {
@@ -1080,6 +1584,7 @@ mod tests {
         let ca = crate::develop::ca::apply_ca;
         let (out, fit) = fit_ca(&shifted, w, h, &p, &CaOptions::default()).unwrap();
         assert!(fit.stats.corrected && !fit.passes.is_empty() && fit.factors.is_some());
+        assert!(fit.passes.iter().all(|pass| pass.radial.is_some()));
         let (plain, _) = correct_ca(&shifted, w, h, &p, &CaOptions::default()).unwrap();
         let applied = ca(&shifted, w, h, &p, &fit).unwrap();
         for (a, b) in [(&out, &plain), (&applied, &plain)] {
