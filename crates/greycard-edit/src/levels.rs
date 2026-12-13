@@ -127,6 +127,14 @@ pub const LEVELS: &[Level] = &[
         name: "film",
         holds: |e| !e.film.is_default(),
     },
+    // 2026-12-13: the hot pixel repair off or aggressive. A build at 21
+    // runs the normal repair, which is another picture on a frame with
+    // defects, and would drop the choice.
+    Level {
+        level: 22,
+        name: "hot_pixels",
+        holds: |e| !e.hot_pixels.is_normal(),
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's

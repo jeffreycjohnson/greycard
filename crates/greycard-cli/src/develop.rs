@@ -111,6 +111,16 @@ pub(crate) struct DevelopArgs {
     /// the test out)
     #[arg(long, default_value_t = DEFAULT_OTHERS)]
     hot_others: f32,
+    /// The aggressive repair, the editor's "Aggressive": the threshold
+    /// falls toward four sigmas on a frame dense with defects (a long
+    /// exposure, a warm sensor), a defect's bleed into the next
+    /// photosite does not spare it, and a defect of several photosites
+    /// of one color is taken. On a daylight frame it now and then takes
+    /// a speck of shadow noise at black. The threshold falls from
+    /// --hot-sigmas to the lower of four and two thirds of it, so a
+    /// --hot-sigmas of four or under still falls on a dense frame
+    #[arg(long, conflicts_with = "no_hot_pixels")]
+    aggressive_hot_pixels: bool,
     /// Capture sharpening: Richardson-Lucy deconvolution of the
     /// luminance, blended in by local contrast
     #[arg(long)]
@@ -261,6 +271,7 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         hot_sigmas,
         hot_ratio,
         hot_others,
+        aggressive_hot_pixels,
         sharpen,
         sharpen_radius,
         sharpen_iterations,
@@ -374,10 +385,23 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         } else {
             Some(Default::default())
         },
-        hot_pixels: (!no_hot_pixels).then_some(HotPixelOptions {
-            sigmas: hot_sigmas,
-            ratio: hot_ratio,
-            others: hot_others,
+        hot_pixels: (!no_hot_pixels).then(|| {
+            // The normal repair's gate is fixed at --hot-sigmas; the
+            // aggressive one's falls from it toward its floor.
+            let strength = if aggressive_hot_pixels {
+                HotPixelOptions::aggressive_at(hot_sigmas)
+            } else {
+                HotPixelOptions {
+                    sigmas: hot_sigmas,
+                    floor: hot_sigmas,
+                    ..HotPixelOptions::default()
+                }
+            };
+            HotPixelOptions {
+                ratio: hot_ratio,
+                others: hot_others,
+                ..strength
+            }
         }),
         dual_contrast: if dual_contrast == "auto" {
             DualContrast::Auto

@@ -149,6 +149,16 @@ pub const ASPECT_FRAME: &str = "aspect-frame-1";
 /// kept here. 1: the first, 2026-11-19.
 pub const HIGHLIGHT_FILL: &str = "highlight-fill-1";
 
+/// The aggressive hot pixel repair, by version: taken into the key of
+/// an edit that asks for it ([`crate::HotPixels::Aggressive`]), so the
+/// pictures kept of such an edit are made again when it changes, and
+/// those of every other edit are kept. The normal repair is the
+/// pipeline's own, under [`DEVELOP_RECIPE`]. 1: the gate falling to
+/// four sigmas on a frame dense with defects, a defect's bleed not
+/// sparing it, and a defect of several sites of one color taken,
+/// 2026-12-13.
+pub const HOT_PIXELS_AGGRESSIVE: &str = "hot-pixels-aggressive-1";
+
 /// The crop in force at a size other than the source's, by version:
 /// taken into the key of an edit whose crop could come out otherwise
 /// there ([`crate::geometry::Geometry::crop_depends_on_size`]), so the
@@ -465,6 +475,11 @@ impl Edit {
             hasher.update(b"highlight fill\0");
             hasher.update(&(HIGHLIGHT_FILL.len() as u64).to_le_bytes());
             hasher.update(HIGHLIGHT_FILL.as_bytes());
+        }
+        if self.hot_pixels == crate::HotPixels::Aggressive {
+            hasher.update(b"hot pixels aggressive\0");
+            hasher.update(&(HOT_PIXELS_AGGRESSIVE.len() as u64).to_le_bytes());
+            hasher.update(HOT_PIXELS_AGGRESSIVE.as_bytes());
         }
         if let Some(look_read) = look_read.filter(|_| !self.look_lut.lut.is_none()) {
             hasher.update(b"look read\0");

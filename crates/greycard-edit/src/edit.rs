@@ -8,8 +8,9 @@ use greycard_core::develop::denoise::{DenoiseOptions, Strength};
 
 use crate::{
     BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Effects, Film, Geometry,
-    Grading, Lens, LensBlur, Light, Loader, LocalWhite, LookLut, Mask, Mixer, Noise, OutputSharpen,
-    Result, Sharpen, Tint, VERSION, WhiteBalance, grain, mask, migrate, retouch, vignette,
+    Grading, HotPixels, Lens, LensBlur, Light, Loader, LocalWhite, LookLut, Mask, Mixer, Noise,
+    OutputSharpen, Result, Sharpen, Tint, VERSION, WhiteBalance, grain, mask, migrate, retouch,
+    vignette,
 };
 
 /// A development, described.
@@ -103,6 +104,13 @@ pub struct Edit {
     pub film: Film,
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub demosaic: Demosaic,
+    /// How hard the hot pixel repair looks, in the Demosaic section.
+    /// Left out of a sidecar at normal, the repair every build before it
+    /// ran, so every sidecar and develop key written before it is
+    /// unchanged.
+    #[serde(skip_serializing_if = "HotPixels::is_normal")]
+    #[serde(deserialize_with = "crate::meta::newer_loose")]
+    pub hot_pixels: HotPixels,
     /// The learned highlight fill, by the name of the version the edit
     /// was made with (`"hl-1"`); absent, off. A name and not an enum,
     /// so a sidecar naming a version this build lacks still reads,
@@ -692,6 +700,7 @@ impl Default for Edit {
             film: Film::default(),
             adjustments: Vec::new(),
             demosaic: Demosaic::default(),
+            hot_pixels: HotPixels::default(),
             highlight_fill: None,
             camera: Camera::default(),
             retouch: retouch::Retouch::default(),
@@ -728,6 +737,7 @@ impl Edit {
             profile: self.camera.profile(loader),
             profile_look: self.camera.applies_look_table(),
             demosaic: self.demosaic.method(),
+            hot_pixels: self.hot_pixels.options(),
             denoise: self.noise.profiled_runs().then(|| DenoiseOptions {
                 strength: Strength::Fixed(self.noise.strength),
                 ..Default::default()
@@ -931,6 +941,44 @@ mod tests {
                 .to_json()
                 .contains("highlight_fill")
         );
+    }
+
+    /// The hot pixel repair at normal, the default, is the repair every
+    /// build before it ran: not written, the same settings, the same
+    /// key. Off and aggressive are written, read back, keyed apart, and
+    /// reach the develop as no repair and the aggressive one.
+    #[test]
+    fn hot_pixels_are_written_only_away_from_normal() {
+        use greycard_core::develop::hotpixels::HotPixelOptions;
+        let old = r#"{"version": 9, "light": {"exposure": 0.5}, "demosaic": "rcd-vng4"}"#;
+        let e = Edit::from_json(old).unwrap();
+        assert_eq!(e.hot_pixels, HotPixels::Normal);
+        let json = e.to_json();
+        assert!(!json.contains("hot_pixels"), "{json}");
+        let settings = e.settings(&crate::NoStores).hot_pixels;
+        assert_eq!(settings, DevelopSettings::default().hot_pixels);
+        assert_eq!(settings, Some(HotPixelOptions::default()));
+        let key = e.develop_key_with(&[], None);
+        let mut keys = vec![key];
+        for (choice, name, options) in [
+            (HotPixels::Off, "off", None),
+            (
+                HotPixels::Aggressive,
+                "aggressive",
+                Some(HotPixelOptions::aggressive()),
+            ),
+        ] {
+            let mut set = e.clone();
+            set.hot_pixels = choice;
+            let bare: serde_json::Value = serde_json::from_str(&set.to_json()).unwrap();
+            assert_eq!(bare["hot_pixels"], name);
+            assert_eq!(Edit::from_json(&set.to_json()).unwrap(), set);
+            assert_eq!(set.settings(&crate::NoStores).hot_pixels, options);
+            let key = set.develop_key_with(&[], None);
+            assert!(!keys.contains(&key), "{name}");
+            keys.push(key);
+            assert_eq!(HotPixels::from_name(name), Some(choice));
+        }
     }
 
     fn masked(detail: Detail) -> Edit {

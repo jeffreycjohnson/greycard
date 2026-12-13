@@ -8704,6 +8704,8 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         // The develop's, before the finish.
         demosaic: _,
         // The develop's, before the finish.
+        hot_pixels: _,
+        // The develop's, before the finish.
         highlight_fill: _,
         camera,
         adjustments,

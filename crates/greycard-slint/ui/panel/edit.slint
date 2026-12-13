@@ -1291,6 +1291,12 @@ export component DemosaicSection inherits Section {
     in property <string> menu-hint;
     // A pick from the menu: the window stores it in the edit.
     callback picked(string);
+    // The hot pixel repair: "off", "normal" or "aggressive", and whether
+    // the frame has a repair to set: a linear file, a merge or another
+    // mosaic has none, and the row rests with the choice kept.
+    in-out property <string> hot-pixels;
+    in property <bool> hot-pixels-takes: true;
+    callback hot-pixels-picked(string);
 
     title: @tr("DEMOSAIC");
     icon: @image-url("../icons/grid-2x2.svg");
@@ -1304,6 +1310,40 @@ export component DemosaicSection inherits Section {
         enabled: root.menu-hint == "";
         current <=> root.demosaic;
         selected(v) => { root.picked(v); }
+    }
+    // Its name on the label column, the choice beside it, as the
+    // display curve's row.
+    if root.raw-input: HorizontalLayout {
+        padding-top: Theme.space-1;
+        hot-pixels-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            text: @tr("Hot pixels");
+            color: root.hot-pixels-takes ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Segmented {
+            // The panel's Tab is the window's: no stop here.
+            tab-stop: false;
+            name: hot-pixels-words.text;
+            options: ["off", "normal", "aggressive"];
+            labels: [@tr("Off"), @tr("Normal"), @tr("Aggressive")];
+            tips: [
+                @tr("Leave hot and dead photosites as shot"),
+                @tr("Repair a photosite far out from its own color only when the colors round it are not lit"),
+                @tr("Also lower the threshold where defects are dense, as on a long exposure, and repair defects of several photosites; may take a speck of shadow noise"),
+            ];
+            why-not: root.hot-pixels-takes ? [] : [
+                @tr("This frame has no hot pixel repair: a linear file, a merge, or a mosaic it does not read"),
+                @tr("This frame has no hot pixel repair: a linear file, a merge, or a mosaic it does not read"),
+                @tr("This frame has no hot pixel repair: a linear file, a merge, or a mosaic it does not read"),
+            ];
+            equal-width: true;
+            current <=> root.hot-pixels;
+            selected(v) => { root.hot-pixels-picked(v); }
+        }
     }
     if !root.raw-input: Text {
         text: root.source-note;
