@@ -323,10 +323,11 @@ pub(crate) fn show(st: &State, app: &App, rows: &[FacetRow], total: usize) {
     keep(store.get_facet_kinds(), |m| store.set_facet_kinds(m), kinds);
 }
 
-/// The Date, ISO, and Focal length columns shown again with the
-/// narrowed counts just landed, the other columns left as they are:
-/// their counts are [`crate::library::facet_rows`]', which nothing
-/// here has changed.
+/// The columns of the facets the index counts shown again with the
+/// narrowed counts just landed, the keyword's and the kind's left as
+/// they are: theirs are counted in hand, and nothing here has changed
+/// them. The note under the tabs too, which says nothing of the EXIF
+/// until the folder's first counts are in.
 pub(crate) fn show_narrowed(st: &State, app: &App) {
     let store = app.global::<FilterState>();
     let now = store.get_columns();
@@ -334,16 +335,24 @@ pub(crate) fn show_narrowed(st: &State, app: &App) {
         return;
     }
     let total = store.get_total().max(0) as usize;
+    let rows = crate::library::narrowed_rows(st);
     let columns: Vec<FacetRow> = (st.views.filter_columns.iter().enumerate())
         .filter_map(|(i, f)| {
             if crate::library::NARROWED.contains(f) {
-                Some(column(st, *f, &[], total))
+                Some(column(st, *f, &rows, total))
             } else {
                 now.row_data(i)
             }
         })
         .collect();
     keep_columns_in_place(now, |m| store.set_columns(m), columns);
+    // With no EXIF rows, whether the keyword or the kind has one says
+    // whether the folder has nothing to count.
+    let any = !rows.is_empty()
+        || crate::library::narrowed_waiting(st)
+        || crate::library::facet_rows(st).iter().any(|r| !r.inert);
+    let note = crate::library::facet_note(st, any);
+    store.set_facet_note(note.into());
 }
 
 /// Which sections ask something, and the saved filters' dropdown:

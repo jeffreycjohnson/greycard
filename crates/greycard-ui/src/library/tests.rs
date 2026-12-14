@@ -5043,9 +5043,9 @@ fn narrowed_counts_over_a_hundred_thousand_frames_cost_the_refresh() {
     want_narrowed(&st, Some(&app));
     assert!(sent().is_empty(), "held: nothing asked again");
     eprintln!(
-        "{N} frames, the narrowed counts (Date, ISO, Focal length): {here:.1} ms on the \
-         window's thread; read off it, {asking:.1} ms on it to ask and {off:.1} ms on the \
-         reading thread"
+        "{N} frames, the narrowed counts (Date, ISO, Focal length, Camera, Lens, \
+         Style): {here:.1} ms on the window's thread; read off it, {asking:.1} ms on it \
+         to ask and {off:.1} ms on the reading thread"
     );
     assert!(asking < here, "{asking} ms to ask, {here} ms to read");
     st.views.index_reader = None;
@@ -5121,6 +5121,55 @@ fn narrowed_columns_are_blank_until_their_read_lands() {
     assert_eq!(narrowed_sent(), 0, "nothing more to ask");
     show_filter_now(&state, &app);
     assert_eq!(narrowed_sent(), 0, "held: nothing asked");
+    end_threaded(state, &dir);
+}
+
+/// The Camera column is counted off the window's thread as Date, ISO,
+/// and Focal length are: blank until the folder's read lands, and on a
+/// filter changed, the counts held kept until the new read lands, with
+/// no query made on the window's thread. While the first read is out
+/// the note under the tabs does not say the files have no EXIF.
+#[test]
+fn the_camera_column_is_counted_off_the_windows_thread() {
+    let dir = scratch("narrowed-camera");
+    let app = crate::testing::window(0);
+    let (state, _worker) = threaded_state(&app, &dir, &[Facet::Camera]);
+    // No keyword row: the camera's would be the only one the note has.
+    for s in &mut state.borrow_mut().sidecars {
+        s.meta.set_keywords(Vec::new());
+    }
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    let note = || app.global::<FilterState>().get_facet_note().to_string();
+    show_filter_now(&state, &app);
+    assert!(values_at(&app, 0).is_empty(), "nothing before the read");
+    assert_eq!(narrowed_sent(), 1);
+    assert_eq!(note(), "", "no word of missing EXIF while the read is out");
+    assert_eq!(land_narrowed_sent(&state, &app), 1);
+    assert_eq!(
+        sorted(values_at(&app, 0)),
+        ["Canon EOS R5", "Canon EOS R6m2", "SONY ILCE-7M4"],
+        "the folder's, landed"
+    );
+    assert_eq!(note(), "");
+    // Three stars or more: the R6 rated 3 and the R5 rated 4.
+    state.borrow_mut().views.filter.stars = filter::Stars::AtLeast(3);
+    show_filter_now(&state, &app);
+    assert_eq!(
+        sorted(values_at(&app, 0)),
+        ["Canon EOS R5", "Canon EOS R6m2", "SONY ILCE-7M4"],
+        "the counts held, until the new ones land"
+    );
+    assert_eq!(narrowed_sent(), 1);
+    assert_eq!(land_narrowed_sent(&state, &app), 1);
+    assert_eq!(
+        sorted(values_at(&app, 0)),
+        ["Canon EOS R5", "Canon EOS R6m2"],
+        "narrowed by the stars"
+    );
+    assert_eq!(narrowed_sent(), 0, "nothing more to ask");
     end_threaded(state, &dir);
 }
 

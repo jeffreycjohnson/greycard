@@ -117,10 +117,7 @@ pub(crate) struct Views {
     /// `index_passed` was just answered for this filter, and the list
     /// about to be made need not ask again.
     pub(crate) index_pass_ready: bool,
-    /// The facets' counts as last read, kept when a read comes back
-    /// busy.
-    pub(crate) facets_last: RefCell<Vec<(filter::Facet, Vec<greycard_library::FacetCount>)>>,
-    /// The Date, ISO, and Focal length columns' counts, read off the
+    /// The counts of the facets the index answers, read off the
     /// window's thread (`library::want_narrowed`).
     pub(crate) narrowed: RefCell<library::Narrowed>,
     /// The library's roots, their counts and their watcher.

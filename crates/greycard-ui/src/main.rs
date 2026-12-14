@@ -996,7 +996,6 @@ impl State {
                 index_failed: None,
                 index_tries: 0,
                 index_pass_ready: false,
-                facets_last: RefCell::new(Vec::new()),
                 narrowed: RefCell::default(),
                 library: roots::Library::default(),
                 collections: collections::Store::default(),

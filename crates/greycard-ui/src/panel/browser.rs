@@ -2711,7 +2711,6 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 filter_saved: _,
                 index: _,
                 index_reader: _,
-                facets_last: _,
                 narrowed: _,
                 library: _,
                 collections: _,

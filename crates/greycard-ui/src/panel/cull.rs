@@ -3698,19 +3698,21 @@ pub(crate) fn show_filter(st: &State, app: &App) {
     store.set_total(counts.total as i32);
     store.set_on(!st.views.filter.is_empty());
     // The facets, for the Metadata columns, which are all that shows
-    // them: the EXIF's counted by the index, none until it has rows
-    // for the folder; the keyword's and the kind's counted from the
-    // frames in hand. Counted only while a Metadata section is open,
-    // the grid's or the CULLING section's: the count is a pass over
-    // the folder and a query a facet, at every key that rates a frame
-    // and every word of an index pass. Opening a section counts
+    // them: the EXIF's counted by the index off the window's thread,
+    // the last counts held shown until the new ones land
+    // (`library::want_narrowed`), none until it has rows for the
+    // folder; the keyword's and the kind's counted from the frames in
+    // hand. Counted only while a Metadata section is open, the grid's
+    // or the CULLING section's: the count in hand is a pass over the
+    // folder a facet, at every key that rates a frame and every word
+    // of an index pass. Opening a section counts
     // (`filter_columns::install`). The note beside the tabs says how
     // the index is getting on, or, with the columns up, why there are
     // none; a row shown disabled (one kind) is none.
     let rows = crate::panel::filter_columns::shown(app).then(|| {
         let rows = crate::library::facet_rows(st);
         crate::panel::filter_columns::show(st, app, &rows, counts.total);
-        rows.iter().any(|r| !r.inert)
+        rows.iter().any(|r| !r.inert) || crate::library::narrowed_waiting(st)
     });
     crate::panel::filter_columns::show_in_force(st, app);
     let note = crate::library::facet_note(st, rows.unwrap_or(true));

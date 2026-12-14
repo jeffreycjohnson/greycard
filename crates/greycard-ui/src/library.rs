@@ -3601,10 +3601,19 @@ fn counts_in_hand(
     counts
 }
 
-/// The facets whose Metadata columns count the folder as the rest of
-/// the filter leaves it, read by [`want_narrowed`] rather than taken
-/// from [`facet_rows`]: Date, as a tree, and the two ranged ones.
-pub(crate) const NARROWED: [Facet; 3] = [Facet::Date, Facet::Iso, Facet::Focal];
+/// The facets the index counts, as the rest of the filter leaves the
+/// folder, read off the window's thread by [`want_narrowed`]: Date, as
+/// a tree, the two ranged ones, and the camera, the lens, and the
+/// style, whose chips [`facet_rows`] makes from what is held. The
+/// keyword and the kind are counted in hand ([`filter::in_hand`]).
+pub(crate) const NARROWED: [Facet; 6] = [
+    Facet::Date,
+    Facet::Iso,
+    Facet::Focal,
+    Facet::Camera,
+    Facet::Lens,
+    Facet::Style,
+];
 
 /// How soon after a read lands another may go out when only the index
 /// has moved under the counts: every word of a pass moves it, and a
@@ -3640,10 +3649,13 @@ impl NarrowedKey {
 }
 
 /// The narrowed counts held, and the read out for newer ones. Over a
-/// library of 100,000 frames the three queries took 126 ms, and the
-/// refresh that made them on the window's thread 225 ms, so they are
-/// read off it (the test
-/// `narrowed_counts_over_a_hundred_thousand_frames_cost_the_refresh`).
+/// library of 100,000 frames the Date, ISO, and Focal length queries
+/// took 126 ms, and the refresh that made them on the window's thread
+/// 225 ms, so they are read off it (the test
+/// `narrowed_counts_over_a_hundred_thousand_frames_cost_the_refresh`);
+/// the camera's, the lens's, and the style's, 210 to 311 ms of a
+/// filter change with the Metadata section open, followed (the note
+/// `the-filter-columns-counted-off-the-windows-thread`).
 /// Until the first read for a folder lands the columns have no counts
 /// to show, and are empty; after it they show the counts held while a
 /// newer read is out, but never another folder's.
@@ -3986,6 +3998,16 @@ pub(crate) fn land_narrowed_sent(state: &Rc<Shared>, app: &App) -> usize {
     n
 }
 
+/// A test's narrowed counts brought up to the filter and the index as
+/// they stand: the pause after the last landing let go, as its end
+/// would, and the reads asked for landed until none is asked again.
+#[cfg(test)]
+pub(crate) fn land_narrowed_now(state: &Rc<Shared>, app: &App) {
+    state.borrow().views.narrowed.borrow().cool.stop();
+    want_narrowed(&state.borrow(), Some(app));
+    while land_narrowed_sent(state, app) > 0 {}
+}
+
 /// How many reads a test has waiting off the window's thread.
 #[cfg(test)]
 pub(crate) fn narrowed_sent() -> usize {
@@ -3996,68 +4018,37 @@ pub(crate) fn narrowed_sent() -> usize {
 /// the frames the filter's other tests leave, with its count — the
 /// rule the meta rows keep (`filter::Counts`). ISO and the focal
 /// length have no chips: their Metadata columns list the narrowed
-/// values ([`narrowed_values`]), and they are not counted here. The EXIF facets are
-/// one `GROUP BY` each on the index: the tests the frames in hand
-/// answer pick the rows (`within`), and the index's own tests, less
-/// the facet's, are the query's filter. The keyword and the kind are
-/// counted in hand, with or without an index. A read that fails
-/// keeps the last answer.
+/// values ([`narrowed_values`]), and they are not counted here. The
+/// other EXIF facets are the narrowed counts as held, read off the
+/// window's thread ([`want_narrowed`]), so a folder's are none until
+/// its first read lands and are the last filter's while a newer read
+/// is out. The keyword and the kind are counted in hand, with or
+/// without an index.
 pub(crate) fn facet_counts(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
     let typed = st.views.filter.typed();
     // A closed stack is its top: the frames behind it are not counted.
     let behind = crate::stacks::behind(st);
-    let in_hand: Vec<(Facet, Vec<FacetCount>)> = Facet::ALL
+    let mut rows: Vec<(Facet, Vec<FacetCount>)> = Facet::ALL
         .into_iter()
         .filter(|f| filter::in_hand(*f))
         .map(|f| (f, counts_in_hand(st, &typed, f, behind.as_deref())))
         .collect();
-    let Some(lib) = &st.views.index_reader else {
-        return in_hand;
-    };
-    if st.views.index_ids.len() != st.files.len() {
-        return in_hand;
-    }
-    let within: Vec<i64> = st
-        .files
-        .iter()
-        .zip(&st.sidecars)
-        .zip(&st.views.index_ids)
-        .enumerate()
-        .filter(|(i, _)| !behind.as_ref().is_some_and(|b| b[*i]))
-        .filter_map(|(_, ((path, s), id))| {
-            let frame = filter::Frame {
-                path,
-                meta: &s.meta,
-                index: true,
-            };
-            id.filter(|_| st.views.filter.shows_meta(&typed, frame, None))
-        })
-        .collect();
-    // The index's rows and the ones in hand, back in the bar's order.
-    let in_order = |mut rows: Vec<(Facet, Vec<FacetCount>)>, in_hand| {
-        rows.extend(in_hand);
-        rows.sort_by_key(|(f, _)| filter::facet_slot(*f));
-        rows
-    };
-    let mut rows = Vec::new();
-    for facet in Facet::ALL {
-        if filter::in_hand(facet) || filter::ranged(facet).is_some() {
-            continue;
-        }
-        let asked = st.views.filter.index_filter(&typed, Some(facet));
-        match lib.facet_counts(facet, Some(&within), &asked) {
-            Ok(counts) => rows.push((facet, counts)),
-            Err(e) => {
-                tracing::debug!("index: {facet:?}: {e}; keeping the last answer");
-                let mut last = st.views.facets_last.borrow().clone();
-                last.retain(|(f, _)| !filter::in_hand(*f));
-                return in_order(last, in_hand);
-            }
-        }
-    }
-    let rows = in_order(rows, in_hand);
-    *st.views.facets_last.borrow_mut() = rows.clone();
+    rows.extend(index_counts(st));
+    // Back in the bar's order.
+    rows.sort_by_key(|(f, _)| filter::facet_slot(*f));
     rows
+}
+
+/// The chips' counts of the facets the index counts, from the narrowed
+/// counts held; none with no index rows for the folder.
+fn index_counts(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
+    if st.views.index_reader.is_none() || st.views.index_ids.len() != st.files.len() {
+        return Vec::new();
+    }
+    (NARROWED.into_iter())
+        .filter(|f| filter::ranged(*f).is_none())
+        .map(|f| (f, narrowed_values(st, f)))
+        .collect()
 }
 
 /// A facet's chips as the bar shows them: at most [`CHIPS_A_FACET`]
@@ -4139,6 +4130,26 @@ pub(crate) fn facet_rows(st: &State) -> Vec<FacetRow> {
             started.elapsed().as_secs_f64() * 1e3
         );
     }
+    chip_rows(st, counts)
+}
+
+/// The rows of the facets the index counts, as [`facet_rows`] makes
+/// them, from the narrowed counts held: for the columns shown again
+/// when a read lands, without counting the keyword and the kind again.
+pub(crate) fn narrowed_rows(st: &State) -> Vec<FacetRow> {
+    chip_rows(st, index_counts(st))
+}
+
+/// Whether the Metadata columns are waiting on the folder's first
+/// narrowed counts: a read is out and none are held for this list. The
+/// note under the tabs says nothing of the EXIF while they are.
+pub(crate) fn narrowed_waiting(st: &State) -> bool {
+    let held = st.views.narrowed.borrow();
+    held.asked.is_some() && held.held.as_ref().is_none_or(|k| k.scope != held.scope)
+}
+
+/// [`facet_rows`] from the counts in hand.
+fn chip_rows(st: &State, counts: Vec<(Facet, Vec<FacetCount>)>) -> Vec<FacetRow> {
     // A keyword on that no frame the others leave holds is named as
     // some sidecar in the folder spells it, not folded.
     let label_of = |value: &str| -> String {
