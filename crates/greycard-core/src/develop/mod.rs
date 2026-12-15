@@ -1236,6 +1236,7 @@ fn balanced_samples(
     let crop = frame.effective_crop();
     let (mut samples, width, height) = crop_samples(&normalized, frame.width, frame.channels, crop);
     drop(normalized);
+    repair_unread(frame, &mut samples, width, height, crop);
     // A DNG's first two opcode lists go on the linear samples before
     // anything reads them, as the specification runs them: the noise
     // measured and every pass after see the mosaic the file meant.
@@ -1346,6 +1347,37 @@ fn balanced_samples(
         }
     };
     Ok((samples, width, height, pattern, noise, hot))
+}
+
+/// Make a float raw's photosites with no reading, NaN or infinite as
+/// stored, again from their same-color neighbors, as a DNG's listed bad
+/// pixel is ([`bad_pixels::repair`]). The normalize has put them at
+/// zero, which the hot pixel repair takes only as a dead site, only when
+/// it is on, and only where the neighbors are bright enough to tell.
+/// `samples` is the crop, normalized. A linear frame has no mosaic to
+/// read a neighbor of one color from, and keeps the zero.
+fn repair_unread(frame: &RawFrame, samples: &mut [f32], width: usize, height: usize, crop: Rect) {
+    let Samples::F32(stored) = &frame.samples else {
+        return;
+    };
+    let pattern = match &frame.layout {
+        SensorLayout::Cfa(pattern) => Some(pattern.shifted(crop.x, crop.y)),
+        SensorLayout::Monochrome => None,
+        SensorLayout::Linear => return,
+    };
+    // A clean frame, nearly every one, is a scan and no marks.
+    if stored.par_iter().all(|v| v.is_finite()) {
+        return;
+    }
+    let bad: Vec<bool> = (0..width * height)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = (crop.x + i % width, crop.y + i / width);
+            !stored[y * frame.width + x].is_finite()
+        })
+        .collect();
+    let made = bad_pixels::repair(samples, width, height, pattern.as_ref(), &bad);
+    log::debug!("{made} photosites with no reading made again");
 }
 
 /// The repairs made on `cut`, the samples cut at one, taken into the
@@ -1505,8 +1537,26 @@ fn fix_bad_pixels(
 /// the active area. The DNG specification and rawler scale a whole plane
 /// by its one highest black; we keep a scale per pattern position, the
 /// rule without differences carried over to them.
+///
+/// A float raw's NaN or infinite photosite is a site with no reading,
+/// not light, and comes out at zero: the clamp passes a NaN, which the
+/// demosaic would spread into a blotch, and an infinity held at white
+/// is a highlight. [`balanced_samples`] then makes such a site again
+/// from its neighbors ([`repair_unread`]).
 pub fn normalize_levels(frame: &RawFrame) -> Vec<f32> {
     normalize_levels_to(frame, 1.0)
+}
+
+/// A photosite's level as the normalize lets it in: `v`, the stored
+/// `sample` taken from black to white, clamped to `0..top`; zero for a
+/// sample that is not finite.
+#[inline]
+fn level(sample: f32, v: f32, top: f32) -> f32 {
+    if sample.is_finite() {
+        v.clamp(0.0, top)
+    } else {
+        0.0
+    }
 }
 
 /// [`normalize_levels`] clamped to `0..top` in place of `0..1`: a
@@ -1531,7 +1581,7 @@ pub fn normalize_levels_to(frame: &RawFrame, top: f32) -> Vec<f32> {
                     for (ch, s) in px.iter_mut().enumerate() {
                         let b = black.at(y, x, ch);
                         let range = (white.at(y, x, ch) - b).max(f32::EPSILON);
-                        *s = ((*s - b) / range).clamp(0.0, top);
+                        *s = level(*s, (*s - b) / range, top);
                     }
                 }
             })
@@ -1562,7 +1612,7 @@ fn normalize_with_deltas(frame: &RawFrame, deltas: &BlackDeltas) -> Vec<f32> {
                     for (ch, s) in px.iter_mut().enumerate() {
                         let b = black.at(y, x, ch);
                         let range = (white.at(y, x, ch) - b - ceiling).max(f32::EPSILON);
-                        *s = ((*s - b - delta) / range).clamp(0.0, 1.0);
+                        *s = level(*s, (*s - b - delta) / range, 1.0);
                     }
                 }
             })
@@ -2434,6 +2484,74 @@ pub(crate) mod tests {
         frame.dng.mosaic = vec![half, constant];
         let after = demosaic(&frame, &settings).unwrap();
         assert_ne!(plain.image.data, after.image.data);
+    }
+
+    /// `frame` with float samples, `bad` written over some of them.
+    fn unread(frame: &RawFrame, bad: &[(usize, f32)]) -> RawFrame {
+        let mut v = frame.samples.to_f32();
+        bad.iter().for_each(|&(i, s)| v[i] = s);
+        RawFrame {
+            samples: Samples::F32(v),
+            ..frame.clone()
+        }
+    }
+
+    const NO_READING: [f32; 3] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+
+    #[test]
+    fn a_photosite_with_no_reading_normalizes_to_zero() {
+        let clean = flat_frame();
+        let frame = unread(
+            &clean,
+            &[(0, NO_READING[0]), (5, NO_READING[1]), (6, NO_READING[2])],
+        );
+        let (n, want) = (normalize_levels(&frame), normalize_levels(&clean));
+        for (i, (g, w)) in n.iter().zip(&want).enumerate() {
+            let w = if [0, 5, 6].contains(&i) { 0.0 } else { *w };
+            assert_eq!(g.to_bits(), w.to_bits(), "sample {i}");
+        }
+        assert_eq!(normalize_levels_to(&frame, 4.0)[5], 0.0);
+        let mut deltas = delta_frame();
+        let n = normalize_levels(&unread(&deltas, &[(3, f32::NAN)]));
+        assert_eq!(n[3], 0.0);
+        deltas.levels.black_deltas = None;
+        assert_eq!(
+            normalize_levels(&unread(&deltas, &[(3, f32::INFINITY)]))[3],
+            0.0
+        );
+    }
+
+    /// A NaN or infinite photosite of a float raw develops as its
+    /// neighbors do, with the hot pixel repair off: it is made again
+    /// from them, not spread by the demosaic.
+    #[test]
+    fn a_photosite_with_no_reading_is_made_from_its_neighbors() {
+        let settings = DevelopSettings {
+            hot_pixels: None,
+            chromatic_aberration: None,
+            ..Default::default()
+        };
+        let same = |frame: &RawFrame, want: &RawFrame| {
+            let (a, b) = (develop(frame, &settings), develop(want, &settings));
+            let (a, b) = (a.unwrap().image.data, b.unwrap().image.data);
+            assert!(a.iter().all(|v| v.is_finite()));
+            a.iter().zip(&b).all(|(a, b)| close(*a, *b))
+        };
+        // A flat mosaic: red, green and blue sites of each kind.
+        let clean = unread(&flat_frame(), &[]);
+        for (i, s) in [0, 5, 6].into_iter().zip(NO_READING) {
+            assert!(same(&unread(&clean, &[(i, s)]), &clean), "{s} at {i}");
+        }
+        let all = unread(
+            &clean,
+            &[(0, NO_READING[0]), (5, NO_READING[1]), (6, NO_READING[2])],
+        );
+        assert!(same(&all, &clean));
+        // A monochrome plane, columns apart so the median is a column's.
+        let clean = unread(&mono_frame(8, 6, |_, x| 200 + 100 * x as u16), &[]);
+        for s in NO_READING {
+            assert!(same(&unread(&clean, &[(3 * 8 + 4, s)]), &clean), "{s}");
+        }
     }
 
     #[test]
