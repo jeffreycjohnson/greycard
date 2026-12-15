@@ -559,8 +559,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       everything on the card (issue 645)
 - [ ] A collection that holds other collections as well as frames of
       its own, a tree as folders are (discussion 598)
-- [ ] Keywords, title, and description read from the XMP embedded in a
-      DNG or JPEG, as from a sidecar (issue 558)
 - [ ] The window opened before the startup folder is read, and a
       sleeping drive waited for in the background with a banner
       (issue 565; the launch's look is bounded since issue 641)
@@ -1530,6 +1528,17 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] `stack.rs` and `register.rs` warps: rows written the way the lens
       correction's were, with captured models re-read per pixel; the
       lens gain (§165) says they are the next place to look
+
+- [ ] Local contrast, the dehaze, and the film paced as the lens blur
+      and the effects are (§922): each still runs a whole frame in
+      one submission; a band offset in each kernel, and the local
+      contrast's box kernels banded in whole tile rows
+- [ ] The first paced run of a session probes every kernel, about
+      0.3 s on a fast card (§922): seed a kernel's first cap from
+      the rates already measured, or keep rates for a device
+- [ ] A log of GPU submissions that names the ones over half a
+      second and the unfinished ones at a loss, to say which pass a
+      lost device was in (issue 434)
 
 ### Platforms, packaging, and code health
 

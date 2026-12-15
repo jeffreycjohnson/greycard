@@ -50,6 +50,9 @@ struct Params {
     bins: array<vec4<f32>, 3>,
     // The bilinear's unit, the reference's `up_unit` of the step.
     grid: vec4<f32>,
+    // A band of the dispatch's rows (pace.rs): its first invocation
+    // row and its first workgroup row.
+    band: vec4<u32>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -81,6 +84,11 @@ struct Params {
 @group(0) @binding(24) var<storage, read_write> flags: array<atomic<u32>>;
 // The low-resolution disparity and its guide: (q, ln luma, u, v).
 @group(0) @binding(25) var<storage, read> lowq: array<vec4<f32>>;
+
+// An invocation of a band where it sits in the whole dispatch.
+fn banded(gid: vec3<u32>) -> vec3<u32> {
+    return vec3<u32>(gid.x, gid.y + p.band.x, gid.z);
+}
 
 const FOCUS_BIN: i32 = 6;
 const NEAREST_BACK: i32 = 5;
@@ -282,7 +290,8 @@ fn guide_pixel(rgb0: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(16, 16)
-fn upsample(@builtin(global_invocation_id) id: vec3<u32>) {
+fn upsample(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.frame.x || id.y >= p.frame.y {
         return;
     }
@@ -338,7 +347,8 @@ fn upsample(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // The disparity made the relative circle of confusion, in place.
 @compute @workgroup_size(16, 16)
-fn coc(@builtin(global_invocation_id) id: vec3<u32>) {
+fn coc(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.frame.x || id.y >= p.frame.y {
         return;
     }
@@ -356,11 +366,12 @@ var<workgroup> tally_sums: array<array<vec4<f32>, 4>, 256>;
 // how many pixels have any background.
 @compute @workgroup_size(16, 16)
 fn tally(
-    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(global_invocation_id) gid: vec3<u32>,
     @builtin(local_invocation_index) li: u32,
     @builtin(workgroup_id) wg: vec3<u32>,
     @builtin(num_workgroups) nw: vec3<u32>,
 ) {
+    let id = banded(gid);
     var s: array<vec4<f32>, 4>;
     s[0] = vec4<f32>(0.0);
     s[1] = vec4<f32>(0.0);
@@ -400,7 +411,7 @@ fn tally(
         workgroupBarrier();
     }
     if li == 0u {
-        let at = (wg.y * nw.x + wg.x) * 4u;
+        let at = ((wg.y + p.band.y) * nw.x + wg.x) * 4u;
         let m = tally_sums[0];
         partial[at] = m[0];
         partial[at + 1u] = m[1];
@@ -434,7 +445,8 @@ fn level_pixel(x: i32, y: i32) -> vec3<f32> {
 
 // A level's F and B from the level before, by nearest neighbor.
 @compute @workgroup_size(16, 16)
-fn est_init(@builtin(global_invocation_id) id: vec3<u32>) {
+fn est_init(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -466,7 +478,8 @@ fn est_b(x: i32, y: i32) -> vec3<f32> {
 
 // One color of the checkerboard solved, reading only the other's.
 @compute @workgroup_size(16, 16)
-fn est_solve(@builtin(global_invocation_id) id: vec3<u32>) {
+fn est_solve(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     let w = i32(p.plane.x);
     let h = i32(p.plane.y);
     let y = i32(id.y);
@@ -595,7 +608,8 @@ fn held(sp: vec4<f32>, sa: f32) -> vec4<f32> {
 
 // Level 1 of both pyramids from the frame.
 @compute @workgroup_size(16, 16)
-fn pp_frame(@builtin(global_invocation_id) id: vec3<u32>) {
+fn pp_frame(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -628,7 +642,8 @@ fn pp_frame(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // A level of both pyramids from the one below.
 @compute @workgroup_size(16, 16)
-fn pp_down(@builtin(global_invocation_id) id: vec3<u32>) {
+fn pp_down(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -699,7 +714,8 @@ fn pull(x: i32, y: i32) -> array<vec4<f32>, 2> {
 
 // A level filled in place from the coarser one.
 @compute @workgroup_size(16, 16)
-fn pp_up(@builtin(global_invocation_id) id: vec3<u32>) {
+fn pp_up(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -727,7 +743,8 @@ fn half_of(v: f32) -> f32 {
 // The frame's level: the background, its depth, and what the front
 // hides, kept.
 @compute @workgroup_size(16, 16)
-fn pp_out(@builtin(global_invocation_id) id: vec3<u32>) {
+fn pp_out(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.frame.x || id.y >= p.frame.y {
         return;
     }
@@ -760,9 +777,10 @@ var<workgroup> flag_bits: atomic<u32>;
 // Which bins have anything in the window's rows: bit k for bin k.
 @compute @workgroup_size(16, 16)
 fn bin_flags(
-    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(global_invocation_id) gid: vec3<u32>,
     @builtin(local_invocation_index) li: u32,
 ) {
+    let id = banded(gid);
     if li == 0u {
         atomicStore(&flag_bits, 0u);
     }
@@ -832,7 +850,8 @@ fn layer(x: i32, y: i32) -> vec4<f32> {
 // A layer averaged down by the step in blocks aligned to the frame:
 // the low grid's rows from `origin.x` on, all its columns.
 @compute @workgroup_size(16, 16)
-fn layer_low(@builtin(global_invocation_id) id: vec3<u32>) {
+fn layer_low(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -857,7 +876,8 @@ fn layer_low(@builtin(global_invocation_id) id: vec3<u32>) {
 // extended columns (from ax0, mirrored past the edge): one invocation a
 // block.
 @compute @workgroup_size(64)
-fn row_sums(@builtin(global_invocation_id) id: vec3<u32>) {
+fn row_sums(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     let blocks = p.plane.x / u32(SPAN_BLOCK);
     if id.x >= blocks || id.y >= p.plane.y {
         return;
@@ -900,7 +920,8 @@ fn span(row: i32, first: i32, last: i32) -> vec4<f32> {
 
 // The disc gathered at each blurred texel, rows `by0` on.
 @compute @workgroup_size(16, 16)
-fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
+fn gather(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -994,7 +1015,8 @@ fn lay_over(at: vec2<i32>, o: vec4<f32>) {
 
 // A blurred layer, brought up, laid over the strip's accumulation.
 @compute @workgroup_size(16, 16)
-fn up_over(@builtin(global_invocation_id) id: vec3<u32>) {
+fn up_over(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -1004,7 +1026,8 @@ fn up_over(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // A layer too small to blur, laid over as it is.
 @compute @workgroup_size(16, 16)
-fn direct_over(@builtin(global_invocation_id) id: vec3<u32>) {
+fn direct_over(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -1014,7 +1037,8 @@ fn direct_over(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // Boost's crowd: the blurred lights brought up.
 @compute @workgroup_size(16, 16)
-fn up_crowd(@builtin(global_invocation_id) id: vec3<u32>) {
+fn up_crowd(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -1024,7 +1048,8 @@ fn up_crowd(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // Boost's crowd where its disc is too small to blur: the lights.
 @compute @workgroup_size(16, 16)
-fn direct_crowd(@builtin(global_invocation_id) id: vec3<u32>) {
+fn direct_crowd(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -1044,7 +1069,8 @@ fn max0(v: f32) -> f32 {
 // background part traded for the blur; under the front, what the front
 // hides over it.
 @compute @workgroup_size(16, 16)
-fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
+fn composite(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
@@ -1079,7 +1105,8 @@ fn composite(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // The strip's picture.
 @compute @workgroup_size(16, 16)
-fn write_out(@builtin(global_invocation_id) id: vec3<u32>) {
+fn write_out(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = banded(gid);
     if id.x >= p.plane.x || id.y >= p.plane.y {
         return;
     }
