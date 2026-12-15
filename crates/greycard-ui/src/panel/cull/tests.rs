@@ -2579,6 +2579,263 @@ fn with_the_zoom_kept_the_full_camera_picture_is_asked_only_where_it_shows() {
     }
 }
 
+/// The local preview of `file`, `w` by `h`, as a decode thread
+/// delivers one.
+fn local_preview(st: &State, file: usize, (w, h): (u32, u32)) -> cull::Loaded {
+    let thumb = greycard_library::thumbs::Thumb {
+        width: w,
+        height: h,
+        rgb: vec![0; (w * h * 3) as usize],
+    };
+    cull::Loaded::Ok {
+        file,
+        frame: st.key_of(file).unwrap(),
+        size: 1024,
+        preview: Arc::new(cull::Preview::local(thumb, false)),
+    }
+}
+
+/// A window of four frames, frame 0 developed, their folder a network
+/// share when `share`, and frame 1 standing in from its row with a
+/// local preview to ask by, its sidecar still to read.
+fn pick_window(dir: &str, share: bool) -> (App, Rc<Shared>, Rc<Worker>) {
+    let (app, state, worker) = developed_window(4, Some(dir));
+    {
+        let mut st = state.borrow_mut();
+        let folder = st.path_of(1).parent().unwrap().to_path_buf();
+        if share {
+            st.views.library.remote.push((folder, "nfs4".into()));
+        }
+        st.from_row = (0..4).map(|_| crate::rows::FromRow::read()).collect();
+        st.from_row[1] = crate::rows::FromRow {
+            read: false,
+            key: Some(("hash".into(), 7)),
+            ..crate::rows::FromRow::read()
+        };
+        st.culling.prefetch.record();
+    }
+    (app, state, worker)
+}
+
+/// A pick whose sidecar is still being read (issue 615) asks for its
+/// own picture at the pick, not when the read lands, its local preview
+/// ahead of the file on a network share. The picture before stays
+/// while that local ask is out, as it does on a local disk for the
+/// moment a decode takes; once the local ask comes back with nothing
+/// the view goes empty, its line with it, rather than keep another
+/// frame's picture through the read over the share. A frame with no
+/// local preview to ask is empty at once. Its own picture stands in as
+/// it comes, and comes down when its develop lands.
+#[test]
+fn a_pick_on_a_share_shows_its_own_picture_or_none() {
+    for share in [true, false] {
+        let what = if share { "share" } else { "local" };
+        let (app, state, worker) = pick_window("share-pick", share);
+        // Frame 2 opened, its local preview standing in for its develop.
+        app.invoke_select(2);
+        let loaded = local_preview(&state.borrow(), 2, (8, 6));
+        deliver_preview(&app, loaded);
+        assert_eq!(standing_in(&state.borrow()), Some(2), "{what}");
+        assert_ne!(app.get_placeholder_status(), "", "{what}: frame 2's line");
+        app.invoke_select(1);
+        {
+            let st = state.borrow();
+            assert_eq!(
+                st.views.pick_pending.as_ref(),
+                Some(st.path_of(1)),
+                "{what}: its sidecar on its way"
+            );
+            assert_eq!(
+                st.culling.placeholder.as_ref().map(|w| w.file),
+                Some(1),
+                "{what}: its own picture waited on from the pick"
+            );
+            let local: Vec<bool> = st
+                .culling
+                .prefetch
+                .asked()
+                .iter()
+                .map(|w| w.from != cull::Source::File)
+                .collect();
+            let want = if share {
+                vec![true, false]
+            } else {
+                vec![false]
+            };
+            assert_eq!(local, want, "{what}: the local preview first on a share");
+            assert_eq!(
+                standing_in(&st),
+                Some(2),
+                "{what}: frame 2's picture stays while the local ask is out"
+            );
+            assert!(!waits_bare(&st), "{what}");
+        }
+        if !share {
+            continue;
+        }
+        // No local preview kept: empty from now, the file still to come.
+        let frame = state.borrow().key_of(1).unwrap();
+        deliver_preview(&app, cull::Loaded::NoPreview { file: 1, frame });
+        {
+            let st = state.borrow();
+            assert_eq!(st.culling.placeholder.as_ref().map(|w| w.file), Some(1));
+            assert_eq!(standing_in(&st), None, "frame 2's picture down");
+            assert!(waits_bare(&st), "empty");
+        }
+        assert_eq!(app.get_placeholder_status(), "", "frame 2's line gone");
+        assert!(
+            crate::panel::startup::land_pending(&mut state.borrow_mut(), &app).loupe,
+            "drawn empty by the loupe, not frame 0's develop"
+        );
+        // Its own picture as it comes.
+        let loaded = local_preview(&state.borrow(), 1, (8, 6));
+        deliver_preview(&app, loaded);
+        assert_eq!(standing_in(&state.borrow()), Some(1), "its own preview up");
+        // The read lands, the open goes out, and its develop lands.
+        {
+            let mut st = state.borrow_mut();
+            st.from_row[1].read = true;
+            crate::panel::browser::open_frame(&mut st, &app, &worker, 1);
+        }
+        let generation = state.borrow().develop.generation;
+        crate::panel::deliver::deliver(&app, developed(generation, (6000, 4000)));
+        draw(&app, &state);
+        {
+            let st = state.borrow();
+            assert!(
+                st.culling.placeholder.is_none(),
+                "the develop took the wait down"
+            );
+            assert!(!loupe_draws(&st));
+        }
+        // Frame 3, with no local preview to ask: empty at once, its
+        // line cleared of frame 1's.
+        app.invoke_select(2);
+        assert_eq!(
+            standing_in(&state.borrow()),
+            Some(2),
+            "frame 2's kept preview"
+        );
+        assert_ne!(app.get_placeholder_status(), "", "frame 2's line");
+        app.invoke_select(3);
+        let st = state.borrow();
+        assert_eq!(st.current, Some(3));
+        assert_eq!(standing_in(&st), None, "no picture carried");
+        assert!(waits_bare(&st), "empty at once");
+        drop(st);
+        assert_eq!(app.get_placeholder_status(), "", "no stale line");
+    }
+}
+
+/// With the zoom kept between frames, a pick on a share whose local
+/// preview stands in at the zoom carried keeps that view when its
+/// sidecar's read lands and the open goes out: the picture is not put
+/// up a second time, fitted.
+#[test]
+fn with_the_zoom_kept_a_picks_read_landing_keeps_the_view() {
+    let (app, state, worker) = pick_window("share-pick-zoom", true);
+    app.set_keep_zoom(true);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = 1.0;
+        st.develop.center = (4500.0, 1000.0);
+    }
+    app.invoke_select(1);
+    let loaded = local_preview(&state.borrow(), 1, (1500, 1000));
+    deliver_preview(&app, loaded);
+    lay_out_stand_in(&app, &state);
+    let before = view_of(&state);
+    assert_eq!(before.0, 1.0, "at the zoom carried");
+    {
+        let mut st = state.borrow_mut();
+        st.from_row[1].read = true;
+        crate::panel::browser::open_frame(&mut st, &app, &worker, 1);
+    }
+    assert_eq!(standing_in(&state.borrow()), Some(1));
+    lay_out_stand_in(&app, &state);
+    near_view(view_of(&state), before, "after the read landed");
+}
+
+/// A pick's picture standing in when its read lands is kept only if
+/// the sidecar read leaves it one that may stand in: a camera JPEG cut
+/// to the camera's frame, up while the row stood in, gives way to the
+/// whole picture once the sidecar says the frame has a crop of its own.
+#[test]
+fn a_picks_cut_picture_gives_way_when_its_read_brings_a_crop() {
+    let (app, state, worker) = pick_window("share-pick-cut", true);
+    app.invoke_select(1);
+    let mut cut = cull::Preview::new(8, 6, vec![0; 8 * 6 * 4], (6000, 4000), false);
+    cut.cut = true;
+    let loaded = cull::Loaded::Ok {
+        file: 1,
+        frame: state.borrow().key_of(1).unwrap(),
+        size: 1024,
+        preview: Arc::new(cut),
+    };
+    deliver_preview(&app, loaded);
+    assert_eq!(standing_in(&state.borrow()), Some(1), "the cut picture up");
+    // The read lands: the sidecar holds a crop.
+    {
+        let mut st = state.borrow_mut();
+        st.from_row[1].read = true;
+        let mut edit = st.line(1).unwrap().current().clone();
+        edit.geometry.crop = Some(greycard_edit::geometry::Crop {
+            x: 0.0,
+            y: 0.0,
+            w: 0.5,
+            h: 1.0,
+        });
+        st.line_mut(1).unwrap().record(edit);
+        crate::panel::browser::open_frame(&mut st, &app, &worker, 1);
+    }
+    let st = state.borrow();
+    let asked = st.culling.prefetch.asked();
+    assert!(
+        !asked.is_empty() && asked.iter().all(|w| w.file == 1 && w.whole),
+        "the whole picture asked for: {asked:?}"
+    );
+    assert!(
+        !st.culling.placeholder.as_ref().unwrap().up(),
+        "waiting on it"
+    );
+}
+
+/// On a share a picture held goes up at once, before the open has said
+/// the frame's size (which comes over the share); when the size comes,
+/// the view and the line under it are the frame's, not the copy's.
+#[test]
+fn on_a_share_a_held_picture_goes_up_before_the_size() {
+    let (app, state, _worker) = pick_window("share-held-size", true);
+    {
+        let mut st = state.borrow_mut();
+        let thumb = greycard_library::thumbs::Thumb {
+            width: 8,
+            height: 6,
+            rgb: vec![0; 8 * 6 * 3],
+        };
+        let hold = st
+            .culling
+            .hold
+            .get_or_insert_with(|| Cull::new("".into(), 1500));
+        hold.cache.insert(2, Arc::new(cull::Preview::edited(thumb)));
+    }
+    app.invoke_select(2);
+    assert_eq!(standing_in(&state.borrow()), Some(2), "up before the size");
+    lay_out_stand_in(&app, &state);
+    assert_eq!(state.borrow().develop.image_size, (8, 6), "the copy's size");
+    open_said(&app, &state, 2, (6000, 4000));
+    assert_eq!(
+        state.borrow().develop.image_size,
+        (6000, 4000),
+        "the frame's"
+    );
+    let line = app.get_placeholder_status();
+    assert!(
+        line.contains("6000"),
+        "the line says the frame's size: {line}"
+    );
+}
+
 /// A fit asked for while the frame stepped to develops is the view
 /// it lands at: the view carried from the frame left gives way.
 #[test]

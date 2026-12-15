@@ -1237,7 +1237,15 @@ pub(crate) fn start_placeholder(st: &mut State, app: &App, cell: usize) {
         // would keep its own from being asked when it comes round again.
         hold.full_asked.retain(|f| *f == cell);
     }
-    if row.is_none() || !placeholder::worth_it(st.path_of(cell)) {
+    let share = on_a_share(&st.views.library, st.path_of(cell));
+    let worth_it = placeholder::worth_it(st.path_of(cell));
+    if row.is_none() && worth_it && share {
+        // Hidden by the filter, with no window to stand in from: on a
+        // share it waits empty, not under the picture before.
+        wait_bare(st, app, cell);
+        return;
+    }
+    if row.is_none() || !worth_it {
         // Nothing to stand in with, and nothing worth standing in
         // for: what is on screen stays until the develop lands.
         drop_placeholder(st, app);
@@ -1258,12 +1266,13 @@ pub(crate) fn start_placeholder(st: &mut State, app: &App, cell: usize) {
     let held = hold
         .cache
         .get(cell)
-        .is_some_and(|p| (!p.camera_only || !edited) && !(whole && p.cut));
+        .is_some_and(|p| stands_for_frame(p, edited, whole));
     // A frame whose decode came back with nothing is not asked for
     // again: there is no camera JPEG in that cell, and every select
     // would pay a decode to be told so. The record goes when the
     // folder does.
     let none_in_it = hold.failed.contains_key(&cell);
+    let no_local = hold.no_local.contains(&cell);
     let path = st.path_of(cell).clone();
     if held {
         // Already decoded: up on the next frame, no thread needed, and
@@ -1287,31 +1296,129 @@ pub(crate) fn start_placeholder(st: &mut State, app: &App, cell: usize) {
         placeholder_arrived(st, app, cell);
         return;
     }
-    // Whatever camera picture is on screen stays there until this
-    // frame's own is in hand.
-    let showing = st.culling.placeholder.as_ref().and_then(|w| w.showing);
-    st.culling.placeholder = Some(placeholder::Wait::asked(
-        cell,
-        st.develop.generation,
-        showing,
-    ));
-    if none_in_it {
-        drop_placeholder(st, app);
+    // Under a network mount its local preview goes ahead of the file,
+    // as Cull's loupe asks it (`cull::source_for`): it is in hand long
+    // before the camera's JPEG has come over the share.
+    let plan = loupe_plan(st, cell);
+    let local = plan.preview.as_ref().filter(|_| !no_local).cloned();
+    // A share frame whose file is known to have no picture still has
+    // its local preview to ask.
+    if none_in_it && !(share && local.is_some()) {
+        if share {
+            wait_bare(st, app, cell);
+        } else {
+            drop_placeholder(st, app);
+        }
         return;
     }
-    st.culling.prefetch.want(vec![
-        // The frame's own want, version and all: the delivery is
-        // checked against the cell's key, and a version's picture
-        // asked as its file's would be dropped there.
-        cull::Want::of_file(cell, path.clone(), size)
-            .of_version(st.cells[cell].version.clone())
-            .with_picture(companion_picture(&st.views.companions, &path))
-            .whole(whole),
-    ]);
+    // Whatever camera picture is on screen stays there until this
+    // frame's own is in hand. On a share only while its local preview
+    // is on its way: the read over the share itself is waited on
+    // empty (`waits_bare`).
+    let showing = st
+        .culling
+        .placeholder
+        .as_ref()
+        .and_then(|w| w.showing)
+        .filter(|_| !share || local.is_some());
+    let mut wait = placeholder::Wait::asked(cell, st.develop.generation, showing);
+    wait.local = local.is_some();
+    st.culling.placeholder = Some(wait);
+    // The frame's own wants, version and all: the delivery is checked
+    // against the cell's key, and a version's picture asked as its
+    // file's would be dropped there.
+    let version = st.cells[cell].version.clone();
+    let mut wants = Vec::new();
+    if let Some(key) = local {
+        wants.push(
+            cull::Want::local(cell, path.clone(), size, key)
+                .of_version(version.clone())
+                .whole(whole),
+        );
+    }
+    if plan.file && !none_in_it {
+        wants.push(
+            cull::Want::of_file(cell, path.clone(), size)
+                .of_version(version)
+                .with_picture(companion_picture(&st.views.companions, &path))
+                .whole(whole),
+        );
+    }
+    st.culling.prefetch.want(wants);
     // The frame before this one may have gone with the window — a
     // jump across the folder — and then there is nothing standing in
-    // and the developed picture is what shows.
-    show_overlays(st, app, standing_in(st).is_some());
+    // and the developed picture is what shows, or on a share nothing.
+    // The line said over a picture of another frame goes with it.
+    if standing_in(st).is_none() {
+        app.set_placeholder_status("".into());
+    }
+    show_overlays(st, app, standing_in(st).is_some() || waits_bare(st));
+}
+
+/// Frame `cell` under a network mount waited on empty: no picture of
+/// another frame carried, and none of its own on its way here.
+fn wait_bare(st: &mut State, app: &App, cell: usize) {
+    st.culling.placeholder = Some(placeholder::Wait::asked(cell, st.develop.generation, None));
+    app.set_placeholder_status("".into());
+    show_overlays(st, app, standing_in(st).is_some() || waits_bare(st));
+}
+
+/// The open frame under a network mount, waited on with nothing of its
+/// own in hand and no local preview of it to come: the viewport draws
+/// it empty, as Cull's loupe draws a frame whose picture is still to
+/// come, and not the picture of the frame before under this one's name
+/// for the whole read over the share. While the local preview is on its
+/// way the picture before stays, as it does on a local disk for the
+/// moment the frame's own takes to decode (`placeholder::Wait::local`).
+pub(crate) fn waits_bare(st: &State) -> bool {
+    let Some(c) = st.current else {
+        return false;
+    };
+    st.culling.cull.is_none()
+        && st
+            .culling
+            .placeholder
+            .as_ref()
+            .is_some_and(|w| w.file == c && !w.local)
+        && standing_in(st) != Some(c)
+        && on_a_share(&st.views.library, st.path_of(c))
+}
+
+/// Whether `preview` may stand in for its frame's develop: not a
+/// camera picture Cull asked for alone over an `edited` frame, which
+/// stands in with its edit's, nor one cut to the camera's frame where
+/// the frame's own crop wants the `whole` picture.
+fn stands_for_frame(preview: &cull::Preview, edited: bool, whole: bool) -> bool {
+    (!preview.camera_only || !edited) && !(whole && preview.cut)
+}
+
+/// The open frame's wait, for frame `cell`, already up: its picture
+/// stands in, as the pick's read put it there. An open on the read's
+/// landing keeps it, and the view on it, rather than putting it up
+/// again, as long as the sidecar read leaves it a picture that may
+/// stand in (`start_placeholder`'s test); it now waits on the develop
+/// of `generation`.
+pub(crate) fn keep_wait(st: &mut State, cell: usize, generation: u64) -> bool {
+    let up = st.culling.cull.is_none()
+        && st
+            .culling
+            .placeholder
+            .as_ref()
+            .is_some_and(|w| w.file == cell && w.up());
+    let (edited, whole) = (crate::edited::held_edited(st, cell), crop_stored(st, cell));
+    let stands = st
+        .culling
+        .hold
+        .as_ref()
+        .and_then(|h| h.cache.best(cell))
+        .is_some_and(|p| stands_for_frame(p, edited, whole));
+    match st.culling.placeholder.as_mut() {
+        Some(w) if up && stands => {
+            w.generation = generation;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Whether `preview` is the camera's own JPEG, in the raw or beside it:
@@ -1520,28 +1627,15 @@ pub(crate) fn stood_view(st: &State, generation: u64) -> Option<crate::owners::S
 /// (`viewport::leaving`) goes on the picture, and into the develop
 /// from it as a zoom chosen there does (`stood_view`).
 fn placeholder_arrived(st: &mut State, app: &App, cell: usize) {
-    let Some(preview) = st.culling.hold.as_ref().and_then(|h| h.cache.best(cell)) else {
+    if st
+        .culling
+        .hold
+        .as_ref()
+        .and_then(|h| h.cache.best(cell))
+        .is_none()
+    {
         return;
-    };
-    let (turns, flip) = thumb_turns_of(&st.sidecars, &st.from_row, &st.cells, cell, app, true);
-    let plane = Geometry {
-        turns,
-        flip,
-        ..Geometry::default()
     }
-    .plane_size(preview.source.0 as f32, preview.source.1 as f32);
-    let (small, local, own) = (preview.small(), preview.origin(), preview.own_size());
-    // The edit's picture says the frame's size, as `cull_frame` will.
-    let shown = match stands_for(st, app, cell) {
-        Some(s) => Geometry {
-            turns,
-            flip,
-            ..Geometry::default()
-        }
-        .plane_size(s.0 as f32, s.1 as f32),
-        None => plane,
-    };
-    let shown = (shown.0.round() as u32, shown.1.round() as u32);
     // `--snapshot-placeholder` with `--zoom` keeps the zoom on the
     // frame it steps to, for a capture of a stand-in zoomed in.
     let captured = st.launch.snapshot_placeholder && st.develop.zoom > 0.0;
@@ -1555,10 +1649,35 @@ fn placeholder_arrived(st: &mut State, app: &App, cell: usize) {
         st.develop.zoom = 0.0;
     }
     st.develop.image_size = (0, 0);
-    say_placeholder(app, shown, small, local, (st.develop.zoom, own));
+    say_standing(st, app, cell);
     show_overlays(st, app, true);
     ask_full_stand_in(st, cell);
     app.window().request_redraw();
+}
+
+/// The line for the picture of `cell` standing in: the camera's named
+/// by its own size, the edit's by the frame's once the open has said
+/// it (`stands_for`), as `cull_frame` names them, at the zoom on it.
+fn say_standing(st: &State, app: &App, cell: usize) {
+    let Some(preview) = st.culling.hold.as_ref().and_then(|h| h.cache.best(cell)) else {
+        return;
+    };
+    let (turns, flip) = thumb_turns_of(&st.sidecars, &st.from_row, &st.cells, cell, app, true);
+    let geometry = Geometry {
+        turns,
+        flip,
+        ..Geometry::default()
+    };
+    let (w, h) = stands_for(st, app, cell).unwrap_or(preview.source);
+    let shown = geometry.plane_size(w as f32, h as f32);
+    let shown = (shown.0.round() as u32, shown.1.round() as u32);
+    say_placeholder(
+        app,
+        shown,
+        preview.small(),
+        preview.origin(),
+        (st.develop.zoom, preview.own_size()),
+    );
 }
 
 /// The size the edit's picture of `cell` stands for, in that
@@ -1704,7 +1823,10 @@ fn opened_size(st: &State, cell: usize) -> Option<Option<(u32, u32)>> {
 /// would stand at its own 2048 px and grow when the size came. The
 /// picture on screen stays meanwhile, as it does for a decode.
 fn waits_for_size(st: &State, app: &App, cell: usize) -> bool {
-    if opened_size(st, cell).is_some() {
+    // On a share the size comes with an open over the share: the
+    // frame's own picture goes up now, and is resized when it comes
+    // (`size_opened`).
+    if opened_size(st, cell).is_some() || on_a_share(&st.views.library, st.path_of(cell)) {
         return false;
     }
     let (w, h) = if let Some(preview) = edit_copy(st, cell) {
@@ -2062,6 +2184,8 @@ fn resize_standing(st: &mut State, app: &App, cell: usize) {
     }
     st.develop.image_size = size;
     st.develop.centered_in = size;
+    // Its line says the size it is drawn as now, not the copy's.
+    say_standing(st, app, cell);
     app.window().request_redraw();
 }
 
@@ -2299,7 +2423,20 @@ pub(crate) fn deliver_preview(app: &App, loaded: cull::Loaded) {
             .as_ref()
             .is_some_and(|w| w.file == file && !w.up())
     {
-        drop_placeholder(st, app);
+        // On a share the wait stays until the develop, empty from now:
+        // the local preview brought nothing, the file may still come
+        // over the share, and the picture before is not this frame's
+        // (`waits_bare`).
+        if on_a_share(&st.views.library, &path) {
+            if let Some(w) = st.culling.placeholder.as_mut() {
+                w.local = false;
+                w.showing = None;
+            }
+            app.set_placeholder_status("".into());
+            show_overlays(st, app, true);
+        } else {
+            drop_placeholder(st, app);
+        }
     }
 }
 
@@ -2357,9 +2494,10 @@ pub(crate) fn cull_frame(st: &mut State, app: &App, state: &Rc<Shared>) {
 /// Whether the viewport draws the culling loupe's picture (the camera's
 /// or the edit's) rather than the develop: in Cull and the lightbox's
 /// loupe, and while the camera's picture stands in for a develop
-/// (`startup::land_pending`'s choice).
+/// (`startup::land_pending`'s choice), or while it draws a pick on a
+/// share empty ([`waits_bare`]).
 pub(crate) fn loupe_draws(st: &State) -> bool {
-    st.culling.cull.is_some() || standing_in(st).is_some()
+    st.culling.cull.is_some() || standing_in(st).is_some() || waits_bare(st)
 }
 
 /// Where the camera focused on the frame the loupe draws, in the
