@@ -1298,13 +1298,13 @@ pub(crate) mod tests {
         let button = slint.split("parts-button := PanelButton {").nth(1).unwrap();
         assert!(button.contains("text: @tr(\"People\");"));
         assert!(button.contains("users-round.svg"));
-        let first = button.split("Menu {").nth(1).unwrap();
-        let (top, rest) = first.split_once("MenuSeparator").unwrap();
-        assert_eq!(top.matches("MenuItem").count(), 1, "{top}");
+        let first = button.split("PopMenu {").nth(1).unwrap();
+        let (top, rest) = first.split_once("PopLine").unwrap();
+        assert_eq!(top.matches("PopItem").count(), 1, "{top}");
         assert!(top.contains("add-part(\"Whole person\""));
-        let group = rest.split("MenuItem").nth(1).unwrap();
+        let group = rest.split("PopItem").nth(1).unwrap();
         assert!(
-            group.contains("title: @tr(\"Face\"); enabled: false"),
+            group.contains("text: @tr(\"Face\"); enabled: false"),
             "{group}"
         );
     }

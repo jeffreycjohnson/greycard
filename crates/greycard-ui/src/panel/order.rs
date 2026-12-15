@@ -10,9 +10,11 @@
 //! The Masks tab shares Develop's order. The six sections a mask
 //! edits too (Light, Color, Curves, Mixer, Grading, and Tint) are one
 //! instance on both tabs and keep one place; MASK is the Masks tab's
-//! alone, and a mask's own white balance, Detail, and Grain stand
-//! where Develop's do. A section the tab on show does not have takes no room
-//! there, so each tab sees its own sections in the shared order.
+//! alone, and a mask's own white balance and Detail stand where
+//! Develop's do. A mask's Grain keeps the place the picture's had
+//! before it moved to the Effects tab, which has an order of its own.
+//! A section the tab on show does not have takes no room there, so
+//! each tab sees its own sections in the shared order.
 //!
 //! Library and the Loupe share the left pane's one model too, so that
 //! FOLDERS, theirs both, is one instance across a switch between them,
@@ -66,7 +68,8 @@ pub(crate) const VIEWS: &[View] = &[
         set: App::set_cull_order,
     },
     // Develop's and the Masks tab's: MASK first, which only the Masks
-    // tab shows, then Develop's in the order a photo is developed.
+    // tab shows, then Develop's in the order a photo is developed. Grain
+    // is a mask's alone here; the picture's is the Effects tab's.
     View {
         name: "develop",
         first: &[
@@ -86,10 +89,7 @@ pub(crate) const VIEWS: &[View] = &[
             "detail",
             "sharpen",
             "output-sharpen",
-            "vignette",
             "grain",
-            "effects",
-            "lens-blur",
             "proof",
             "monitor",
             "demosaic",
@@ -111,6 +111,33 @@ pub(crate) const VIEWS: &[View] = &[
         pane: "retouch",
         get: App::get_retouch_order,
         set: App::set_retouch_order,
+    },
+    // The Film tab's: the film simulation, one section for now. A saved
+    // Develop order from the first cut lists it there: `reconcile`
+    // drops it.
+    View {
+        name: "film",
+        first: &["film"],
+        pane: "film",
+        get: App::get_film_order,
+        set: App::set_film_order,
+    },
+    // A saved order from before the tab lists four of these under
+    // Develop: `reconcile` drops them there, and this view starts in
+    // its first order.
+    View {
+        name: "effects",
+        first: &[
+            "vignette",
+            "grain",
+            "bloom",
+            "halation",
+            "diffusion",
+            "lens-blur",
+        ],
+        pane: "effects",
+        get: App::get_effects_order,
+        set: App::set_effects_order,
     },
 ];
 

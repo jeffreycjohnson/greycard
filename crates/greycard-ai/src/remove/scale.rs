@@ -14,22 +14,39 @@ use super::MAX;
 use crate::image::Rgbf;
 use crate::runtime::{Error, Result};
 
-/// The most a window is taken down by for the remove: past it, a side
-/// of more than four times [`MAX`], LaMa's tiles make the fill.
+/// How much finer than the remove LaMa must see a window to make its
+/// fill instead ([`takes`]), and the most a window is taken down by to
+/// run at 512 rather than [`MAX`].
 pub const FACTOR: usize = 4;
 
 /// How far a window of `width` × `height` is taken down for the
-/// remove: 1 when it fits [`MAX`], its longer side over [`MAX`] up to
-/// [`FACTOR`], and `None` past that or for nothing.
+/// remove: 1 when it fits [`MAX`], else its longer side over [`MAX`],
+/// however large; `None` for nothing.
 pub fn factor_for(width: usize, height: usize) -> Option<f32> {
     let side = width.max(height);
-    if width == 0 || height == 0 || side > FACTOR * MAX {
+    if width == 0 || height == 0 {
         None
     } else if side <= MAX {
         Some(1.0)
     } else {
         Some(side as f32 / MAX as f32)
     }
+}
+
+/// Whether the remove makes the fill of a `width` × `height` window
+/// whose hole is `depth` deep ([`crate::fill::depth`]), rather than
+/// LaMa: unless LaMa would see the window more than [`FACTOR`] times
+/// finer than the remove, taken down to [`MAX`], does. A window up to
+/// [`FACTOR`] times [`MAX`] is always the remove's, as LaMa sees it at
+/// its own pixels at the finest; past that the remove still makes a
+/// wide hole, which LaMa would see coarser still ([`crate::fill::scale_for`]),
+/// and a long thin stroke is LaMa's, filled near its own pixels where
+/// the remove would see the stroke a pixel or two wide.
+pub fn takes(width: usize, height: usize, depth: f32) -> bool {
+    let Some(factor) = factor_for(width, height) else {
+        return false;
+    };
+    crate::fill::scale_for(depth) * factor <= FACTOR as f32
 }
 
 /// The size a `width` × `height` window is taken to so that its
@@ -301,10 +318,33 @@ mod tests {
         assert_eq!(factor_for(1500, 900), Some(1500.0 / 1024.0));
         assert_eq!(factor_for(900, 1500), Some(1500.0 / 1024.0));
         assert_eq!(factor_for(4096, 4096), Some(4.0));
-        assert_eq!(factor_for(4097, 100), None);
+        assert_eq!(factor_for(8192, 100), Some(8.0));
         assert_eq!(factor_for(0, 100), None);
         assert_eq!(scaled_size(1500, 900, MAX), (1024, 614));
         assert_eq!(scaled_size(4096, 3000, MAX), (1024, 750));
+    }
+
+    /// A window up to four times the remove's is its own whatever the
+    /// hole; past that a wide hole is still the remove's, and a long
+    /// thin stroke, which LaMa fills near its own pixels, is LaMa's.
+    #[test]
+    fn the_remove_takes_every_window_but_a_thin_stroke_past_four_times() {
+        let deep = crate::fill::DEPTH;
+        for (w, h) in [(1, 1), (1024, 600), (4096, 4096), (300, 4096)] {
+            assert!(takes(w, h, 1.0), "{w}x{h}");
+        }
+        // The owner's 102 MP frame: a window of 6928 x 4856 round a hole
+        // LaMa would see at 0.035; one of 15000 x 10000 on a 150 MP frame.
+        assert!(takes(6928, 4856, deep / 0.0352));
+        assert!(takes(15000, 10000, 4000.0));
+        // A wire across the frame, 30 px wide: LaMa at its own pixels.
+        assert!(!takes(8064, 96, 15.0));
+        assert!(!takes(4104, 96, 15.0));
+        // Past four times LaMa's view is the bar: at 8192 the remove
+        // sees an eighth, so LaMa takes a hole it sees at more than half.
+        assert!(takes(8192, 4000, 2.0 * deep));
+        assert!(!takes(8192, 4000, 1.9 * deep));
+        assert!(!takes(0, 100, 1.0));
     }
 
     /// A gradient with a hard edge, w × h, linear values.

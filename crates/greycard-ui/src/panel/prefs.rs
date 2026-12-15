@@ -1029,6 +1029,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             crate::panel::models::fetch_all(&mut state.borrow_mut(), &app);
         });
     }
+    // The film data's Download, in the Models category.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_film_data_fetch(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::film_data::fetch(&mut state.borrow_mut(), &app);
+            }
+        });
+    }
     // The models' folder, in the Models category: Choose..., Use
     // default, and the move's offer answered.
     {
@@ -1220,6 +1229,23 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if let Some(app) = app_weak.upgrade() {
                 actual_pixels_changed(&state.borrow(), &app);
             }
+        });
+    }
+    // The zoom kept between frames: kept as flipped. Turned off, a
+    // view on its way to the frame chosen is dropped, so the frame's
+    // picture opens as it would with the switch never on.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_keep_zoom_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let on = app.get_keep_zoom();
+            let mut st = state.borrow_mut();
+            if !on {
+                crate::panel::viewport::view_not_carried(&mut st);
+            }
+            keep(&st, |s| s.keep_zoom = on);
         });
     }
     // A raw's new edit with the lens section on or off: kept as

@@ -266,63 +266,110 @@ the drive is back.
 ## The filter
 
 The filter narrows what the grid and the filmstrip show. It sits in
-the grid's header, and in the **CULLING** section while you cull.
-Press **Ctrl+F** or **/** to type in it.
+the grid's header, and in the **CULLING** section while you cull. Its
+row reads **Filters**, then **Text**, **Attribute**, and **Metadata**,
+then the count, the saved filters, **Clear**, and **Sort**. Press
+**Ctrl+F** or **/** to type in it.
 
-### Chips
+- Click a name to turn its section on, and again to turn it off. Each
+  is on or off by itself; on together, they lie top to bottom: the
+  text field, the Attribute row, and the Metadata columns. greycard
+  remembers which are on.
+- A section turned off keeps filtering. Its name shows a dot while it
+  does, so a filter never hides behind one turned off.
+- In the **CULLING** section the same names sit under **Show**, with
+  the count and buttons on a row of their own. Its sections start off
+  each time, apart from the grid's, and stack: the Attribute groups a
+  line each, the Metadata columns one under another.
 
-- **Stars**: **Any**, **1+** up to **5**. Click **or more** to switch
-  to **exactly**, which shows only that rating.
-- **Flag**: **Pick**, **Reject** and **Unflagged**.
-- **Label**: the five colors and **No label**.
+The count says how many frames are shown, for example "120 of 640".
+**Clear** shows the whole folder again.
 
-Each chip shows how many frames it would leave. Chips in one group
-add up (Red or Green); different groups narrow each other (Red and
-3+). A chip that would leave nothing is dimmed.
-
-Under them are chips read from the cameras' data: **Camera**,
-**Lens**, **Style** (the camera's picture style), **Day**, and
-**Keyword**. They fill in once greycard has indexed the folder.
-Beside them is **Kind**, from the file's name: **Raw**, **JPEG**,
-**PNG** or **TIFF**, shown when the frames shown hold more than one. Keywords are added in the **METADATA** section (see
-[Keywords and a title](culling.md#keywords-a-title-and-a-place)) or brought
-in with a Lightroom catalog or an XMP.
-
-When the chips do not fit the row, it scrolls sideways: turn the
-mouse wheel over it, drag it, or hold Shift and turn the wheel.
-
-The count at the end of the row says how many frames are shown, for
-example "120 of 640". **Clear** shows the whole folder again.
-**Save...**, beside it, keeps the filter as a smart collection (see
-[Collections](#collections)).
-
-When a rating, flag or label key makes the frame fall outside the
+When a rating, flag, or label key makes the frame fall outside the
 filter, it leaves the view and the status line says why, such as
 "IMG_0001.CR3 rated 0 and hidden by the filter (1 star or more);
 Clear the filter to see it".
 
+### Saved filters
+
+The bookmark beside the filter saves it under a name you give. The
+dropdown next to it names the filter on show: **No filter**, a saved
+filter's name, or **Custom filter** once you change anything. Pick a
+saved filter from it to put it back on, or **No filter** to clear.
+
+The dropdown's menu also deletes the saved filter on show, and offers
+**Save as smart collection...**, which keeps the filter as a
+[smart collection](#smart-collections) instead.
+
+### Attribute
+
+- **Flag**: **Picked**, **Unflagged**, and **Rejected**.
+- **Rating**: five stars, with a **≥** / **=** button beside them.
+  Under **≥**, clicking a star shows that rating or higher (click it
+  again to clear). Click **≥** to switch to **=** to match only that
+  rating, or leave no star lit to show **Unrated** frames.
+- **Label**: the five colors and **No label**.
+- **Type**: **All**, **Raw**, **Not raw**, or one format such as
+  **JPEG**. It is the same choice as the **File type** column under
+  Metadata, and reads **Mixed** when that column holds a set the menu
+  has no name for.
+
+Controls in one group add up (Red or Green), and different groups
+narrow each other (Red and 3+). **Ctrl**+click a flag or label
+(**Cmd** on a Mac) to hold it out instead: the frames it names are
+hidden, and it is drawn red.
+
+### Metadata
+
+Metadata shows columns read from the cameras' data. At first they are
+**Date**, **Camera**, **Lens**, and **Keyword**. Each column lists
+**All** and then every value, with how many frames have it.
+
+- Click a value to show only it. Click it again to go back to **All**.
+- **Ctrl**+click a value (**Cmd** on a Mac) to add it to the values
+  picked, or take it off. Values in one column add up, and columns
+  narrow each other.
+- **Shift**+click a value to pick every value between it and the
+  last one picked.
+- **Alt**+click a value (**Option** on a Mac) to exclude it: matching
+  frames are hidden and the row is drawn red. **Alt**+click again to
+  undo.
+- **All** takes the column's picks and exclusions off.
+
+**Date** lists years, newest first. Click the triangle beside a year
+to show its months, and beside a month to show its days. A year or a
+month picked shows every photo taken in it.
+
+A column's counts are the frames the rest of the filter leaves, so
+they change as you tick values elsewhere.
+
+Click a column's name to show another facet in it: **Camera**,
+**Lens**, **File type** (**Raw**, **JPEG**, **PNG**, or **TIFF**, from
+the file's name), **Style** (the camera's picture style), **ISO**,
+**Focal length**, **Date**, or **Keyword**. The same menu has
+**Remove column**. **+** after the last column adds one, up to six.
+greycard remembers the columns you chose.
+
+The columns fill in once greycard has indexed the folder. Keywords are
+added in the **METADATA** section (see
+[Keywords and a title](culling.md#keywords-a-title-and-a-place)) or brought
+in with a Lightroom catalog or an XMP.
+
 ### ISO and focal length
 
-**ISO** and **Focal** are sliders with two ends. In the **CULLING**
-section they sit under the stars, flags, and labels; in the grid's
-header, under its top row. In both they are above the **Camera**,
-**Lens**, and **Day** rows. Each runs over the ISOs or focal lengths
-the folder's frames were shot at, every value one step apart however
-far apart the numbers are, with the low end's value on the left and
-the high end's on the right.
+In an **ISO** or **Focal length** column, a click picks a range.
 
-- Drag an end to narrow the range. The filter changes when you let go.
-- Double-click a slider to take in its whole range again.
-- From the filter's text field, press **Shift+Tab** in the CULLING
-  section, or **Tab** in the grid's header, to reach an end. The arrow
-  keys then step it one value at a time; the filter changes when you
-  let go of the key.
+- Click a value to show only that value.
+- **Shift**+click another value to stretch the range to it.
+- **Ctrl**+click values (**Cmd** on a Mac) to pick several that are
+  not side by side.
+- Click the value again, while it is the only one picked, to take the
+  range off. **All** takes it off too.
 
-A range set writes its terms into the text field (`iso>=400`,
-`focal<=70`), and terms you type there move the ends. A frame with no
-ISO or focal length in its data, such as a scan, is shown only while
-that slider covers its whole range. A slider is there once the folder
-has two values or more.
+A range writes its terms into the Text field (`iso>=400 iso<=1600`),
+and terms you type there show as the values picked. A frame with no
+ISO or focal length in its data, such as a scan, is hidden while a
+range is on.
 
 ### Typing
 
@@ -507,8 +554,9 @@ earlier, which leaves it alone rather than change it.
 
 ### Smart collections
 
-A **smart collection** is a saved filter. Set up the grid's filter,
-press **Save...** beside **Clear** and give it a name. It covers what
+A **smart collection** is a filter kept as a collection. Set up the
+grid's filter, choose **Save as smart collection...** from the saved
+filters' dropdown and give it a name. It covers what
 you were looking at: a root, a folder with the folders inside it, or
 every root, and the sheet says which before you save.
 

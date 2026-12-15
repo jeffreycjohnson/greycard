@@ -185,6 +185,18 @@ pub struct Ai {
     /// again and runs at 512 where 1024 is still short
     /// ([`Ai::room_for_remove`]).
     due_at_512: HashMap<u64, (Patch, Window)>,
+    /// Removals past four times the remove's side ([`fill::past_four`])
+    /// LaMa makes in this process, by patch id, with the patch and its
+    /// window: the remove failed on it, or the card was short of it when
+    /// asked. Made by LaMa, as before the remove took such windows, and
+    /// not asked of the remove again until the file is opened again.
+    lama_past_four: HashMap<u64, (Patch, Window)>,
+    /// LaMa's fills read from disk for removals past four times the
+    /// remove's side, which the remove now makes here
+    /// ([`Ai::fill_from_disk`]): shown while it makes them
+    /// ([`Ai::stand_in`]), and served where the card is short of it
+    /// when asked, so nothing is made again for it.
+    superseded: HashMap<(u64, u32), FillMade>,
     /// Whether a removal at 1024 short of the card runs at 512 at once
     /// ([`Ai::set_fill_fallback`]).
     fill_fallback: bool,
@@ -326,6 +338,10 @@ pub struct Ai {
     /// fails as a model that will not load fails, not remembered.
     #[cfg(any(test, feature = "testing"))]
     pub fill_by_test: Option<f32>,
+    /// Whether the adapter's shaders take 16-bit floats, as a test has
+    /// it, in place of the adapter's answer; `None` asks the adapter.
+    #[cfg(any(test, feature = "testing"))]
+    pub f16_by_test: Option<bool>,
     /// The card's free memory as a test has it, in bytes, in place of
     /// the backend's answer; `None` leaves it not known.
     #[cfg(any(test, feature = "testing"))]
@@ -528,6 +544,8 @@ impl Ai {
             refused: HashMap::new(),
             short_at_1024: HashMap::new(),
             due_at_512: HashMap::new(),
+            lama_past_four: HashMap::new(),
+            superseded: HashMap::new(),
             fill_fallback: false,
             preview: None,
             own_curve: None,
@@ -578,6 +596,8 @@ impl Ai {
             scene_runs: 0,
             #[cfg(any(test, feature = "testing"))]
             fill_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            f16_by_test: None,
             #[cfg(any(test, feature = "testing"))]
             free_memory_by_test: None,
             #[cfg(any(test, feature = "testing"))]
@@ -732,6 +752,8 @@ impl Ai {
         self.refused.clear();
         self.short_at_1024.clear();
         self.due_at_512.clear();
+        self.lama_past_four.clear();
+        self.superseded.clear();
         self.preview = None;
         self.own_curve = None;
         self.embedding = None;

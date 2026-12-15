@@ -81,6 +81,12 @@ pub struct Settings {
     /// block, at whole zooms only (`magnify::blocked`); off by
     /// default, when it is smooth. Written as the switch is flipped.
     pub actual_pixels: bool,
+    /// Whether a frame chosen keeps the zoom of the frame left, in
+    /// Develop and in Cull's loupe, on the frame's own place from
+    /// earlier in the session or else the same spot of the frame
+    /// (`viewport::leaving`). Off by default, when Develop opens each
+    /// frame fitted. Written as the switch is flipped.
+    pub keep_zoom: bool,
     /// The panel's sections folded away, by the names the panel
     /// keeps them under.
     pub collapsed: Vec<String>,
@@ -227,6 +233,25 @@ pub struct Settings {
     /// is flipped.
     #[serde(default = "on", deserialize_with = "bool_on_leniently")]
     pub filter_bar: bool,
+    /// Library filter Metadata columns from left to right, stored by facet
+    /// field name (e.g. `"camera"`); empty means the default four. Unknown
+    /// fields are skipped when reading. Updated when a column is changed,
+    /// added, or removed.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "strings_leniently"
+    )]
+    pub filter_columns: Vec<String>,
+    /// Which of the grid's filter sections are open ("text",
+    /// "attribute", "metadata"); empty by default, so all three start
+    /// shut. Written as a section's tab is toggled.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "strings_leniently"
+    )]
+    pub filter_tabs: Vec<String>,
     /// Whether a folder chosen in a root's tree in the left pane opens
     /// with the frames of the folders under it too, or only its own.
     /// Off by default: a folder's own frames are the cheap way into a
@@ -494,6 +519,30 @@ where
     }
 }
 
+/// A list of strings in a file edited by hand: its strings in order,
+/// anything else in it left out; anything but a list reads as empty.
+fn strings_leniently<'de, D>(d: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Array(list) => Ok(list
+            .into_iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => Some(s),
+                other => {
+                    tracing::warn!("settings: {other} is not a string; left out");
+                    None
+                }
+            })
+            .collect()),
+        other => {
+            tracing::warn!("settings: {other} is not a list; empty");
+            Ok(Vec::new())
+        }
+    }
+}
+
 /// The Edit in apps of a file edited by hand or written by an earlier
 /// build: a list's apps kept in order (`EditInApp::from_value`: a path,
 /// or an object naming what the app takes), each app once (by
@@ -711,15 +760,15 @@ pub fn start_listing<T>(
     }
 }
 
-/// Whether `dir` holds a folder that is not hidden (no dot to its
-/// name). The listing stops at the first; one that cannot be read
-/// holds none.
+/// Whether `dir` holds a folder a walk goes into: not hidden (no dot
+/// to its name) and not another program's package. The listing stops
+/// at the first; one that cannot be read holds none.
 fn holds_folders(dir: &std::path::Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
     entries.flatten().any(|e| {
-        !e.file_name().to_string_lossy().starts_with('.')
+        !greycard_core::decode::is_passed_over(std::path::Path::new(&e.file_name()))
             && e.file_type()
                 .is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir()))
     })
@@ -851,6 +900,7 @@ impl Default for Settings {
             canvas_color: crate::render::CANVAS_NAMES[0].into(),
             mat: false,
             actual_pixels: false,
+            keep_zoom: false,
             collapsed: Vec::new(),
             section_orders: Default::default(),
             shares: Default::default(),
@@ -880,6 +930,8 @@ impl Default for Settings {
             start_folder: String::new(),
             start_view: START_VIEWS[0].into(),
             filter_bar: true,
+            filter_columns: Vec::new(),
+            filter_tabs: Vec::new(),
             folder_tree_subfolders: false,
             profiles_all_cameras: false,
             thumb_cache_mb: greycard_library::thumbs::DEFAULT_CAP / (1024 * 1024),
@@ -1365,6 +1417,25 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// The switch to keep the zoom between frames round-trips through
+    /// the file, and a file from before it reads off, each frame opening
+    /// fitted.
+    #[test]
+    fn the_keep_zoom_switch_round_trips() {
+        let dir = crate::testing::scratch_dir("settings-keep-zoom");
+        let file = dir.join("settings.json");
+        let mine = Settings {
+            keep_zoom: true,
+            ..Settings::default()
+        };
+        mine.save_to(&file);
+        assert!(Settings::load_from(&file).keep_zoom);
+        assert!(!Settings::default().keep_zoom);
+        let read: Settings = serde_json::from_str(r#"{"ui_scale": 150}"#).unwrap();
+        assert!(!read.keep_zoom);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// A good file changed keeps every field it held.
     #[test]
     fn a_change_keeps_the_rest_of_a_good_file() {
@@ -1471,6 +1542,7 @@ mod tests {
             canvas_color: "Mid grey".into(),
             mat: true,
             actual_pixels: true,
+            keep_zoom: true,
             collapsed: vec!["grain".into(), "demosaic".into()],
             section_orders: Default::default(),
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),
@@ -1512,6 +1584,8 @@ mod tests {
             start_folder: "~/Pictures/start".into(),
             start_view: "Library".into(),
             filter_bar: false,
+            filter_columns: vec!["iso".into(), "camera".into()],
+            filter_tabs: vec!["attribute".into(), "metadata".into()],
             folder_tree_subfolders: true,
             profiles_all_cameras: true,
             thumb_cache_mb: 1024,

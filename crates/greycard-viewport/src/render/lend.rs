@@ -132,6 +132,10 @@ impl Renderer {
         if self.wide_mean.release() {
             freed.push(("the black and white's mean", wide));
         }
+        let grain = self.grain_field.bytes();
+        if self.grain_field.release() {
+            freed.push(("the grain past 1:1", grain));
+        }
         // Dropped textures are freed once the device is done with them.
         if let Err(e) = crate::lost::poll(&self.device, gpu::PollType::wait_indefinitely()) {
             tracing::warn!("viewport: after lending the pictures: {e}");

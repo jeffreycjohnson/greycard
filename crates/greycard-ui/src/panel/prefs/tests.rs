@@ -798,17 +798,20 @@ fn the_filter_bar_switch_hides_the_bar_in_the_grid_and_in_culling() {
         tip: TIP.into(),
         ..Default::default()
     });
-    // "Save..." is the grid's bar's alone; the Sort button is the
-    // bar's, and the header's top row's while the bar is away.
+    // The saved filters are the bar's, gone with it; the Sort button
+    // is the bar's, and the header's top row's while the bar is away.
     app.set_grid_open(true);
-    let grid_on = crate::testing::count_id(&app, "FilterBar::save-button");
+    let grid_on = crate::testing::count_id(&app, "FilterPresets::preset-drop");
     assert_eq!(grid_on, 1);
     assert_eq!(crate::testing::count_id(&app, SORT), 1);
     assert_eq!(crate::testing::label_of(&app, SORT), TIP);
     let (bar_sort, _) = crate::testing::by_id(&app, SORT);
     app.set_filter_bar(false);
     app.invoke_filter_bar_changed();
-    assert_eq!(crate::testing::count_id(&app, "FilterBar::save-button"), 0);
+    assert_eq!(
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        0
+    );
     assert_eq!(crate::testing::count_id(&app, SORT), 1, "Sort stays");
     assert_eq!(crate::testing::label_of(&app, SORT), TIP);
     let (row_sort, _) = crate::testing::by_id(&app, SORT);
@@ -819,17 +822,20 @@ fn the_filter_bar_switch_hides_the_bar_in_the_grid_and_in_culling() {
     );
     app.set_filter_bar(true);
     app.invoke_filter_bar_changed();
-    assert_eq!(crate::testing::count_id(&app, "FilterBar::save-button"), 1);
+    assert_eq!(
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        1
+    );
     assert_eq!(crate::testing::count_id(&app, SORT), 1);
     // Culling's section, with its "Show" over a stacked bar.
     app.set_grid_open(false);
     app.set_panel_tab(crate::panel::cull::CULL_TAB.into());
-    let cull_on = crate::testing::count_id(&app, "FilterBar::stars-caption");
-    assert!(cull_on >= 1, "the stacked bar's Stars");
+    let cull_on = crate::testing::count_id(&app, "FilterBar::stacked-text-tab");
+    assert!(cull_on >= 1, "the stacked bar's Text tab");
     app.set_filter_bar(false);
     app.invoke_filter_bar_changed();
     assert_eq!(
-        crate::testing::count_id(&app, "FilterBar::stars-caption"),
+        crate::testing::count_id(&app, "FilterBar::stacked-text-tab"),
         cull_on - 1
     );
     assert!(

@@ -1,5 +1,4 @@
-//! Full screen, from F11 or the zoom menu, and back to the window as
-//! it was.
+//! Full screen, from F11, and back to the window as it was.
 //!
 //! Slint hands the toggle to winit, which on leaving puts the window
 //! back where and how large it was: on Windows the placement saved on

@@ -598,8 +598,8 @@ mod tests {
         assert!(button.contains("text: @tr(\"Landscape\");"));
         assert!(button.contains("mountain.svg"));
         assert!(button.contains("root.find-landscape(root.shape-mode)"));
-        let menu = button.split("Menu {").nth(1).unwrap();
-        assert!(menu.contains("for offer[i] in root.landscape-offers: MenuItem"));
+        let menu = button.split("PopMenu {").nth(1).unwrap();
+        assert!(menu.contains("for offer[i] in root.landscape-offers: PopItem"));
         assert!(menu.contains("root.add-landscape(root.landscape-kinds[i])"));
     }
 

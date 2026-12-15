@@ -4,6 +4,7 @@
 // row that adds another to it, the first of those sections.
 
 
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, LabelColumn } from "../theme.slint";
 import { Tips, TipArea, Section, EditSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, ButtonKeys, TextField, MaskModels } from "../controls.slint";
 
@@ -49,7 +50,7 @@ export component AdjustmentsList inherits Section {
         if (i == 0 && !root.mask-held) { return; }
         root.focus-keys();
         root.menu-row = i;
-        menu.show({ x: x - frame.absolute-position.x, y: y - frame.absolute-position.y });
+        menu.open(x - frame.absolute-position.x, y - frame.absolute-position.y);
     }
 
     // The height between the panel's tab bar and its footer. How many
@@ -115,29 +116,26 @@ export component AdjustmentsList inherits Section {
         border-width: 1px;
         border-color: Theme.border;
         height: min(rows.preferred-height, root.max-rows * root.pitch) + 2px;
-        menu := ContextMenuArea {
+        menu := PopMenu {
             x: 0;
             y: 0;
             width: 0px;
             height: 0px;
-            enabled: false;
-            Menu {
-                if root.menu-row > 0: MenuItem {
-                    title: @tr("Duplicate mask");
-                    activated => { root.duplicate-mask(root.menu-row - 1); root.menu-done(); }
-                }
-                if root.menu-row > 0: MenuItem {
-                    title: @tr("Copy mask");
-                    activated => { root.copy-mask(root.menu-row - 1); root.menu-done(); }
-                }
-                if root.menu-row > 0: MenuItem {
-                    title: @tr("Copy masks");
-                    activated => { root.copy-masks(); root.menu-done(); }
-                }
-                if root.mask-held: MenuItem {
-                    title: @tr("Paste mask");
-                    activated => { root.paste-mask(); root.menu-done(); }
-                }
+            if root.menu-row > 0: PopItem {
+                text: @tr("Duplicate mask");
+                activated => { root.duplicate-mask(root.menu-row - 1); root.menu-done(); }
+            }
+            if root.menu-row > 0: PopItem {
+                text: @tr("Copy mask");
+                activated => { root.copy-mask(root.menu-row - 1); root.menu-done(); }
+            }
+            if root.menu-row > 0: PopItem {
+                text: @tr("Copy masks");
+                activated => { root.copy-masks(); root.menu-done(); }
+            }
+            if root.mask-held: PopItem {
+                text: @tr("Paste mask");
+                activated => { root.paste-mask(); root.menu-done(); }
             }
         }
         list := ScrollPane {
@@ -159,8 +157,8 @@ export component AdjustmentsList inherits Section {
                     // Its key, for automation: its place, 0 Global.
                     accessible-id: i;
                     // A press while a menu is up is nothing, as a
-                    // click then only closes it: Slint's menu leaves
-                    // the window's other controls in reach.
+                    // click then only closes it: a menu leaves the
+                    // window's other controls in reach.
                     accessible-action-default => {
                         if (!root.menu-shown()) { root.target-changed(i); }
                     }
@@ -1139,9 +1137,8 @@ export component AdjustmentsSection inherits Section {
                             // Raised from Rust when the answer is in, and
                             // opened a turn later from a timer, not from a
                             // change handler: those run mid-update, even
-                            // inside a frame's draw, and a native menu
-                            // (macOS) runs its own loop while it is up.
-                            // Opened only if Rust still wants it then.
+                            // inside a frame's draw. Opened only if Rust
+                            // still wants it then.
                             Timer {
                                 interval: 1ms;
                                 running: root.landscape-menu-shown;
@@ -1149,7 +1146,7 @@ export component AdjustmentsSection inherits Section {
                                     root.landscape-menu-shown = false;
                                     if (root.landscape-menu-wanted()) {
                                         root.menu-opening();
-                                        landscape-menu.show({ x: 0, y: landscape-button.height });
+                                        landscape-menu.open(0, landscape-button.height);
                                     }
                                 }
                             }
@@ -1157,15 +1154,10 @@ export component AdjustmentsSection inherits Section {
                             icon: @image-url("../icons/mountain.svg");
                             fetches: MaskModels.sky-missing;
                             clicked => { root.find-landscape(root.shape-mode); }
-                            landscape-menu := ContextMenuArea {
-                                width: 0px;
-                                height: 0px;
-                                enabled: false;
-                                Menu {
-                                    for offer[i] in root.landscape-offers: MenuItem {
-                                        title: offer;
-                                        activated => { root.add-landscape(root.landscape-kinds[i]); }
-                                    }
+                            landscape-menu := PopMenu {
+                                for offer[i] in root.landscape-offers: PopItem {
+                                    text: offer;
+                                    activated => { root.add-landscape(root.landscape-kinds[i]); }
                                 }
                             }
                         }
@@ -1190,7 +1182,7 @@ export component AdjustmentsSection inherits Section {
                                 if (self.want) {
                                     root.parts-menu-shown = false;
                                     root.menu-opening();
-                                    parts-menu.show({ x: 0, y: self.height });
+                                    parts-menu.open(0, self.height);
                                 }
                             }
                             text: @tr("People");
@@ -1199,35 +1191,30 @@ export component AdjustmentsSection inherits Section {
                             primary: root.placing == "Part";
                             clicked => {
                                 root.menu-opening();
-                                parts-menu.show({ x: 0, y: self.height });
+                                parts-menu.open(0, self.height);
                             }
-                            parts-menu := ContextMenuArea {
-                                width: 0px;
-                                height: 0px;
-                                enabled: false;
-                                Menu {
-                                    MenuItem { title: @tr("Whole person"); activated => { root.add-part("Whole person", root.shape-mode); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: @tr("Face"); enabled: false; }
-                                    MenuItem { title: @tr("Face"); activated => { root.add-part("Face", root.shape-mode); } }
-                                    MenuItem { title: @tr("Facial skin"); activated => { root.add-part("Facial skin", root.shape-mode); } }
-                                    MenuItem { title: @tr("Eyebrows"); activated => { root.add-part("Eyebrows", root.shape-mode); } }
-                                    MenuItem { title: @tr("Eyes"); activated => { root.add-part("Eyes", root.shape-mode); } }
-                                    MenuItem { title: @tr("Iris"); activated => { root.add-part("Iris", root.shape-mode); } }
-                                    MenuItem { title: @tr("Lips"); activated => { root.add-part("Lips", root.shape-mode); } }
-                                    MenuItem { title: @tr("Teeth"); activated => { root.add-part("Teeth", root.shape-mode); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: @tr("Body"); enabled: false; }
-                                    MenuItem { title: @tr("Skin"); activated => { root.add-part("Skin", root.shape-mode); } }
-                                    MenuItem { title: @tr("Hair"); activated => { root.add-part("Hair", root.shape-mode); } }
-                                    MenuItem { title: @tr("Hands"); activated => { root.add-part("Hands", root.shape-mode); } }
-                                    MenuSeparator { }
-                                    MenuItem { title: @tr("Clothing"); enabled: false; }
-                                    MenuItem { title: @tr("clothing" => "Top"); activated => { root.add-part("Top", root.shape-mode); } }
-                                    MenuItem { title: @tr("Bottoms"); activated => { root.add-part("Bottoms", root.shape-mode); } }
-                                    MenuItem { title: @tr("Shoes"); activated => { root.add-part("Shoes", root.shape-mode); } }
-                                    MenuItem { title: @tr("All clothing"); activated => { root.add-part("All clothing", root.shape-mode); } }
-                                }
+                            parts-menu := PopMenu {
+                                PopItem { text: @tr("Whole person"); activated => { root.add-part("Whole person", root.shape-mode); } }
+                                PopLine { }
+                                PopItem { text: @tr("Face"); enabled: false; }
+                                PopItem { text: @tr("Face"); activated => { root.add-part("Face", root.shape-mode); } }
+                                PopItem { text: @tr("Facial skin"); activated => { root.add-part("Facial skin", root.shape-mode); } }
+                                PopItem { text: @tr("Eyebrows"); activated => { root.add-part("Eyebrows", root.shape-mode); } }
+                                PopItem { text: @tr("Eyes"); activated => { root.add-part("Eyes", root.shape-mode); } }
+                                PopItem { text: @tr("Iris"); activated => { root.add-part("Iris", root.shape-mode); } }
+                                PopItem { text: @tr("Lips"); activated => { root.add-part("Lips", root.shape-mode); } }
+                                PopItem { text: @tr("Teeth"); activated => { root.add-part("Teeth", root.shape-mode); } }
+                                PopLine { }
+                                PopItem { text: @tr("Body"); enabled: false; }
+                                PopItem { text: @tr("Skin"); activated => { root.add-part("Skin", root.shape-mode); } }
+                                PopItem { text: @tr("Hair"); activated => { root.add-part("Hair", root.shape-mode); } }
+                                PopItem { text: @tr("Hands"); activated => { root.add-part("Hands", root.shape-mode); } }
+                                PopLine { }
+                                PopItem { text: @tr("Clothing"); enabled: false; }
+                                PopItem { text: @tr("clothing" => "Top"); activated => { root.add-part("Top", root.shape-mode); } }
+                                PopItem { text: @tr("Bottoms"); activated => { root.add-part("Bottoms", root.shape-mode); } }
+                                PopItem { text: @tr("Shoes"); activated => { root.add-part("Shoes", root.shape-mode); } }
+                                PopItem { text: @tr("All clothing"); activated => { root.add-part("All clothing", root.shape-mode); } }
                             }
                         }
                     }

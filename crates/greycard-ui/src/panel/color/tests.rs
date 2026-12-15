@@ -1545,13 +1545,16 @@ fn a_monochrome_frames_mask_white_balance_rests() {
         app,
         "WhiteBalanceSection::follow-global-toggle"
     ));
-    assert!(!control_enabled(app, "WhiteBalanceSection::neutral-button"));
+    assert!(!control_enabled(
+        app,
+        "WhiteBalanceSection::mask-neutral-button"
+    ));
     m.drag(TEMPERATURE);
     m.drag(TINT);
     m.double_click(TEMPERATURE);
     crate::testing::click_switch_by_id(app, "WhiteBalanceSection::follow-global-toggle");
     m.settle();
-    let (at, size) = crate::testing::by_id(app, "WhiteBalanceSection::neutral-button");
+    let (at, size) = crate::testing::by_id(app, "WhiteBalanceSection::mask-neutral-button");
     crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     crate::testing::press(app, "w");
     let folded = app.get_collapsed_wb();
@@ -1593,7 +1596,10 @@ fn a_monochrome_frames_mask_white_balance_rests() {
         app,
         "WhiteBalanceSection::follow-global-toggle"
     ));
-    assert!(control_enabled(app, "WhiteBalanceSection::neutral-button"));
+    assert!(control_enabled(
+        app,
+        "WhiteBalanceSection::mask-neutral-button"
+    ));
     let before = m.moved();
     m.drag(TEMPERATURE);
     assert_ne!(m.moved(), before);

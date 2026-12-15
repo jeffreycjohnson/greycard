@@ -47,3 +47,5 @@ naga.workspace = true
 # The render crate's test helpers (a camera profile, a scratch
 # folder's removal) and the CPU references the shader is held to.
 greycard-render = { path = "../greycard-render", features = ["testing"] }
+# Its check of a shader for what FXC will not compile.
+greycard-gpu = { path = "../greycard-gpu", features = ["testing"] }

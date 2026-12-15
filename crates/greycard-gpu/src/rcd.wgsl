@@ -264,12 +264,13 @@ fn rcd_rgb(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     if !is_green(x, y) {
-        var px = vec3<f32>(0.0);
-        let own = color(x, y);
-        px[own] = s(x, y);
-        px[1] = plane_c[i];
-        px[2u - own] = plane_d[i];
-        put_rgb(i, px);
+        // Red or blue at its own site, the other opposite, by a select:
+        // FXC cannot index a vector to write it outside a counted loop
+        // (issue 600).
+        let own = s(x, y);
+        let other = plane_d[i];
+        let red = color(x, y) == 0u;
+        put_rgb(i, vec3<f32>(select(other, own, red), plane_c[i], select(own, other, red)));
         return;
     }
     var px = vec3<f32>(0.0, s(x, y), 0.0);

@@ -832,9 +832,7 @@ mod tests {
             assert_eq!(packet.meta.title, "Dusk");
         }
         // The filter's keyword chip counts both.
-        let harbor = app
-            .global::<crate::FilterState>()
-            .get_facets()
+        let harbor = crate::library::facet_rows(&state.borrow())
             .iter()
             .flat_map(|row| row.chips.iter().collect::<Vec<_>>())
             .find(|c| c.text == "Harbor")

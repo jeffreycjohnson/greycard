@@ -948,3 +948,41 @@ fn lens_blur_measured() {
         out.data[out.data.len() / 2]
     );
 }
+
+/// The bilinear's tap at every pixel of a 100 MP frame's longer side, at
+/// every step to 64 (Amount 100 at 100 MP takes 22): the texel is the
+/// floor of `(2t + 1 - s) / 2s` held to the grid, exactly, as the old
+/// float division found it on a CPU, and the weight its remainder over
+/// `2s` within an ULP of 1 (two roundings), exact at a step that is a power of two.
+/// The GPU finds the same texel and the same weight's bits (one integer
+/// division and one product), so a strip never reads before its window.
+#[test]
+fn the_up_tap_is_the_exact_floor_and_its_remainder() {
+    for s in 1..=64usize {
+        for n in [1usize, 2, 3, 11648usize.div_ceil(s)] {
+            for t in 0..(n * s).min(11648) {
+                let (i, w) = up_tap(t, s, n);
+                let k = 2 * t as i64 + 1 - s as i64;
+                let two_s = 2 * s as i64;
+                let (want_i, want_m) = if k < 0 {
+                    (0, 0)
+                } else if (k / two_s) as usize + 1 >= n {
+                    (n - 1, 0)
+                } else {
+                    ((k / two_s) as usize, k % two_s)
+                };
+                assert_eq!(i, want_i, "t {t}, s {s}, n {n}");
+                let exact = want_m as f64 / two_s as f64;
+                assert!(
+                    (w as f64 - exact).abs() <= f32::EPSILON as f64,
+                    "t {t}, s {s}, n {n}: {w} against {exact}"
+                );
+                if s.is_power_of_two() {
+                    assert_eq!(w as f64, exact, "t {t}, s {s}");
+                }
+                let old = ((t as f32 + 0.5) / s as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+                assert_eq!(old as usize, i, "t {t}, s {s}, n {n}: the old float index");
+            }
+        }
+    }
+}

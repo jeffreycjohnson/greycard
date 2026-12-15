@@ -7,9 +7,9 @@ use greycard_core::develop::DevelopSettings;
 use greycard_core::develop::denoise::{DenoiseOptions, Strength};
 
 use crate::{
-    BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Effects, Geometry, Grading,
-    Lens, LensBlur, Light, Loader, LocalWhite, LookLut, Mask, Mixer, Noise, OutputSharpen, Result,
-    Sharpen, Tint, VERSION, WhiteBalance, grain, mask, migrate, retouch, vignette,
+    BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Effects, Film, Geometry,
+    Grading, Lens, LensBlur, Light, Loader, LocalWhite, LookLut, Mask, Mixer, Noise, OutputSharpen,
+    Result, Sharpen, Tint, VERSION, WhiteBalance, grain, mask, migrate, retouch, vignette,
 };
 
 /// A development, described.
@@ -95,6 +95,12 @@ pub struct Edit {
     /// before it is unchanged.
     #[serde(skip_serializing_if = "LensBlur::is_default")]
     pub lens_blur: LensBlur,
+    /// The film simulation, a negative printed on a paper, in the tone
+    /// curve's place, last in the develop. Off, and left out of a
+    /// sidecar, at its default, so every sidecar and develop key written
+    /// before it is unchanged.
+    #[serde(skip_serializing_if = "Film::is_default")]
+    pub film: Film,
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub demosaic: Demosaic,
     /// The learned highlight fill, by the name of the version the edit
@@ -683,6 +689,7 @@ impl Default for Edit {
             grain: grain::Grain::default(),
             effects: Effects::default(),
             lens_blur: LensBlur::default(),
+            film: Film::default(),
             adjustments: Vec::new(),
             demosaic: Demosaic::default(),
             highlight_fill: None,
@@ -859,6 +866,7 @@ pub fn overlay_changes(before: &Edit, touched: &Edit, onto: &Edit) -> Result<Edi
             );
             m.insert("effects".into(), serde_json::to_value(e.effects)?);
             m.insert("lens_blur".into(), serde_json::to_value(e.lens_blur)?);
+            m.insert("film".into(), serde_json::to_value(&e.film)?);
         }
         Ok(v)
     };
@@ -1490,6 +1498,16 @@ mod tests {
         assert_eq!(Edit::from_json(&json).unwrap(), blurred);
         blurred.lens_blur.focus = Some(0.42);
         assert_eq!(Edit::from_json(&blurred.to_json()).unwrap(), blurred);
+        // So is the film, off by default, its stocks and base as set.
+        assert!(!edit.to_json().contains("film"));
+        let mut filmed = edit.clone();
+        filmed.film.enabled = true;
+        filmed.film.negative = "kodak_portra_400".into();
+        filmed.film.paper = "kodak_portra_endura".into();
+        filmed.film.base = Some(-0.4);
+        let json = filmed.to_json();
+        assert!(json.contains("\"film\""), "{json}");
+        assert_eq!(Edit::from_json(&json).unwrap(), filmed);
         // An empty document is the default edit, made under the first
         // process, at the sharpen's twenty iterations an edit that
         // leaves them out has; unknown fields are ignored.

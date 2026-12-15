@@ -1165,6 +1165,100 @@ fn a_root_that_does_not_answer_costs_one_look_and_no_more_waits() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Let the looks `stuck_in_one_folder` holds go: the test is done.
+static FOLDER_LET_GO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct LetFolderGo;
+
+impl Drop for LetFolderGo {
+    fn drop(&mut self) {
+        FOLDER_LET_GO.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A folder's look on a share whose `/nas/stuck` never answers (until
+/// the test is done), and whose other folders answer at once.
+fn stuck_in_one_folder(path: &Path) -> bool {
+    if path.starts_with("/nas/stuck") {
+        while !FOLDER_LET_GO.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    true
+}
+
+/// Issue 615: a list's read looks at its folders together, so a folder
+/// that never answers holds the read one wait, and those beside it
+/// answer; asked of again and again it costs no wait and no thread more
+/// while its look is out. Its share's folders after it are not looked
+/// at, another mount's are, and a budget run out looks at nothing more.
+/// What is kept of the looks stays the size of the view.
+#[test]
+fn a_folder_that_never_answers_holds_a_read_one_wait_and_one_thread() {
+    let _go = LetFolderGo;
+    let checks = Checks::with(
+        stuck_in_one_folder,
+        Duration::from_secs(60),
+        Instant::now,
+        |p| {
+            if p.starts_with("/local") {
+                PathBuf::from("/local")
+            } else {
+                PathBuf::from("/nas")
+            }
+        },
+    );
+    let stuck = PathBuf::from("/nas/stuck");
+    let days: Vec<PathBuf> = (0..3)
+        .map(|i| PathBuf::from(format!("/nas/day{i}")))
+        .collect();
+    let mut paths = days.clone();
+    paths.push(stuck.clone());
+    let wait = Duration::from_secs(1);
+    let budget = Duration::from_secs(30);
+    let started = Instant::now();
+    let got = checks::answers_in(&checks, &paths, wait, budget);
+    assert!(started.elapsed() < 4 * wait, "one wait");
+    assert_eq!(got[&stuck], None);
+    assert!(days.iter().all(|d| got[d] == Some(true)), "{got:?}");
+    assert_eq!(checks.started.load(Ordering::Relaxed), 4);
+    for _ in 0..5 {
+        let started = Instant::now();
+        let got = checks::answers_in(&checks, std::slice::from_ref(&stuck), wait, budget);
+        assert!(started.elapsed() < wait, "no wait while its look is out");
+        assert_eq!(got[&stuck], None);
+    }
+    assert_eq!(checks.started.load(Ordering::Relaxed), 4, "no thread more");
+    // Forty folders behind it on its share, then a local disk's: its
+    // batch looked at, its share's after that not, the disk's still.
+    let local: Vec<PathBuf> = (0..3)
+        .map(|i| PathBuf::from(format!("/local/day{i}")))
+        .collect();
+    let many: Vec<PathBuf> = std::iter::once(stuck.clone())
+        .chain((0..40).map(|i| PathBuf::from(format!("/nas/more{i}"))))
+        .chain(local.iter().cloned())
+        .collect();
+    let started = Instant::now();
+    let got = checks::answers_in(&checks, &many, wait, budget);
+    assert!(started.elapsed() < 4 * wait, "one wait");
+    assert_eq!(got.len(), 44);
+    assert_eq!(checks.started.load(Ordering::Relaxed), 4 + 15 + 3);
+    assert_eq!(got.values().filter(|a| a.is_none()).count(), 1 + 25);
+    assert!(
+        (15..40).all(|i| got[&PathBuf::from(format!("/nas/more{i}"))].is_none()),
+        "the share's later folders are not looked at"
+    );
+    assert!(local.iter().all(|d| got[d] == Some(true)), "{got:?}");
+    // No budget left: nothing looked at.
+    let got = checks::answers_in(&checks, &days, wait, Duration::ZERO);
+    assert!(got.values().all(Option::is_none));
+    assert_eq!(checks.started.load(Ordering::Relaxed), 4 + 15 + 3);
+    // What is kept: the look still out, and the mounts of the folders
+    // the view still holds.
+    checks.forget_answered(&HashSet::from([local[0].clone()]));
+    assert_eq!(checks.kept(), (1, 2));
+}
+
 /// Whether the share of `stuck_while_away` is back, and when to let its
 /// stuck looks go (the test is done, [`Release`]).
 static BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

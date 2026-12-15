@@ -125,7 +125,9 @@ fn parse_shape(s: &str) -> Result<Vec<usize>, String> {
     Ok(dims)
 }
 
-#[cfg(test)]
+/// An array of half floats in the format, for the made pack
+/// ([`crate::testing`]) and the tests.
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn write_f16(shape: &[usize], values: &[f32]) -> Vec<u8> {
     let dims: Vec<String> = shape.iter().map(|d| d.to_string()).collect();
     let dims = if dims.len() == 1 {

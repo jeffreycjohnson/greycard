@@ -573,6 +573,7 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, path: &Path, was: Option<us
     let changed = was.unwrap_or(cull.compare) != up;
     cull.compare = up;
     cull.anchor = first;
+    cull.keep_pair(app, None);
     cull.note = note;
     cull.versions_of = (up > 1).then(|| path.to_path_buf());
     cull.stack_of = None;

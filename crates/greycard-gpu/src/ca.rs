@@ -122,7 +122,7 @@ const _: () =
 
 /// Expands `ca.wgsl` with unrolled per-site term generation, 12-thread
 /// row-major vote reductions for [`SPLIT_ROWS`], and 8-pixel interior blur steps.
-fn source() -> String {
+pub(crate) fn source() -> String {
     use std::fmt::Write;
     let sites = SPLIT_ROWS * 56;
     let constants = format!(

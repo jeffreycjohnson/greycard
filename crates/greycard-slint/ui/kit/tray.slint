@@ -1,0 +1,121 @@
+// A recessed tray and the items it holds: the filter's flag tray.
+
+import { Theme } from "../theme.slint";
+import { TipArea } from "tip.slint";
+
+/// A row of choices set into the bar, sunk below it, so we read them
+/// as one control of several settings rather than as loose buttons.
+export component RecessedTray inherits Rectangle {
+    in property <length> item-spacing: 2px;
+    in property <length> corner-radius: Theme.radius-md;
+
+    height: Theme.control-height;
+    border-radius: root.corner-radius;
+    background: Theme.base;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: root.item-spacing;
+        @children
+    }
+}
+
+/// One choice of a `RecessedTray`: words, a picture, or both, its count
+/// after them, lit while it is on and drawn red while it is held out.
+export component TrayItem inherits Rectangle {
+    in property <string> text: "";
+    in property <image> icon;
+    in property <length> icon-size: 13px;
+    in property <string> label: "";
+    in property <string> tip: "";
+    in property <bool> active: false;
+    /// Filled with the accent while on, rather than raised.
+    in property <bool> accent-active: false;
+    in property <bool> excluded: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    in property <bool> checkable: true;
+    /// The count after its words; none below zero.
+    in property <int> count: -1;
+    callback clicked();
+    /// A click, and whether Ctrl was down: Ctrl holds a choice out.
+    callback clicked-with-ctrl(bool);
+
+    border-radius: root.accent-active ? Theme.radius-md : Theme.radius-sm;
+    background: root.excluded ? Theme.danger-surface
+        : root.active ? (root.accent-active ? Theme.accent : Theme.raised)
+        : (ta.has-hover && root.enabled ? Theme.hover : (root.accent-active ? Theme.raised : transparent));
+    border-width: root.excluded ? 1px : (root.accent-active && !root.active ? 1px : 0px);
+    border-color: root.excluded ? Theme.warn-red : Theme.border-strong;
+    animate background { duration: Theme.quick; }
+
+    accessible-role: button;
+    accessible-label: root.label != "" ? root.label : root.text;
+    accessible-description: root.excluded ? @tr("excluded") : "";
+    accessible-checkable: root.checkable && !root.excluded;
+    accessible-checked: root.active;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+            root.clicked-with-ctrl(false);
+        }
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        padding-left: root.accent-active ? Theme.space-3 : 6px;
+        padding-right: root.accent-active ? Theme.space-3 : 6px;
+        if root.icon.width > 0: Image {
+            accessible-role: none;
+            source: root.icon;
+            colorize: !root.enabled ? Theme.text-muted
+                : root.excluded ? Theme.warn-red
+                : root.danger ? (root.active ? Theme.warn-red : Theme.danger-muted)
+                : root.active && root.accent-active ? Theme.on-accent
+                : root.active || ta.has-hover ? Theme.text
+                : Theme.text-secondary;
+            width: root.icon-size;
+            height: root.icon-size;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.text != "": Text {
+            accessible-role: none;
+            text: root.text;
+            color: !root.enabled ? Theme.text-muted
+                : root.excluded ? Theme.warn-red
+                : root.active && root.accent-active ? Theme.on-accent
+                : root.active || ta.has-hover ? Theme.text
+                : Theme.text-secondary;
+            font-size: root.accent-active ? Theme.font-sm : Theme.font-xs;
+            font-weight: root.active || root.accent-active ? Theme.weight-medium : Theme.weight-regular;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.count >= 0: Text {
+            accessible-role: none;
+            text: root.count;
+            color: Theme.text-muted;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TipArea {
+        property <bool> ctrl: false;
+        words: root.tip;
+        enabled: root.enabled || root.tip != "";
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        down(e) => {
+            self.ctrl = e.modifiers.control;
+        }
+        clicked => {
+            if (!root.enabled) { return; }
+            root.clicked();
+            root.clicked-with-ctrl(self.ctrl);
+        }
+    }
+}

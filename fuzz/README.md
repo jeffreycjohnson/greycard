@@ -25,11 +25,16 @@ crash.
 | `canon_modes`        | a CR3's maker note to the capture modes its decode reads     |
 | `camera_rating`      | a raw's head to the rating its camera wrote, and its stars   |
 | `maker_note_lens`    | a Panasonic's or an Olympus's maker note to its lens's name  |
+| `camera_frame`       | a raw's head to its camera frame: an ORF's, a DNG's mask     |
 
 The seeds in `corpus/<target>/seed-*` are taken from the crates' own
 tests and fixtures (`canon_modes`'s notes by the core's ignored
 `write_mode_seeds`, with `GREYCARD_MODES_SEEDS` naming the folder).
 What a run adds to a corpus is ignored by git.
+`camera_frame` has none committed: its seeds (a tiled mask and a
+striped one with a packet crop) are built by the core's ignored
+`write_camera_frame_seeds`, with `GREYCARD_FRAME_SEEDS` naming the
+folder, `corpus/camera_frame` to run from them.
 `dcp` has none: a camera profile is not ours to commit, so the target
 lays each input over a small profile it builds itself
 (`greycard_core::testing::dcp`). Without cargo-fuzz, the same checks

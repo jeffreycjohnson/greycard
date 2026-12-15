@@ -5,6 +5,7 @@
 // sections, bars and sheets are in panel/, one file a section, each
 // bound to the properties and callbacks below that it uses.
 
+import { PopMenu, PopItem, PopLine } from "kit/menu.slint";
 import { Palette } from "std-widgets.slint";
 import { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 // The theme's name, the label column, and the menus' fit are read on
@@ -22,9 +23,13 @@ import { PresetsSection, PresetWords } from "panel/presets.slint";
 export { PresetWords }
 import { WhiteBalanceSection, ColorSection, MixerSection, BlackWhiteSection, GradingSection, TintSection } from "panel/color.slint";
 import { CurvesSection } from "panel/curve.slint";
-import { LightSection, NoiseSection, DetailSection, OutputSharpenSection, SharpenSection, VignetteSection, GrainSection, EffectsSection, LensBlurSection, DemosaicSection } from "panel/edit.slint";
+import { LightSection, NoiseSection, DetailSection, OutputSharpenSection, SharpenSection, VignetteSection, GrainSection, BloomSection, HalationSection, DiffusionSection, LensBlurSection, FilmSection, DemosaicSection } from "panel/edit.slint";
 export { DetailWords, NoiseWords } from "panel/edit.slint";
-export { FilterState } from "stores/filters.slint";
+export { FilterPresetState, FilterState } from "stores/filters.slint";
+import { MenuOption } from "kit/dropdown.slint";
+export { MenuOption } from "kit/dropdown.slint";
+export { MenuState } from "kit/menu.slint";
+import { MenuState } from "kit/menu.slint";
 import { LensSection } from "panel/lens.slint";
 import { ProofSection, MonitorSection } from "panel/display.slint";
 import { CropSection, RotateSection, PerspectiveSection } from "panel/crop.slint";
@@ -148,8 +153,11 @@ export component App inherits Window {
     callback mat-key();
     /// The effective zoom in words: "Fit", or a percentage.
     in property <string> zoom-text: @tr("zoom" => "Fit");
-    /// Set to open the Fit button's menu of zooms, for a capture of it.
     in-out property <bool> zoom-menu-shown: false;
+    callback zoom-fill();
+    in property <string> zoom-mode: "fit";
+    in property <float> zoom-level: 1;
+    callback zoom-at(float, float, float);
     /// Full screen, or back to the window as it was (`window_fit`).
     callback full-screen-toggled();
     /// Ctrl+Q: a close asked, as the window's close button asks it
@@ -979,6 +987,13 @@ export component App inherits Window {
     in property <int> compare: 1;
     in-out property <string> compare-text: "1";
     callback compare-changed(int);
+    /// Whether a frame is kept on the left of the compare; asked for
+    /// and let go by C and the pin, and with one kept, the two frames
+    /// swapped (false), or the one beside kept and the next brought in
+    /// (true).
+    in property <bool> frame-kept: false;
+    callback keep-asked();
+    callback kept-moved(bool);
     /// The compared frames on the view: each one's box, its name, and
     /// whether it is the selection.
     in property <[CompareTile]> compare-tiles: [];
@@ -1155,7 +1170,8 @@ export component App inherits Window {
     /// frame, from its row to before another's.
     in property <bool> collection-reorder: false;
     callback collection-moved(int, int);
-    /// The filter bar's Save...: the filter kept as a smart collection.
+    /// The filter kept as a smart collection, its name asked for: the
+    /// saved filters' menu offers it (`FilterPresetState`).
     callback filter-save-smart();
     /// The collection sheet: a name asked for, or a delete.
     in-out property <bool> collection-sheet-open: false;
@@ -1167,6 +1183,10 @@ export component App inherits Window {
     /// The field's hint: a collection's name, or a version's.
     in property <string> collection-sheet-placeholder: @tr("Name, or Set/Name");
     callback collection-sheet-done();
+    /// Why the name typed in the sheet will not do (a saved filter's
+    /// taken), Rust's from `collection-sheet-edited`; empty when it will.
+    in property <string> collection-sheet-error;
+    callback collection-sheet-edited(string);
     // The archive roots (`panel::archive`, notes §197, §216).
     /// The grid header's Back up or Bring back: its words, empty for
     /// none, and its choices by name.
@@ -1457,11 +1477,12 @@ export component App inherits Window {
     // Rust's, from the start (`startup::show_unopened`).
     in-out property <[string]> adjustment-names;
     in-out property <int> target: 0;
-    // Which tab the panel shows: Develop, Crop, Masks, Retouch, Info, or Cull.
+    // Which tab the panel shows: Develop, Crop, Masks, Retouch, Effects,
+    // Info, or Cull.
     in-out property <string> panel-tab: "Develop";
     /// The export queue's view, whose frames are not to be edited: the
     /// develop tabs, presets, snapshots, and history are hidden, and
-    /// Develop tool keys (C/R, W, M, H/Q) are ignored. Every other edit
+    /// Develop tool keys (C/R, W, M, H/Q, Shift+E) are ignored. Every other edit
     /// is refused in Rust, at one gate.
     in property <bool> frozen: false;
     /// The export queue's view is writing a frame: one running bar for
@@ -1485,6 +1506,8 @@ export component App inherits Window {
     in property <[string]> develop-order;
     in property <[string]> crop-order;
     in property <[string]> retouch-order;
+    in property <[string]> film-order;
+    in property <[string]> effects-order;
     /// A section of `view` dragged from its index to before the one at
     /// the second (the order's length for the end).
     callback section-moved(string, int, int, int);
@@ -1560,9 +1583,9 @@ export component App inherits Window {
     property <bool> mask-name-wanted: false;
     // One section open at a time is a tab's, over its folds, and a
     // fold on two tabs opened on one leaves the other's sections
-    // unmade and open: so it folds them. Light through Detail, the
-    // white balance, and Grain are Develop's and a mask's; METADATA
-    // Develop's and Cull's.
+    // unmade and open: so it folds them. Light through Detail and the
+    // white balance are Develop's and a mask's; Grain the Effects tab's
+    // and a mask's; METADATA Develop's and Cull's.
     function alone-with-masks() {
         if (root.shown-tab == "Masks") {
             root.collapsed-look = true;
@@ -1573,13 +1596,27 @@ export component App inherits Window {
             root.collapsed-sharpen = true;
             root.collapsed-output-sharpen = true;
             root.collapsed-vignette = true;
-            root.collapsed-effects = true;
+            root.collapsed-bloom = true;
+            root.collapsed-halation = true;
+            root.collapsed-diffusion = true;
             root.collapsed-lens-blur = true;
+            root.collapsed-film = true;
             root.collapsed-proof = true;
             root.collapsed-monitor = true;
             root.collapsed-demosaic = true;
         } else if (root.shown-tab == "Develop") {
             root.collapsed-mask = true;
+            root.collapsed-grain = true;
+        } else if (root.shown-tab == "Effects") {
+            root.collapsed-mask = true;
+            root.collapsed-wb = true;
+            root.collapsed-light = true;
+            root.collapsed-color = true;
+            root.collapsed-curves = true;
+            root.collapsed-mixer = true;
+            root.collapsed-grading = true;
+            root.collapsed-tint = true;
+            root.collapsed-detail = true;
         }
     }
     // MASK made open with a mask chosen or made is what the user asked
@@ -1615,7 +1652,9 @@ export component App inherits Window {
             root.collapsed-output-sharpen = true;
             root.collapsed-vignette = true;
             root.collapsed-grain = true;
-            root.collapsed-effects = true;
+            root.collapsed-bloom = true;
+            root.collapsed-halation = true;
+            root.collapsed-diffusion = true;
             root.collapsed-lens-blur = true;
             root.collapsed-proof = true;
             root.collapsed-monitor = true;
@@ -1674,8 +1713,32 @@ export component App inherits Window {
     in-out property <bool> lens-enabled: true;
     in-out property <bool> vignette-enabled: true;
     in-out property <bool> grain-enabled: true;
-    in-out property <bool> effects-enabled: true;
+    in-out property <bool> bloom-enabled: true;
+    in-out property <bool> halation-enabled: true;
+    in-out property <bool> diffusion-enabled: true;
     in-out property <bool> lens-blur-enabled: false;
+    // The film simulation (`greycard_edit::Film`): its section shows only
+    // where the film data is on this machine; `film-acting` while it
+    // prints the picture, which takes the display curve's and the look's
+    // place, so those rest.
+    in property <bool> film-available: false;
+    in property <bool> film-known: true;
+    in-out property <bool> film-enabled: false;
+    // As the develop builds its stage: on a raw alone, with the data,
+    // both stocks, and a base recorded or a match that did not fail.
+    property <bool> film-acting: root.film-available && root.film-enabled && root.film-known && root.raw-input;
+    // The Film tab and its strip button are there only with the data
+    // and a raw.
+    out property <bool> film-shown: root.film-available && root.raw-input;
+    in-out property <string> film-negative;
+    in-out property <string> film-paper;
+    in property <string> film-negative-name;
+    in property <string> film-paper-name;
+    in property <[MenuOption]> film-negatives;
+    in property <[MenuOption]> film-papers;
+    in-out property <float> film-exposure: 0;
+    in-out property <bool> film-halation: true;
+    in-out property <bool> film-grain: true;
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
     // Which sections are folded away; kept between runs.
@@ -1697,8 +1760,11 @@ export component App inherits Window {
     in-out property <bool> collapsed-sharpen: false;
     in-out property <bool> collapsed-vignette: false;
     in-out property <bool> collapsed-grain: false;
-    in-out property <bool> collapsed-effects: false;
+    in-out property <bool> collapsed-bloom: false;
+    in-out property <bool> collapsed-halation: false;
+    in-out property <bool> collapsed-diffusion: false;
     in-out property <bool> collapsed-lens-blur: false;
+    in-out property <bool> collapsed-film: false;
     in-out property <bool> collapsed-proof: false;
     in-out property <bool> collapsed-monitor: false;
     in-out property <bool> collapsed-crop: false;
@@ -2167,6 +2233,13 @@ export component App inherits Window {
     }
     // The tab shown changed, by a tab or by a frame frozen in the export
     // queue: Find a lens, if it had the focus, is gone with its section.
+    // A frame the Film tab is not shown for (a picture, or no data)
+    // leaves it for Edit.
+    changed film-shown => {
+        if (!root.film-shown && root.panel-tab == "Film") {
+            root.tab-chosen("Develop");
+        }
+    }
     changed shown-tab => {
         root.turn-sliders-gone();
         Typing.lens-filter = false;
@@ -2233,6 +2306,10 @@ export component App inherits Window {
     in property <length> crop-top;
     in property <length> crop-width;
     in property <length> crop-height;
+    in property <float> nav-crop-x: 0;
+    in property <float> nav-crop-y: 0;
+    in property <float> nav-crop-w: 1;
+    in property <float> nav-crop-h: 1;
     callback crop-toggled();
     callback crop-pressed(int);
     callback crop-dragged(int, length, length);
@@ -2240,6 +2317,11 @@ export component App inherits Window {
     callback crop-draw-pressed(length, length);
     callback crop-draw-dragged(length, length);
     callback crop-draw-released();
+    /// A drag outside the crop turning the picture
+    /// (`Viewport.crop-turn-pressed`).
+    callback crop-turn-pressed(length, length);
+    callback crop-turn-dragged(length, length, bool);
+    callback crop-turn-released();
     callback geometry-changed();
     /// A change of the geometry over (`CropSection::geometry-settled`).
     callback geometry-settled();
@@ -2861,6 +2943,10 @@ export component App inherits Window {
     /// off, the view past 100% is smooth.
     in-out property <bool> actual-pixels: false;
     callback actual-pixels-changed();
+    /// The Settings sheet's switch: a frame chosen keeps the zoom of
+    /// the frame left, in Develop and Cull's loupe (`viewport::leaving`).
+    in-out property <bool> keep-zoom: false;
+    callback keep-zoom-changed();
     /// A develop is on its way.
     in property <bool> busy;
     in property <bool> can-undo;
@@ -3022,6 +3108,13 @@ export component App inherits Window {
     in property <bool> models-fetch-enabled: false;
     in property <string> models-note: "";
     callback models-fetch-all();
+    // The film data, in the same category: its line as a model's, and
+    // its Download's words and whether it can be pressed. No line (an
+    // empty name) for data that is not offered.
+    in property <ModelLine> film-data-line;
+    in property <string> film-data-fetch-label: "";
+    in property <bool> film-data-fetch-enabled: false;
+    callback film-data-fetch();
     // Where the models are kept: the folder's line, whether it is one
     // chosen (Use default shows), whether it can be changed now (no
     // download or move under way), and the offer to move the models
@@ -3157,6 +3250,7 @@ export component App inherits Window {
     in property <string> import-note: "";
     in property <[Fact]> import-facts;
     in property <string> import-preview: "";
+    in property <string> import-preview-note: "";
     in property <Renamed> import-renamed;
     /// A word on the folders: the backup on the destination's drive.
     in property <string> import-folders-note: "";
@@ -3427,6 +3521,20 @@ export component App inherits Window {
     /// grid and in culling's section.
     in-out property <bool> filter-bar: true;
     callback filter-bar-changed();
+    /// Which of the grid's filter sections are open (Text, Attribute,
+    /// Metadata), kept in the settings; a toggle of one.
+    in-out property <bool> filter-text-open: false;
+    in-out property <bool> filter-attribute-open: false;
+    in-out property <bool> filter-metadata-open: false;
+    callback filter-tabs-changed();
+    /// The CULLING section's own, shut at every launch. Its Metadata
+    /// opened has the columns counted, as the grid's does.
+    in-out property <bool> cull-filter-text-open: false;
+    in-out property <bool> cull-filter-attribute-open: false;
+    in-out property <bool> cull-filter-metadata-open: false;
+    changed cull-filter-metadata-open => {
+        if (self.cull-filter-metadata-open) { root.filter-tabs-changed(); }
+    }
     callback update-check-now();
     in property <string> update-note: "";
     in property <bool> update-checking: false;
@@ -3494,15 +3602,12 @@ export component App inherits Window {
     /// parent, which lets that one go by; for the frame menu, a
     /// zero-sized corner, it reaches nothing. Its release goes to
     /// whatever is under the pointer, which ignores a release it had no
-    /// press for. Slint 1.19 does not say whether a ContextMenuArea's
-    /// menu is open, so it is read two ways. Off the keys: Slint's own
-    /// menu takes the focus from them while it is up and gives it back
+    /// press for. It is read two ways. Off the keys: a menu (`PopMenu`)
+    /// takes the focus from them while it is up and gives it back
     /// when it closes, however it closes. And from Slint's own list of
     /// the window's popups, set before each of the window's events is
     /// dispatched (`panel::side_buttons`), for a menu opened while a
     /// text box or a slider had the focus, which the keys never lost.
-    /// A native menu (macOS, Windows) takes neither the focus nor the
-    /// click, and holds the event loop while it is up.
     in-out property <bool> menu-up: false;
     pure function menu-shown() -> bool {
         return root.menu-up;
@@ -3514,16 +3619,21 @@ export component App inherits Window {
     /// every press go by as the closing click, and the keys had no
     /// focus to take, so the window looked frozen until Escape.
     function menu-done() {
+        menu-refocus.opened = MenuState.opened;
         menu-refocus.running = true;
     }
     // After the pick's own turn: the activation runs before the
     // popups close, and their closing moves the focus once more, so
     // a focus given back in the handler itself is taken again.
     menu-refocus := Timer {
+        // The menus opened as of the pick: one opened since keeps the
+        // keys it took.
+        property <int> opened;
         interval: 1ms;
         running: false;
         triggered => {
             self.running = false;
+            if (MenuState.opened != self.opened) { return; }
             if (root.menu-up || !keys.has-focus) { keys.focus(); }
         }
     }
@@ -3623,8 +3733,10 @@ export component App inherits Window {
         root.right-most = max(334px, root.width / 3);
         root.strip-photo-most = max(root.strip-photo-default,
             root.height / 3 - root.strip-pad - root.strip-cell-rest - root.strip-foot);
-        // And the rows a menu fed from a list shows.
+        // And the rows a menu fed from a list shows, and the room
+        // for a submenu.
         MenuFit.window-height = root.height;
+        MenuFit.window-width = root.width;
     }
     init => {
         root.ceilings();
@@ -3664,6 +3776,8 @@ export component App inherits Window {
         : root.workspace == "develop"
             ? (root.panel-tab == "Crop" ? "crop" : root.panel-tab == "Masks" ? "masks"
                 : root.panel-tab == "Retouch" ? "remove"
+                : root.panel-tab == "Effects" ? "effects"
+                : root.panel-tab == "Film" ? "film"
                 : root.panel-tab == "Info" ? "info" : "edit")
             : root.fold-view == "cull" ? "cull" : "info";
     /// Select a tool on the right strip, or collapse the right sidebar if already active.
@@ -3682,7 +3796,8 @@ export component App inherits Window {
         }
         if (root.workspace == "develop") {
             root.tab-chosen(id == "crop" ? "Crop" : id == "masks" ? "Masks"
-                : id == "remove" ? "Retouch" : id == "info" ? "Info" : "Develop");
+                : id == "remove" ? "Retouch" : id == "effects" ? "Effects"
+                : id == "film" ? "Film" : id == "info" ? "Info" : "Develop");
         }
     }
     /// The strips and the top bar go with the panes Tab puts away, and
@@ -4261,6 +4376,19 @@ export component App inherits Window {
                 root.compare-changed(root.compare == 1 ? 2 : root.compare == 2 || root.compare == 3 ? 4 : 1);
                 return accept;
             }
+            // C in Cull keeps the open frame on the left of two, or lets
+            // it go; with one kept, Down swaps it with the frame beside
+            // it and Up keeps that one and brings in the next:
+            // Lightroom's Compare keys. Held, one press.
+            if (root.culling && !root.grid-open && !root.sheet-open() && chord == "C") {
+                if (!e.repeat) { root.keep-asked(); }
+                return accept;
+            }
+            if (root.culling && !root.grid-open && !root.sheet-open() && root.frame-kept
+                && (chord == "Down" || chord == "Up")) {
+                if (!e.repeat) { root.kept-moved(chord == "Up"); }
+                return accept;
+            }
             // Undo and redo move the frame under the sheet, and a sheet
             // reads that frame: a sync would carry the undone state.
             // Under a sheet they are nobody's. Ctrl+Y, redo's second
@@ -4528,6 +4656,17 @@ export component App inherits Window {
                 if (!e.repeat && root.selected >= 0) { root.tool-chosen("remove"); }
                 return accept;
             }
+            // Shift+E: Effects panel, or collapse the right sidebar if active.
+            if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+E") {
+                if (!e.repeat && root.selected >= 0) { root.tool-chosen("effects"); }
+                return accept;
+            }
+            // Shift+F: Film panel where it is shown, or collapse the right
+            // sidebar if active.
+            if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+F") {
+                if (!e.repeat && root.selected >= 0 && root.film-shown) { root.tool-chosen("film"); }
+                return accept;
+            }
             // Develop tool keys: C/R toggles Crop, W starts white-balance
             // pipette, M/Shift+M creates a Linear or Radial mask. Each opens
             // its tab and expands a collapsed right sidebar.
@@ -4761,6 +4900,9 @@ export component App inherits Window {
                 crop-draw-pressed(a, b) => { root.hold-crop(); root.crop-draw-pressed(a, b); }
                 crop-draw-dragged(a, b) => { root.crop-draw-dragged(a, b); }
                 crop-draw-released => { root.crop-held = false; root.crop-draw-released(); root.aspect-settle(); }
+                crop-turn-pressed(a, b) => { root.crop-turn-pressed(a, b); }
+                crop-turn-dragged(a, b, c) => { root.crop-turn-dragged(a, b, c); }
+                crop-turn-released => { root.crop-turn-released(); }
                 crop-done => { if (root.crop-mode) { root.crop-in-or-out(); } }
                 crop-draw-armed <=> root.crop-draw-armed;
                 level-end(a, b, c, d) => { root.level-end(a, b, c, d); }
@@ -4820,6 +4962,7 @@ export component App inherits Window {
                         // read it underneath Library's Info card.
                         visible: !root.grid-open;
                         culling <=> root.culling;
+                        jpeg-scopes: !root.grid-open;
                         folded <=> root.head-folded;
                         file-name: root.file-name;
                         file-companion: root.file-companion;
@@ -5046,9 +5189,14 @@ export component App inherits Window {
                                     cull-leave => { root.cull-leave(); }
                                     compare-text <=> root.compare-text;
                                     compare-changed(a) => { root.compare-changed(a); }
+                                    frame-kept: root.frame-kept;
+                                    keep-asked => { root.keep-asked(); }
                                     move-on <=> root.cull-move-on;
                                     move-on-changed => { root.cull-move-on-changed(); }
                                     filter-bar: root.filter-bar;
+                                    filter-text-open <=> root.cull-filter-text-open;
+                                    filter-attribute-open <=> root.cull-filter-attribute-open;
+                                    filter-metadata-open <=> root.cull-filter-metadata-open;
                                     collapsed-culling <=> root.collapsed-culling;
                                     sort-menu: root.sort-menu;
                                     sort-picked(a) => { root.sort-picked(a); }
@@ -5222,6 +5370,8 @@ export component App inherits Window {
                                     reset-live: root.section-resets.look;
                                     reset-clicked => { root.section-reset(section); }
                                     collapsed-look <=> root.collapsed-look;
+                                    // A film's print takes the look's place.
+                                    superseded: root.film-acting;
                                     look-name <=> root.look-name;
                                     look-strength <=> root.look-strength;
                                     look-rows: root.look-rows;
@@ -5349,7 +5499,7 @@ export component App inherits Window {
                                     light-enabled <=> root.light-enabled;
                                     display-curve <=> root.display-curve;
                                     show-display-curve: root.target == 0 && root.raw-input;
-                                    display-curve-inert: root.camera-tone-curve && root.camera-profile-has-curve;
+                                    display-curve-inert: (root.camera-tone-curve && root.camera-profile-has-curve) || root.film-acting;
                                     collapsed-light <=> root.collapsed-light;
                                     opened-alone => { root.alone-with-masks(); }
                                     target-name <=> root.target-name;
@@ -5728,24 +5878,6 @@ export component App inherits Window {
                                     show-output-sharpen-mask <=> root.show-output-sharpen-mask;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "vignette" && root.shown-tab == "Develop": VignetteSection {
-                                    reorderable: develop-stack.movable;
-                                    reorder-started => { develop-stack.start(i); }
-                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
-                                    reorder-ended(commit) => { return develop-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.vignette;
-                                    reset-clicked => { root.section-reset(section); }
-                                    vignette-enabled <=> root.vignette-enabled;
-                                    collapsed-vignette <=> root.collapsed-vignette;
-                                    vignette-amount <=> root.vignette-amount;
-                                    vignette-midpoint <=> root.vignette-midpoint;
-                                    vignette-feather <=> root.vignette-feather;
-                                    vignette-roundness <=> root.vignette-roundness;
-                                    vignette-place <=> root.vignette-place;
-                                    view-changed => { root.view-changed(); }
-                                }
                                 // The chosen mask's own Grain: its Amount added to
                                 // the picture's, a look control put on at the output.
                                 if section == "grain" && root.shown-tab == "Masks" && root.target > 0: GrainSection {
@@ -5763,76 +5895,6 @@ export component App inherits Window {
                                     local: true;
                                     grain-enabled <=> root.local-grain-enabled;
                                     local-amount <=> root.local-grain-amount;
-                                    view-changed => { root.view-changed(); }
-                                }
-                                if section == "grain" && root.shown-tab == "Develop": GrainSection {
-                                    reorderable: develop-stack.movable;
-                                    reorder-started => { develop-stack.start(i); }
-                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
-                                    reorder-ended(commit) => { return develop-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.grain;
-                                    reset-clicked => { root.section-reset(section); }
-                                    opened-alone => { root.alone-with-masks(); }
-                                    grain-enabled <=> root.grain-enabled;
-                                    collapsed-grain <=> root.collapsed-grain;
-                                    grain-amount <=> root.grain-amount;
-                                    grain-size <=> root.grain-size;
-                                    grain-roughness <=> root.grain-roughness;
-                                    grain-kind <=> root.grain-kind;
-                                    view-changed => { root.view-changed(); }
-                                }
-                                // Bloom, Halation, and Diffusion: a develop
-                                // op, so the worker runs it, after the Detail
-                                // section and before the sharpen.
-                                if section == "effects" && root.shown-tab == "Develop": EffectsSection {
-                                    reorderable: develop-stack.movable;
-                                    reorder-started => { develop-stack.start(i); }
-                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
-                                    reorder-ended(commit) => { return develop-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.effects;
-                                    reset-clicked => { root.section-reset(section); }
-                                    opened-alone => { root.alone-with-masks(); }
-                                    effects-enabled <=> root.effects-enabled;
-                                    collapsed-effects <=> root.collapsed-effects;
-                                    bloom-amount <=> root.bloom-amount;
-                                    bloom-radius <=> root.bloom-radius;
-                                    bloom-threshold <=> root.bloom-threshold;
-                                    halation-amount <=> root.halation-amount;
-                                    halation-radius <=> root.halation-radius;
-                                    halation-threshold <=> root.halation-threshold;
-                                    halation-hue <=> root.halation-hue;
-                                    diffusion-amount <=> root.diffusion-amount;
-                                    diffusion-radius <=> root.diffusion-radius;
-                                    hue-circle: root.hue-circle;
-                                    develop-changed => { root.develop-changed(); }
-                                }
-                                // The lens blur: a develop op, after the
-                                // retouch and before the Detail section.
-                                if section == "lens-blur" && root.shown-tab == "Develop": LensBlurSection {
-                                    reorderable: develop-stack.movable;
-                                    reorder-started => { develop-stack.start(i); }
-                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
-                                    reorder-ended(commit) => { return develop-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.lens-blur;
-                                    reset-clicked => { root.section-reset(section); }
-                                    opened-alone => { root.alone-with-masks(); }
-                                    lens-blur-enabled <=> root.lens-blur-enabled;
-                                    collapsed-lens-blur <=> root.collapsed-lens-blur;
-                                    lens-blur-amount <=> root.lens-blur-amount;
-                                    lens-blur-far <=> root.lens-blur-far;
-                                    lens-blur-auto <=> root.lens-blur-auto;
-                                    lens-blur-range <=> root.lens-blur-range;
-                                    lens-blur-boost <=> root.lens-blur-boost;
-                                    show-focus <=> root.show-focus;
-                                    picking <=> root.picking;
-                                    pick-started(a) => { root.pick-started(a); }
-                                    develop-changed => { root.develop-changed(); }
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "proof" && root.shown-tab == "Develop": ProofSection {
@@ -6057,6 +6119,193 @@ export component App inherits Window {
                                 }
                             }
                         }
+                        // The Film tab: the film simulation, a raw's,
+                        // where its data is here (`film-shown`); one
+                        // section for now, laid out as a stack so more
+                        // can join it.
+                        if root.shown-tab == "Film" && root.film-shown: film-stack := SectionStack {
+                            view: "film";
+                            count: root.film-order.length;
+                            movable: root.film-order.length > 1;
+                            viewport-x: panel-view.absolute-position.x;
+                            viewport-y: panel-view.absolute-position.y;
+                            viewport-width: panel-view.width;
+                            viewport-height: panel-view.visible-height;
+                            started => { keys.focus(); }
+                            moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
+                            scroll-by(d) => {
+                                root.panel-scroll = clamp(root.panel-scroll + d,
+                                    min(0px, panel-view.visible-height - panel-view.content-height), 0px);
+                            }
+                            for section[i] in root.film-order: SectionSlot {
+                                index: i;
+                                drag: film-stack.state;
+                                consider(at, top) => { film-stack.consider(at, top); }
+                                if section == "film": FilmSection {
+                                    reorderable: film-stack.movable;
+                                    reorder-started => { film-stack.start(i); }
+                                    reorder-moved(x, y) => { film-stack.move(x, y); }
+                                    reorder-ended(commit) => { return film-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.film;
+                                    reset-clicked => { root.section-reset(section); }
+                                    film-enabled <=> root.film-enabled;
+                                    collapsed-film <=> root.collapsed-film;
+                                    film-negative <=> root.film-negative;
+                                    film-paper <=> root.film-paper;
+                                    film-negative-name: root.film-negative-name;
+                                    film-paper-name: root.film-paper-name;
+                                    film-negatives: root.film-negatives;
+                                    film-papers: root.film-papers;
+                                    film-exposure <=> root.film-exposure;
+                                    film-halation <=> root.film-halation;
+                                    film-grain <=> root.film-grain;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                            }
+                        }
+                        // The Effects tab: the looks laid over a developed
+                        // picture, in an order of their own (`panel::order`).
+                        // Its Grain is the picture's; a mask's stays on Masks.
+                        if root.shown-tab == "Effects": effects-stack := SectionStack {
+                            view: "effects";
+                            count: root.effects-order.length;
+                            movable: true;
+                            viewport-x: panel-view.absolute-position.x;
+                            viewport-y: panel-view.absolute-position.y;
+                            viewport-width: panel-view.width;
+                            viewport-height: panel-view.visible-height;
+                            started => { keys.focus(); }
+                            moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
+                            scroll-by(d) => {
+                                root.panel-scroll = clamp(root.panel-scroll + d,
+                                    min(0px, panel-view.visible-height - panel-view.content-height), 0px);
+                            }
+                            for section[i] in root.effects-order: SectionSlot {
+                                index: i;
+                                drag: effects-stack.state;
+                                consider(at, top) => { effects-stack.consider(at, top); }
+                                if section == "vignette": VignetteSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.vignette;
+                                    reset-clicked => { root.section-reset(section); }
+                                    vignette-enabled <=> root.vignette-enabled;
+                                    collapsed-vignette <=> root.collapsed-vignette;
+                                    vignette-amount <=> root.vignette-amount;
+                                    vignette-midpoint <=> root.vignette-midpoint;
+                                    vignette-feather <=> root.vignette-feather;
+                                    vignette-roundness <=> root.vignette-roundness;
+                                    vignette-place <=> root.vignette-place;
+                                    view-changed => { root.view-changed(); }
+                                }
+                                if section == "grain": GrainSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.grain;
+                                    reset-clicked => { root.section-reset(section); }
+                                    // Its fold is a mask's Grain's too.
+                                    opened-alone => { root.alone-with-masks(); }
+                                    // The film's own grain stands in for it.
+                                    superseded: root.film-acting && root.film-grain;
+                                    grain-enabled <=> root.grain-enabled;
+                                    collapsed-grain <=> root.collapsed-grain;
+                                    grain-amount <=> root.grain-amount;
+                                    grain-size <=> root.grain-size;
+                                    grain-roughness <=> root.grain-roughness;
+                                    grain-kind <=> root.grain-kind;
+                                    view-changed => { root.view-changed(); }
+                                }
+                                // Bloom, Halation, and Diffusion: one develop
+                                // op, after the Detail section and before the
+                                // sharpen, each effect a section with its own
+                                // switch.
+                                if section == "bloom": BloomSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.bloom;
+                                    reset-clicked => { root.section-reset(section); }
+                                    bloom-enabled <=> root.bloom-enabled;
+                                    collapsed-bloom <=> root.collapsed-bloom;
+                                    bloom-amount <=> root.bloom-amount;
+                                    bloom-radius <=> root.bloom-radius;
+                                    bloom-threshold <=> root.bloom-threshold;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                if section == "halation": HalationSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    // The film's own halation stands in for it.
+                                    superseded: root.film-acting && root.film-halation;
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.halation;
+                                    reset-clicked => { root.section-reset(section); }
+                                    halation-enabled <=> root.halation-enabled;
+                                    collapsed-halation <=> root.collapsed-halation;
+                                    halation-amount <=> root.halation-amount;
+                                    halation-radius <=> root.halation-radius;
+                                    halation-threshold <=> root.halation-threshold;
+                                    halation-hue <=> root.halation-hue;
+                                    hue-circle: root.hue-circle;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                if section == "diffusion": DiffusionSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.diffusion;
+                                    reset-clicked => { root.section-reset(section); }
+                                    diffusion-enabled <=> root.diffusion-enabled;
+                                    collapsed-diffusion <=> root.collapsed-diffusion;
+                                    diffusion-amount <=> root.diffusion-amount;
+                                    diffusion-radius <=> root.diffusion-radius;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                // The lens blur: a develop op, after the
+                                // retouch and before the Detail section.
+                                if section == "lens-blur": LensBlurSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.lens-blur;
+                                    reset-clicked => { root.section-reset(section); }
+                                    lens-blur-enabled <=> root.lens-blur-enabled;
+                                    collapsed-lens-blur <=> root.collapsed-lens-blur;
+                                    lens-blur-amount <=> root.lens-blur-amount;
+                                    lens-blur-far <=> root.lens-blur-far;
+                                    lens-blur-auto <=> root.lens-blur-auto;
+                                    lens-blur-range <=> root.lens-blur-range;
+                                    lens-blur-boost <=> root.lens-blur-boost;
+                                    show-focus <=> root.show-focus;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
+                                    develop-changed => { root.develop-changed(); }
+                                    view-changed => { root.view-changed(); }
+                                }
+                            }
+                        }
                         if root.shown-tab == "Info": VerticalLayout {
                             spacing: Theme.space-2;
                             if root.file-name != "": develop-card := PhotoCard {
@@ -6101,59 +6350,7 @@ export component App inherits Window {
                         padding-left: Theme.space-2;
                         padding-right: Theme.space-2;
                         spacing: Theme.space-2;
-                        // A click fits; the chevron or a right-click
-                        // offers the zooms, each about the view's
-                        // center, as the keys' are.
-                        fit-button := PanelButton {
-                            text: @tr("zoom" => "Fit");
-                            icon: @image-url("icons/maximize.svg");
-                            has-menu: true;
-                            clicked => { root.reset-view(); }
-                            // The keys first, as the other menus do, so the
-                            // window's keys have the focus back when it
-                            // closes.
-                            menu(x, y) => {
-                                keys.focus();
-                                zoom-menu.show({ x: x, y: y });
-                            }
-                            property <bool> asked: root.zoom-menu-shown;
-                            changed asked => {
-                                if (self.asked) {
-                                    root.zoom-menu-shown = false;
-                                    keys.focus();
-                                    zoom-menu.show({ x: self.width - self.chevron-w, y: self.height });
-                                }
-                            }
-                            zoom-menu := ContextMenuArea {
-                                width: 0px;
-                                height: 0px;
-                                enabled: false;
-                                Menu {
-                                    MenuItem {
-                                        title: @tr("zoom" => "Fit");
-                                        activated => { root.reset-view(); root.menu-done(); }
-                                    }
-                                    for z in [{ level: 0.25, title: "25%" }, { level: 1.0 / 3, title: "33%" },
-                                              { level: 0.5, title: "50%" }, { level: 1, title: "100%" },
-                                              { level: 2, title: "200%" }, { level: 4, title: "400%" }]: MenuItem {
-                                        title: z.title;
-                                        activated => {
-                                            root.zoom-to(z.level, root.view-width * 1phx / 2, root.view-height * 1phx / 2);
-                                            root.menu-done();
-                                        }
-                                    }
-                                    MenuSeparator { }
-                                    // The key beside it where there is one:
-                                    // a Mac's is the green button.
-                                    MenuItem {
-                                        // View menu
-                                        title: Platform.os == OperatingSystemType.macos ? @tr("Full screen") : @tr("Full screen (F11)");
-                                        activated => { root.full-screen-toggled(); root.menu-done(); }
-                                    }
-                                }
-                            }
-                        }
-                        PanelButton {
+                        export-button := PanelButton {
                             // File menu
                             text: root.export-under-way ? @tr("Stop export") : @tr("Export...");
                             icon: @image-url("icons/image-down.svg");
@@ -6434,10 +6631,10 @@ export component App inherits Window {
         bar-awake <=> root.grid-bar-awake;
         loupe-asked => { root.show-loupe(); }
         filter-bar: root.filter-bar;
-        filter-save-smart => { root.filter-save-smart(); }
-        // No Save... over a collection: its list is no place a filter
-        // can be kept over.
-        filter-can-save: root.collection-open == "";
+        filter-text-open <=> root.filter-text-open;
+        filter-attribute-open <=> root.filter-attribute-open;
+        filter-metadata-open <=> root.filter-metadata-open;
+        filter-tabs-changed => { root.filter-tabs-changed(); }
         reorder: root.collection-reorder;
         frame-moved(a, b) => { root.collection-moved(a, b); }
         drag-count(r) => { return root.frame-drag-count(r); }
@@ -6562,17 +6759,29 @@ export component App inherits Window {
             padding-left: Theme.space-1;
             padding-right: Theme.space-1;
             navigator-section := NavigatorSection {
-                zoom-text: root.zoom-text;
                 collapsed-navigator <=> root.collapsed-navigator;
                 navigator: root.navigator;
-                reserve: root.selected >= 0 && !root.culling;
+                reserve: root.selected >= 0;
                 nav-partial: root.nav-partial;
                 nav-left: root.nav-left;
                 nav-top: root.nav-top;
                 nav-width: root.nav-width;
                 nav-height: root.nav-height;
+                crop-preview: root.crop-mode;
+                crop-x: root.nav-crop-x;
+                crop-y: root.nav-crop-y;
+                crop-w: root.nav-crop-w;
+                crop-h: root.nav-crop-h;
                 navigate(a, b) => { root.navigate(a, b); }
                 focus-keys => { keys.focus(); }
+                fit-asked => { root.reset-view(); }
+                fill-asked => { root.zoom-fill(); }
+                level-asked(z) => { root.zoom-to(z, root.view-width * 1phx / 2, root.view-height * 1phx / 2); }
+                menu-done => { root.menu-done(); }
+                levels-shown <=> root.zoom-menu-shown;
+                zoom-mode: root.zoom-mode;
+                zoom-level: root.zoom-level;
+                zoom-at(x, y, z) => { root.zoom-at(x, y, z); }
             }
         }
         // The lists share the pane's remaining height (see
@@ -6686,27 +6895,22 @@ export component App inherits Window {
                             if (root.import-running) {
                                 root.import-stop();
                             } else {
-                                import-menu.show({ x: 0, y: self.height });
+                                import-menu.open(0, self.height);
                             }
                         }
-                        import-menu := ContextMenuArea {
-                            width: 0px;
-                            height: 0px;
-                            enabled: false;
-                            Menu {
-                                // The sheets take the focus themselves:
-                                // no `menu-done`, whose timer would take
-                                // it back.
-                                MenuItem {
-                                    // File menu, under Import
-                                    title: @tr("From a card or folder...");
-                                    activated => { root.import-asked(); }
-                                }
-                                MenuItem {
-                                    // File menu, under Import
-                                    title: @tr("A Lightroom catalog...");
-                                    activated => { root.lr-asked(); }
-                                }
+                        import-menu := PopMenu {
+                            // The sheets take the focus themselves:
+                            // no `menu-done`, whose timer would take
+                            // it back.
+                            PopItem {
+                                // File menu, under Import
+                                text: @tr("From a card or folder...");
+                                activated => { root.import-asked(); }
+                            }
+                            PopItem {
+                                // File menu, under Import
+                                text: @tr("A Lightroom catalog...");
+                                activated => { root.lr-asked(); }
                             }
                         }
                     }
@@ -7167,6 +7371,8 @@ export component App inherits Window {
             : root.fold-view == "cull" ? root.cull-tools : root.library-tools;
         foot: root.workspace == "develop" ? root.develop-tool-foot : [];
         dots: root.fold-view == "develop" ? root.develop-tool-dots : [];
+        // The Film tab's button only where the tab is.
+        absent: root.film-shown ? "" : "film";
         lit: root.tool-lit;
         chosen(id) => { root.tool-chosen(id); keys.focus(); }
     }
@@ -7567,6 +7773,8 @@ export component App inherits Window {
         verb: root.collection-sheet-verb;
         name <=> root.collection-sheet-name;
         placeholder: root.collection-sheet-placeholder;
+        error: root.collection-sheet-error;
+        edited(t) => { root.collection-sheet-edited(t); }
         done => { root.collection-sheet-done(); }
     }
     // The group sheet: the collection sheet's card, asking a preset
@@ -7695,6 +7903,7 @@ export component App inherits Window {
         import-note: root.import-note;
         import-facts: root.import-facts;
         import-preview: root.import-preview;
+        import-preview-note: root.import-preview-note;
         import-renamed: root.import-renamed;
         import-folders-note: root.import-folders-note;
         import-count: root.import-count;
@@ -7737,6 +7946,8 @@ export component App inherits Window {
         canvas-changed => { root.canvas-changed(); }
         actual-pixels <=> root.actual-pixels;
         actual-pixels-changed => { root.actual-pixels-changed(); }
+        keep-zoom <=> root.keep-zoom;
+        keep-zoom-changed => { root.keep-zoom-changed(); }
         display-profile <=> root.display-profile;
         display-monitor <=> root.display-monitor;
         display-file: root.display-file;
@@ -7829,6 +8040,10 @@ export component App inherits Window {
         models-fetch-enabled: root.models-fetch-enabled;
         models-note: root.models-note;
         models-fetch-all => { root.models-fetch-all(); }
+        film-data-line: root.film-data-line;
+        film-data-fetch-label: root.film-data-fetch-label;
+        film-data-fetch-enabled: root.film-data-fetch-enabled;
+        film-data-fetch => { root.film-data-fetch(); }
         models-folder: root.models-folder;
         models-folder-chosen: root.models-folder-chosen;
         models-folder-free: root.models-folder-free;

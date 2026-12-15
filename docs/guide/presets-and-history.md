@@ -6,10 +6,18 @@ to give one edit to many frames at once.
 
 ## The navigator
 
-**NAVIGATOR** shows the whole frame. When you are zoomed in, a
-rectangle marks the part in view. Click or drag in it to move the view.
-The section's heading shows the zoom. It stays at the top of the left
+**NAVIGATOR** shows the whole frame, in Develop and in Cull. When you
+are zoomed in, a rectangle marks the part in view. Click or drag in it
+to move the view, and double-click to go back to fit (or fill). At fit or
+fill, a click zooms to your own zoom about that spot. While a raw
+develops, it shows the camera's preview, as the view does. While you
+crop, it shows the picture cut to the crop as you drag, and a click
+lands where it falls inside the crop. It stays at the top of the left
 pane, in sight however far the lists under it scroll.
+
+The row under its heading holds the zooms: **FIT** or **FILL**,
+**100%**, and your own zoom, with the one the view is at lit. See
+[Moving around the picture](develop.md#moving-around-the-picture).
 
 ## Presets
 

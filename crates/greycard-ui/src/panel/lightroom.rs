@@ -46,6 +46,13 @@ pub(crate) struct Sheet {
     pub(crate) roots: Vec<(String, PathBuf)>,
     /// The last report: the dry run's, or the write's.
     pub(crate) report: Option<Report>,
+    /// What the last dry run found on the disk, for the next dry run
+    /// of the same folders and for the write: over a share the look is
+    /// most of a dry run, and Check and Write each paid it again. Each
+    /// takes it only when it found everything: one that missed a folder
+    /// or a file is made again. Let go when the catalog or a folder is
+    /// chosen, and by a write, which changes what it saw.
+    pub(crate) look: Option<lrcat::Look>,
     /// The dry run the window last asked for.
     pub(crate) generation: u64,
     /// What the sheet does once the next dry run lands, for a capture.
@@ -81,6 +88,15 @@ pub(crate) enum Then {
     Write,
 }
 
+/// The library's passes in the background held while a dry run reads
+/// or a write runs, and let go when neither does: they walk the same
+/// folders, and over a share the two wait on one disk.
+fn hold_index(st: &State) {
+    if let Some(index) = &st.views.index {
+        index.hold(st.lightroom.reading || st.lightroom.thread.is_some());
+    }
+}
+
 /// The import's options as the sheet has them: the roots the user
 /// chose, the set as typed, the switches.
 fn options(st: &State, app: &App, write: bool) -> Option<lrcat::Options> {
@@ -108,6 +124,7 @@ pub(crate) fn open(st: &mut State, app: &App, catalog: PathBuf) {
     st.lightroom.catalog = Some(catalog.clone());
     st.lightroom.roots = std::mem::take(&mut st.lightroom.seed);
     st.lightroom.report = None;
+    st.lightroom.look = None;
     app.set_lr_title(
         tr!(
             "Import {name} from Lightroom",
@@ -144,7 +161,11 @@ pub(crate) fn dry_run(st: &mut State, app: &App) {
     st.lightroom.stop = Some(stop.clone());
     st.lightroom.generation += 1;
     st.lightroom.reading = true;
+    hold_index(st);
     let generation = st.lightroom.generation;
+    // A look that missed a folder or a file is made again: Check is
+    // what a user presses once the disk is mounted or the files are in.
+    let look = st.lightroom.look.clone().filter(lrcat::Look::whole);
     app.set_lr_busy(true);
     app.set_lr_busy_text(tr!("reading the catalog...").into());
     app.set_lr_fraction(-1.0);
@@ -153,9 +174,10 @@ pub(crate) fn dry_run(st: &mut State, app: &App) {
         let told = weak.clone();
         let mut last = Instant::now() - Duration::from_secs(1);
         let read = caught(|| {
-            lrcat::import_until(
+            lrcat::import_from(
                 &catalog,
                 &opts,
+                look,
                 &mut |p| {
                     if !due(&mut last, p) {
                         return;
@@ -181,9 +203,9 @@ pub(crate) fn dry_run(st: &mut State, app: &App) {
 
 /// The import run on its thread, a panic in it an error like any
 /// other: the sheet is never left waiting on a thread that is gone.
-pub(crate) fn caught(
-    run: impl FnOnce() -> std::result::Result<Report, lrcat::ImportError>,
-) -> std::result::Result<Report, String> {
+pub(crate) fn caught<T>(
+    run: impl FnOnce() -> std::result::Result<T, lrcat::ImportError>,
+) -> std::result::Result<T, String> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
         Ok(read) => read.map_err(|e| e.to_string()),
         Err(payload) => Err(tr!(
@@ -264,6 +286,7 @@ pub(crate) fn cancel(st: &mut State, app: &App) {
     }
     st.lightroom.generation += 1;
     st.lightroom.reading = false;
+    hold_index(st);
     st.lightroom.then = Then::Nothing;
     app.set_lr_busy(false);
     app.set_lr_open(false);
@@ -275,7 +298,7 @@ pub(crate) fn landed(
     state: &Rc<Shared>,
     app: &App,
     generation: u64,
-    read: std::result::Result<Report, String>,
+    read: std::result::Result<(Report, lrcat::Look), String>,
 ) {
     let then = {
         let mut st = state.borrow_mut();
@@ -283,10 +306,12 @@ pub(crate) fn landed(
             return;
         }
         st.lightroom.reading = false;
+        hold_index(&st);
         st.lightroom.stop = None;
         app.set_lr_busy(false);
         match read {
-            Ok(report) => {
+            Ok((report, look)) => {
+                st.lightroom.look = Some(look);
                 logged(&report);
                 // A catalog of no folders has no rows to show and nothing
                 // to check: we say so on the sheet rather than leave it
@@ -303,6 +328,7 @@ pub(crate) fn landed(
                 tracing::warn!("lightroom import: {e}");
                 app.set_lr_note(e.into());
                 st.lightroom.report = None;
+                st.lightroom.look = None;
             }
         }
         show(&st, app);
@@ -472,6 +498,8 @@ pub(crate) fn root_chosen(st: &mut State, app: &App, row: usize, folder: PathBuf
     };
     st.lightroom.roots.retain(|(from, _)| *from != catalog);
     st.lightroom.roots.push((catalog, folder));
+    // The folders are looked for again.
+    st.lightroom.look = None;
     dry_run(st, app);
 }
 
@@ -505,33 +533,45 @@ pub(crate) fn write(state: &Rc<Shared>, app: &App) {
     );
     st.work.jobs.show(app);
     say(app, tr!("importing the catalog: reading it..."));
+    // The dry run's look, the write's to use up: what it saw is not so
+    // once the write has saved over it. One that missed a folder or a
+    // file is made again, as Check's is: it may be there by now.
+    let look = st.lightroom.look.take().filter(lrcat::Look::whole);
     let weak = app.as_weak();
     st.lightroom.thread = Some(std::thread::spawn(move || {
         let told = weak.clone();
         let mut last = Instant::now() - Duration::from_secs(1);
         let report = caught(|| {
-            lrcat::import_with(&catalog, &opts, &mut |p| {
-                if !due(&mut last, p) {
-                    return;
-                }
-                let line = progress_line(p);
-                let _ = told.upgrade_in_event_loop(move |app| {
-                    if app.get_lr_running() {
-                        if let Some(state) = STATE.with(|s| s.borrow().clone()) {
-                            let mut st = state.borrow_mut();
-                            if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Lightroom)
-                            {
-                                let done = (whole_of(p) * 1000.0).round() as usize;
-                                st.work.jobs.progress(id, done, line.clone());
-                                st.work.jobs.show(&app);
-                            }
-                        }
-                        say(&app, line);
-                        app.set_lr_busy_text(format!("{}...", progress_words(p)).into());
-                        app.set_lr_fraction(fraction_of(p));
+            lrcat::import_from(
+                &catalog,
+                &opts,
+                look,
+                &mut |p| {
+                    if !due(&mut last, p) {
+                        return;
                     }
-                });
-            })
+                    let line = progress_line(p);
+                    let _ = told.upgrade_in_event_loop(move |app| {
+                        if app.get_lr_running() {
+                            if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+                                let mut st = state.borrow_mut();
+                                if let Some(id) =
+                                    st.work.jobs.running_of(crate::jobs::Kind::Lightroom)
+                                {
+                                    let done = (whole_of(p) * 1000.0).round() as usize;
+                                    st.work.jobs.progress(id, done, line.clone());
+                                    st.work.jobs.show(&app);
+                                }
+                            }
+                            say(&app, line);
+                            app.set_lr_busy_text(format!("{}...", progress_words(p)).into());
+                            app.set_lr_fraction(fraction_of(p));
+                        }
+                    });
+                },
+                &AtomicBool::new(false),
+            )
+            .map(|(report, _)| report)
         });
         // The written frames as the index keys them too, asked of the
         // disk here rather than on the window's thread.
@@ -543,6 +583,7 @@ pub(crate) fn write(state: &Rc<Shared>, app: &App) {
             wrote(&state, &app, report, keys);
         });
     }));
+    hold_index(&st);
 }
 
 /// The options a write runs under, the window made ready for it. The
@@ -627,6 +668,7 @@ pub(crate) fn wrote(
     let line = {
         let mut st = state.borrow_mut();
         st.lightroom.thread = None;
+        hold_index(&st);
         match report {
             Ok(mut report) => {
                 // The write was given the report's folders as mappings;
@@ -1171,7 +1213,9 @@ mod tests {
                 st.lightroom.generation,
             )
         };
-        let read = lrcat::import(&catalog, &opts).map_err(|e| e.to_string());
+        let never = AtomicBool::new(false);
+        let read = lrcat::import_from(&catalog, &opts, None, &mut |_| {}, &never)
+            .map_err(|e| e.to_string());
         landed(state, app, generation, read);
     }
 
@@ -1437,7 +1481,8 @@ mod tests {
             );
         }
         // The answer lands late, whole, as if it had not heard the stop.
-        let read = caught(|| lrcat::import(&catalog, &opts));
+        let never = AtomicBool::new(false);
+        let read = caught(|| lrcat::import_from(&catalog, &opts, None, &mut |_| {}, &never));
         assert!(read.is_ok());
         landed(&state, &app, generation, read);
         assert!(!app.get_lr_open());

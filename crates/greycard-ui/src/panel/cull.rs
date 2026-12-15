@@ -23,8 +23,7 @@ use crate::panel::viewport::{sync_display, zoom_label};
 use crate::render::{self, View};
 use crate::worker::Worker;
 use crate::{
-    App, CompareTile, FacetChip, FacetRow, FilterChip, FilterState, STATE, Shared, State, cull,
-    filter, placeholder,
+    App, CompareTile, FilterChip, FilterState, STATE, Shared, State, cull, filter, placeholder,
 };
 
 // The status line's words for a picture and its zoom, in the library
@@ -105,21 +104,67 @@ pub(crate) struct Cull {
     /// file's frame. By cell, not by row, so a filter that moves the
     /// rows does not move the set. Gone with the note.
     pub(crate) set: Option<Vec<usize>>,
+    /// The frame kept on the left of two, and the one beside it, while
+    /// one is kept (`keep_pair`, which alone sets it). Never with a
+    /// `set`.
+    pub(crate) pair: Option<Pair>,
+    /// The scope last asked of the camera's picture on screen, and the
+    /// one the panel shows (`ask_scope`).
+    pub(crate) scope_asked: Option<cull::scope::Key>,
+    pub(crate) scope_shown: Option<cull::scope::Key>,
+    pub(crate) nav_shown: Option<(usize, u64, u8, bool)>,
+}
+
+/// Two frames compared with one of them kept: by cell, not by row, so a
+/// filter that moves the rows moves neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pair {
+    /// On the left, where it stays while the arrows go by.
+    pub(crate) kept: usize,
+    /// On the right: the frame the arrows move, and the open one but
+    /// while a click has opened the kept one where it is.
+    pub(crate) beside: usize,
 }
 
 impl Cull {
     /// The browser rows the view shows, in tile order: a versions
-    /// compare's own cells where they are listed, else the run of
-    /// `compare` rows from the anchor. `shown` is the browser's rows.
-    /// The one place the compare's rows are made.
+    /// compare's own cells where they are listed, a kept frame and the
+    /// one beside it, else the run of `compare` rows from the anchor.
+    /// `shown` is the browser's rows. The one place the compare's rows
+    /// are made.
     pub(crate) fn rows(&self, shown: &[usize]) -> Vec<usize> {
-        match &self.set {
-            Some(set) => set
+        let listed = |cells: &[usize]| {
+            cells
                 .iter()
                 .filter_map(|c| shown.binary_search(c).ok())
-                .collect(),
-            None => cull::compare_rows(self.anchor, self.compare, shown.len()),
+                .collect()
+        };
+        match (&self.set, self.pair) {
+            (Some(set), _) => listed(set),
+            (None, Some(pair)) => listed(&[pair.kept, pair.beside]),
+            (None, None) => cull::compare_rows(self.anchor, self.compare, shown.len()),
         }
+    }
+
+    /// The pair kept, or none, with the window's pin lit to match. The
+    /// status line's word for a kept frame goes with it.
+    pub(crate) fn keep_pair(&mut self, app: &App, pair: Option<Pair>) {
+        if self.pair.is_some() {
+            self.note = None;
+        }
+        self.pair = pair;
+        app.set_frame_kept(pair.is_some());
+    }
+
+    /// The pair as the frame open now, `current`, makes it: the frame
+    /// beside is the open one, which a pick waiting on its sidecar is
+    /// before the view is placed on it, but while the kept one is open.
+    fn pair_at(&self, current: Option<usize>) -> Option<Pair> {
+        let pair = self.pair?;
+        Some(Pair {
+            beside: current.filter(|&c| c != pair.kept).unwrap_or(pair.beside),
+            ..pair
+        })
     }
 
     /// The frames held whole at 1:1, in the order they are asked for:
@@ -237,6 +282,10 @@ impl Cull {
             versions_of: None,
             stack_of: None,
             set: None,
+            pair: None,
+            scope_asked: None,
+            scope_shown: None,
+            nav_shown: None,
         }
     }
 }
@@ -358,11 +407,14 @@ pub(crate) fn leave_cull(st: &mut State, app: &App, worker: &Worker, with: Optio
         drop_placeholder(st, app);
         st.culling.hold = None;
         app.set_status("".into());
+        // The camera's scope, which no develop will replace.
+        app.set_scope_picture(slint::Image::default());
         return;
     };
     // The camera's picture is kept until the develop lands; only the
     // one frame's is needed for that.
     cull.compare = 1;
+    cull.keep_pair(app, None);
     let dropped = cull.cache.keep_full(&[c]);
     cull.let_go(dropped);
     cull.full_asked.retain(|f| *f == c);
@@ -409,8 +461,11 @@ pub(crate) fn leave_cull(st: &mut State, app: &App, worker: &Worker, with: Optio
     if st.line(c).is_some_and(|l| edit != l.current().clone()) {
         schedule_save(st, app.as_weak());
     }
-    show_history(st, app);
+    // The state's edit before the history's read of the panel, which
+    // takes from it what the panel does not show (the masks, the
+    // patches): the frame's culled before were read in their place.
     st.develop.edit = edit.clone();
+    show_history(st, app);
     // The develop on the GPU is drawn under the edit it is a develop
     // of until this frame's lands: this frame's own, under the panel,
     // or the frame's open before the mode, under that frame's edit as
@@ -479,6 +534,7 @@ fn put_tools_down(st: &mut State, app: &App) {
     app.set_crop_mode(false);
     st.develop.crop_drag = None;
     st.develop.crop_draw = None;
+    crate::panel::crop::turn_dropped(st, app);
     st.develop.mask_drag = None;
     st.develop.patch_drag = None;
 }
@@ -740,6 +796,9 @@ pub(crate) fn cull_select(st: &mut State, app: &App, cell: usize) {
         return;
     };
     let was = st.current;
+    // The zoom kept between frames, with the Settings switch: the
+    // view left noted before the frame changes.
+    crate::panel::viewport::leaving(st, app, cell);
     // Culling reaching a frame reads its whole sidecar, if it was
     // standing in from its row: the history panel and the keys want
     // it, and leaving the mode develops it. One under a root that is
@@ -763,7 +822,26 @@ pub(crate) fn cull_select(st: &mut State, app: &App, cell: usize) {
     show_frame_tags(st, app);
     let count = st.views.shown.len();
     if let Some(cull) = st.culling.cull.as_mut() {
-        cull.forward = was.is_none_or(|w| cell >= w);
+        // A step of the frame beside a kept one is from the one that
+        // stood there, not from the kept one.
+        let from = cull.pair.map(|p| p.beside).or(was);
+        if cull.pair.is_none_or(|p| p.kept != cell) {
+            cull.forward = from.is_none_or(|w| cell >= w);
+        }
+        // A kept frame is let go with its row, under a filter; the one
+        // beside it gives way to the nearest shown.
+        if let Some(pair) = cull.pair_at(Some(cell)) {
+            let shown = &st.views.shown;
+            let beside = if shown.binary_search(&pair.beside).is_ok() {
+                Some(pair.beside)
+            } else {
+                cull::nearest_beside(shown, pair.beside, pair.kept).map(|r| shown[r])
+            };
+            let pair = beside
+                .filter(|_| shown.binary_search(&pair.kept).is_ok())
+                .map(|beside| Pair { beside, ..pair });
+            cull.keep_pair(app, pair);
+        }
         // A versions compare holds while the focus is one of its cells,
         // wherever they stand in the list; off them it is no longer the
         // file's compare, and the view is placed again as V's views are,
@@ -772,7 +850,7 @@ pub(crate) fn cull_select(st: &mut State, app: &App, cell: usize) {
         if in_set == Some(false) {
             cull.leave_versions(app);
         }
-        if in_set != Some(true) {
+        if in_set != Some(true) && cull.pair.is_none() {
             cull.anchor = cull::anchor_for(cull.anchor, row, cull.compare, count);
         }
         cull.switched = Some(std::time::Instant::now());
@@ -798,6 +876,138 @@ pub(crate) fn cull_select(st: &mut State, app: &App, cell: usize) {
     app.window().request_redraw();
 }
 
+/// C and the pin in Cull: the open frame kept on the left of two, the
+/// frame beside it open in its place, or the one kept let go, and the
+/// compare back to frames that stand together. The frame beside is the
+/// other of two compared already, else the next one shown, else the one
+/// before. Nothing with no other frame shown. A versions or a stack's
+/// compare is ended, as V ends it.
+pub(crate) fn keep_or_let_go(st: &mut State, app: &App, worker: &Worker) {
+    let Some(c) = st.current else {
+        return;
+    };
+    let Some(row) = row_of(st, c) else {
+        return;
+    };
+    let count = st.views.shown.len();
+    let Some(cull) = st.culling.cull.as_mut() else {
+        return;
+    };
+    if cull.pair.is_some() {
+        cull.keep_pair(app, None);
+        cull.anchor = cull::anchor_for(cull.anchor, row, cull.compare, count);
+        cull_refresh(st);
+        app.window().request_redraw();
+        return;
+    }
+    let rows = cull.rows(&st.views.shown);
+    let other = rows
+        .iter()
+        .position(|&r| r == row)
+        .and_then(|at| {
+            rows.get(at + 1)
+                .or(if rows.len() == 2 { rows.first() } else { None })
+        })
+        .copied()
+        .filter(|&r| r != row)
+        .or_else(|| cull::nearest_beside(&st.views.shown, c, c));
+    let Some(other) = other else {
+        return;
+    };
+    cull.leave_versions(app);
+    let beside = st.views.shown[other];
+    cull.keep_pair(app, Some(Pair { kept: c, beside }));
+    if cull.compare != 2 {
+        cull.compare = 2;
+        app.set_compare(2);
+        app.set_compare_text("2".into());
+        // The tiles are another size: fitted afresh.
+        st.develop.zoom = 0.0;
+        st.develop.image_size = (0, 0);
+    }
+    crate::panel::browser::open_row(st, app, worker, other as i32, false);
+}
+
+/// The up and the down arrow with a frame kept. Down (`on` false) swaps
+/// the two; up keeps the one beside and brings in the next frame shown
+/// after it but the kept one, or, with none after, the one kept before,
+/// as down does.
+pub(crate) fn move_kept(st: &mut State, app: &App, worker: &Worker, on: bool) {
+    let Some(pair) = st
+        .culling
+        .cull
+        .as_ref()
+        .and_then(|cull| cull.pair_at(st.current))
+    else {
+        return;
+    };
+    let Some(at) = row_of(st, pair.beside) else {
+        return;
+    };
+    // The next is past the kept frame where that stands just after, or
+    // Up would only swap the two. With none after either, the kept one
+    // comes back, as Down brings it.
+    let next = cull::step_beside(&st.views.shown, at, 1, pair.kept);
+    let beside = match st.views.shown.get(next) {
+        Some(&next) if on && next != pair.beside => next,
+        _ => pair.kept,
+    };
+    let Some(row) = row_of(st, beside) else {
+        return;
+    };
+    if let Some(cull) = st.culling.cull.as_mut() {
+        let kept = pair.beside;
+        cull.keep_pair(app, Some(Pair { kept, beside }));
+    }
+    crate::panel::browser::open_row(st, app, worker, row as i32, false);
+}
+
+/// The row an open asked for at `row` goes to: its own, but when the
+/// open frame has just left the list, and the nearest to it is the kept
+/// one, the row nearest the frame that stood beside that.
+pub(crate) fn row_to_open(st: &State, row: usize) -> usize {
+    let gone = st.current.is_none_or(|c| row_of(st, c).is_none());
+    st.culling
+        .cull
+        .as_ref()
+        .and_then(|cull| cull.pair)
+        .filter(|p| gone && st.views.shown.get(row) == Some(&p.kept))
+        .and_then(|p| cull::nearest_beside(&st.views.shown, p.beside, p.kept))
+        .unwrap_or(row)
+}
+
+/// Whether the open frame is the one kept in Cull: a click opened it to
+/// be rated where it is.
+pub(crate) fn kept_is_open(st: &State) -> bool {
+    let pair = st.culling.cull.as_ref().and_then(|cull| cull.pair);
+    pair.is_some_and(|p| Some(p.kept) == st.current)
+}
+
+/// The row Home or End goes to, `row`, but the next one in where a kept
+/// frame stands at that end.
+pub(crate) fn end_beside(st: &State, row: i32) -> i32 {
+    let Some(pair) = st.culling.cull.as_ref().and_then(|cull| cull.pair) else {
+        return row;
+    };
+    let shown = &st.views.shown;
+    match usize::try_from(row) {
+        Ok(r) if shown.get(r) == Some(&pair.kept) => {
+            cull::nearest_beside(shown, pair.kept, pair.kept).map_or(row, |r| r as i32)
+        }
+        _ => row,
+    }
+}
+
+/// The row a step `by` lands on and whether it moves, with a frame kept
+/// in Cull: the frame beside it steps, past the kept one, also while the
+/// kept one is the open one. None with none kept.
+pub(crate) fn step_kept(st: &State, by: i32) -> Option<(usize, bool)> {
+    let pair = st.culling.cull.as_ref()?.pair_at(st.current)?;
+    let from = row_of(st, pair.beside)?;
+    let to = cull::step_beside(&st.views.shown, from, by.into(), pair.kept);
+    Some((to, to != from))
+}
+
 /// The decodes wanted now, in order: the compared frames first, then
 /// the window about the selection outward, the way the arrow went
 /// first; a full-size copy of the frame at 1:1 before any of them.
@@ -814,6 +1024,12 @@ pub(crate) fn cull_refresh(st: &mut State) {
     let Some(cull) = st.culling.cull.as_mut() else {
         return;
     };
+    // With a frame kept the arrows go on from the one beside it, also
+    // while the kept one is open.
+    let row = cull
+        .pair
+        .and_then(|p| cull::row_of_shown(&st.views.shown, p.beside))
+        .unwrap_or(row);
     let rows = cull.rows(&st.views.shown);
     let whole = cull.whole(c, &st.views.shown);
     let mut order: Vec<usize> = rows.clone();
@@ -852,6 +1068,10 @@ pub(crate) fn cull_refresh(st: &mut State) {
         .into_iter()
         .flatten()
         .filter(|&r| r < st.views.shown.len())
+        .map(|r| match cull.pair {
+            Some(p) => cull::step_beside(&st.views.shown, row, r as i64 - row as i64, p.kept),
+            None => r,
+        })
         .map(|r| st.views.shown[r])
         .collect();
     let mut wants = Vec::new();
@@ -950,6 +1170,11 @@ pub(crate) fn loupe_plan(st: &State, c: usize) -> cull::Plan {
     loupe_plan_of(&st.files, &st.from_row, &st.cells, &st.views.library, c)
 }
 
+/// Whether `path` is under a root on a network mount.
+fn on_a_share(library: &crate::roots::Library, path: &Path) -> bool {
+    library.remote.iter().any(|(r, _)| path.starts_with(r))
+}
+
 /// [`loupe_plan`] with the state's fields borrowed apart.
 pub(crate) fn loupe_plan_of(
     files: &[PathBuf],
@@ -965,7 +1190,7 @@ pub(crate) fn loupe_plan_of(
         return cull::source_for(true, false, None);
     };
     let offline = library.offline.iter().any(|r| path.starts_with(r));
-    let remote = library.remote.iter().any(|(r, _)| path.starts_with(r));
+    let remote = on_a_share(library, path);
     let key = from_row.get(file).and_then(|r| r.key.clone());
     cull::source_for(offline, remote, key)
 }
@@ -1008,8 +1233,19 @@ pub(crate) fn start_placeholder(st: &mut State, app: &App, cell: usize) {
         let dropped = hold.cache.keep(&window, &[cell]);
         hold.let_go(dropped);
         hold.textures.retain(|f, _| window.contains(f));
+        // Only the open frame's ask stands: one left for a frame passed
+        // would keep its own from being asked when it comes round again.
+        hold.full_asked.retain(|f| *f == cell);
     }
-    if row.is_none() || !placeholder::worth_it(st.path_of(cell)) {
+    let share = on_a_share(&st.views.library, st.path_of(cell));
+    let worth_it = placeholder::worth_it(st.path_of(cell));
+    if row.is_none() && worth_it && share {
+        // Hidden by the filter, with no window to stand in from: on a
+        // share it waits empty, not under the picture before.
+        wait_bare(st, app, cell);
+        return;
+    }
+    if row.is_none() || !worth_it {
         // Nothing to stand in with, and nothing worth standing in
         // for: what is on screen stays until the develop lands.
         drop_placeholder(st, app);
@@ -1030,12 +1266,13 @@ pub(crate) fn start_placeholder(st: &mut State, app: &App, cell: usize) {
     let held = hold
         .cache
         .get(cell)
-        .is_some_and(|p| (!p.camera_only || !edited) && !(whole && p.cut));
+        .is_some_and(|p| stands_for_frame(p, edited, whole));
     // A frame whose decode came back with nothing is not asked for
     // again: there is no camera JPEG in that cell, and every select
     // would pay a decode to be told so. The record goes when the
     // folder does.
     let none_in_it = hold.failed.contains_key(&cell);
+    let no_local = hold.no_local.contains(&cell);
     let path = st.path_of(cell).clone();
     if held {
         // Already decoded: up on the next frame, no thread needed, and
@@ -1059,31 +1296,206 @@ pub(crate) fn start_placeholder(st: &mut State, app: &App, cell: usize) {
         placeholder_arrived(st, app, cell);
         return;
     }
-    // Whatever camera picture is on screen stays there until this
-    // frame's own is in hand.
-    let showing = st.culling.placeholder.as_ref().and_then(|w| w.showing);
-    st.culling.placeholder = Some(placeholder::Wait::asked(
-        cell,
-        st.develop.generation,
-        showing,
-    ));
-    if none_in_it {
-        drop_placeholder(st, app);
+    // Under a network mount its local preview goes ahead of the file,
+    // as Cull's loupe asks it (`cull::source_for`): it is in hand long
+    // before the camera's JPEG has come over the share.
+    let plan = loupe_plan(st, cell);
+    let local = plan.preview.as_ref().filter(|_| !no_local).cloned();
+    // A share frame whose file is known to have no picture still has
+    // its local preview to ask.
+    if none_in_it && !(share && local.is_some()) {
+        if share {
+            wait_bare(st, app, cell);
+        } else {
+            drop_placeholder(st, app);
+        }
         return;
     }
-    st.culling.prefetch.want(vec![
-        // The frame's own want, version and all: the delivery is
-        // checked against the cell's key, and a version's picture
-        // asked as its file's would be dropped there.
-        cull::Want::of_file(cell, path.clone(), size)
-            .of_version(st.cells[cell].version.clone())
-            .with_picture(companion_picture(&st.views.companions, &path))
-            .whole(whole),
-    ]);
+    // Whatever camera picture is on screen stays there until this
+    // frame's own is in hand. On a share only while its local preview
+    // is on its way: the read over the share itself is waited on
+    // empty (`waits_bare`).
+    let showing = st
+        .culling
+        .placeholder
+        .as_ref()
+        .and_then(|w| w.showing)
+        .filter(|_| !share || local.is_some());
+    let mut wait = placeholder::Wait::asked(cell, st.develop.generation, showing);
+    wait.local = local.is_some();
+    st.culling.placeholder = Some(wait);
+    // The frame's own wants, version and all: the delivery is checked
+    // against the cell's key, and a version's picture asked as its
+    // file's would be dropped there.
+    let version = st.cells[cell].version.clone();
+    let mut wants = Vec::new();
+    if let Some(key) = local {
+        wants.push(
+            cull::Want::local(cell, path.clone(), size, key)
+                .of_version(version.clone())
+                .whole(whole),
+        );
+    }
+    if plan.file && !none_in_it {
+        wants.push(
+            cull::Want::of_file(cell, path.clone(), size)
+                .of_version(version)
+                .with_picture(companion_picture(&st.views.companions, &path))
+                .whole(whole),
+        );
+    }
+    st.culling.prefetch.want(wants);
     // The frame before this one may have gone with the window — a
     // jump across the folder — and then there is nothing standing in
-    // and the developed picture is what shows.
-    show_overlays(st, app, standing_in(st).is_some());
+    // and the developed picture is what shows, or on a share nothing.
+    // The line said over a picture of another frame goes with it.
+    if standing_in(st).is_none() {
+        app.set_placeholder_status("".into());
+    }
+    show_overlays(st, app, standing_in(st).is_some() || waits_bare(st));
+}
+
+/// Frame `cell` under a network mount waited on empty: no picture of
+/// another frame carried, and none of its own on its way here.
+fn wait_bare(st: &mut State, app: &App, cell: usize) {
+    st.culling.placeholder = Some(placeholder::Wait::asked(cell, st.develop.generation, None));
+    app.set_placeholder_status("".into());
+    show_overlays(st, app, standing_in(st).is_some() || waits_bare(st));
+}
+
+/// The open frame under a network mount, waited on with nothing of its
+/// own in hand and no local preview of it to come: the viewport draws
+/// it empty, as Cull's loupe draws a frame whose picture is still to
+/// come, and not the picture of the frame before under this one's name
+/// for the whole read over the share. While the local preview is on its
+/// way the picture before stays, as it does on a local disk for the
+/// moment the frame's own takes to decode (`placeholder::Wait::local`).
+pub(crate) fn waits_bare(st: &State) -> bool {
+    let Some(c) = st.current else {
+        return false;
+    };
+    st.culling.cull.is_none()
+        && st
+            .culling
+            .placeholder
+            .as_ref()
+            .is_some_and(|w| w.file == c && !w.local)
+        && standing_in(st) != Some(c)
+        && on_a_share(&st.views.library, st.path_of(c))
+}
+
+/// Whether `preview` may stand in for its frame's develop: not a
+/// camera picture Cull asked for alone over an `edited` frame, which
+/// stands in with its edit's, nor one cut to the camera's frame where
+/// the frame's own crop wants the `whole` picture.
+fn stands_for_frame(preview: &cull::Preview, edited: bool, whole: bool) -> bool {
+    (!preview.camera_only || !edited) && !(whole && preview.cut)
+}
+
+/// The open frame's wait, for frame `cell`, already up: its picture
+/// stands in, as the pick's read put it there. An open on the read's
+/// landing keeps it, and the view on it, rather than putting it up
+/// again, as long as the sidecar read leaves it a picture that may
+/// stand in (`start_placeholder`'s test); it now waits on the develop
+/// of `generation`.
+pub(crate) fn keep_wait(st: &mut State, cell: usize, generation: u64) -> bool {
+    let up = st.culling.cull.is_none()
+        && st
+            .culling
+            .placeholder
+            .as_ref()
+            .is_some_and(|w| w.file == cell && w.up());
+    let (edited, whole) = (crate::edited::held_edited(st, cell), crop_stored(st, cell));
+    let stands = st
+        .culling
+        .hold
+        .as_ref()
+        .and_then(|h| h.cache.best(cell))
+        .is_some_and(|p| stands_for_frame(p, edited, whole));
+    match st.culling.placeholder.as_mut() {
+        Some(w) if up && stands => {
+            w.generation = generation;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether `preview` is the camera's own JPEG, in the raw or beside it:
+/// not the local preview, a quick develop, nor the edit's picture,
+/// which are small by design and do not say so (`Preview::small`).
+fn of_the_camera(preview: &cull::Preview) -> bool {
+    matches!(
+        preview.origin(),
+        cull::Origin::Camera | cull::Origin::Companion
+    )
+}
+
+/// Whether the view on the open frame is at the zoom carried to it
+/// with the zoom kept between frames (`Develop::carried_stand_in`): a
+/// pan keeps it, another zoom does not.
+fn at_carried_zoom(st: &State) -> bool {
+    let open = st.current.and_then(|c| st.key_of(c));
+    st.develop
+        .carried_stand_in
+        .as_ref()
+        .is_some_and(|(k, zoom)| Some(k) == open.as_ref() && *zoom == st.develop.zoom)
+}
+
+/// With the zoom kept between frames, the camera's full-size JPEG of
+/// `cell`, whose screen-size copy stands in, asked for when the zoom
+/// carried draws that copy past its own pixels: the full one shows the
+/// zoom with the detail it has. Asked only once the screen-size copy is
+/// up, so a slow read or decode never holds that back, and by the
+/// loupe's plan as `ask_whole`'s is, so not of a file out of reach. Nor
+/// of one under a network mount, where the develop reads the raw over
+/// the share already: the stand-in keeps to its own pixels until that
+/// lands. Not for an edited frame, which stands in with its edit's
+/// picture, nor one held at its own size already.
+fn ask_full_stand_in(st: &mut State, cell: usize) {
+    if st.current != Some(cell)
+        || !at_carried_zoom(st)
+        || crate::edited::held_edited(st, cell)
+        || !loupe_plan(st, cell).file
+        || on_a_share(&st.views.library, st.path_of(cell))
+    {
+        return;
+    }
+    let Some(preview) = st.culling.hold.as_ref().and_then(|h| h.cache.best(cell)) else {
+        return;
+    };
+    if !of_the_camera(preview) {
+        return;
+    }
+    // The copy's width on screen at the zoom carried, a small JPEG held
+    // to its own pixels.
+    let drawn = camera_stands_for(st, cell).unwrap_or(preview.source).0 as f32;
+    let wide = drawn * st.develop.zoom;
+    let wide = if preview.small() {
+        wide.min(preview.source.0 as f32)
+    } else {
+        wide
+    };
+    if wide <= preview.width as f32 {
+        return;
+    }
+    let whole = crop_stored(st, cell);
+    let path = st.path_of(cell).clone();
+    let version = st.cells[cell].version.clone();
+    let picture = companion_picture(&st.views.companions, &path);
+    let Some(hold) = st.culling.hold.as_mut() else {
+        return;
+    };
+    if hold.cache.has_own_size(cell) || hold.full_asked.contains(&cell) || !hold.wants_file(cell) {
+        return;
+    }
+    hold.full_asked.insert(cell);
+    st.culling.prefetch.push_front(
+        cull::Want::of_file(cell, path, 0)
+            .of_version(version)
+            .with_picture(picture)
+            .whole(whole),
+    );
 }
 
 /// A develop of `generation` is on the frame being drawn now: the
@@ -1123,6 +1535,11 @@ pub(crate) fn standing_in(st: &State) -> Option<usize> {
 /// and the zoom chosen stays the develop's to land at. None while no
 /// camera picture stands in (the edit's picture is the frame's at its
 /// own scale), in Cull, where the camera's picture is the picture.
+/// None too for the open frame's full-size camera JPEG at the zoom
+/// carried to it with the zoom kept between frames, once every pixel of
+/// it is in hand: the develop lands on the same view and changes only
+/// the look. Never for a small JPEG (`Preview::small`), nor while only
+/// the screen-size copy is in.
 pub(crate) fn stand_in_most(st: &State) -> Option<f32> {
     if st.culling.cull.is_some() {
         return None;
@@ -1136,6 +1553,10 @@ pub(crate) fn stand_in_most(st: &State) -> Option<f32> {
     }
     let preview = hold.cache.best(file)?;
     if preview.edited {
+        return None;
+    }
+    let whole = preview.own_size() && !preview.small() && of_the_camera(preview);
+    if whole && Some(file) == st.current && at_carried_zoom(st) {
         return None;
     }
     let drawn = camera_stands_for(st, file).unwrap_or(preview.source);
@@ -1177,7 +1598,9 @@ pub(crate) fn stood_view(st: &State, generation: u64) -> Option<crate::owners::S
     Some(StoodView {
         generation,
         zoom: st.develop.zoom,
-        named: !st.develop.zoom_free,
+        // The zoom carried from the frame left is the develop's own
+        // already, however it was chosen there.
+        named: !st.develop.zoom_free || at_carried_zoom(st),
         at: (cx / iw as f32, cy / ih as f32),
         width: iw as f32,
         shows: if preview.edited {
@@ -1197,42 +1620,64 @@ pub(crate) fn stood_view(st: &State, generation: u64) -> Option<crate::owners::S
 ///
 /// Fitted, whatever the view was at: a file chosen opens fitted, and
 /// a magnified screen-size copy in between would be a blur that jumps
-/// twice. The one exception is the session's first open
-/// (`zoom_stands`), where the zoom is the command line's and stands
-/// into the develop, so `--zoom 1` opens at 1:1.
+/// twice. One exception is the session's first open (`zoom_stands`),
+/// where the zoom is the command line's and stands into the develop,
+/// so `--zoom 1` opens at 1:1. The other is the Settings switch to keep
+/// the zoom between frames: the view carried from the frame left
+/// (`viewport::leaving`) goes on the picture, and into the develop
+/// from it as a zoom chosen there does (`stood_view`).
 fn placeholder_arrived(st: &mut State, app: &App, cell: usize) {
+    if st
+        .culling
+        .hold
+        .as_ref()
+        .and_then(|h| h.cache.best(cell))
+        .is_none()
+    {
+        return;
+    }
+    // `--snapshot-placeholder` with `--zoom` keeps the zoom on the
+    // frame it steps to, for a capture of a stand-in zoomed in.
+    let captured = st.launch.snapshot_placeholder && st.develop.zoom > 0.0;
+    // With the zoom kept between frames, the view carried from the
+    // frame left, placed as the picture is laid out (`lay_out_current`).
+    if let Some(arriving) = crate::panel::viewport::arriving_for(st, cell) {
+        let (zoom, free) = (arriving.zoom, arriving.free);
+        st.develop.zoom = zoom;
+        st.develop.zoom_free = free;
+    } else if !st.launch.zoom_stands && !captured {
+        st.develop.zoom = 0.0;
+    }
+    st.develop.image_size = (0, 0);
+    say_standing(st, app, cell);
+    show_overlays(st, app, true);
+    ask_full_stand_in(st, cell);
+    app.window().request_redraw();
+}
+
+/// The line for the picture of `cell` standing in: the camera's named
+/// by its own size, the edit's by the frame's once the open has said
+/// it (`stands_for`), as `cull_frame` names them, at the zoom on it.
+fn say_standing(st: &State, app: &App, cell: usize) {
     let Some(preview) = st.culling.hold.as_ref().and_then(|h| h.cache.best(cell)) else {
         return;
     };
     let (turns, flip) = thumb_turns_of(&st.sidecars, &st.from_row, &st.cells, cell, app, true);
-    let plane = Geometry {
+    let geometry = Geometry {
         turns,
         flip,
         ..Geometry::default()
-    }
-    .plane_size(preview.source.0 as f32, preview.source.1 as f32);
-    let (small, local, own) = (preview.small(), preview.origin(), preview.own_size());
-    // The edit's picture says the frame's size, as `cull_frame` will.
-    let shown = match stands_for(st, app, cell) {
-        Some(s) => Geometry {
-            turns,
-            flip,
-            ..Geometry::default()
-        }
-        .plane_size(s.0 as f32, s.1 as f32),
-        None => plane,
     };
+    let (w, h) = stands_for(st, app, cell).unwrap_or(preview.source);
+    let shown = geometry.plane_size(w as f32, h as f32);
     let shown = (shown.0.round() as u32, shown.1.round() as u32);
-    // `--snapshot-placeholder` with `--zoom` keeps the zoom on the
-    // frame it steps to, for a capture of a stand-in zoomed in.
-    let captured = st.launch.snapshot_placeholder && st.develop.zoom > 0.0;
-    if !st.launch.zoom_stands && !captured {
-        st.develop.zoom = 0.0;
-    }
-    st.develop.image_size = (0, 0);
-    say_placeholder(app, shown, small, local, (st.develop.zoom, own));
-    show_overlays(st, app, true);
-    app.window().request_redraw();
+    say_placeholder(
+        app,
+        shown,
+        preview.small(),
+        preview.origin(),
+        (st.develop.zoom, preview.own_size()),
+    );
 }
 
 /// The size the edit's picture of `cell` stands for, in that
@@ -1378,7 +1823,10 @@ fn opened_size(st: &State, cell: usize) -> Option<Option<(u32, u32)>> {
 /// would stand at its own 2048 px and grow when the size came. The
 /// picture on screen stays meanwhile, as it does for a decode.
 fn waits_for_size(st: &State, app: &App, cell: usize) -> bool {
-    if opened_size(st, cell).is_some() {
+    // On a share the size comes with an open over the share: the
+    // frame's own picture goes up now, and is resized when it comes
+    // (`size_opened`).
+    if opened_size(st, cell).is_some() || on_a_share(&st.views.library, st.path_of(cell)) {
         return false;
     }
     let (w, h) = if let Some(preview) = edit_copy(st, cell) {
@@ -1435,6 +1883,7 @@ pub(crate) fn size_opened(st: &mut State, app: &App) {
     };
     if standing_in(st) == Some(cell) {
         resize_standing(st, app, cell);
+        ask_full_stand_in(st, cell);
         return;
     }
     let waiting = edit_copy(st, cell).is_some() || camera_stands_for(st, cell).is_some();
@@ -1514,13 +1963,17 @@ fn lay_out_current(
     let carried = before
         .filter(|b| st.develop.zoom > 0.0 && st.develop.image_size != (0, 0) && *b != laid)
         .and_then(|b| crate::panel::viewport::carried_center(&b, &laid, st.develop.center));
-    if let Some(center) = carried {
+    // A frame arrived at with the zoom kept between frames: the place
+    // carried to it, the same spot of a frame of any size.
+    let arrived = crate::panel::viewport::take_arriving(st, &laid.of, full);
+    if let Some(center) = arrived.or(carried) {
         st.develop.image_size = size;
         st.develop.center = center;
     } else if size != st.develop.image_size {
         st.develop.image_size = size;
         st.develop.center = (full.0 / 2.0, full.1 / 2.0);
     }
+    st.develop.centered_in = size;
     Some((source, full))
 }
 
@@ -1712,7 +2165,8 @@ fn tile_views(
 /// the open said the frame's size: a zoom on it is taken into the new
 /// units, so the next draw neither re-centers it nor moves it. A named
 /// level stays that level, now of the develop's pixels, as it lands
-/// anyway (§697); a free zoom keeps its scale on screen.
+/// anyway (§697), as does the zoom carried from the frame left; a free
+/// zoom chosen here keeps its scale on screen.
 fn resize_standing(st: &mut State, app: &App, cell: usize) {
     let Some((_, full)) = standing_plane(st, app, cell, true) else {
         return;
@@ -1725,10 +2179,13 @@ fn resize_standing(st: &mut State, app: &App, cell: usize) {
     let (rx, ry) = (full.0 / iw as f32, full.1 / ih as f32);
     let (cx, cy) = st.develop.center;
     st.develop.center = (cx * rx, cy * ry);
-    if st.develop.zoom > 0.0 && st.develop.zoom_free {
+    if st.develop.zoom > 0.0 && st.develop.zoom_free && !at_carried_zoom(st) {
         st.develop.zoom /= rx;
     }
     st.develop.image_size = size;
+    st.develop.centered_in = size;
+    // Its line says the size it is drawn as now, not the copy's.
+    say_standing(st, app, cell);
     app.window().request_redraw();
 }
 
@@ -1758,14 +2215,18 @@ pub(crate) fn say_placeholder(
 /// The rule for what the panel draws over the picture and beside it
 /// while the camera's JPEG stands in for a develop, put on the
 /// window. What it takes away comes back with the develop: the
-/// viewport's own frame fills the navigator and the scopes again,
-/// and the shapes are drawn from the picture they are in.
+/// scopes read the developed picture again, and overlays are drawn in
+/// developed coordinates. While the placeholder is active, the Navigator shows
+/// the camera preview (`cull_frame`) without a viewport box.
 fn show_overlays(st: &mut State, app: &App, up: bool) {
     let over = placeholder::overlays(up);
     app.set_placeholder(!over.shapes);
-    if !over.navigator {
-        app.set_navigator(slint::Image::default());
+    if up {
         app.set_nav_partial(false);
+        // Clear cache key so returning to a placeholder redraws after Develop.
+        if let Some(hold) = st.culling.hold.as_mut() {
+            hold.nav_shown = None;
+        }
     }
     if !over.scopes {
         // Every reading of the developed picture, and not the scope
@@ -1962,7 +2423,20 @@ pub(crate) fn deliver_preview(app: &App, loaded: cull::Loaded) {
             .as_ref()
             .is_some_and(|w| w.file == file && !w.up())
     {
-        drop_placeholder(st, app);
+        // On a share the wait stays until the develop, empty from now:
+        // the local preview brought nothing, the file may still come
+        // over the share, and the picture before is not this frame's
+        // (`waits_bare`).
+        if on_a_share(&st.views.library, &path) {
+            if let Some(w) = st.culling.placeholder.as_mut() {
+                w.local = false;
+                w.showing = None;
+            }
+            app.set_placeholder_status("".into());
+            show_overlays(st, app, true);
+        } else {
+            drop_placeholder(st, app);
+        }
     }
 }
 
@@ -2020,9 +2494,10 @@ pub(crate) fn cull_frame(st: &mut State, app: &App, state: &Rc<Shared>) {
 /// Whether the viewport draws the culling loupe's picture (the camera's
 /// or the edit's) rather than the develop: in Cull and the lightbox's
 /// loupe, and while the camera's picture stands in for a develop
-/// (`startup::land_pending`'s choice).
+/// (`startup::land_pending`'s choice), or while it draws a pick on a
+/// share empty ([`waits_bare`]).
 pub(crate) fn loupe_draws(st: &State) -> bool {
-    st.culling.cull.is_some() || standing_in(st).is_some()
+    st.culling.cull.is_some() || standing_in(st).is_some() || waits_bare(st)
 }
 
 /// Where the camera focused on the frame the loupe draws, in the
@@ -2133,11 +2608,49 @@ pub(crate) fn loupe_focus_owed(st: &State) -> Option<PathBuf> {
     crate::focus_points::wanted(path).then(|| path.clone())
 }
 
+fn cull_navigator_image(preview: &cull::Preview, turns: u8, flip: bool) -> slint::Image {
+    type View<'a> = image::ImageBuffer<image::Rgba<u8>, &'a [u8]>;
+    let Some(whole) = View::from_raw(preview.width, preview.height, preview.rgba.as_slice()) else {
+        return slint::Image::default();
+    };
+    const MOST: u32 = 512;
+    let (w, h) = whole.dimensions();
+    let mut img = if w > MOST || h > MOST {
+        let (nw, nh) = if w >= h {
+            (
+                MOST,
+                (h as f32 * MOST as f32 / w as f32).round().max(1.0) as u32,
+            )
+        } else {
+            (
+                (w as f32 * MOST as f32 / h as f32).round().max(1.0) as u32,
+                MOST,
+            )
+        };
+        image::imageops::thumbnail(&whole, nw, nh)
+    } else {
+        image::RgbaImage::from_raw(w, h, preview.rgba.clone()).unwrap_or_default()
+    };
+    if flip {
+        img = image::imageops::flip_horizontal(&img);
+    }
+    img = match turns % 4 {
+        1 => image::imageops::rotate270(&img),
+        2 => image::imageops::rotate180(&img),
+        3 => image::imageops::rotate90(&img),
+        _ => img,
+    };
+    let (w, h) = img.dimensions();
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(img.as_raw(), w, h);
+    slint::Image::from_rgba8(buf)
+}
+
 fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
     let (vw, vh) = (
         app.get_view_width().max(1) as u32,
         app.get_view_height().max(1) as u32,
     );
+    crate::panel::viewport::show_zoom_mode(st, app, vw, vh);
     let scale_factor = app.window().scale_factor();
     let canvas = crate::panel::startup::canvas_of(app);
     let Some(selected) = st.current else {
@@ -2182,6 +2695,25 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
         return;
     }
     let planned = plan_tiles(st, app, c, current, &rows, &rects, canvas);
+    let nav_rect = (!holding && st.develop.image_size.0 > 0).then(|| {
+        let (cw, ch) = crate::panel::viewport::view_cell(st, vw, vh);
+        let zoom = crate::panel::viewport::effective_zoom(st, vw, vh);
+        let (fw, fh) = (
+            (st.develop.image_size.0 as f32).max(1.0),
+            (st.develop.image_size.1 as f32).max(1.0),
+        );
+        let (shown_w, shown_h) = (cw as f32 / zoom, ch as f32 / zoom);
+        let partial = shown_w < fw - 0.5 || shown_h < fh - 0.5;
+        let left = ((st.develop.center.0 - shown_w / 2.0) / fw).clamp(0.0, 1.0);
+        let top = ((st.develop.center.1 - shown_h / 2.0) / fh).clamp(0.0, 1.0);
+        let right = ((st.develop.center.0 + shown_w / 2.0) / fw).clamp(0.0, 1.0);
+        let bottom = ((st.develop.center.1 + shown_h / 2.0) / fh).clamp(0.0, 1.0);
+        (partial, left, top, right - left, bottom - top)
+    });
+    let nav_orient = (!holding || standing_in(st).is_some()).then(|| {
+        let from_panel = holding && Some(c) == st.current;
+        thumb_turns_of(&st.sidecars, &st.from_row, &st.cells, c, app, from_panel)
+    });
     let Some(cull) = st.culling.cull.as_mut().or(st.culling.hold.as_mut()) else {
         return;
     };
@@ -2221,6 +2753,7 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
             )
             .into(),
             on: file == c,
+            kept: cull.pair.is_some_and(|p| p.kept == file),
             rating: meta.rating.min(meta::STARS) as i32,
             flag: meta.flag.code(),
             label: meta.label.code(),
@@ -2284,11 +2817,35 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
     } else {
         sync_rows(&st.culling.compare_tiles, overlay);
     }
-    let label = zoom_label(st.develop.zoom);
+    let label = zoom_label(st.develop.zoom_glide.map_or(st.develop.zoom, |g| g.asked));
     if app.get_zoom_text() != label {
         app.set_zoom_text(label);
     }
-    app.set_nav_partial(false);
+    if let Some((turns, flip)) = nav_orient {
+        // Prefer screen-size preview so full-res decodes do not rebuild the thumbnail.
+        if let Some(preview) = cull.cache.get(c).or_else(|| cull.cache.full(c)) {
+            let key = (c, preview.id, turns, flip);
+            if cull.nav_shown != Some(key) {
+                app.set_navigator(cull_navigator_image(preview, turns, flip));
+                cull.nav_shown = Some(key);
+            }
+        } else if cull.nav_shown.take().is_some() {
+            app.set_navigator(slint::Image::default());
+        }
+        if let Some((partial, left, top, width, height)) = nav_rect {
+            app.set_nav_partial(partial);
+            if partial {
+                app.set_nav_left(left);
+                app.set_nav_top(top);
+                app.set_nav_width(width);
+                app.set_nav_height(height);
+            }
+        } else {
+            app.set_nav_partial(false);
+        }
+    } else {
+        app.set_nav_partial(false);
+    }
     let shown_now = tiles.iter().any(|(f, _, _, _)| *f == c);
     // The camera's picture standing in for a develop says what it is
     // here as well as when it came in hand: the frame may have been
@@ -2315,6 +2872,15 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
     }
     // The status: what is on screen and how, or why not yet.
     if !holding {
+        // The kept frame is named after the open one's words.
+        let kept = cull.pair.map(|p| {
+            let cell = &st.cells[p.kept];
+            let name = version_name_of(&st.sidecars, &st.cells, p.kept);
+            tile_name(&st.files[cell.file], cell.version.as_ref(), name.as_deref())
+        });
+        if let Some(name) = kept {
+            cull.note = Some(tr!("{name} kept on the left", name = name));
+        }
         let status = cull_status(cull, c, st.develop.zoom, shown_now, &names);
         if shown_now && let Some(said) = cull.said.take() {
             app.set_status(tr!("{said}; {status}", said = said, status = status).into());
@@ -2445,6 +3011,11 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
         ready && !holding,
     );
     app.set_texture(slint::Image::try_from(texture).expect("the texture imports"));
+    // The scope of the picture just put up, after it: it never holds
+    // the picture back.
+    if !holding {
+        ask_scope(st, app, c);
+    }
     // The open frame's picture drawn in the loupe: past what the open
     // note guards (`open_note::shown`).
     if shown_now {
@@ -2452,6 +3023,96 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
         // And the frame to come back to, once it settles.
         crate::panel::startup::loupe_drew(st);
     }
+}
+
+/// The scope of the camera's picture the loupe shows of `c`, the open
+/// frame (in a compare, the chosen tile's, which the shot's lines over
+/// the scope describe), asked of the scopes' thread when it is not the
+/// one last asked: a frame, a copy of its picture, a scope, or an
+/// export space other than the last. Folded, or behind the grid,
+/// nothing is asked and nothing is made. Another frame's or another
+/// scope's picture comes down at once, so the one under the picture is
+/// never a frame before's.
+pub(crate) fn ask_scope(st: &mut State, app: &App, c: usize) {
+    // Turned and mirrored as the loupe draws it (`tile_views`).
+    let (turns, flip) = thumb_turns_of(&st.sidecars, &st.from_row, &st.cells, c, app, false);
+    let orient = Geometry {
+        turns,
+        flip,
+        ..Geometry::default()
+    }
+    .matrix();
+    let scope = st.develop.scope;
+    let Some(cull) = st.culling.cull.as_mut() else {
+        return;
+    };
+    if app.get_head_folded() || app.get_grid_open() {
+        if cull.scope_asked.take().is_some() {
+            st.culling.scope.forget();
+        }
+        return;
+    }
+    // Another frame's or another scope's picture comes down first,
+    // whether or not this frame has a picture to bin yet.
+    if cull
+        .scope_shown
+        .is_some_and(|k| (k.cell, k.scope) != (c, scope))
+    {
+        cull.scope_shown = None;
+        app.set_scope_picture(slint::Image::default());
+    }
+    // The copy the loupe draws: the window's, or at 1:1 the full one.
+    let Some(picture) = cull.cache.best(c) else {
+        // None yet, or none to come: nothing is waited for, so the
+        // last frame's, made late, is not taken for this one's.
+        if cull.scope_asked.take().is_some() {
+            st.culling.scope.forget();
+        }
+        return;
+    };
+    let key = cull::scope::Key {
+        cell: c,
+        picture: picture.id,
+        orient,
+        scope,
+        to_output: crate::panel::viewport::srgb_to_output(app),
+    };
+    if cull.scope_asked == Some(key) {
+        return;
+    }
+    cull.scope_asked = Some(key);
+    let picture = picture.clone();
+    st.culling.scope.ask(cull::scope::Job {
+        key,
+        picture,
+        asked: std::time::Instant::now(),
+    });
+}
+
+/// A scope of the camera's picture made: shown when it is the one last
+/// asked and the mode is still on, else let go.
+pub(crate) fn scope_landed(
+    app: &App,
+    key: cull::scope::Key,
+    bins: Vec<u32>,
+    asked: std::time::Instant,
+) {
+    let Some(state) = STATE.with(|s| s.borrow().clone()) else {
+        return;
+    };
+    let mut st = state.borrow_mut();
+    let Some(cull) = st.culling.cull.as_mut() else {
+        return;
+    };
+    if cull.scope_asked != Some(key) || app.get_head_folded() {
+        return;
+    }
+    tracing::debug!(
+        "cull scope: {:.1} ms after it was asked",
+        asked.elapsed().as_secs_f64() * 1e3
+    );
+    cull.scope_shown = Some(key);
+    app.set_scope_picture(crate::scope::draw(key.scope, &bins));
 }
 
 /// `thumb_turns` without the state, for a frame with the state's
@@ -3222,7 +3883,12 @@ pub(crate) fn show_filter(st: &State, app: &App) {
         .iter()
         .enumerate()
         .map(|(n, f)| FilterChip {
-            text: crate::i18n::text(f.name()).into(),
+            text: match f {
+                meta::Flag::None => tr!("Unflagged"),
+                meta::Flag::Pick => tr!("Picked"),
+                meta::Flag::Reject => tr!("Rejected"),
+            }
+            .into(),
             count: counts.flags[n] as i32,
             on: st.views.filter.flags.contains(f),
             out: st.views.filter.not_flags.contains(f),
@@ -3255,31 +3921,64 @@ pub(crate) fn show_filter(st: &State, app: &App) {
     keep_rows(store.get_stars(), |m| store.set_stars(m), stars);
     keep_rows(store.get_flags(), |m| store.set_flags(m), flags);
     keep_rows(store.get_labels(), |m| store.set_labels(m), labels);
+    show_kind(&st.views.filter, &store);
     store.set_exact(exact);
     store.set_shown(counts.shown as i32);
     store.set_total(counts.total as i32);
     store.set_on(!st.views.filter.is_empty());
-    // The facets: the EXIF's counted by the index, none until it has
-    // rows for the folder; the keyword's and the kind's counted from
-    // the frames in hand. The note beside them says how the index is
-    // getting on, or why there are none; a row shown disabled (one
-    // kind) is none.
-    let rows = crate::library::facet_rows(st);
-    let note = crate::library::facet_note(st, rows.iter().any(|r| !r.inert));
-    let (long, short) = crate::library::split_facet_rows(&rows);
-    // ISO and the focal length are the CULLING section's ranges over
-    // the folder's values, and chips nowhere.
-    let mut ranges = crate::library::facet_ranges(st).into_iter();
-    store.set_iso_range(ranges.next().unwrap_or_default());
-    store.set_focal_range(ranges.next().unwrap_or_default());
-    keep_facets(store.get_facets(), |m| store.set_facets(m), rows);
-    keep_facets(store.get_facets_long(), |m| store.set_facets_long(m), long);
-    keep_facets(
-        store.get_facets_short(),
-        |m| store.set_facets_short(m),
-        short,
-    );
+    // The facets, for the Metadata columns, which are all that shows
+    // them: the EXIF's counted by the index off the window's thread,
+    // the last counts held shown until the new ones land
+    // (`library::want_narrowed`), none until it has rows for the
+    // folder; the keyword's and the kind's counted from the frames in
+    // hand. Counted only while a Metadata section is open, the grid's
+    // or the CULLING section's: the count in hand is a pass over the
+    // folder a facet, at every key that rates a frame and every word
+    // of an index pass. Opening a section counts
+    // (`filter_columns::install`). The note beside the tabs says how
+    // the index is getting on, or, with the columns up, why there are
+    // none; a row shown disabled (one kind) is none.
+    let rows = crate::panel::filter_columns::shown(app).then(|| {
+        let rows = crate::library::facet_rows(st);
+        crate::panel::filter_columns::show(st, app, &rows, counts.total);
+        st.views.narrowed.borrow_mut().in_hand_shown(Some(&rows));
+        rows.iter().any(|r| !r.inert) || crate::library::narrowed_waiting(st)
+    });
+    if rows.is_none() {
+        st.views.narrowed.borrow_mut().in_hand_shown(None);
+    }
+    crate::panel::filter_columns::show_in_force(st, app);
+    let note = crate::library::facet_note(st, rows.unwrap_or(true));
     store.set_facet_note(note.into());
+}
+
+/// The Attribute section's Type menu as the File type chips stand:
+/// its choice, its words, and the formats it offers, each kind this
+/// build reads but a raw.
+fn show_kind(filter: &filter::Filter, store: &FilterState) {
+    let choice = filter.kind_choice();
+    let label = match choice.as_str() {
+        // The Attribute section's Type menu: every file type shown
+        "" => tr!("All"),
+        // The Attribute section's Type menu: every file but a raw shown
+        "!raw" => tr!("Not raw"),
+        // The Attribute section's Type menu: File type chips set in Metadata that it has no name for
+        "mixed" => tr!("Mixed"),
+        kind => filter::facet_chip_text(filter::Facet::Kind, kind),
+    };
+    store.set_kind_current(choice.into());
+    store.set_kind_label(label.into());
+    if store.get_kind_formats().row_count() == 0 {
+        let formats: Vec<crate::MenuOption> = greycard_library::filter::kinds()
+            .into_iter()
+            .filter(|k| *k != greycard_library::filter::RAW)
+            .map(|k| crate::MenuOption {
+                key: k.into(),
+                label: filter::facet_chip_text(filter::Facet::Kind, k).into(),
+            })
+            .collect();
+        store.set_kind_formats(ModelRc::new(VecModel::from(formats)));
+    }
 }
 
 /// `rows` into the window's list `now`, in place when it is one this
@@ -3293,40 +3992,6 @@ fn keep_rows<T: Clone + PartialEq + 'static>(
         Some(model) => sync_rows(model, rows),
         None => set(ModelRc::new(VecModel::from(rows))),
     }
-}
-
-/// [`keep_rows`] for facet rows, each with its chips: a row that is
-/// still the same facet keeps its chips' list and has the chips put
-/// into it in place, so the row is not made again either; the rest of
-/// the row is the new one's.
-fn keep_facets(now: ModelRc<FacetRow>, set: impl FnOnce(ModelRc<FacetRow>), rows: Vec<FacetRow>) {
-    let Some(model) = now.as_any().downcast_ref::<VecModel<FacetRow>>() else {
-        set(ModelRc::new(VecModel::from(rows)));
-        return;
-    };
-    let rows: Vec<FacetRow> = rows
-        .into_iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let Some(was) = model
-                .row_data(i)
-                .filter(|was| was.name == row.name && was.code == row.code)
-            else {
-                return row;
-            };
-            match was.chips.as_any().downcast_ref::<VecModel<FacetChip>>() {
-                Some(chips) => {
-                    sync_rows(chips, row.chips.iter().collect());
-                    FacetRow {
-                        chips: was.chips,
-                        ..row
-                    }
-                }
-                None => row,
-            }
-        })
-        .collect();
-    sync_rows(model, rows);
 }
 
 /// The browser has nothing left to show and the filter is why, which
@@ -3363,15 +4028,12 @@ fn apply_filter_typed(state: &Rc<Shared>, app: &App) {
 
 /// The filter's text put by a control rather than typed: a range's
 /// terms. The field holds its own text, so it is given the new one;
-/// `settled` as for [`apply_filter_said`].
-fn set_filter_text(state: &Rc<Shared>, app: &App, text: String, settled: bool) {
-    {
-        let mut st = state.borrow_mut();
-        if st.views.filter.text == text {
-            return;
-        }
-        st.views.filter.text = text.clone();
-    }
+/// `settled` as for [`apply_filter_said`]. Applied whether or not the
+/// text moved: a control that changed the picks alone (a column's All,
+/// a Ctrl+click) leaves the text as it was and still changes what
+/// shows.
+pub(crate) fn set_filter_text(state: &Rc<Shared>, app: &App, text: String, settled: bool) {
+    state.borrow_mut().views.filter.text = text.clone();
     app.global::<FilterState>().set_text(text.into());
     apply_filter_said(state, app, settled, true);
 }
@@ -3488,6 +4150,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(cull) = st.culling.cull.as_mut() else {
                 return;
             };
+            // Two with a frame kept is two already: the kept one stays.
+            if n == 2 && cull.pair.is_some() {
+                return;
+            }
+            cull.keep_pair(&app, None);
             cull.compare = n;
             cull.anchor = cull::anchor_for(cull.anchor, row, n, count);
             cull.note = None;
@@ -3499,6 +4166,24 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.develop.image_size = (0, 0);
             cull_refresh(&mut st);
             app.window().request_redraw();
+        });
+    }
+    // C and the pin: the open frame kept on the left, or let go; and
+    // with one kept, the two arrows that change which it is.
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_keep_asked(move || {
+            if let Some(app) = app_weak.upgrade() {
+                keep_or_let_go(&mut state.borrow_mut(), &app, &worker);
+            }
+        });
+    }
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_kept_moved(move |on| {
+            if let Some(app) = app_weak.upgrade() {
+                move_kept(&mut state.borrow_mut(), &app, &worker, on);
+            }
         });
     }
     // The section's switch: kept in the settings as it is flipped,
@@ -3619,6 +4304,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
+        app.global::<FilterState>().on_kind_picked(move |key| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            state.borrow_mut().views.filter.choose_kind(&key);
+            apply_filter(&state, &app);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
         app.global::<FilterState>().on_text_edited(move |text| {
             let Some(app) = app_weak.upgrade() else {
                 return;
@@ -3631,40 +4326,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 st.views.filter.text = text.to_string();
             }
             apply_filter_typed(&state, &app);
-        });
-    }
-    // A range's end moved, or the whole range asked for: the terms it
-    // stands for written into the text, which the field shows, and the
-    // filter applied and logged. The slider asks once a move is done,
-    // on a drag's release or an arrow's, so each ask was meant.
-    {
-        let (state, app_weak) = (state.clone(), app.as_weak());
-        app.global::<FilterState>()
-            .on_range_moved(move |code, end, low, high| {
-                let Some(app) = app_weak.upgrade() else {
-                    return;
-                };
-                let Some(&facet) = filter::Facet::ALL.get(code.max(0) as usize) else {
-                    return;
-                };
-                let text = {
-                    let st = state.borrow();
-                    filter::with_range(&st.views.filter.text, facet, end == 0, &low, &high)
-                };
-                set_filter_text(&state, &app, text, true);
-            });
-    }
-    {
-        let (state, app_weak) = (state.clone(), app.as_weak());
-        app.global::<FilterState>().on_range_reset(move |code| {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let Some(&facet) = filter::Facet::ALL.get(code.max(0) as usize) else {
-                return;
-            };
-            let text = filter::without_range(&state.borrow().views.filter.text, facet);
-            set_filter_text(&state, &app, text, true);
         });
     }
     {

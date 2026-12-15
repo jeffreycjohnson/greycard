@@ -430,6 +430,7 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, id: &str, was: Option<usize
     let changed = was.unwrap_or(cull.compare) != up;
     cull.compare = up;
     cull.anchor = first;
+    cull.keep_pair(app, None);
     cull.note = (left > 0).then(|| tr!("{left} more of the stack left out", left = left));
     cull.versions_of = None;
     cull.stack_of = Some(id.to_string());

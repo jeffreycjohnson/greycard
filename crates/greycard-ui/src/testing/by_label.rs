@@ -7,9 +7,9 @@
 //! row carries a key of data, its `accessible-id` (its place in the
 //! model, a code, a path), and is found by the two together
 //! (`testing::keyed`, `by_key`, `click_key`; a `Segmented` row's
-//! option by the option itself, `testing::segment`). Slint draws a
-//! menu's entries itself, with no id of ours: an entry is found by
-//! its title as the catalog gives it in the window's language
+//! option by the option itself, `testing::segment`). A menu's rows
+//! (`PopItem`) are made for each opening and carry no id: an entry is
+//! found by its title as the catalog gives it in the window's language
 //! (`testing::count_menu_entries`). A test whose subject is what a screen
 //! reader hears finds by the catalog's words too (`testing::spoken`).
 //! A label that is data, a frame's or a root's name, may be looked up

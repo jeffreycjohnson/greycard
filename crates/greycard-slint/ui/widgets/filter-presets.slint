@@ -1,0 +1,33 @@
+// The saved filters' controls: a button that saves the filter on show,
+// and beside it a dropdown naming it (a saved filter, No filter, or
+// Custom filter) that picks another. Shared by the grid's filter bar
+// and the CULLING section's.
+
+import { IconButton, DropdownButton } from "../kit/mod.slint";
+import { FilterPresetState } from "../stores/filters.slint";
+
+export component FilterPresets inherits HorizontalLayout {
+    /// After a pick or an action: the window's keys want the focus.
+    callback released();
+    spacing: 2px;
+    alignment: end;
+    save-button := IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: @image-url("../icons/bookmark.svg");
+        // The saved filters' button: keep the filter on show under a name
+        label: @tr("Save current filter...");
+        enabled: FilterPresetState.can-save;
+        clicked => { root.released(); FilterPresetState.action("save"); }
+    }
+    preset-drop := DropdownButton {
+        y: (parent.height - self.height) / 2;
+        text: FilterPresetState.label;
+        current: FilterPresetState.current;
+        options: FilterPresetState.options;
+        actions: FilterPresetState.actions;
+        // Named for a screen reader: the saved filters' dropdown
+        accessible-name: @tr("Saved filter");
+        selected(key) => { root.released(); FilterPresetState.picked(key); }
+        action(key) => { root.released(); FilterPresetState.action(key); }
+    }
+}

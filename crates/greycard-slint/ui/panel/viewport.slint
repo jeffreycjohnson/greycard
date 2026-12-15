@@ -269,11 +269,18 @@ export component Viewport inherits Rectangle {
     callback crop-pressed(int);
     callback crop-dragged(int, length, length);
     callback crop-released();
-    // A press outside the crop, on the picture: drawing a new one
-    // from there rather than resizing or moving the one there is.
+    // A drag outside the crop with Draw in hand or Alt held, or inside
+    // it with either: drawing a new one from the press rather than
+    // resizing or moving the one there is.
     callback crop-draw-pressed(length, length);
     callback crop-draw-dragged(length, length);
     callback crop-draw-released();
+    // A drag outside the crop with no tool in hand turns the picture
+    // about the crop's center, as in Lightroom: from the press point,
+    // then to each place the pointer moves to, finer with Shift.
+    callback crop-turn-pressed(length, length);
+    callback crop-turn-dragged(length, length, bool);
+    callback crop-turn-released();
     // A double-click inside the crop, as in Lightroom: the crop is
     // done, as the CROP section's button would make it (issue 74).
     callback crop-done();
@@ -486,6 +493,13 @@ export component Viewport inherits Rectangle {
         // drag threshold, so the release knows to end the gesture
         // there rather than reading as a click.
         property <bool> crop-drawing;
+        // Likewise, whether such a drag is turning the picture; and
+        // Alt at the press, which draws instead, as inside the crop.
+        property <bool> crop-turning;
+        property <bool> alt-down;
+        // Shift as of the last pointer event, read by `moved` straight
+        // after a move's: a turn goes finer while it is held.
+        property <bool> fine-now;
         // Whether a left press landed on the chosen shape's body, and
         // whether its drag has since cleared the threshold and is
         // moving the shape. A press there that never drags is still a
@@ -555,6 +569,8 @@ export component Viewport inherits Rectangle {
             } else if (ta.crop-drawing) {
                 root.crop-draw-released();
                 root.crop-draw-armed = false;
+            } else if (ta.crop-turning) {
+                root.crop-turn-released();
             } else if (root.crop-draw-armed) {
                 // Draw in hand and nothing drawn: put down, the
                 // crop left as it was and no zoom either.
@@ -576,6 +592,7 @@ export component Viewport inherits Rectangle {
             ta.picked-down = false;
             ta.back-down = false;
             ta.crop-drawing = false;
+            ta.crop-turning = false;
             root.place-line = false;
         }
         pointer-event(e) => {
@@ -598,6 +615,7 @@ export component Viewport inherits Rectangle {
                 return;
             }
             if (e.kind == PointerEventKind.move) {
+                self.fine-now = e.modifiers.shift;
                 // Shift taken or let go in a drag placing a shape holds
                 // it or lets it go from this move on; `moved` follows.
                 if (self.placed-down) { root.place-shift = e.modifiers.shift; }
@@ -680,6 +698,9 @@ export component Viewport inherits Rectangle {
                 self.down-y = self.mouse-y;
                 self.dragged = false;
                 self.crop-drawing = false;
+                self.crop-turning = false;
+                self.alt-down = e.modifiers.alt;
+                self.fine-now = e.modifiers.shift;
                 self.body-moving = false;
                 self.body-down = e.button == PointerEventButton.left && !self.picked-down
                     && !self.placed-down && root.mask-body-live
@@ -696,6 +717,9 @@ export component Viewport inherits Rectangle {
                     root.crop-draw-released();
                     root.crop-draw-armed = false;
                 }
+                if (self.crop-turning) {
+                    root.crop-turn-released();
+                }
                 if (self.body-moving) {
                     root.mask-dropped();
                 }
@@ -708,6 +732,7 @@ export component Viewport inherits Rectangle {
                 self.placed-down = false;
                 self.dragged = false;
                 self.crop-drawing = false;
+                self.crop-turning = false;
                 self.canvas-down = false;
                 self.hand-down = false;
                 root.place-line = false;
@@ -740,17 +765,26 @@ export component Viewport inherits Rectangle {
                     }
                     root.mask-dragged(0, self.mouse-x - self.down-x, self.mouse-y - self.down-y, false, false);
                 } else if (self.dragged && !self.picked-down && !self.placed-down && root.crop-mode && !root.bare) {
-                    // Crop mode is a mode: a drag out here draws,
-                    // whether or not the picture is zoomed in enough
-                    // that a drag would otherwise have panned it. Not
-                    // over the camera's JPEG though, the same as the
-                    // overlay itself: there is nothing there to draw
-                    // against yet, so a drag still just pans.
-                    if (!self.crop-drawing) {
-                        self.crop-drawing = true;
-                        root.crop-draw-pressed(self.down-x, self.down-y);
+                    // Crop mode is a mode: a drag out here turns the
+                    // picture, or with Draw in hand or Alt held draws
+                    // a new crop, whether or not the picture is zoomed
+                    // in enough that a drag would otherwise have
+                    // panned it. Not over the camera's JPEG though,
+                    // the same as the overlay itself: there is nothing
+                    // there to act on yet, so a drag still just pans.
+                    if (self.crop-turning) {
+                        root.crop-turn-dragged(self.mouse-x, self.mouse-y, self.fine-now);
+                    } else if (self.crop-drawing || root.crop-draw-armed || self.alt-down) {
+                        if (!self.crop-drawing) {
+                            self.crop-drawing = true;
+                            root.crop-draw-pressed(self.down-x, self.down-y);
+                        }
+                        root.crop-draw-dragged(self.mouse-x, self.mouse-y);
+                    } else {
+                        self.crop-turning = true;
+                        root.crop-turn-pressed(self.down-x, self.down-y);
+                        root.crop-turn-dragged(self.mouse-x, self.mouse-y, self.fine-now);
                     }
-                    root.crop-draw-dragged(self.mouse-x, self.mouse-y);
                 } else if (self.dragged && !self.picked-down && !self.placed-down && !self.canvas-down) {
                     root.pan(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
                 }
@@ -962,7 +996,7 @@ export component Viewport inherits Rectangle {
         height: t.h * 1px;
         border-width: t.on ? 2px : 0;
         border-color: Theme.overlay;
-        Rectangle {
+        name-plate := Rectangle {
             x: Theme.space-2;
             y: Theme.space-2;
             width: tile-name.width + 2 * Theme.space-2;
@@ -972,6 +1006,22 @@ export component Viewport inherits Rectangle {
             tile-name := Text {
                 text: t.name;
                 color: t.on ? Theme.over-text : Theme.over-text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        // The frame that stays while the arrows change the other.
+        if t.kept: Rectangle {
+            x: name-plate.x + name-plate.width + Theme.space-1;
+            y: name-plate.y;
+            width: kept-word.width + 2 * Theme.space-2;
+            height: name-plate.height;
+            border-radius: Theme.radius-sm;
+            background: Theme.accent;
+            kept-word := Text {
+                // Compare view: on the frame kept on the left
+                text: @tr("Kept");
+                color: Theme.on-accent;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
             }

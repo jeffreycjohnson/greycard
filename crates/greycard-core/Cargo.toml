@@ -29,6 +29,12 @@ weezl.workspace = true
 # A TIFF's directory read before its decode, to refuse a header whose
 # file cannot hold the frame it claims.
 tiff.workspace = true
+# A DNG's transparency mask: Deflate's strips, JPEG XL's tiles (the
+# same decoder rawler reads the raw image's with), and the crop the
+# file's own XMP packet keeps for it.
+flate2.workspace = true
+jxl-oxide.workspace = true
+roxmltree.workspace = true
 
 # A HEIF read by the Mac's own decoder, ImageIO (`picture/imageio.rs`),
 # so nothing of ours carries an HEVC decoder: Core Foundation's types,
@@ -52,12 +58,8 @@ libloading = "0.9"
 libc.workspace = true
 
 [dev-dependencies]
-# Deflate TIFF strips built in the tests.
-flate2.workspace = true
 # The layering test reads `cargo metadata`'s JSON.
 serde_json.workspace = true
-# The XMP packets parsed back, as a strict reader would.
-roxmltree.workspace = true
 
 [features]
 # Nikon High Efficiency (HE and HE*) raws, through rawler's JPEG XS

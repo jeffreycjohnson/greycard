@@ -130,6 +130,9 @@ greycard-library = { path = "../greycard-library", features = ["fixtures"] }
 greycard-edit = { path = "../greycard-edit", features = ["testing"] }
 # The made-up brackets Merge to HDR's tests write.
 greycard-core = { path = "../greycard-core", features = ["testing"] }
+# Which thread read a frame's position, for the test that the window's
+# never does.
+greycard-edit-io = { path = "../greycard-edit-io", features = ["testing"] }
 # A second connection that holds the library's write lock, for the
 # test of a locked index. The library's own, so nothing new in the tree.
 rusqlite.workspace = true

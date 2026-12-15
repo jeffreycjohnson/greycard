@@ -14,4 +14,6 @@ pub(crate) use culling::Culling;
 mod views;
 pub(crate) use views::Views;
 mod develop;
-pub(crate) use develop::{Develop, FocusPending, Laid, Stood, StoodView, ZoomBack};
+pub(crate) use develop::{
+    Arriving, Develop, FocusPending, Laid, Stood, StoodView, ZoomBack, ZoomGlide,
+};

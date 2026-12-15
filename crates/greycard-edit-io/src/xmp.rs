@@ -82,6 +82,14 @@
 //! property that is present and empty — an empty `rdf:Bag` — does
 //! clear, since that is a statement rather than a silence.
 //!
+//! **The position.** `exif:GPSLatitude`, `exif:GPSLongitude`,
+//! `exif:GPSAltitude` and `exif:GPSAltitudeRef`, a geotagger's after
+//! the shoot, are read for exports alone ([`position_beside`]) and
+//! never written or kept in the `.gcd`: the XMP stays their one home,
+//! so a position taken out of it is gone from the next export too.
+//! Being somebody else's properties, a rewrite splices them through
+//! as it does the rest.
+//!
 //! **Not written.** A file this build cannot parse is left alone:
 //! the XMP is lost, never the `.gcd`, because a packet we cannot
 //! read is one we cannot safely rewrite either. And a frame with
@@ -90,6 +98,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use greycard_core::exif::Position;
 use greycard_core::raw::Orientation;
 
 use greycard_edit::meta::{Flag, Label, Meta, STARS};
@@ -502,6 +511,105 @@ pub fn inside(found: &greycard_core::decode::CameraRating) -> Inside {
 pub fn read(xml: &str) -> Result<Packet> {
     let doc = roxmltree::Document::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
     Ok(read_doc(&doc))
+}
+
+/// The position a packet holds ([`Position::from_xmp`]), each of the
+/// four as an attribute of a top-level description or an element in
+/// one. None when it holds none, and none, said in the log, when what
+/// it holds will not read: a latitude with no longitude, a value out of
+/// range or malformed. A bad position never costs the frame anything
+/// else.
+pub fn position(xml: &str) -> Option<Position> {
+    said_position(xml).unwrap_or_else(|why| {
+        log::debug!("{why}");
+        None
+    })
+}
+
+/// The position in the XMP beside `frame` that is its own
+/// ([`path_of`]), as [`position`] reads it; and with none there, the
+/// one in the `IMG.xmp` a raw shares with its JPEGs, which the shot's
+/// files share as they share a rating ([`beside`]): the same place for
+/// all of them. None when neither says one that reads. Slow on a
+/// share: the worker's to call, never the window's.
+pub fn position_beside(frame: &Path) -> Option<Position> {
+    #[cfg(any(test, feature = "testing"))]
+    POSITION_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((frame.to_path_buf(), std::thread::current().id()));
+    let shared = || match short_of(frame, false) {
+        Short::Shared(short, others) if raw_and_its_jpegs(frame, &others) => Some(short),
+        _ => None,
+    };
+    path_of(frame)
+        .and_then(|own| position_in(&own))
+        .or_else(|| shared().and_then(|short| position_in(&short)))
+}
+
+/// Every [`position_beside`] asked, by the frame and the thread it was
+/// asked on, for the tests that say which thread reads.
+#[cfg(any(test, feature = "testing"))]
+pub static POSITION_READS: std::sync::Mutex<Vec<(PathBuf, std::thread::ThreadId)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// [`position`] of the file at `path`, what keeps it from reading said
+/// in the log with its name.
+fn position_in(path: &Path) -> Option<Position> {
+    let bytes = bytes_of(path)
+        .map_err(|e| log::debug!("{}: {e}", path.display()))
+        .ok()?;
+    said_position(&String::from_utf8_lossy(&bytes)).unwrap_or_else(|why| {
+        log::debug!("{}: {why}", path.display());
+        None
+    })
+}
+
+/// [`position`], what is wrong with it given back rather than logged.
+fn said_position(xml: &str) -> std::result::Result<Option<Position>, &'static str> {
+    const NAMES: [&str; 4] = [
+        "GPSLatitude",
+        "GPSLongitude",
+        "GPSAltitude",
+        "GPSAltitudeRef",
+    ];
+    let doc = roxmltree::Document::parse(xml).map_err(|_| "an XMP that does not parse")?;
+    let mut found: [Option<String>; 4] = Default::default();
+    let mut take = |ns: Option<&str>, name: &str, value: Option<&str>| {
+        if ns == Some(EXIF)
+            && let Some(i) = NAMES.iter().position(|n| *n == name)
+            && let Some(v) = value
+        {
+            found[i].get_or_insert_with(|| v.to_string());
+        }
+    };
+    for desc in descriptions(&doc) {
+        for a in desc.attributes() {
+            take(a.namespace(), a.name(), Some(a.value()));
+        }
+        for child in desc.children().filter(|n| n.is_element()) {
+            take(
+                child.tag_name().namespace(),
+                child.tag_name().name(),
+                child.text(),
+            );
+        }
+    }
+    let [latitude, longitude, altitude, altitude_ref] = &found;
+    if latitude.is_none() && longitude.is_none() {
+        return Ok(None);
+    }
+    let read = Position::from_xmp(
+        latitude.as_deref(),
+        longitude.as_deref(),
+        altitude.as_deref(),
+        altitude_ref.as_deref(),
+    )
+    .ok_or("a position that does not read, not taken")?;
+    if altitude.is_some() && read.altitude().is_none() {
+        log::debug!("an altitude that does not read, left off");
+    }
+    Ok(Some(read))
 }
 
 /// [`read`] over a packet already parsed.
@@ -1408,12 +1516,7 @@ pub fn beside(frame: &Path) -> Beside {
 /// other picture of the stem (a TIFF, a `.PSD`, a clip) refuses too,
 /// which costs a read and never a write.
 fn culled_for(frame: &Path, short: PathBuf, others: &[PathBuf]) -> Option<Shared> {
-    let jpeg = |p: &PathBuf| {
-        p.extension()
-            .and_then(|x| x.to_str())
-            .is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "jpg" | "jpeg"))
-    };
-    if !greycard_core::decode::is_raw_path(frame) || !others.iter().all(jpeg) {
+    if !raw_and_its_jpegs(frame, others) {
         return None;
     }
     let bytes = bytes_of(&short).ok()?;
@@ -1430,6 +1533,17 @@ fn culled_for(frame: &Path, short: PathBuf, others: &[PathBuf]) -> Option<Shared
         bytes,
         packet,
     })
+}
+
+/// Whether `frame` is a raw and every other file of its stem a JPEG:
+/// a raw and its camera's JPEGs, one shot.
+fn raw_and_its_jpegs(frame: &Path, others: &[PathBuf]) -> bool {
+    let jpeg = |p: &PathBuf| {
+        p.extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "jpg" | "jpeg"))
+    };
+    greycard_core::decode::is_raw_path(frame) && others.iter().all(jpeg)
 }
 
 /// The XMP namespace's media management, for the file's identity.
@@ -3829,5 +3943,136 @@ mod tests {
         );
         assert!(place_caught_up(named.as_bytes(), &mut sidecar));
         assert_eq!(sidecar.meta.city, "Bergen");
+    }
+
+    /// GeoSetter's sidecar of a raw: the position as attributes, beside
+    /// a rating, in the packet's usual dress.
+    const GEOTAGGED: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="GeoSetter">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:exif="http://ns.adobe.com/exif/1.0/"
+   xmp:Rating="2"
+   exif:GPSLatitude="60,23.478N"
+   exif:GPSLongitude="5,19,19.56E"
+   exif:GPSAltitude="125/10"
+   exif:GPSAltitudeRef="0"
+   exif:GPSMapDatum="WGS-84"
+   exif:GPSVersionID="2.2.0.0"/>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#;
+
+    /// The position read as attributes and as elements alike, and a
+    /// packet with none or a bad one giving none, its other fields read
+    /// all the same.
+    #[test]
+    fn a_position_reads_as_attributes_and_as_elements() {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-7;
+        let p = position(GEOTAGGED).expect("a position");
+        assert!(near(p.latitude(), 60.0 + 23.478 / 60.0), "{p:?}");
+        assert!(near(p.longitude(), 5.0 + 19.0 / 60.0 + 19.56 / 3600.0));
+        assert_eq!(p.altitude(), Some(12.5));
+
+        let elements = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/">
+   <exif:GPSLatitude>22,54.0S</exif:GPSLatitude>
+   <exif:GPSLongitude>43,10,20W</exif:GPSLongitude>
+   <exif:GPSAltitude>30/1</exif:GPSAltitude>
+   <exif:GPSAltitudeRef>1</exif:GPSAltitudeRef>
+  </rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let p = position(elements).expect("a position");
+        assert!(near(p.latitude(), -22.9));
+        assert!(near(p.longitude(), -(43.0 + 10.0 / 60.0 + 20.0 / 3600.0)));
+        assert_eq!(p.altitude(), Some(-30.0));
+
+        // Silent, or another namespace's properties of the same names:
+        // nothing.
+        assert_eq!(position(&fresh(&full(), None)), None);
+        let theirs = GEOTAGGED.replace(
+            "xmlns:exif=\"http://ns.adobe.com/exif/1.0/\"",
+            "xmlns:exif=\"http://example.com/not-exif/\"",
+        );
+        assert_eq!(position(&theirs), None);
+        // A latitude alone, a value out of range, junk, or a packet
+        // that does not parse: none, and the rating still read.
+        for bad in [
+            GEOTAGGED.replace("exif:GPSLongitude=\"5,19,19.56E\"", ""),
+            GEOTAGGED.replace("60,23.478N", "95,0N"),
+            GEOTAGGED.replace("5,19,19.56E", "5,19,19.56N"),
+            GEOTAGGED.replace("60,23.478N", "60.39N"),
+            GEOTAGGED.replace("60,23.478N", "<&>"),
+            GEOTAGGED.replace("/>", ">"),
+        ] {
+            assert_eq!(position(&bad), None, "{bad}");
+            if let Ok(packet) = read(&bad) {
+                assert_eq!(packet.meta.rating, 2);
+            }
+        }
+        // An absurd altitude is left off, the position kept.
+        let p = position(&GEOTAGGED.replace("125/10", "9999999/1")).unwrap();
+        assert_eq!(p.altitude(), None);
+    }
+
+    /// A star pressed here rewrites a geotagged sidecar with every GPS
+    /// property as another tool wrote it, and the position reads back
+    /// the same, from the file beside the frame.
+    #[test]
+    fn a_rewrite_keeps_a_geotaggers_position() {
+        let dir = tempdir("geotagged");
+        let frame = dir.join("IMG_0001.CR3");
+        std::fs::write(&frame, b"raw").unwrap();
+        std::fs::write(short_path(&frame), GEOTAGGED).unwrap();
+        let before = position_beside(&frame).expect("a position beside");
+        let mut meta = read(GEOTAGGED).unwrap().meta;
+        meta.set_rating(5);
+        save(&frame, &meta, None).unwrap();
+        let written = std::fs::read_to_string(short_path(&frame)).unwrap();
+        assert_eq!(read(&written).unwrap().meta.rating, 5, "{written}");
+        for property in [
+            "exif:GPSLatitude=\"60,23.478N\"",
+            "exif:GPSLongitude=\"5,19,19.56E\"",
+            "exif:GPSAltitude=\"125/10\"",
+            "exif:GPSAltitudeRef=\"0\"",
+            "exif:GPSMapDatum=\"WGS-84\"",
+            "exif:GPSVersionID=\"2.2.0.0\"",
+        ] {
+            assert!(written.contains(property), "{property}: {written}");
+        }
+        assert_eq!(position_beside(&frame), Some(before));
+        // No XMP, no position.
+        let bare = dir.join("IMG_0002.CR3");
+        std::fs::write(&bare, b"raw").unwrap();
+        assert_eq!(position_beside(&bare), None);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A raw and its JPEG sharing one `IMG.xmp`: the raw takes the
+    /// position from it, as it takes a rating; a raw beside another raw
+    /// of its stem does not, and its own XMP's position comes first.
+    #[test]
+    fn a_raw_takes_the_position_of_the_xmp_it_shares_with_its_jpeg() {
+        let dir = tempdir("geotagged-pair");
+        let raw = dir.join("IMG_0001.CR3");
+        std::fs::write(&raw, b"raw").unwrap();
+        std::fs::write(dir.join("IMG_0001.JPG"), b"jpeg").unwrap();
+        std::fs::write(short_path(&raw), GEOTAGGED).unwrap();
+        assert_eq!(path_of(&raw), None, "the short name is not the raw's own");
+        let shared = position_beside(&raw).expect("the shared file's position");
+        assert_eq!(Some(shared), position(GEOTAGGED));
+
+        // Its own XMP's position first.
+        let own = GEOTAGGED.replace("60,23.478N", "10,0N");
+        std::fs::write(long_path(&raw), &own).unwrap();
+        assert_eq!(position_beside(&raw), position(&own));
+
+        // Two raws of one stem share nothing.
+        let other = dir.join("IMG_0002.CR3");
+        std::fs::write(&other, b"raw").unwrap();
+        std::fs::write(dir.join("IMG_0002.ORF"), b"raw").unwrap();
+        std::fs::write(short_path(&other), GEOTAGGED).unwrap();
+        assert_eq!(position_beside(&other), None);
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

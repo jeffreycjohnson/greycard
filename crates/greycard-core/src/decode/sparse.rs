@@ -61,6 +61,10 @@ pub(crate) struct Sparse<R> {
     pos: u64,
     /// Bytes read from the file.
     read: u64,
+    /// The first read the file failed (a share gone, no permission)
+    /// since [`Sparse::take_failed`], as against a piece asked for past
+    /// its end: for a walk that tells its caller nothing of an error.
+    failed: Option<std::io::Error>,
 }
 
 impl<R: Read + Seek> Sparse<R> {
@@ -84,6 +88,7 @@ impl<R: Read + Seek> Sparse<R> {
             have: vec![false; blocks],
             pos: 0,
             read: 0,
+            failed: None,
         })
     }
 
@@ -107,9 +112,15 @@ impl<R: Read + Seek> Sparse<R> {
             }
             let from = run * BLOCK;
             let to = (block * BLOCK).min(self.len);
-            self.file.seek(SeekFrom::Start(from))?;
-            self.file
-                .read_exact(self.buf.write(from as usize..to as usize))?;
+            let read = self.file.seek(SeekFrom::Start(from)).and_then(|_| {
+                self.file
+                    .read_exact(self.buf.write(from as usize..to as usize))
+            });
+            if let Err(e) = read {
+                self.failed
+                    .get_or_insert_with(|| std::io::Error::new(e.kind(), e.to_string()));
+                return Err(e);
+            }
             self.read += to - from;
             self.have[run as usize..block as usize].fill(true);
         }
@@ -125,6 +136,11 @@ impl<R: Read + Seek> Sparse<R> {
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::UnexpectedEof))?;
         self.fetch(at, n)?;
         Ok(&self.buf[at as usize..end as usize])
+    }
+
+    /// The first read the file failed since this was last asked, if any.
+    pub(crate) fn take_failed(&mut self) -> Option<std::io::Error> {
+        self.failed.take()
     }
 
     /// The file's length.

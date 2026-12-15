@@ -187,28 +187,32 @@ pub fn survey_library(
 ) -> greycard_library::Result<Survey> {
     let mut groups = Vec::new();
     for g in lib.style_groups(roots)? {
-        let frames = lib
-            .style_frames(&g, roots)?
-            .into_iter()
-            .map(|f| Frame {
+        let mut frames = Vec::new();
+        let mut recipes = Vec::new();
+        for f in lib.style_frames(&g, roots)? {
+            recipes.push(f.recipe);
+            frames.push(Frame {
                 path: f.path,
                 taken: f.taken,
                 lens: f.lens,
                 fixed: f.fixed,
-            })
-            .collect();
-        groups.push(Group {
-            camera: g.camera,
-            make: g.make,
-            model: g.model,
-            maker: g.maker,
-            style: g.style,
-            frames,
-            look: None,
-        });
+            });
+        }
+        groups.push((
+            Group {
+                camera: g.camera,
+                make: g.make,
+                model: g.model,
+                maker: g.maker,
+                style: g.style,
+                frames,
+                look: None,
+            },
+            recipes,
+        ));
     }
     Ok(Survey {
-        groups,
+        groups: split_recipes(groups),
         unread: lib.styles_unread(roots)?,
         no_style: lib.styles_missing(roots)?,
     })
@@ -228,6 +232,7 @@ pub(crate) enum Surveyed {
         key: String,
         exif: Box<greycard_library::Exif>,
         fixed: bool,
+        recipe: Option<String>,
     },
     /// No style to group by, a merge of ours, or a file that would
     /// not read.
@@ -285,6 +290,7 @@ fn read_raw(path: &Path) -> Surveyed {
             key,
             exif: Box::new(greycard_library::Exif::from_probe(&probe)),
             fixed: style.is_fixed(),
+            recipe: style.recipe,
         },
         Err(e) => {
             tracing::warn!("{}: {e}", path.display());
@@ -350,7 +356,7 @@ pub(crate) fn survey_with(
     });
     // In the files' order, as one thread would have read them.
     reads.sort_by_key(|(i, _)| *i);
-    let mut by_key: BTreeMap<(String, String), Group> = BTreeMap::new();
+    let mut by_key: BTreeMap<(String, String), RecipeGroup> = BTreeMap::new();
     let mut no_style = 0;
     for (i, r) in reads {
         let Surveyed::Styled {
@@ -358,34 +364,40 @@ pub(crate) fn survey_with(
             key,
             exif,
             fixed,
+            recipe,
         } = r
         else {
             no_style += 1;
             continue;
         };
         let exif = *exif;
-        by_key
+        let entry = by_key
             // Sony's JPEG says SONY where its raw says Sony (issue 225):
             // one body however its name is cased.
             .entry((exif.camera.to_lowercase(), key.clone()))
-            .or_insert_with(|| Group {
-                camera: exif.camera.clone(),
-                make: exif.make.clone(),
-                model: exif.model.clone(),
-                maker,
-                style: key,
-                frames: Vec::new(),
-                look: None,
-            })
-            .frames
-            .push(Frame {
-                path: raws[i].clone(),
-                taken: exif.taken,
-                lens: exif.lens,
-                fixed,
+            .or_insert_with(|| {
+                (
+                    Group {
+                        camera: exif.camera.clone(),
+                        make: exif.make.clone(),
+                        model: exif.model.clone(),
+                        maker,
+                        style: key,
+                        frames: Vec::new(),
+                        look: None,
+                    },
+                    Vec::new(),
+                )
             });
+        entry.0.frames.push(Frame {
+            path: raws[i].clone(),
+            taken: exif.taken,
+            lens: exif.lens,
+            fixed,
+        });
+        entry.1.push(recipe);
     }
-    let mut groups: Vec<Group> = by_key.into_values().collect();
+    let mut groups = split_recipes(by_key.into_values().collect());
     for g in &mut groups {
         g.frames.sort_by(order);
     }
@@ -394,6 +406,51 @@ pub(crate) fn survey_with(
         unread: 0,
         no_style,
     }
+}
+
+type RecipeGroup = (Group, Vec<Option<String>>);
+
+/// Split any deterministic DR100 recipe that has at least [`MIN_FRAMES`]
+/// frames out of its base group into its own fixed group, named
+/// `"{style}, {recipe}"`. Neutral frames, DR > 100% frames, and recipes
+/// with fewer than [`MIN_FRAMES`] frames stay in the base group (which
+/// is dropped if nothing remains in it).
+fn split_recipes(groups: Vec<RecipeGroup>) -> Vec<Group> {
+    let mut out = Vec::new();
+    for (mut base, recipes) in groups {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for r in recipes.iter().flatten() {
+            *counts.entry(r.clone()).or_insert(0) += 1;
+        }
+        let mut by_recipe: BTreeMap<String, Vec<Frame>> = BTreeMap::new();
+        let mut kept = Vec::new();
+        let frames = std::mem::take(&mut base.frames);
+        for (mut frame, recipe) in frames.into_iter().zip(recipes) {
+            if let Some(r) = recipe
+                && counts.get(r.as_str()).copied().unwrap_or(0) >= MIN_FRAMES
+            {
+                frame.fixed = true;
+                by_recipe.entry(r).or_default().push(frame);
+            } else {
+                kept.push(frame);
+            }
+        }
+        if !kept.is_empty() {
+            out.push(Group {
+                frames: kept,
+                ..base.clone()
+            });
+        }
+        for (r, mut frames) in by_recipe {
+            frames.sort_by(order);
+            out.push(Group {
+                style: format!("{}, {r}", base.style),
+                frames,
+                ..base.clone()
+            });
+        }
+    }
+    out
 }
 
 /// By date taken, then path; a frame with no date first.
@@ -2117,7 +2174,64 @@ mod tests {
                 ..Default::default()
             }),
             fixed: n.is_multiple_of(3),
+            recipe: None,
         }
+    }
+
+    #[test]
+    fn recipes_with_twenty_or_more_frames_split_into_their_own_fixed_groups() {
+        let files: Vec<PathBuf> = (0..38)
+            .map(|i| PathBuf::from(format!("/s/{}/{i:03}.RAF", ["a", "b"][i % 2])))
+            .collect();
+        let read = |path: &Path| {
+            let n: usize = path.file_stem().unwrap().to_string_lossy().parse().unwrap();
+            // 20 frames of recipe A, 10 of recipe B (< 20, stays in base),
+            // 5 neutral fixed, 3 DR200 (no recipe).
+            let (fixed, recipe) = if n < 20 {
+                (
+                    false,
+                    Some("Color +2, Chrome Weak, Highlight -0.5, Shadow -0.5".into()),
+                )
+            } else if n < 30 {
+                (false, Some("Color +3, Highlight -1, Shadow -1".into()))
+            } else if n < 35 {
+                (true, None)
+            } else {
+                (false, None)
+            };
+            Surveyed::Styled {
+                maker: "Fujifilm".into(),
+                key: "Fujifilm Astia".into(),
+                exif: Box::new(greycard_library::Exif {
+                    camera: "Fujifilm X-H2".into(),
+                    make: "FUJIFILM".into(),
+                    model: "X-H2".into(),
+                    taken: Some(format!("2026-01-01 00:{n:02}:00")),
+                    ..Default::default()
+                }),
+                fixed,
+                recipe,
+            }
+        };
+        let survey = survey_with(&files, &read, &|_, _| {}, &AtomicBool::new(false));
+        assert_eq!(survey.groups.len(), 2);
+        // Base group keeps the 5 neutral + 10 sub-20 recipe + 3 DR200 frames.
+        let base = &survey.groups[0];
+        assert_eq!(base.style, "Fujifilm Astia");
+        assert_eq!(base.frames.len(), 18);
+        assert_eq!(base.fixed(), 5);
+        // The 20-frame recipe gets its own fixed group and look name.
+        let rec = &survey.groups[1];
+        assert_eq!(
+            rec.style,
+            "Fujifilm Astia, Color +2, Chrome Weak, Highlight -0.5, Shadow -0.5"
+        );
+        assert_eq!(
+            rec.label(),
+            "Fujifilm X-H2 Astia, Color +2, Chrome Weak, Highlight -0.5, Shadow -0.5"
+        );
+        assert_eq!(rec.frames.len(), 20);
+        assert_eq!(rec.fixed(), 20);
     }
 
     /// Four raws at a time, finishing in whatever order the reads take,
@@ -3248,6 +3362,15 @@ mod tests {
             Ok(None)
         );
         assert!(may_write(Some(&earlier), r6, true, 0, CH, false).is_err());
+        // Fit 3 measured a lifted frame without its lift; fit 4's
+        // table from fewer frames replaces it.
+        let fit3 = Existing::Fitted {
+            on: r6.into(),
+            frames: Some(40),
+            made_for: MadeFor::Curve(CH),
+            fit: 3,
+        };
+        assert_eq!(may_write(Some(&fit3), r6, false, 24, CH, false), Ok(None));
         // A table borrowed from another body is replaced by a fit and
         // by another borrow.
         let borrowed = Existing::Fitted {
@@ -4228,22 +4351,22 @@ mod tests {
         picture_of(&developed.finish(&at, &settings()).unwrap())
     }
 
-    /// The match's exposure match on a real finish. One pass reads the
-    /// camera's distance in stops off the develop's own exposure and
-    /// takes a stop on the slider to move the finish a stop; the
-    /// display curve does not: it moves the mid-tones by less (one
-    /// pass falls short) and the toe by more (one pass overshoots). So
-    /// one pass leaves the frame well off the camera's, and the
-    /// iteration lands it within [`CONVERGED`] of the exposure the
-    /// camera's JPEG was made at, under both curves, the pairs the fit
-    /// takes being the converged finish's.
     /// A lifted frame (such as Fujifilm D-Range Priority Strong or DR400,
     /// +2 stops) finishes in [`lay`] and [`pairs_at`] with its `Edit::lift`
     /// set, so the exposure match converges near 0 stops and highlights
-    /// land on the lifted display white rather than clipping early.
+    /// land on the lifted display white rather than clipping early. A
+    /// frame without a lift finishes under [`fit_edit`] as before.
     #[test]
     fn a_lifted_frame_measures_with_its_capture_lift() {
         for curve in DisplayCurve::ALL {
+            assert_eq!(fit_edit_for(&patches(0.01, 0.45), curve), fit_edit(curve));
+            assert_eq!(
+                fit_edit_for(&patches(0.01, 0.45).with_lift(Some(2.0)), curve),
+                Edit {
+                    lift: Some(2.0),
+                    ..fit_edit(curve)
+                }
+            );
             let mut developed = patches(0.01, 0.45).with_lift(Some(2.0));
             let lifted_edit = Edit {
                 lift: Some(2.0),
@@ -4274,6 +4397,15 @@ mod tests {
         }
     }
 
+    /// The match's exposure match on a real finish. One pass reads the
+    /// camera's distance in stops off the develop's own exposure and
+    /// takes a stop on the slider to move the finish a stop; the
+    /// display curve does not: it moves the mid-tones by less (one
+    /// pass falls short) and the toe by more (one pass overshoots). So
+    /// one pass leaves the frame well off the camera's, and the
+    /// iteration lands it within [`CONVERGED`] of the exposure the
+    /// camera's JPEG was made at, under both curves, the pairs the fit
+    /// takes being the converged finish's.
     #[test]
     fn the_exposure_match_converges_where_one_pass_does_not() {
         let target = 1.2f32;

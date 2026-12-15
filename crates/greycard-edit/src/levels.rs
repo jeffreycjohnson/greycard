@@ -118,6 +118,15 @@ pub const LEVELS: &[Level] = &[
         name: "lens_blur",
         holds: |e| !e.lens_blur.is_default() && e.lens_blur.has_amount(),
     },
+    // 2026-12-13: the film simulation away from its default, on or off.
+    // A build at 20 draws the frame without it and would drop it, the
+    // recorded stocks and exposure base with it, which a later switch-on
+    // would then match again under that build's defaults.
+    Level {
+        level: 21,
+        name: "film",
+        holds: |e| !e.film.is_default(),
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -254,7 +263,7 @@ mod tests {
         edit.effects.diffusion.amount = 0.2;
         assert_eq!(write_floor([&edit]), 19);
         assert!((LEVELS[8].holds)(&edit));
-        edit.effects.enabled = false;
+        edit.effects.diffusion.enabled = false;
         assert_eq!(write_floor([&edit]), 19);
     }
 
@@ -275,6 +284,22 @@ mod tests {
         edit.lens_blur.boost = 0.9;
         edit.lens_blur.enabled = false;
         assert_eq!(write_floor([&edit]), 20);
+    }
+
+    /// A film away from its default holds level 21, switched off or
+    /// not; at its default (off) it holds none.
+    #[test]
+    fn a_film_holds_level_21_on_or_off() {
+        let mut edit = Edit::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.film.enabled = true;
+        assert_eq!(write_floor([&edit]), 21);
+        assert!((LEVELS[10].holds)(&edit));
+        edit.film.negative = "kodak_portra_400".into();
+        edit.film.enabled = false;
+        assert_eq!(write_floor([&edit]), 21);
+        edit.film = Default::default();
+        assert_eq!(write_floor([&edit]), VERSION);
     }
 
     /// An edit with a Depth shape, switched off or not, holds level 12,

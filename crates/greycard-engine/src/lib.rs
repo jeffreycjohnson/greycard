@@ -23,6 +23,8 @@ pub mod camera;
 pub mod camera_match;
 pub mod edited_pictures;
 pub mod export_name;
+pub mod film;
+pub mod film_fetch;
 pub mod fingerprint;
 pub mod finish;
 pub mod fit_lightroom;

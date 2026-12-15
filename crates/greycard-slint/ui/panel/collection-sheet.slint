@@ -1,7 +1,8 @@
 // The collection sheet: a name for a new collection, for the filter
-// saved as a smart one, or for one renamed; or, with no field, whether
-// to delete one. A slash in the name puts it in sets (`Clients/2026/
-// Cover`). Deleting a collection deletes its file and touches no frame.
+// saved as a smart one or as a saved filter, or for one renamed; or,
+// with no field, whether to delete one. A slash in the name puts it in
+// sets (`Clients/2026/Cover`). Deleting a collection deletes its file
+// and touches no frame.
 
 
 import { Theme } from "../theme.slint";
@@ -19,6 +20,11 @@ export component CollectionSheet inherits Rectangle {
     in-out property <string> name;
     /// The field's hint.
     in property <string> placeholder: @tr("Name, or Set/Name");
+    /// Why the name will not do, beside the buttons, the answer's
+    /// button greyed while it stands; empty for a name that will.
+    in property <string> error;
+    /// The name as typed, for the owner to say whether it will do.
+    callback edited(string);
     callback done();
 
     background: #000000a0;
@@ -71,10 +77,18 @@ export component CollectionSheet inherits Rectangle {
                     name: heading.text;
                     text <=> root.name;
                     placeholder-text: root.placeholder;
-                    accepted(t) => { root.done(); }
+                    edited(t) => { root.edited(t); }
+                    accepted(t) => { if (root.error == "") { root.done(); } }
                     init => { self.focus(); self.select-all(); }
                 }
-                Rectangle { height: Theme.space-2; }
+                // Why the name will not do, in the room over the buttons.
+                if root.error == "": Rectangle { height: Theme.space-2; }
+                if root.error != "": sheet-error := Text {
+                    text: root.error;
+                    color: Theme.warn-red;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
                 HorizontalLayout {
                     spacing: Theme.space-2;
                     PanelButton {
@@ -84,7 +98,7 @@ export component CollectionSheet inherits Rectangle {
                     PanelButton {
                         text: root.verb;
                         primary: true;
-                        enabled: !root.asks-name || root.name != "";
+                        enabled: (!root.asks-name || root.name != "") && root.error == "";
                         clicked => { root.done(); }
                     }
                 }

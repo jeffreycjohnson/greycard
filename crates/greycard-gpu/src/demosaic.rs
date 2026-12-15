@@ -172,7 +172,7 @@ fn vng_gradients() -> String {
 }
 
 /// The module: the shared bindings, then each algorithm's kernels.
-fn source() -> String {
+pub(crate) fn source() -> String {
     let (head, tail) = include_str!("vng4.wgsl")
         .split_once("//#vng_gradients")
         .expect("vng4.wgsl missing //#vng_gradients placeholder");

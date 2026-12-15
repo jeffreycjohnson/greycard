@@ -76,6 +76,8 @@ blake3 = "1"
 bytemuck = { version = "1", features = ["derive"] }
 dunce = "1"
 flate2 = "1"
+# The JPEG XL tiles of a DNG's transparency mask: the decoder rawler takes.
+jxl-oxide = "0.12.3"
 half = "2"
 lcms2 = "6"
 libc = "0.2"

@@ -191,6 +191,8 @@ fn options(st: &State, app: &App) -> Option<Options> {
 pub(crate) struct Preview {
     /// Where the frame would go, as a sentence, or why nothing can.
     pub(crate) text: String,
+    /// What remains unknown in the example, if anything.
+    pub(crate) note: String,
     /// The frame's name, the folder it would go to (ending in its
     /// separator; empty with none to say) and the name it would be
     /// given, for the plate. All empty with nothing to name.
@@ -211,6 +213,7 @@ impl Preview {
         };
         Self {
             text: tr!("{} becomes {}", from, said),
+            note: String::new(),
             folder,
             name: item_name(to),
             from,
@@ -247,11 +250,25 @@ pub(crate) fn preview(
     let Some(item) = scan.items.first() else {
         return Preview::default();
     };
-    let opts = Options {
+    let mut first = first.clone();
+    let (mut subfolder, mut name) = (subfolder.to_string(), name.to_string());
+    if name.contains("{date-seq}") || subfolder.contains("{date-seq}") {
+        match import::next_date_sequence(first.day) {
+            Ok(seq) => first.date_seq = seq,
+            // The import itself refuses an unreadable counter file and
+            // says why; the example only marks where the number goes.
+            Err(e) => {
+                tracing::warn!("import: the preview's date sequence: {e:#}");
+                subfolder = subfolder.replace("{date-seq}", "[date-seq]");
+                name = name.replace("{date-seq}", "[date-seq]");
+            }
+        }
+    }
+    let mut opts = Options {
         source: PathBuf::new(),
         destination: destination.map(Path::to_path_buf).unwrap_or_default(),
-        subfolder: subfolder.into(),
-        name: name.into(),
+        subfolder,
+        name,
         preset: None,
         backup: None,
         library: None,
@@ -260,18 +277,34 @@ pub(crate) fn preview(
         verify: false,
     };
     let from = item_name(&item.file);
-    match import::relative(&opts, &item.file, first) {
+    let needs_total = opts.subfolder.contains("{total}") || opts.name.contains("{total}");
+    let relative = import::relative(&opts, &item.file, &first).and_then(|rel| {
+        if !needs_total {
+            return Ok(rel);
+        }
+        // A placeholder shows where the count will go without guessing it.
+        opts.subfolder = opts.subfolder.replace("{total}", "[total]");
+        opts.name = opts.name.replace("{total}", "[total]");
+        import::relative(&opts, &item.file, &first)
+    });
+    match relative {
         Err(e) => Preview {
             text: tr!("Not a pattern: {e}", e = e),
             ..Preview::default()
         },
-        Ok(rel) => match destination {
-            None => Preview::named(from, &rel, rel.display().to_string(), false),
-            Some(d) => {
-                let to = d.join(rel);
-                Preview::named(from, &to, tilde(&to), true)
+        Ok(rel) => {
+            let mut preview = match destination {
+                None => Preview::named(from, &rel, rel.display().to_string(), false),
+                Some(d) => {
+                    let to = d.join(rel);
+                    Preview::named(from, &to, tilde(&to), true)
+                }
+            };
+            if needs_total {
+                preview.note = tr!("The total is checked when import starts.");
             }
-        },
+            preview
+        }
     }
 }
 
@@ -323,6 +356,7 @@ pub(crate) fn show(st: &State, app: &App) {
     let ready = preview.ready;
     app.set_import_renamed(preview.renamed());
     app.set_import_preview(preview.text.into());
+    app.set_import_preview_note(preview.note.into());
     let folders = st.import.destination_there == Some(true)
         && (st.import.backup.is_none() || st.import.backup_there == Some(true));
     app.set_import_ready(ready && folders && count > 0 && st.import.job.is_none());
@@ -654,6 +688,7 @@ pub(crate) fn start(st: &mut State, app: &App) {
     };
     if let Err(e) = import::check(&opts) {
         app.set_import_preview(format!("{e:#}").into());
+        app.set_import_preview_note("".into());
         app.set_import_renamed(crate::Renamed::default());
         app.set_import_ready(false);
         return;
@@ -702,16 +737,20 @@ pub(crate) fn start(st: &mut State, app: &App) {
     let weak = app.as_weak();
     st.import.thread = Some(std::thread::spawn(move || {
         let progress_weak = weak.clone();
-        let report = import::run(&opts, &scan, &job, |i, n, name| {
-            let line = import::progress_line(i, n, name);
-            let name = name.to_string();
+        let report = import::run(&opts, &scan, &job, |progress| {
+            let line = progress.line();
+            let name = progress.name().to_string();
+            let done = match progress {
+                import::Progress::Importing(i, _, _) => i,
+                _ => 0,
+            };
             let _ = progress_weak.upgrade_in_event_loop(move |app| {
                 let closing = STATE.with(|s| {
                     s.borrow().as_ref().is_some_and(|state| {
                         let mut st = state.borrow_mut();
                         st.import.in_hand = name;
                         if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Import) {
-                            st.work.jobs.progress(id, i, line.clone());
+                            st.work.jobs.progress(id, done, line.clone());
                             st.work.jobs.show(&app);
                         }
                         st.import.closing
@@ -1099,8 +1138,8 @@ pub(crate) fn headless(opts: Options, preset: Option<&str>) -> Result<std::proce
         std::fs::create_dir_all(b).with_context(|| format!("making {}", b.display()))?;
     }
     let scan = import::scan(&opts.source)?;
-    let report = import::run(&opts, &scan, &Job::default(), |i, n, file| {
-        tracing::info!("{}", import::progress_line(i, n, file));
+    let report = import::run(&opts, &scan, &Job::default(), |progress| {
+        tracing::info!("{}", progress.line());
     });
     import::log_report(&opts, &scan, &report);
     // The status line's words, for whoever ran it: the log is a file.
@@ -1145,6 +1184,8 @@ mod tests {
             name: "IMG_0001".into(),
             camera: "Canon EOS R6".into(),
             seq: 1,
+            total: 0,
+            date_seq: 1,
             folder: String::new(),
         }
     }
@@ -1240,6 +1281,54 @@ mod tests {
             said.text
         );
         assert_eq!(said.name, "");
+        let said = preview(
+            Some(Path::new("card")),
+            Some(dest),
+            "",
+            "{seq} of {total}",
+            Some(&scan),
+            Some(&fields()),
+        );
+        assert!(said.ready);
+        assert_eq!(said.name, "0001 of [total].CR3");
+        assert_eq!(
+            said.text,
+            format!(
+                "IMG_0001.CR3 becomes {}",
+                dest.join("0001 of [total].CR3").display()
+            )
+        );
+        assert_eq!(said.note, "The total is checked when import starts.");
+        let said = preview(
+            Some(Path::new("card")),
+            None,
+            "{total}/{total}",
+            "{name}-{total}",
+            Some(&scan),
+            Some(&fields()),
+        );
+        assert!(!said.ready);
+        assert_eq!(
+            said.folder,
+            format!(
+                "{}{}",
+                Path::new("[total]").join("[total]").display(),
+                std::path::MAIN_SEPARATOR
+            )
+        );
+        assert_eq!(said.name, "IMG_0001-[total].CR3");
+        assert_eq!(said.note, "The total is checked when import starts.");
+        let said = preview(
+            Some(Path::new("card")),
+            Some(dest),
+            "{total}",
+            "{bad}",
+            Some(&scan),
+            Some(&fields()),
+        );
+        assert!(!said.ready);
+        assert!(said.text.starts_with("Not a pattern: {bad}"));
+        assert!(said.note.is_empty());
         // Nothing read yet: nothing to say.
         assert_eq!(
             preview(
@@ -1554,7 +1643,7 @@ mod tests {
         let report = scan
             .as_ref()
             .ok()
-            .map(|scan| import::run(&o, scan, &Job::default(), |_, _, _| {}));
+            .map(|scan| import::run(&o, scan, &Job::default(), |_| {}));
         lock(0o755);
         assert_eq!(code.unwrap(), std::process::ExitCode::from(2));
         assert!(dir.join("photos/open/A001.CR3").is_file());
@@ -1655,6 +1744,40 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 2);
         // `--to` alone is the sheet's, for `--sheet import`.
         assert!(crate::Cli::try_parse_from(["greycard-ui", "--to", "x"]).is_ok());
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    #[test]
+    fn the_command_line_import_names_with_the_new_frame_total() {
+        use clap::Parser;
+        let dir =
+            std::env::temp_dir().join(format!("greycard-import-cli-total-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        let card = dir.join("card/DCIM");
+        std::fs::create_dir_all(&card).unwrap();
+        std::fs::write(card.join("A.CR3"), b"already").unwrap();
+        std::fs::write(card.join("B.CR3"), b"new").unwrap();
+        let dest = dir.join("photos");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("old.CR3"), b"already").unwrap();
+        let cli = crate::Cli::try_parse_from([
+            "greycard-ui".as_ref(),
+            "--import".as_ref(),
+            card.as_os_str(),
+            "--to".as_ref(),
+            dest.as_os_str(),
+            "--name".as_ref(),
+            "{seq} of {total}".as_ref(),
+        ])
+        .unwrap();
+        let mut o = flags(
+            cli.import.as_deref().unwrap(),
+            cli.to.as_deref().unwrap(),
+            None,
+        );
+        o.name = cli.name.unwrap();
+        assert_eq!(headless(o, None).unwrap(), std::process::ExitCode::SUCCESS);
+        assert_eq!(std::fs::read(dest.join("0002 of 1.CR3")).unwrap(), b"new");
         crate::testing::remove_dir_retry(&dir);
     }
 
@@ -1919,6 +2042,72 @@ mod tests {
         assert!(
             before.is_none_or(|(was, _)| after < was),
             "the wheel scrolled nothing: {after} from {before:?}"
+        );
+    }
+
+    #[test]
+    fn the_import_preview_keeps_the_example_and_fits_the_note() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = crate::testing::window(0);
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 900.0));
+        app.invoke_import_asked();
+        app.set_import_preview("IMG.CR3 becomes photos/0001 of [total].CR3".into());
+        app.set_import_renamed(crate::Renamed {
+            from: "IMG.CR3".into(),
+            folder: "photos/".into(),
+            name: "0001 of [total].CR3".into(),
+        });
+        let settle = || {
+            for _ in 0..5 {
+                i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+                slint::platform::update_timers_and_animations();
+            }
+        };
+        let plate = || {
+            ElementHandle::find_by_element_id(&app, "ImportSheet::preview")
+                .next()
+                .expect("the preview plate")
+        };
+        settle();
+        let without_note = plate().size().height;
+        app.set_import_preview_note("The total is checked\nwhen import starts.".into());
+        settle();
+        let plate = plate();
+        let note = ElementHandle::find_by_element_id(&app, "NamePreview::note-text")
+            .next()
+            .expect("the note");
+        let name = ElementHandle::find_by_element_id(&app, "NamePreview::new-name")
+            .next()
+            .expect("the example");
+        assert!(plate.size().height > without_note);
+        assert!(note.size().height > name.size().height);
+        assert!(note.absolute_position().y >= name.absolute_position().y + name.size().height);
+        assert!(
+            note.absolute_position().y + note.size().height
+                <= plate.absolute_position().y + plate.size().height
+        );
+        // The plate says the example and the note under it, as set.
+        let said = format!(
+            "{}\n{}",
+            app.get_import_preview(),
+            app.get_import_preview_note()
+        );
+        assert_eq!(plate.accessible_label().as_deref(), Some(said.as_str()));
+        let two_lines = note.size().height;
+        app.set_import_preview_note(
+            "The total is checked when import starts. The total is checked when import starts. The total is checked when import starts. The total is checked when import starts. The total is checked when import starts."
+                .into(),
+        );
+        settle();
+        let note = ElementHandle::find_by_element_id(&app, "NamePreview::note-text")
+            .next()
+            .expect("the wrapped note");
+        assert!(note.size().height > two_lines);
+        assert!(
+            note.absolute_position().y + note.size().height
+                <= plate.absolute_position().y + plate.size().height
         );
     }
 

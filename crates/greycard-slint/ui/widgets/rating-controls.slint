@@ -1,0 +1,182 @@
+// The filter's flags, stars, and color labels. Both bars use these,
+// so we draw them, hold a choice out by Ctrl, and say them to a screen
+// reader one way.
+
+import { Theme } from "../theme.slint";
+import { FilterChip } from "../structs.slint";
+import { TipArea } from "../kit/tip.slint";
+import { RecessedTray, TrayItem } from "../kit/mod.slint";
+
+/// The flags, Picked, Unflagged, and Rejected, in a tray: pictures
+/// alone, or with their words and counts. Ctrl+click holds a flag out.
+export component FlagTray inherits RecessedTray {
+    in property <[FilterChip]> flags;
+    /// Pictures alone, where the bar has no room for words.
+    in property <bool> compact: true;
+    callback toggled(int, bool);
+
+    height: root.compact ? Theme.control-height-sm : 24px;
+    corner-radius: Theme.radius-sm;
+    item-spacing: root.compact ? 1px : 2px;
+
+    // Unflagged between the two, as a scale from pick to reject reads:
+    // Picked (1), Unflagged (0), Rejected (2).
+    for idx in [1, 0, 2]: flag-item := TrayItem {
+        min-width: root.compact ? 22px : 0px;
+        max-width: root.compact ? 22px : 10000px;
+        horizontal-stretch: root.compact ? 0 : (idx == 0 ? 1.25 : 1);
+        icon: idx == 1 ? @image-url("../icons/flag-filled.svg")
+            : idx == 2 ? @image-url("../icons/x.svg")
+            : @image-url("../icons/flag.svg");
+        icon-size: 10px;
+        text: !root.compact && idx < root.flags.length ? root.flags[idx].text : "";
+        label: idx < root.flags.length ? root.flags[idx].text
+            : idx == 1 ? @tr("Picked")
+            : idx == 2 ? @tr("Rejected")
+            : @tr("Unflagged");
+        tip: root.compact && idx < root.flags.length ? root.flags[idx].text : "";
+        count: !root.compact && idx < root.flags.length ? root.flags[idx].count : -1;
+        active: idx < root.flags.length && root.flags[idx].on;
+        excluded: idx < root.flags.length && root.flags[idx].out;
+        danger: idx == 2;
+        clicked-with-ctrl(ctrl) => { root.toggled(idx, ctrl); }
+    }
+}
+
+/// The five stars to filter by, drawn white, never yellow.
+export component StarRatingRow inherits Rectangle {
+    in property <[FilterChip]> stars;
+    in property <int> active: 0;
+    /// Whether the filter asks for unrated frames (`=` with no stars).
+    in property <bool> unrated: false;
+    in property <length> star-size: 10px;
+    in property <length> cell-width: 13px;
+    in property <length> item-spacing: 2px;
+    in property <length> pad-x: 5px;
+    callback picked(int);
+
+    height: Theme.control-height-sm;
+    width: inner.preferred-width;
+    border-radius: Theme.radius-sm;
+    background: root.unrated ? Theme.selection : Theme.base;
+    border-width: 1px;
+    border-color: root.unrated ? Theme.accent-muted : Theme.border;
+
+    inner := HorizontalLayout {
+        padding-left: root.pad-x;
+        padding-right: root.pad-x;
+        spacing: root.item-spacing;
+        for s in [1, 2, 3, 4, 5]: Rectangle {
+            property <bool> lit: s <= root.active;
+            width: root.cell-width;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            accessible-role: button;
+            accessible-label: s < root.stars.length ? root.stars[s].text : s + "★";
+            accessible-checkable: true;
+            accessible-checked: s == root.active;
+            accessible-action-default => { root.picked(s == root.active ? 0 : s); }
+            Image {
+                accessible-role: none;
+                source: @image-url("../icons/star.svg");
+                colorize: parent.lit ? Theme.text
+                    : (st-ta.has-hover ? Theme.text-secondary : Theme.border-strong);
+                width: root.star-size;
+                height: root.star-size;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+            st-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.picked(s == root.active ? 0 : s); }
+            }
+        }
+    }
+}
+
+/// The five color labels to filter by, with No label before them where
+/// `show-none` asks for it.
+export component ColorLabelSwatches inherits HorizontalLayout {
+    in property <[FilterChip]> labels;
+    in property <bool> show-none: false;
+    in property <length> swatch-size: 14px;
+    in property <length> swatch-radius: 3.5px;
+    callback toggled(int, bool);
+
+    spacing: root.show-none ? 7px : 4px;
+    alignment: root.show-none ? start : center;
+
+    if root.show-none: Rectangle {
+        property <bool> is-on: root.labels.length > 0 && root.labels[0].on;
+        property <bool> is-out: root.labels.length > 0 && root.labels[0].out;
+        width: root.swatch-size;
+        height: root.swatch-size;
+        y: (parent.height - self.height) / 2;
+        border-radius: root.swatch-radius;
+        background: self.is-on ? Theme.selection : Theme.base;
+        border-width: 1.5px;
+        border-color: self.is-out ? Theme.warn-red : self.is-on ? Theme.text : Theme.border-strong;
+        accessible-role: button;
+        accessible-label: @tr("No label");
+        accessible-description: self.is-out ? @tr("excluded") : "";
+        accessible-checkable: !self.is-out;
+        accessible-checked: self.is-on;
+        accessible-action-default => { root.toggled(0, false); }
+        Image {
+            accessible-role: none;
+            source: @image-url("../icons/ban.svg");
+            colorize: parent.is-out ? Theme.warn-red : parent.is-on ? Theme.text : Theme.text-muted;
+            width: 10px;
+            height: 10px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        nl-ta := TipArea {
+            property <bool> ctrl;
+            words: @tr("No label");
+            mouse-cursor: MouseCursor.pointer;
+            down(e) => { self.ctrl = e.modifiers.control; }
+            clicked => { root.toggled(0, self.ctrl); }
+        }
+    }
+
+    for li in [1, 2, 3, 4, 5]: Rectangle {
+        property <bool> is-on: li < root.labels.length && root.labels[li].on;
+        property <bool> is-out: li < root.labels.length && root.labels[li].out;
+        width: root.swatch-size;
+        height: root.swatch-size;
+        y: (parent.height - self.height) / 2;
+        border-radius: root.swatch-radius;
+        border-width: self.is-on || self.is-out ? 1.5px : 0px;
+        border-color: self.is-out ? Theme.warn-red : Theme.text;
+        background: transparent;
+        accessible-role: button;
+        accessible-label: li < root.labels.length ? root.labels[li].text
+            : li == 1 ? @tr("Red")
+            : li == 2 ? @tr("Yellow")
+            : li == 3 ? @tr("Green")
+            : li == 4 ? @tr("Blue")
+            : @tr("Purple");
+        accessible-description: self.is-out ? @tr("excluded") : "";
+        accessible-checkable: !self.is-out;
+        accessible-checked: self.is-on;
+        accessible-action-default => { root.toggled(li, false); }
+        Rectangle {
+            x: parent.is-on || parent.is-out ? 2px : 1px;
+            y: parent.is-on || parent.is-out ? 2px : 1px;
+            width: parent.width - 2 * self.x;
+            height: parent.height - 2 * self.y;
+            border-radius: 2.5px;
+            background: Theme.label-color(li);
+            opacity: parent.is-out ? 0.35 : (parent.is-on || lc-ta.has-hover ? 1.0 : 0.85);
+        }
+        lc-ta := TouchArea {
+            property <bool> ctrl;
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { self.ctrl = e.modifiers.control; }
+            }
+            clicked => { root.toggled(li, self.ctrl); }
+        }
+    }
+}

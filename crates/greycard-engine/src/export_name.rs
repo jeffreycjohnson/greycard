@@ -95,6 +95,8 @@ fn fields(source: &Path, shot: Option<&Shot>, shift: i64, seq: usize) -> Fields 
             name,
             camera: String::new(),
             seq,
+            total: 0,
+            date_seq: 1,
             folder: String::new(),
         };
     };
@@ -114,6 +116,8 @@ fn fields(source: &Path, shot: Option<&Shot>, shift: i64, seq: usize) -> Fields 
         name,
         camera: shot.camera.clone(),
         seq,
+        total: 0,
+        date_seq: 1,
         folder: String::new(),
     }
 }
@@ -208,6 +212,8 @@ pub fn refused(pattern: &str) -> bool {
         name: "IMG_0001".into(),
         camera: "Camera".into(),
         seq: 1,
+        total: 0,
+        date_seq: 1,
         folder: String::new(),
     };
     naming::export_stem(read(pattern), &sample, 1).is_err()
@@ -428,5 +434,15 @@ mod tests {
         // `{yyyy}` is a token now; `{folder}` is still the import's alone.
         assert!(refused("{folder}") && refused("{name") && refused(" . "));
         assert!(!refused("") && !refused("{date:%Y%m%d}-{seq:7}"));
+    }
+
+    #[test]
+    fn total_is_the_size_of_each_export_set() {
+        let frames: Vec<Frame> = vec![
+            (PathBuf::from("/nowhere/A.CR3"), None, 0),
+            (PathBuf::from("/nowhere/B.CR3"), None, 0),
+        ];
+        assert_eq!(stems("{seq} of {total}", &frames).0, ["1 of 2", "2 of 2"]);
+        assert_eq!(stems("{seq} of {total}", &frames[..1]).0, ["1 of 1"]);
     }
 }

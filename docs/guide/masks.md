@@ -407,12 +407,12 @@ before its own detail is applied.
 ### Grain in a mask
 
 The mask's **GRAIN** has one slider, **Amount**, in the same units
-as the Develop tab's [Grain](develop.md#grain) Amount. It adds to or
+as the Effects tab's [Grain](develop.md#grain) Amount. It adds to or
 takes from the picture's Amount under the mask: with the picture at
 40%, +40 grains at 80% inside the mask, and -100 takes all the grain
-away, so a face stays clean in a grainy frame. With the Develop tab's
+away, so a face stays clean in a grainy frame. With the Effects tab's
 Grain off or at 0%, +50 grains at 50% inside the mask alone. The
-grain's **Size** and kind are always the Develop tab's.
+grain's **Size** and kind are always the Effects tab's.
 
 It is the picture's one grain, only stronger or weaker: across a
 feathered edge it fades in and out, with no seam and no second

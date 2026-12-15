@@ -10,6 +10,7 @@
 // a preset's row makes it a favorite, and a right-click on the row
 // moves it into a group or out; one on a group's header renames it.
 
+import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
 import { Theme, MenuFit } from "../theme.slint";
 import { Tips, TipArea, Section, PanelButton, ScrollPane } from "../controls.slint";
 import { PresetRow } from "../structs.slint";
@@ -105,41 +106,36 @@ export component PresetsSection inherits Section {
         min-height: self.floor;
         max-height: preset-list.preferred-height;
         vertical-stretch: 1;
-        menu := ContextMenuArea {
-            width: 0px;
-            height: 0px;
-            enabled: false;
-            Menu {
-                if root.menu-header: MenuItem {
-                    title: PresetWords.rename-group;
-                    activated => { root.group-rename(root.menu-group); }
+        menu := PopMenu {
+            if root.menu-header: PopItem {
+                text: PresetWords.rename-group;
+                activated => { root.group-rename(root.menu-group); }
+            }
+            if !root.menu-header: PopItem {
+                text: root.menu-favorite ? PresetWords.remove-favorite : PresetWords.add-favorite;
+                activated => { root.favorite-toggled(root.menu-index); root.menu-done(); }
+            }
+            if !root.menu-header: PopSub {
+                text: PresetWords.move-to-group;
+                // Beside the separator and New group..., which
+                // reaches a group past what the window holds: its
+                // sheet takes an existing group's name, case aside,
+                // as that group.
+                for gi in min(root.groups.length, MenuFit.rows(2)): PopItem {
+                    text: root.groups[gi];
+                    checkable: true;
+                    checked: root.groups[gi] == root.menu-group;
+                    activated => { root.moved(root.menu-index, gi); }
                 }
-                if !root.menu-header: MenuItem {
-                    title: root.menu-favorite ? PresetWords.remove-favorite : PresetWords.add-favorite;
-                    activated => { root.favorite-toggled(root.menu-index); root.menu-done(); }
+                if root.groups.length > 0: PopLine { }
+                PopItem {
+                    text: PresetWords.new-group;
+                    activated => { root.moved(root.menu-index, -1); }
                 }
-                if !root.menu-header: Menu {
-                    title: PresetWords.move-to-group;
-                    // Beside the separator and New group..., which
-                    // reaches a group past what the window holds: its
-                    // sheet takes an existing group's name, case aside,
-                    // as that group.
-                    for gi in min(root.groups.length, MenuFit.rows(2)): MenuItem {
-                        title: root.groups[gi];
-                        checkable: true;
-                        checked: root.groups[gi] == root.menu-group;
-                        activated => { root.moved(root.menu-index, gi); }
-                    }
-                    if root.groups.length > 0: MenuSeparator { }
-                    MenuItem {
-                        title: PresetWords.new-group;
-                        activated => { root.moved(root.menu-index, -1); }
-                    }
-                }
-                if !root.menu-header && root.menu-group != "": MenuItem {
-                    title: PresetWords.remove-from-group;
-                    activated => { root.ungrouped(root.menu-index); root.menu-done(); }
-                }
+            }
+            if !root.menu-header && root.menu-group != "": PopItem {
+                text: PresetWords.remove-from-group;
+                activated => { root.ungrouped(root.menu-index); root.menu-done(); }
             }
         }
         ScrollPane {
@@ -190,10 +186,9 @@ export component PresetsSection inherits Section {
                                 root.menu-group = row.group;
                                 root.menu-favorite = row.favorite;
                                 root.menu-header = row.header;
-                                menu.show({
-                                    x: self.absolute-position.x + self.mouse-x - box.absolute-position.x,
-                                    y: self.absolute-position.y + self.mouse-y - box.absolute-position.y,
-                                });
+                                menu.open(
+                                    self.absolute-position.x + self.mouse-x - box.absolute-position.x,
+                                    self.absolute-position.y + self.mouse-y - box.absolute-position.y);
                             }
                         }
                         clicked => {
@@ -333,7 +328,7 @@ export component PresetsSection inherits Section {
             text: @tr("Cancel");
             clicked => { root.confirm-remove = -1; }
         }
-        PanelButton {
+        remove-button := PanelButton {
             text: @tr("Remove");
             primary: true;
             destructive: true;

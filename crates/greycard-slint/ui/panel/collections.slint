@@ -7,6 +7,7 @@
 // that will not be found again, and deleting it, which deletes its file
 // and touches no frame.
 
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
 import { Section, ScrollPane } from "../controls.slint";
 import { CollectionChip } from "../structs.slint";
@@ -136,36 +137,33 @@ export component CollectionsSection inherits Section {
         root.menu-smart = c.smart;
         root.menu-capture = c.capture;
         root.menu-forgettable = c.smart ? 0 : root.forgettable(c.id);
-        menu.show({ x: x - list.absolute-position.x, y: y - list.absolute-position.y });
+        menu.open(x - list.absolute-position.x, y - list.absolute-position.y);
     }
 
     list := VerticalLayout {
         spacing: 1px;
-        menu := ContextMenuArea {
+        menu := PopMenu {
             width: 0px;
             height: 0px;
-            enabled: false;
-            Menu {
-                MenuItem {
-                    title: @tr("Rename...");
-                    activated => { root.rename(root.menu-id); root.menu-done(); }
-                }
-                if !root.menu-smart: MenuItem {
-                    // A collection's menu: show it in capture order rather than hand order
-                    title: @tr("Capture order");
-                    checkable: true;
-                    checked: root.menu-capture;
-                    activated => { root.capture-toggled(root.menu-id); root.menu-done(); }
-                }
-                if !root.menu-smart && root.menu-forgettable > 0: MenuItem {
-                    title: @tr("Forget {n} missing frame" | "Forget {n} missing frames" % root.menu-forgettable);
-                    activated => { root.forget-missing(root.menu-id); root.menu-done(); }
-                }
-                MenuSeparator { }
-                MenuItem {
-                    title: @tr("Delete...");
-                    activated => { root.delete(root.menu-id); root.menu-done(); }
-                }
+            PopItem {
+                text: @tr("Rename...");
+                activated => { root.rename(root.menu-id); root.menu-done(); }
+            }
+            if !root.menu-smart: PopItem {
+                // A collection's menu: show it in capture order rather than hand order
+                text: @tr("Capture order");
+                checkable: true;
+                checked: root.menu-capture;
+                activated => { root.capture-toggled(root.menu-id); root.menu-done(); }
+            }
+            if !root.menu-smart && root.menu-forgettable > 0: PopItem {
+                text: @tr("Forget {n} missing frame" | "Forget {n} missing frames" % root.menu-forgettable);
+                activated => { root.forget-missing(root.menu-id); root.menu-done(); }
+            }
+            PopLine { }
+            PopItem {
+                text: @tr("Delete...");
+                activated => { root.delete(root.menu-id); root.menu-done(); }
             }
         }
         // Three rows at least, and the pane's share past them up to

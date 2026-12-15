@@ -451,8 +451,10 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 name = "greycard-core"
 version = "0.14.1"
 dependencies = [
+ "flate2",
  "half",
  "image",
+ "jxl-oxide",
  "libc",
  "libloading 0.9.1",
  "libm",
@@ -463,6 +465,7 @@ dependencies = [
  "rawcolor",
  "rawler",
  "rayon",
+ "roxmltree",
  "thiserror",
  "tiff",
  "toml",

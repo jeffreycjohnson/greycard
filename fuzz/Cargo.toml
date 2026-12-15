@@ -150,3 +150,10 @@ path = "fuzz_targets/gain_table.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "camera_frame"
+path = "fuzz_targets/camera_frame.rs"
+test = false
+doc = false
+bench = false

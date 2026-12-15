@@ -211,6 +211,12 @@ pub fn plan(
             "--filter on a folder tests every frame of it: add --all"
         );
     }
+    // A version lives in the frame's sidecar: with none read, no frame
+    // would have it, and the run would blame the frames.
+    anyhow::ensure!(
+        req.version_name.is_none() || !req.no_sidecars,
+        "--version-name reads each frame's sidecar, and --no-sidecars reads none: drop one of them"
+    );
     let target = req.target.as_path();
     // The files, and which of them is the one opened: as the window
     // opens them, the file named, or a folder's last file when the
@@ -498,6 +504,9 @@ pub fn plan(
             turn: sidecar.turn,
             time_shift: sidecar.meta.time_shift,
             said: Box::new(export::said_of(&sidecar.meta)),
+            // The position a geotagger put in the XMP, read by the
+            // worker as the sidecars are, or not at all.
+            read_position: write_sidecars,
             seed_blend: seed,
             ours: None,
             out: PathBuf::new(),
@@ -1502,6 +1511,75 @@ mod tests {
             let back = image::open(&out).unwrap();
             assert_eq!(back.color().bits_per_pixel(), 3 * bits, "{sheet:?}");
         }
+    }
+
+    /// A position a geotagger put in the frame's XMP reaches the
+    /// export's EXIF; with sidecars off it is not read, and under
+    /// Metadata None it stays behind with the rest.
+    #[test]
+    fn a_geotagged_sidecar_s_position_is_in_the_export() {
+        let scratch = Scratch::new("geotagged");
+        let source = scratch.0.join("frame.dng");
+        dng(&source, 96, 64);
+        std::fs::write(
+            greycard_edit_io::xmp::long_path(&source),
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+   exif:GPSLatitude="60,23.478N" exif:GPSLongitude="5,19,19.56W"
+   exif:GPSAltitude="1234/10" exif:GPSAltitudeRef="0"/>
+ </rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let gps_of = |path: &Path| {
+            greycard_core::picture::decode_picture_path(path)
+                .unwrap()
+                .metadata
+                .exif
+                .gps
+        };
+        // Degrees from EXIF's three rationals, each made a number first.
+        let degrees = |dms: [f64; 3]| dms[0] + dms[1] / 60.0 + dms[2] / 3600.0;
+        let remembered = Shared::default();
+        let out = scratch.0.join("out.jpg");
+        let planned = plan(&to(&[&source], &out), &remembered, None, None).unwrap();
+        // The plan asks the worker to read it, and reads nothing itself.
+        assert!(planned.frames[0].read_position);
+        assert_eq!(planned.frames[0].said.position, None);
+        assert!(run(planned, lent()).succeeded());
+        let gps = gps_of(&out).expect("a GPS directory");
+        assert_eq!(gps.gps_latitude_ref.as_deref(), Some("N"));
+        assert_eq!(gps.gps_longitude_ref.as_deref(), Some("W"));
+        let [lat, lon] = [gps.gps_latitude, gps.gps_longitude]
+            .map(|c| degrees(c.unwrap().map(|r| f64::from(r.n) / f64::from(r.d))));
+        assert!((lat - (60.0 + 23.478 / 60.0)).abs() < 1e-6, "{lat}");
+        assert!(
+            (lon - (5.0 + 19.0 / 60.0 + 19.56 / 3600.0)).abs() < 1e-6,
+            "{lon}"
+        );
+        let alt = gps.gps_altitude.map(|r| f64::from(r.n) / f64::from(r.d));
+        assert_eq!((alt, gps.gps_altitude_ref), (Some(123.4), Some(0)));
+
+        let off = scratch.0.join("off.jpg");
+        let req = Request {
+            no_sidecars: true,
+            ..to(&[&source], &off)
+        };
+        assert!(run(plan(&req, &remembered, None, None).unwrap(), lent()).succeeded());
+        assert_eq!(gps_of(&off), None, "sidecars off");
+
+        let mut none = remembered.clone();
+        none.export.metadata = "None".into();
+        let bare = scratch.0.join("bare.jpg");
+        assert!(
+            run(
+                plan(&to(&[&source], &bare), &none, None, None).unwrap(),
+                lent()
+            )
+            .succeeded()
+        );
+        assert_eq!(gps_of(&bare), None, "Metadata None");
+        let bytes = std::fs::read(&bare).unwrap();
+        assert!(!bytes.windows(4).any(|w| w == b"Exif"), "no EXIF at all");
     }
 
     /// Under the sidecar's own edit the export is noted in the
@@ -3076,6 +3154,43 @@ mod tests {
                 "the mask's Sharpen changed nothing (global sharpen {global})"
             );
         }
+    }
+
+    /// A merged panorama's DNG, its transparency mask leaving filler at
+    /// its lower corners and along its bottom, exports framed to the
+    /// stitched area when no edit of ours crops it, nothing recorded for
+    /// it; an edit with a crop of its own keeps it, here the whole
+    /// frame, filler and all.
+    #[test]
+    fn a_panorama_with_a_mask_exports_its_stitched_area() {
+        use greycard_core::testing::panorama::{Panorama, panorama_dng};
+        let scratch = Scratch::new("pano-frame");
+        let source = scratch.0.join("PANO.dng");
+        std::fs::write(&source, panorama_dng(&Panorama::default())).unwrap();
+        let export = |name: &str, crop: Option<greycard_edit::geometry::Crop>| {
+            let out = scratch.0.join(name);
+            let req = Request {
+                no_sidecars: true,
+                ..to(&[&source], &out)
+            };
+            let mut plan = plan(&req, &Shared::default(), None, None).unwrap();
+            plan.frames
+                .iter_mut()
+                .for_each(|f| f.edit.geometry.crop = crop);
+            let finished = run(plan, Err("--cpu".into()));
+            assert!(finished.succeeded(), "{}", finished.line);
+            image::open(&out).unwrap().to_rgb16().dimensions()
+        };
+        // The mask is opaque over 4..60 by 0..34 of the 64 by 40.
+        assert_eq!(export("framed.tif", None), (56, 34));
+        let whole = greycard_edit::geometry::Crop {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        assert_eq!(export("whole.tif", Some(whole)), (64, 40));
+        assert!(Sidecar::find(&source).is_none(), "nothing written for it");
     }
 
     /// [`a_mosaic_exports_alike_from_the_window_and_the_command_line`]'s

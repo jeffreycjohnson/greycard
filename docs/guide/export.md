@@ -93,7 +93,10 @@ Under **All** and **No edit**, the frame's star rating and color label
 go in too, as Lightroom writes them (`xmp:Rating` and `xmp:Label`); a
 reject is not written. The frame's title, caption, and place from its
 **METADATA** section (a sublocation, a city, a state or province, and
-a country) go in as well. A Nikon raw whose camera recorded the time
+a country) go in as well. A GPS position a geotagger such as GeoSetter
+wrote into the frame's XMP sidecar goes into the file's GPS tags in
+place of the camera's; one that only repeats the camera's position
+keeps the camera's GPS tags as they are. A Nikon raw whose camera recorded the time
 only in its World Time setting keeps its time zone.
 
 ### Watermark
@@ -192,6 +195,7 @@ pattern, text with these tokens in it:
 | `{num}` | the last number in the source file's name, `0042` of `IMG_0042`; nothing for a name with no digits, and a `-`, `_`, space, `.`, or `/` beside it goes too |
 | `{seq}` | the frame's number in the export, from 1, as wide as the last number needs (`01` to `12` for twelve frames) |
 | `{seq:101}` | the same from 101; `{seq:0001}` is at least four digits wide |
+| `{total}` | the number of frames in this export set, without leading zeroes |
 | `{date}` | the day it was taken, as `2026-10-31`; with no capture date, the day the file was last written, and with no file, today |
 | `{yyyy}`, `{mm}`, `{dd}` | the year, month, and day on their own, as `2026`, `10`, and `31` |
 | `{hours}`, `{mins}`, `{secs}` | the capture time's hour, minute, and second, each two digits |
@@ -217,6 +221,10 @@ including any time it was named with at import.
 For `{ms}`, greycard reads the source file's metadata even when the
 frame is in the library index, which stores times only to the second.
 This extra read can slow naming, especially for files on a network drive.
+
+`{total}` counts the set when it is queued, including any frames later
+skipped or not written. Each queued set has its own total. Use
+`({seq} of {total})` to number an export set, such as `(01 of 12)`.
 
 A `/` in the pattern makes a folder under the destination:
 `{yyyy}/{mm}/{date}-{name}` writes `2026/10/2026-10-31-IMG_0001.jpg`,
@@ -475,7 +483,7 @@ where they go.
 | `--export-preset NAME` | Uses a saved export preset. Without it, the sheet as you last left it. |
 | `--long-edge N` | Long side in pixels. Never enlarges. |
 | `--on-exists WHAT` | `increment`, `overwrite`, `overwrite-if-changed`, or `skip`. |
-| `--version-name NAME` | Exports each frame's version of that name instead of the frame's own edit, recorded in the version's history. Into a folder, the file is named `IMG_0001-NAME.jpg`. A file you give without that version stops the run. With `--all`, a folder's frames without it are left out, each named on the terminal, and the run exits 2; it stops only when none of them has it, or when a frame's sidecar can't be read. |
+| `--version-name NAME` | Exports each frame's version of that name instead of the frame's own edit, recorded in the version's history. Into a folder, the file is named `IMG_0001-NAME.jpg`. A file you give without that version stops the run. With `--all`, a folder's frames without it are left out, each named on the terminal, and the run exits 2; it stops only when none of them has it, or when a frame's sidecar can't be read. It can't be used with `--no-sidecars`. |
 | `--filter 'TERMS'` | Exports only the frames that pass the filter, written as in the [filter bar](library.md#typing) and quoted as one argument: `--filter 'flag:pick rating>=3'`. It takes the terms a frame's own sidecar answers: `rating`, `flag`, `label`, `name`, `keyword`, `kind`, and plain words; `camera:`, `iso`, `date`, `missing` and the other terms that need the library are refused. On a folder it needs `--all`, and it can't be used with `--no-sidecars`. The rest are left out, a file you give among them, and the last line counts them; the run exits 0. A filter no frame passes stops the run, and so does a frame whose sidecar can't be read. With `--version-name`, the filter picks the frames and then the version is looked for in each; versions share their frame's rating, flag and label. |
 | `--preset NAME` | Applies a develop preset first, saved as a step in the history of the frame opened: the file given, or in a folder the one you last had open. Not with `--all`; lay a preset over many files with `greycard presets --apply NAME <files>`, then export. |
 | `--cpu` | Develops on the CPU alone, without the GPU. Slower, and the same file on every machine. The editor's `--export` takes `--cpu-ops` for this. |

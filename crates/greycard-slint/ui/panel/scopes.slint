@@ -58,9 +58,14 @@ export component PanelHead inherits VerticalLayout {
     /// Folded by the arrow before the file's name: the shot's lines
     /// and the scopes away, the name and the undo buttons left.
     in-out property <bool> folded: false;
+    /// Whether Cull's camera JPEG shows its scopes: in the loupe, not
+    /// behind the grid, whose panel is the CULLING section's alone.
+    in property <bool> jpeg-scopes: true;
+    // The scopes show, of the develop or of the camera's JPEG.
+    property <bool> scopes-shown: !root.folded && (!root.culling || root.jpeg-scopes);
     // While the vectorscope shows, the shot's lines fold away to make
     // room for its circle; the file's name and the undo buttons stay.
-    property <bool> shot-folded: root.folded || (!root.culling && root.scope == "Vector");
+    property <bool> shot-folded: root.folded || (root.scopes-shown && root.scope == "Vector");
 
     padding-left: Theme.space-1;
     padding-right: Theme.space-1;
@@ -209,9 +214,12 @@ export component PanelHead inherits VerticalLayout {
         clicked => { root.sync-asked(); }
         middle-clicked => { root.sync-now-asked(); }
     }
-    // The scopes read the develop; in culling
-    // there is none, and they are not shown.
-    if !root.culling && !root.folded: VerticalLayout {
+    // The scopes read the develop, or in culling (`culling`) the camera's
+    // JPEG the loupe shows, so a switch of Cull's picture between the two
+    // moves nothing under them. What reads the develop alone stays off
+    // on the JPEG: the color under the pointer, the clipping squares, and
+    // Selection, whose room is kept.
+    if root.scopes-shown: VerticalLayout {
         spacing: Theme.space-1;
         scope-box := Rectangle {
             // A waveform wants height to hold its trace apart; the
@@ -238,7 +246,7 @@ export component PanelHead inherits VerticalLayout {
                 // The color under the pointer in numbers, drawn before
                 // its marks so they lie over it: a mark at the top of
                 // the trace is never hidden.
-                if root.scope-readout != "": Rectangle {
+                if !root.culling && root.scope-readout != "": Rectangle {
                     y: 3px;
                     width: readout.preferred-width + 2 * Theme.space-2;
                     height: readout.preferred-height + 2px;
@@ -289,7 +297,7 @@ export component PanelHead inherits VerticalLayout {
                     }
                 }
             }
-            if root.scope == "RGB": ClipMark {
+            if root.scope == "RGB" && !root.culling: ClipMark {
                 x: 1px;
                 y: 1px;
                 // Spoken by a screen reader: the histogram's square that
@@ -303,7 +311,7 @@ export component PanelHead inherits VerticalLayout {
                     root.warn-changed();
                 }
             }
-            if root.scope == "RGB": ClipMark {
+            if root.scope == "RGB" && !root.culling: ClipMark {
                 x: parent.width - self.width - 1px;
                 y: 1px;
                 // Spoken by a screen reader: the histogram's square that
@@ -336,19 +344,45 @@ export component PanelHead inherits VerticalLayout {
             }
             // Selection: every bin weighed by the mask, so a skin mask
             // shows the skin cloud on the vectorscope and a face its
-            // level on the waveform.
-            Rectangle {
+            // level on the waveform. On the camera's JPEG there is no
+            // mask: its room alone.
+            selection-room := Rectangle {
                 property <bool> on: root.scope-selection && root.scope-mask-active;
                 horizontal-stretch: 0;
                 width: selection-label.preferred-width + 2 * Theme.space-2;
                 height: Theme.control-height;
-                border-width: 1px;
-                border-color: Theme.border;
-                background: self.on ? Theme.raised
-                    : (selection-touch.has-hover && root.scope-mask-active ? Theme.hover : Theme.base);
                 opacity: root.scope-mask-active ? 1 : 0.45;
-                animate background { duration: Theme.quick; }
+                if !root.culling: Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: selection-room.on ? Theme.raised
+                        : (selection-touch.has-hover && root.scope-mask-active ? Theme.hover : Theme.base);
+                    animate background { duration: Theme.quick; }
+                    selection-touch := TouchArea {
+                        // To a screen reader a button, named by its words.
+                        accessible-role: button;
+                        accessible-label: selection-label.text;
+                        accessible-checkable: true;
+                        accessible-checked: selection-room.on;
+                        accessible-enabled: root.scope-mask-active;
+                        accessible-action-default => {
+                            if (root.scope-mask-active) {
+                                root.scope-selection = !root.scope-selection;
+                                root.scope-selection-changed();
+                            }
+                        }
+                        enabled: root.scope-mask-active;
+                        mouse-cursor: root.scope-mask-active ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => {
+                            root.scope-selection = !root.scope-selection;
+                            root.scope-selection-changed();
+                        }
+                    }
+                }
                 selection-label := Text {
+                    visible: !root.culling;
                     // Said once, by its button.
                     accessible-role: none;
                     // Scopes: the button that reads the selected area only
@@ -358,26 +392,6 @@ export component PanelHead inherits VerticalLayout {
                     font-weight: parent.on ? Theme.weight-medium : Theme.weight-regular;
                     horizontal-alignment: center;
                     vertical-alignment: center;
-                }
-                selection-touch := TouchArea {
-                    // To a screen reader a button, named by its words.
-                    accessible-role: button;
-                    accessible-label: selection-label.text;
-                    accessible-checkable: true;
-                    accessible-checked: parent.on;
-                    accessible-enabled: root.scope-mask-active;
-                    accessible-action-default => {
-                        if (root.scope-mask-active) {
-                            root.scope-selection = !root.scope-selection;
-                            root.scope-selection-changed();
-                        }
-                    }
-                    enabled: root.scope-mask-active;
-                    mouse-cursor: root.scope-mask-active ? MouseCursor.pointer : MouseCursor.default;
-                    clicked => {
-                        root.scope-selection = !root.scope-selection;
-                        root.scope-selection-changed();
-                    }
                 }
             }
         }

@@ -4,6 +4,7 @@
 // touches nothing on disk. A right-click on a root's row offers its
 // path, a new name for it, and taking it out.
 
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
 import { FrameDrag, Section, SectionDrag } from "../controls.slint";
 import { RootChip } from "../structs.slint";
@@ -418,40 +419,37 @@ export component RootsSection inherits Section {
         root.focus-keys();
         root.menu-path = path;
         root.menu-archive = archive;
-        menu.show({ x: x - list.absolute-position.x, y: y - list.absolute-position.y });
+        menu.open(x - list.absolute-position.x, y - list.absolute-position.y);
     }
 
     list := VerticalLayout {
         spacing: 1px;
         // One menu for the section, placed where the right-click was,
-        // as the frame menu is one for the window. Zero-sized and never
-        // enabled itself, so it takes no click of its own.
-        menu := ContextMenuArea {
+        // as the frame menu is one for the window. It draws nothing until
+        // it opens, so it takes no click of its own.
+        menu := PopMenu {
             width: 0px;
             height: 0px;
-            enabled: false;
-            Menu {
-                // The path, grayed: what tells two roots named alike
-                // apart.
-                MenuItem {
-                    title: root.menu-path;
-                    enabled: false;
-                }
-                MenuSeparator { }
-                MenuItem {
-                    title: @tr("Rename...");
-                    activated => { root.rename(root.menu-path); root.menu-done(); }
-                }
-                MenuItem {
-                    title: @tr("Use as an archive");
-                    checkable: true;
-                    checked: root.menu-archive;
-                    activated => { root.archive-toggled(root.menu-path); root.menu-done(); }
-                }
-                MenuItem {
-                    title: @tr("Remove from library");
-                    activated => { root.removed(root.menu-path); root.menu-done(); }
-                }
+            // The path, grayed: what tells two roots named alike
+            // apart.
+            PopItem {
+                text: root.menu-path;
+                enabled: false;
+            }
+            PopLine { }
+            PopItem {
+                text: @tr("Rename...");
+                activated => { root.rename(root.menu-path); root.menu-done(); }
+            }
+            PopItem {
+                text: @tr("Use as an archive");
+                checkable: true;
+                checked: root.menu-archive;
+                activated => { root.archive-toggled(root.menu-path); root.menu-done(); }
+            }
+            PopItem {
+                text: @tr("Remove from library");
+                activated => { root.removed(root.menu-path); root.menu-done(); }
             }
         }
         if root.roots.length > 0: all-roots := RootRow {

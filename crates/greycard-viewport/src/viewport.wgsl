@@ -209,7 +209,10 @@ struct Params {
     // pixel below 1:1 (`minify::taps`); one, the single tap at the
     // pixel's center, at 1:1 and above. In y the whole factor the
     // source went up reduced by, past the device's textures; one for
-    // a picture that went up whole (`to_texture`).
+    // a picture that went up whole (`to_texture`). In z the side the
+    // blocks snap to, 0 where none are drawn (`magnify::blocked`). In
+    // w a picture pixel's side in frame pixels past 1:1, 0 at 1:1 and
+    // below: the grain is read at those pixels' centers (`magnify`).
     minify: vec4<f32>,
     // In x the midtones, stops of shift by the guide plane's
     // luminance as the highlights and shadows are; `finish.rs` says
@@ -280,6 +283,10 @@ struct Params {
     // The texels `wide_mean` is read at, lowest (xy) and highest (zw):
     // none while it does not hold this draw's (`wide_held`).
     wide_box: vec4<f32>,
+    // The picture pixels the grain past 1:1 was drawn ahead for in
+    // `grain_ahead` (`fs_grain`), lowest (xy) and highest (zw); none
+    // (lowest past highest) where it was not.
+    grain_box: vec4<f32>,
 };
 
 // A local adjustment: its look's parameters as the global ones are
@@ -462,6 +469,9 @@ const LUMA: vec3<f32> = vec3<f32>(0.2627, 0.6780, 0.0593);
 // preview's white, Oklab L, a, and b (`fs_wide`), read where
 // `p.wide_box` says; a texel of nothing while it holds no mean.
 @group(0) @binding(18) var wide_mean: texture_2d<f32>;
+// The grain's field past 1:1, a texel a picture pixel of those
+// `p.grain_box` names (`fs_grain`); a texel of nothing elsewhere.
+@group(0) @binding(19) var grain_ahead: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -618,15 +628,22 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     look.vibrance = select(0.0, p.vibrance, look.color);
     look.bw = p.bw.x > 0.5;
     look.tint = p.tint.xy;
+    // The bands are filled in arrays of their own and stored whole: FXC
+    // cannot index an array in a struct to write it (issue 600).
+    var bw_w: array<f32, 8>;
+    var hue: array<f32, 8>;
+    var sat: array<f32, 8>;
+    var lum: array<f32, 8>;
     for (var b = 0u; b < 8u; b = b + 1u) {
         // The strength is one scalar on the summed gain
         // (`BlackWhite::stops`), and nothing but the picture's own
         // section writes these, so it rides on the weights here.
-        look.bw_w[b] = select(0.0, band_value(p.bw_w0, p.bw_w1, b) * p.bw.y, look.bw);
-        look.hue[b] = select(0.0, band_value(p.mix_hue0, p.mix_hue1, b), look.mixer);
-        look.sat[b] = select(0.0, band_value(p.mix_sat0, p.mix_sat1, b), look.mixer);
-        look.lum[b] = select(0.0, band_value(p.mix_lum0, p.mix_lum1, b), look.mixer);
+        bw_w[b] = select(0.0, band_value(p.bw_w0, p.bw_w1, b) * p.bw.y, look.bw);
+        hue[b] = select(0.0, band_value(p.mix_hue0, p.mix_hue1, b), look.mixer);
+        sat[b] = select(0.0, band_value(p.mix_sat0, p.mix_sat1, b), look.mixer);
+        lum[b] = select(0.0, band_value(p.mix_lum0, p.mix_lum1, b), look.mixer);
     }
+    look.bw_w = bw_w;
     let count = min(u32(p.locals), MAX_LOCALS);
     var weights: array<f32, 16>;
     let uv = at / p.image.x;
@@ -728,9 +745,9 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         if (l.mixer > 0.5) {
             look.mixer = true;
             for (var b = 0u; b < 8u; b = b + 1u) {
-                look.hue[b] = look.hue[b] + w * band_value(l.mix_hue0, l.mix_hue1, b);
-                look.sat[b] = look.sat[b] + w * band_value(l.mix_sat0, l.mix_sat1, b);
-                look.lum[b] = look.lum[b] + w * band_value(l.mix_lum0, l.mix_lum1, b);
+                hue[b] = hue[b] + w * band_value(l.mix_hue0, l.mix_hue1, b);
+                sat[b] = sat[b] + w * band_value(l.mix_sat0, l.mix_sat1, b);
+                lum[b] = lum[b] + w * band_value(l.mix_lum0, l.mix_lum1, b);
             }
         }
         if (l.color > 0.5) {
@@ -742,6 +759,9 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         if (l.shaded > 0.5) { look.shaded = true; }
     }
     // #endif
+    look.hue = hue;
+    look.sat = sat;
+    look.lum = lum;
     // The summed contrast held at `MIN_CONTRAST`, as `finish_pixel_with`
     // holds it: two stacked flattenings cannot flatten past it, and
     // `pow` of zero to a power of zero or under is undefined here.
@@ -1046,7 +1066,23 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         // one field, scaled, and as it was to the bit at a factor of one.
         let share = grain_share(grain_k);
         if (share > 0.0) {
-            var noise = grain_at(q / p.frame_size, p.frame_size.x / p.frame_size.y);
+            // Past 1:1 the export's grain, read once a picture pixel at
+            // its center, magnified as the picture is (issue 597): a
+            // Size finer than a pixel, read at each target pixel, shows
+            // grain no export holds. Under the blocks `q` is already a
+            // center; otherwise the bilinear of the four centers about
+            // `q`, weighed and clamped at the frame's edges as the
+            // picture's sampler is (`grain_between`).
+            // Both read from the field drawn ahead where it holds them
+            // (`grain_ahead`).
+            var noise: vec3<f32>;
+            if (p.minify.w > 0.0 && p.minify.z <= 0.0) {
+                noise = grain_between(q, p.minify.w);
+            } else if (p.minify.w > 0.0 && grain_held(floor(q / p.minify.w))) {
+                noise = grain_texel(floor(q / p.minify.w));
+            } else {
+                noise = grain_at(q / p.frame_size, p.frame_size.x / p.frame_size.y);
+            }
             if (share != 1.0) {
                 noise = noise * share;
             }
@@ -1231,6 +1267,60 @@ fn grain_clump(at: vec2<f32>) -> f32 {
     let top = h00 + (h10 - h00) * s.x;
     let bottom = h01 + (h11 - h01) * s.x;
     return top + (bottom - top) * s.y;
+}
+
+// Whether the field drawn ahead holds picture pixel `i`'s grain.
+fn grain_held(i: vec2<f32>) -> bool {
+    return all(i >= p.grain_box.xy) && all(i <= p.grain_box.zw);
+}
+
+// Picture pixel `i`'s grain from the field drawn ahead, which holds it
+// (`grain_held`).
+fn grain_texel(i: vec2<f32>) -> vec3<f32> {
+    return textureLoad(grain_ahead, vec2<i32>(i - p.grain_box.xy), 0).rgb;
+}
+
+// The grain past 1:1 drawn ahead (`grain_field.rs`): a texel a picture
+// pixel of those `p.grain_box` names, the field at its center, read by
+// `grain_texel`.
+@fragment
+fn fs_grain(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let i = p.grain_box.xy + floor(pos.xy);
+    let at = (i + 0.5) * p.minify.w;
+    return vec4<f32>(grain_at(at / p.frame_size, p.frame_size.x / p.frame_size.y), 0.0);
+}
+
+// The grain between picture pixels `side` frame pixels a side, past
+// 1:1: the bilinear of the field at the four picture pixels'
+// centers about `q`, from the field drawn ahead where it holds all
+// four and read here where it does not; the pixel centers at halves
+// and the edges clamped, as the picture's sampler reads its texture
+// (`minify::bilinear`). The grain's signed noise is what is blended,
+// before `grain_apply` weighs it by the pixel's own brightness: the
+// picture under it is already the bilinear of its pixels, and on a
+// flat picture that is the export's grained pixels magnified, exactly
+// while nothing clips.
+fn grain_between(q: vec2<f32>, side: f32) -> vec3<f32> {
+    let last = max(ceil(p.frame_size / side) - 1.0, vec2<f32>(0.0));
+    let g = q / side - 0.5;
+    let lo = floor(g);
+    let t = g - lo;
+    let i0 = clamp(lo, vec2<f32>(0.0), last);
+    let i1 = clamp(lo + 1.0, vec2<f32>(0.0), last);
+    if (grain_held(i0) && grain_held(i1)) {
+        let n00 = grain_texel(i0);
+        let n10 = grain_texel(vec2<f32>(i1.x, i0.y));
+        let n01 = grain_texel(vec2<f32>(i0.x, i1.y));
+        let n11 = grain_texel(i1);
+        return mix(mix(n00, n10, t.x), mix(n01, n11, t.x), t.y);
+    }
+    let aspect = p.frame_size.x / p.frame_size.y;
+    let at = (vec4<f32>(i0.x, i1.x, i0.y, i1.y) + 0.5) * side;
+    let n00 = grain_at(vec2<f32>(at.x, at.z) / p.frame_size, aspect);
+    let n10 = grain_at(vec2<f32>(at.y, at.z) / p.frame_size, aspect);
+    let n01 = grain_at(vec2<f32>(at.x, at.w) / p.frame_size, aspect);
+    let n11 = grain_at(vec2<f32>(at.y, at.w) / p.frame_size, aspect);
+    return mix(mix(n00, n10, t.x), mix(n01, n11, t.x), t.y);
 }
 
 // The grain at a place in the frame, as `Grain::at` has it: the field
@@ -1682,6 +1772,9 @@ fn kept_pull(kept: vec4<f32>, g: f32, share: f32) -> f32 {
 // of a picture and its masks add, so the value arriving here is not
 // the slider's ±2.
 const WHITES_RANGE: vec2<f32> = vec2<f32>(-3.5, 2.0);
+// How far short of the pole the whites is held, as `WHITES_POLE_GAP` in
+// `finish.rs`: a profile curve's white can be under the slider's top.
+const WHITES_POLE_GAP: f32 = 0.47;
 // Where the white point pivots: the foot of the frame's span held to
 // this, as `WHITES_PIVOT` in `finish.rs`.
 const WHITES_PIVOT: vec2<f32> = vec2<f32>(-2.5, 0.0);
@@ -1699,8 +1792,9 @@ fn white_point(c: vec3<f32>, whites: f32, pivot: f32) -> vec3<f32> {
     if (whites == 0.0 || u <= 0.0) {
         return c;
     }
-    let w = clamp(whites, WHITES_RANGE.x, WHITES_RANGE.y);
     let reach = p.white.y - pivot;
+    let top = clamp(reach - WHITES_POLE_GAP, 0.0, WHITES_RANGE.y);
+    let w = min(max(whites, WHITES_RANGE.x), top);
     var power = reach / (reach - w);
     power = 1.0 + (power - 1.0) * smoothstep(0.0, 1.0, u);
     return c * exp2(u * (power - 1.0));
@@ -3081,14 +3175,18 @@ fn ray_at(r: Ray, t: f32) -> vec3<f32> {
 fn cubic_at(h: vec4<f32>, u: f32) -> f32 {
     return ((h.w * u + h.z) * u + h.y) * u + h.x;
 }
-// 0, where a cubic turns in (0, len), and len, ascending, in the first
-// n of the four (`gamut::turns`).
+// Where a cubic turns in (0, len), ascending: `first`, then `second`,
+// the first `n` of them (`gamut::turns`, whose cuts are these between
+// 0 and len). Plain fields and no index: with the cuts an array in
+// this struct and the channels an array of these, read by index, an
+// Apple M4 drew a variant apart from the full shader (issue 620), and
+// these are what we suspect.
 struct Turns {
-    cuts: array<f32, 4>,
+    first: f32,
+    second: f32,
     n: i32,
 };
 fn gamut_turns(h: vec4<f32>, len: f32) -> Turns {
-    var t = Turns(array<f32, 4>(0.0, len, len, len), 1);
     let qa = 3.0 * h.w;
     let qb = 2.0 * h.z;
     let qc = h.y;
@@ -3106,48 +3204,55 @@ fn gamut_turns(h: vec4<f32>, len: f32) -> Turns {
     } else if (qb != 0.0) {
         r0 = -qc / qb;
     }
-    if (r0 > 0.0 && r0 < len) {
-        t.cuts[t.n] = r0;
-        t.n = t.n + 1;
-    }
-    if (r1 > 0.0 && r1 < len) {
-        t.cuts[t.n] = r1;
-        t.n = t.n + 1;
-    }
-    t.cuts[t.n] = len;
-    t.n = t.n + 1;
-    return t;
+    // Each written in its place rather than at an index: FXC cannot
+    // index an array in a struct to write it (issue 600).
+    let in0 = r0 > 0.0 && r0 < len;
+    let in1 = r1 > 0.0 && r1 < len;
+    let first = select(select(len, r1, in1), r0, in0);
+    let second = select(len, r1, in0 && in1);
+    return Turns(first, second, i32(in0) + i32(in1));
 }
 // The channels as cubics in the share of the way out, and where each
 // turns to the span (`gamut::depth`).
 struct Chans {
-    h: array<vec4<f32>, 3>,
-    t: array<Turns, 3>,
+    h0: vec4<f32>,
+    h1: vec4<f32>,
+    h2: vec4<f32>,
+    t0: Turns,
+    t1: Turns,
+    t2: Turns,
 };
+// One channel's least and most over [a, b], at its ends or where it
+// turns, as the depth below takes it: its least negated past t0, its
+// most short of it.
+fn gamut_channel_depth(h: vec4<f32>, t: Turns, a: f32, b: f32, past: bool) -> f32 {
+    let va = cubic_at(h, a);
+    let vb = cubic_at(h, b);
+    var low = min(va, vb);
+    var high = max(va, vb);
+    if (t.n > 0 && t.first > a && t.first < b) {
+        let v = cubic_at(h, t.first);
+        low = min(low, v);
+        high = max(high, v);
+    }
+    if (t.n > 1 && t.second > a && t.second < b) {
+        let v = cubic_at(h, t.second);
+        low = min(low, v);
+        high = max(high, v);
+    }
+    return select(-high, -low, past);
+}
 // How far the ray is out of the cube at e, counted from t0: past t0 the
 // deepest any channel has been under zero since, short of it the least
 // any one channel has been under zero all the way (`gamut::depth`).
 fn gamut_depth(c: Chans, t0: f32, e: f32) -> f32 {
     let a = min(t0, e);
     let b = max(t0, e);
+    let past = e >= t0;
     var d = -1e30;
-    for (var k = 0; k < 3; k++) {
-        let h = c.h[k];
-        let t = c.t[k];
-        let va = cubic_at(h, a);
-        let vb = cubic_at(h, b);
-        var low = min(va, vb);
-        var high = max(va, vb);
-        for (var i = 1; i < t.n - 1; i++) {
-            let u = t.cuts[i];
-            if (u > a && u < b) {
-                let v = cubic_at(h, u);
-                low = min(low, v);
-                high = max(high, v);
-            }
-        }
-        d = max(d, select(-high, -low, e >= t0));
-    }
+    d = max(d, gamut_channel_depth(c.h0, c.t0, a, b, past));
+    d = max(d, gamut_channel_depth(c.h1, c.t1, a, b, past));
+    d = max(d, gamut_channel_depth(c.h2, c.t2, a, b, past));
     return d;
 }
 // A color's chroma over the edge's along its ray, the lower faces
@@ -3174,11 +3279,12 @@ fn gamut_reach(g: Gamut, r: Ray, lab: vec3<f32>) -> f32 {
     let t0 = min(chord, 1.0);
     let at = ray_at(r, t0);
     let n = max(max(at.x, max(at.y, at.z)), grey);
-    var c: Chans;
-    for (var k = 0; k < 3; k++) {
-        c.h[k] = vec4<f32>(r.p0[k], r.p1[k], r.p2[k], r.p3[k]);
-        c.t[k] = gamut_turns(c.h[k], span);
-    }
+    // Made whole, not by channel in a loop: FXC cannot index an array in
+    // a struct to write it (issue 600).
+    let h0 = vec4<f32>(r.p0.x, r.p1.x, r.p2.x, r.p3.x);
+    let h1 = vec4<f32>(r.p0.y, r.p1.y, r.p2.y, r.p3.y);
+    let h2 = vec4<f32>(r.p0.z, r.p1.z, r.p2.z, r.p3.z);
+    let c = Chans(h0, h1, h2, gamut_turns(h0, span), gamut_turns(h1, span), gamut_turns(h2, span));
     if (gamut_depth(c, t0, span) / n + GAMUT_SPRING * (span - chord) <= 0.0) {
         return 0.0;
     }
@@ -3240,10 +3346,20 @@ fn gamut_unclamped(g: Gamut, c0: vec3<f32>) -> vec3<f32> {
         return o;
     }
     var lab = gamut_lab(c);
+    // A color of no lightness with a hue, where one with a hair of it
+    // goes (`Op::solve`): a reach without end, the bound's share none,
+    // black with no bound.
+    let dark = !(lab.x > 0.0) && length(lab.yz) > 1e-7;
+    if (dark && g.bound.x < 0.5) {
+        return vec3<f32>(0.0);
+    }
     var ray = gamut_ray(g, lab);
     var rho = gamut_reach(g, ray, lab);
-    if (g.bound.x > 0.5 && rho > g.bound.y) {
-        let q = (gamut_bound_at(rho, g.bound.y, g.bound.z) - 1.0) / (rho - 1.0);
+    if (g.bound.x > 0.5 && (dark || rho > g.bound.y)) {
+        var q = 0.0;
+        if (!dark) {
+            q = (gamut_bound_at(rho, g.bound.y, g.bound.z) - 1.0) / (rho - 1.0);
+        }
         var b = o;
         if (g.soft > 0.0) {
             let w = g.soft * max(hi, 1e-6);
@@ -3305,14 +3421,17 @@ fn gamut_into_working(c: vec3<f32>) -> vec3<f32> {
     let g = gamut_cube(id, rows3(p.ok_out0, p.ok_out1, p.ok_out2));
     return max(gamut_unclamped(g, c), vec3<f32>(0.0));
 }
-// The floor before the display curve per channel (`gamut::floor`).
+// The floor before the display curve per channel (`gamut::floor`):
+// its mean on the channels over the largest, so a shaped scene near
+// 1e19 does not overflow the cubes.
 fn gamut_floor(s: vec3<f32>, white: f32) -> vec3<f32> {
     let sq = max(s, vec3<f32>(0.0));
-    let den = dot(sq, sq);
-    if (den <= 0.0) {
+    let top = max(sq.x, max(sq.y, sq.z));
+    if (top <= 0.0) {
         return s;
     }
-    let n = dot(sq * sq, sq) / den;
+    let q = sq / top;
+    let n = top * (dot(q * q, q) / dot(q, q));
     let kappa = GAMUT_FLOOR * smoothstep(-1.0, 2.0, log2(n / white));
     if (kappa <= 0.0) {
         return s;

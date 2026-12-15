@@ -37,6 +37,12 @@ pub struct CfaPattern {
     pub width: usize,
     pub height: usize,
     pub colors: Vec<CfaColor>,
+    /// The photosites sit staggered, every other row or column half a
+    /// site off the grid (a DNG `CFALayout` other than 1, a Super CCD
+    /// body's): the colors still index the stored samples, but no
+    /// demosaic of ours reads such a mosaic, so it is
+    /// [`Mosaic::Other`] whatever its colors.
+    pub staggered: bool,
 }
 
 impl CfaPattern {
@@ -51,7 +57,14 @@ impl CfaPattern {
             width,
             height,
             colors,
+            staggered: false,
         })
+    }
+
+    /// The pattern with its photosites staggered, or not
+    /// ([`Self::staggered`]).
+    pub fn with_stagger(self, staggered: bool) -> Self {
+        Self { staggered, ..self }
     }
 
     /// The common 2x2 Bayer layout.
@@ -61,6 +74,7 @@ impl CfaPattern {
             width: 2,
             height: 2,
             colors: vec![Red, Green, Green, Blue],
+            staggered: false,
         }
     }
 
@@ -81,6 +95,7 @@ impl CfaPattern {
             width: self.width,
             height: self.height,
             colors,
+            staggered: self.staggered,
         }
     }
 
@@ -105,6 +120,7 @@ impl CfaPattern {
                 B, G, B, R, G, R, //
                 G, R, G, G, B, G, //
             ],
+            staggered: false,
         }
     }
 
@@ -153,20 +169,63 @@ pub enum Mosaic {
     Bayer,
     /// Fujifilm's 6x6 X-Trans at any phase.
     XTrans,
-    /// Any other pattern: no demosaic of the engine's takes it.
+    /// Any other pattern of red, green, and blue filters alone, on a
+    /// square grid, that bilinear fills: every 3x3 window of it holds
+    /// all three colors ([`CfaPattern::bilinear_fills`]), like the 4x2
+    /// RGBGBGRG a converter writes for a Super CCD body. Bilinear is
+    /// the one demosaic that takes it, and the steps that read a Bayer
+    /// or X-Trans layout stand down.
+    OtherRgb,
+    /// Any other pattern, a staggered one included: no demosaic of the
+    /// engine's takes it.
     Other,
 }
 
 impl CfaPattern {
     /// The kind of mosaic this is.
     pub fn mosaic(&self) -> Mosaic {
-        if self.is_xtrans() {
+        if self.staggered {
+            Mosaic::Other
+        } else if self.is_xtrans() {
             Mosaic::XTrans
         } else if crate::develop::rcd::is_bayer(self) {
             Mosaic::Bayer
+        } else if self.bilinear_fills() {
+            Mosaic::OtherRgb
         } else {
             Mosaic::Other
         }
+    }
+
+    /// True when every filter is red, green, or blue and every 3x3
+    /// window of the repeating pattern holds all three: what the
+    /// bilinear demosaic needs to give every site every color.
+    ///
+    /// The fill reads a site's 3x3, then its 5x5, and writes 0 where a
+    /// color has no sample in either. At a frame's corner the 5x5 is
+    /// cut to the quadrant inside the frame, a 3x3 with the site at
+    /// its corner, and a crop puts any phase of the pattern there, so
+    /// a 5x5 round every site is not enough: a 4x1 RGBG has red within
+    /// two sites of each, but the frame that starts on its second
+    /// column has none in its first 3x3 corner. Each 3x3 window is
+    /// such a quadrant of its corner site, so every window holding
+    /// all three is the rule, and it serves every frame of three
+    /// sites a side or more.
+    pub fn bilinear_fills(&self) -> bool {
+        self.is_rgb()
+            && (0..self.height).all(|y| {
+                (0..self.width).all(|x| {
+                    let mut seen = [false; 3];
+                    for dy in 0..3 {
+                        for dx in 0..3 {
+                            if let Some(c) = self.color_at(y + dy, x + dx).rgb_index() {
+                                seen[c] = true;
+                            }
+                        }
+                    }
+                    seen == [true; 3]
+                })
+            })
     }
 }
 
@@ -868,6 +927,13 @@ pub struct Shot {
     /// whose pixels are its photosites ([`Shot::pixels_per_site()`]).
     /// What a radius set in the sensor's pixels is multiplied by.
     pub pixels_per_site: Option<f32>,
+    /// A picture another program merged from several frames, as its
+    /// DNG says: a transparency mask, or its XMP packet's
+    /// `aux:IsMergedPanorama` (`decode::transparency::dng_merged`). It
+    /// is in no one frame's geometry, so the lens profile its lens
+    /// names is not picked for it by itself (`greycard_lens::picked_correction`);
+    /// one picked by hand still is. Our own merges say so in their tag.
+    pub merged: bool,
 }
 
 /// What the frame was shot at, in words, for a display to show: the
@@ -1282,6 +1348,7 @@ mod tests {
             focus_point: None,
             exposure_lift: None,
             pixels_per_site: None,
+            merged: false,
         };
         let s = shot.summary("Canon", "Canon EOS R5");
         assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF50mm F1.2 L USM");

@@ -102,6 +102,13 @@ pub enum Source {
     /// A raw's develop, and its body's baseline.
     Scene(Baseline),
     Display,
+    /// A film's print (the engine's film stage, `greycard-film`): a
+    /// picture rendered for a display as [`Source::Display`] is, but
+    /// with the Exposure spent already, on the negative, so the finish
+    /// puts none on it again ([`Source::baseline`] cancels it). The
+    /// film takes the display curve's place: no curve, no AgX, no
+    /// profile tone curve, and no look table.
+    Film,
 }
 
 impl Default for Source {
@@ -238,18 +245,27 @@ impl Source {
                 ..b
             }),
             Source::Display => Source::Display,
+            Source::Film => Source::Film,
         }
     }
 
     /// Stops the exposure slider's zero stands for under `light` (the
     /// picture's): the zero an older edit was made against where it
     /// keeps one, else the body's, and a merge's headroom on top;
-    /// nothing for a picture.
+    /// nothing for a picture; for a film's print the Exposure's
+    /// negative, which the film spent on the negative, so the two sum to
+    /// no gain.
     pub fn baseline(self, light: &Light) -> f32 {
         match self {
             Source::Scene(b) => self.white_baseline(light) + b.headroom(),
             Source::Display => 0.0,
+            Source::Film => -light.exposure,
         }
+    }
+
+    /// Whether this is a film's print ([`Source::Film`]).
+    pub fn is_film(self) -> bool {
+        matches!(self, Source::Film)
     }
 
     /// The baseline the display white follows: [`Source::baseline`]
@@ -258,7 +274,7 @@ impl Source {
     fn white_baseline(self, light: &Light) -> f32 {
         match self {
             Source::Scene(b) => light.baseline.unwrap_or(b.stops()) + b.lift(),
-            Source::Display => 0.0,
+            Source::Display | Source::Film => 0.0,
         }
     }
 
@@ -276,7 +292,7 @@ impl Source {
             Source::Scene(b) => {
                 greycard_edit::baseline::adobe_lift(self.white_baseline(light), b.dng())
             }
-            Source::Display => 0.0,
+            Source::Display | Source::Film => 0.0,
         }
     }
 
@@ -285,7 +301,7 @@ impl Source {
     pub fn headroom(self) -> f32 {
         match self {
             Source::Scene(b) => b.headroom(),
-            Source::Display => 0.0,
+            Source::Display | Source::Film => 0.0,
         }
     }
 
@@ -315,7 +331,7 @@ impl Source {
     #[inline]
     pub(crate) fn curve_at(self, c: [f32; 3], how: DisplayCurve, white: &White) -> [f32; 3] {
         match (self, how) {
-            (Source::Display, _) => c.map(|x| x.clamp(0.0, 1.0)),
+            (Source::Display | Source::Film, _) => c.map(|x| x.clamp(0.0, 1.0)),
             (Source::Scene(_), DisplayCurve::Channels) => {
                 let c = crate::gamut::floor(c, white.white);
                 c.map(|x| tone_at(x, white.stops, white.white, white.gain))
@@ -386,7 +402,7 @@ impl Baked {
             display_curve: edit.display_curve,
             output_sharpen: edit.output_sharpen,
             vignette_shown: edit.vignette.on_display(),
-            grain: edit.grain.acting(),
+            grain: picture_grain(edit, source).acting(),
             ..Self::of(&edit.look())
         }
     }
@@ -2116,6 +2132,15 @@ const SCENE_WHITE_STOPS: f32 = 2.47;
 /// of the pole, 0.99 at the GFX 100S II's 0.52.
 const WHITES_RANGE: (f32, f32) = (-3.5, 2.0);
 
+/// How far short of the pole the whites is held, in stops, whatever
+/// the display white: what a body at a baseline of zero would have
+/// at the slider's top. A frame's own white ([`White::at`]) is never
+/// that near, so there the hold is [`WHITES_RANGE`]'s alone; a
+/// profile curve's ([`White::under`]) is where that curve reaches
+/// one, which can be under the slider's top, and there this holds
+/// the exponent to the one a whites this short of the pole gives.
+const WHITES_POLE_GAP: f32 = SCENE_WHITE_STOPS - WHITES_RANGE.1;
+
 /// Where the white point pivots, in stops over mid grey as [`shape`]
 /// reads a region, held: the foot of the frame's span
 /// ([`highlights_span`]): the frame's median where the span is its own,
@@ -2164,7 +2189,9 @@ fn whites_pivot(span: [f32; 2]) -> f32 {
 /// shifts are, so a color keeps its hue and its channel ratios.
 ///
 /// The whites it is given is held to [`WHITES_RANGE`] first, because
-/// the value that reaches it is not the slider's.
+/// the value that reaches it is not the slider's, and up only to
+/// [`WHITES_POLE_GAP`] short of the pole, because the display white is
+/// not always the frame's.
 ///
 /// Display white is `white_stops` over mid grey: the frame's
 /// ([`White`]).
@@ -2178,8 +2205,12 @@ fn white_point(c: [f32; 3], whites: f32, pivot: f32, white_stops: f32) -> [f32; 
     if u <= 0.0 {
         return c;
     }
-    let w = whites.clamp(WHITES_RANGE.0, WHITES_RANGE.1);
     let reach = white_stops - pivot;
+    let top = (reach - WHITES_POLE_GAP).clamp(0.0, WHITES_RANGE.1);
+    // `max` and `min`, not `clamp`: `top` is never under the floor, and
+    // a NaN in it, from a NaN white or pivot, holds the whites at the floor alone
+    // where `clamp` would panic.
+    let w = whites.max(WHITES_RANGE.0).min(top);
     let p = reach / (reach - w);
     let p = 1.0 + (p - 1.0) * smoothstep(0.0, 1.0, u);
     let gain = 2f32.powf(u * (p - 1.0));
@@ -2462,7 +2493,7 @@ impl White {
     pub fn of(source: Source, light: &Light) -> White {
         match source {
             Source::Scene(_) => White::at(source.white_baseline(light)),
-            Source::Display => White::default_white(),
+            Source::Display | Source::Film => White::default_white(),
         }
     }
 }
@@ -2542,6 +2573,26 @@ pub fn masks_act_on_grain(picture: f32, locals: &[Local]) -> bool {
                 l.baked.grain > 0.0
             }
     })
+}
+
+/// The picture's own grain under `source`: switched off on a film's
+/// print whose film lays its own grain on ([`Source::Film`],
+/// `Edit::film`'s Grain), which stands in for ours (§878); else the
+/// edit's. A mask's Grain is its own and stays.
+pub fn picture_grain(edit: &Edit, source: Source) -> Grain {
+    film_grain(edit.grain, source, edit.film.grain)
+}
+
+/// [`picture_grain`] of `grain`, the film's Grain switch `film_grain`.
+pub fn film_grain(grain: Grain, source: Source, film_grain: bool) -> Grain {
+    if source.is_film() && film_grain {
+        Grain {
+            enabled: false,
+            ..grain
+        }
+    } else {
+        grain
+    }
 }
 
 /// The grain the frame's one field is drawn at and the picture's acting
@@ -3194,6 +3245,15 @@ mod tests {
                     finish_pixel([v; 3], &plain, &[], &m)
                 );
             }
+            // A film's print takes no profile curve either.
+            let print = Baked::global(&edit, Source::Film);
+            assert!(
+                print
+                    .clone()
+                    .with_profile_tone(Some(tone.clone()))
+                    .profile_curve()
+                    .is_none()
+            );
             // A picture keeps its clip.
             let picture = Baked::global(&edit, Source::Display);
             assert_eq!(
@@ -4188,6 +4248,32 @@ mod tests {
         assert_eq!(gfx.baseline(&kept), BASELINE_EXPOSURE);
         assert_eq!(Source::SCENE.baseline(&plain), BASELINE_EXPOSURE);
         assert_eq!(Source::Display.baseline(&kept), 0.0);
+        // A film's print spent the Exposure on its negative: it renders
+        // at any Exposure as a picture does at none, never under AgX.
+        let m = crate::export::Space::Srgb.matrix();
+        let mut bright = Edit::default();
+        bright.light.exposure = 1.5;
+        bright.display_curve = DisplayCurve::Agx;
+        let print = Baked::global(&bright, Source::Film);
+        assert_eq!(Source::Film.baseline(&bright.light), -1.5);
+        assert!(!print.agx_railed() && !Source::Film.is_scene());
+        // The film's grain stands in for ours on its print while its
+        // switch is on; off, or on a scene, ours is the edit's.
+        let mut grainy = Edit::default();
+        grainy.grain.amount = 0.5;
+        assert!(grainy.film.grain && grainy.grain.acting() > 0.0);
+        assert_eq!(picture_grain(&grainy, Source::Film).acting(), 0.0);
+        assert_eq!(Baked::global(&grainy, Source::Film).grain, 0.0);
+        assert_eq!(picture_grain(&grainy, Source::SCENE), grainy.grain);
+        grainy.film.grain = false;
+        assert_eq!(picture_grain(&grainy, Source::Film), grainy.grain);
+        let picture = Baked::global(&Edit::default(), Source::Display);
+        for px in [[0.0; 3], [0.2, 0.1, 0.05], [0.5; 3], [0.9, 0.95, 1.0]] {
+            assert_eq!(
+                finish_pixel(px, &print, &[], &m),
+                finish_pixel(px, &picture, &[], &m)
+            );
+        }
 
         let m = crate::export::Space::Srgb.matrix();
         // Under the shoulder at either baseline: under mid grey once
@@ -5260,6 +5346,69 @@ mod tests {
         // under grey moves the pole further out and lifts the floor's
         // exponent, so the pivot's hold keeps them so.
         assert!(WHITES_PIVOT.1 <= 0.0);
+    }
+
+    #[test]
+    fn a_profile_curves_white_holds_the_whites_pole_off_too() {
+        // Under a camera profile's curve the white the Whites aim at is
+        // where that curve reaches one (`White::under`), which for a
+        // curve that gets there early is near the slider's top, or
+        // under it. The pivot here is grey, so the reach is the white:
+        // at the earliest curve below, 2.11 stops once placed, a
+        // blended plus two had an exponent of 2.11 / 0.11, about 20,
+        // and a pixel ten stops over grey overflowed to an infinity
+        // and, through the matrix into ProPhoto, a NaN (#640). Held
+        // 0.47 short of the pole, it is 2.11 / 0.47 there, about 4.5,
+        // and never over 2.47 / 0.47, about 5.3, whatever the white.
+        // The shader holds the gap as a number of its own.
+        assert!((WHITES_POLE_GAP - 0.47).abs() < 1e-6, "{WHITES_POLE_GAP}");
+        let m = crate::export::Space::Srgb.matrix();
+        let bright = Baked {
+            source: Source::SCENE,
+            ..Baked::of(&Look {
+                light: Light {
+                    exposure: 2.0,
+                    tone: Tone {
+                        whites: 1.0,
+                        ..Tone::default()
+                    },
+                    ..Light::default()
+                },
+                ..Look::default()
+            })
+        };
+        // Curves that reach one from 0.6 of their input to the end: a
+        // white 1.74 to 2.47 stops over grey as the curve reads, 2.11
+        // to 2.84 once placed for this source (`with_profile_tone`),
+        // which reads the picture 0.37 stops lower and so puts the
+        // white 0.37 stops higher.
+        for at in [0.6f32, 0.7, 0.72, 0.75, 0.8, 0.85, 0.9, 1.0] {
+            let points: &[[f32; 2]] = if at < 1.0 {
+                &[[0.0, 0.0], [at, 1.0], [1.0, 1.0]]
+            } else {
+                &[[0.0, 0.0], [1.0, 1.0]]
+            };
+            let curve = Arc::new(
+                greycard_core::tone_curve::ToneCurve::new(points).expect("a rising curve"),
+            );
+            let tone = ProfileTone::new(curve, None);
+            let global = bright.clone().with_profile_tone(Some(tone));
+            let mut last = -1.0f32;
+            for i in 0..=1400 {
+                let stops = -4.0 + i as f32 * 0.01;
+                let v = finish_pixel(grey_at(stops), &global, &[(&bright, 1.0)], &m)[1];
+                assert!(v.is_finite(), "white at {at}: {stops} stops gave {v}");
+                assert!(
+                    (0.0..=1.0).contains(&v),
+                    "white at {at}: {stops} stops gave {v}"
+                );
+                assert!(
+                    v + 1e-6 >= last,
+                    "white at {at}: turns back at {stops} stops"
+                );
+                last = v;
+            }
+        }
     }
 
     /// A picture of one luminance everywhere, `stops` over mid grey.

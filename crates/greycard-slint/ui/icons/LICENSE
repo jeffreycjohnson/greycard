@@ -44,16 +44,25 @@ SOFTWARE.
 
 ---
 
-`keystone.svg`, `film.svg`, `color-rings.svg`, and `square-stop.svg` are not Lucide
-icons: they are drawn for greycard in Lucide's shape and conventions
-(24 by 24, a 2 pixel stroke, round caps and joins), so that the set
-reads as one set. `keystone.svg` is there because Lucide has nothing
-that says a leaning wall; `film.svg` is a strip of film for the LOOK
-section, drawn here rather than taken; `color-rings.svg`, three
-overlapping rings for the red, green, and blue that a develop mixes,
-is the Develop module's icon; `square-stop.svg` is a filled rounded
-square for stopping a running job. They are this repository's to license,
-GPL-3.0-or-later with the rest of it.
+`flag-filled.svg` is a filled variant of Lucide's Feather-derived
+`flag.svg` (MIT License above).
+
+`keystone.svg`, `film.svg`, `color-rings.svg`, `square-stop.svg`,
+and `halation.svg` are not Lucide icons: they are drawn for greycard in
+Lucide's shape and conventions (24 by 24, a 2 pixel stroke, round caps
+and joins), so that the set reads as one set. `keystone.svg` is there
+because Lucide has nothing that says a leaning wall; `film.svg` is a
+strip of film for the LOOK section, drawn here rather than taken;
+`color-rings.svg`, three overlapping rings for the red, green, and blue
+that a develop mixes, is the Develop module's icon; `square-stop.svg`
+is a filled rounded square for stopping a running job; and
+`halation.svg`, a disc inside a ring, is the HALATION section's halo.
+They are this repository's to license, GPL-3.0-or-later with the rest
+of it.
+
+`bloom.svg`, the BLOOM section's glow, is after Lucide's `sun-dim`: a
+core with a ring of points round it, redrawn in the same conventions,
+under Lucide's ISC license above.
 
 `mask-linear.svg` and `mask-radial.svg`, and the crop guides'
 `guide-thirds.svg`, `guide-diagonals.svg`, `guide-triangles.svg`,

@@ -2,7 +2,7 @@
 //! keywords, title, caption, location, and time shift are read from
 //! it: the meta read goes into an edit sidecar that reads back with
 //! it, and written into a fresh packet, or back into the one it came
-//! from, it reads back the same.
+//! from, it reads back the same, a geotagger's position with it.
 #![no_main]
 
 use greycard_edit::Sidecar;
@@ -44,6 +44,12 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(
             again, meta,
             "a rewritten packet reads back changed\n{written}"
+        );
+        // Another tool's position is spliced through untouched.
+        assert_eq!(
+            xmp::position(&written),
+            xmp::position(text),
+            "a rewritten packet's position changed\n{written}"
         );
     }
 });

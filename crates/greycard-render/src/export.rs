@@ -1274,7 +1274,8 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     // or at its Size and kind for the masks alone where only a mask's
     // share lays it on; the finish scales it by the masks' shares at
     // each pixel (`finish::grain_share`).
-    let grain = finish::grain_drawn(&edit.grain, &locals).map(|(g, _)| g);
+    let grain =
+        finish::grain_drawn(&finish::picture_grain(edit, global.source), &locals).map(|(g, _)| g);
     let frame_at = |x: usize, y: usize| {
         let noise = grain.map(|g| g.at((x as f32 + 0.5) / iw, (y as f32 + 0.5) / ih, iw / ih));
         (stops(x, y), noise)
@@ -1288,9 +1289,11 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     // it is none in the viewport (`LookLut::look_under`).
     // A table of ours is not laid over a camera profile's own curve
     // (`look::over_profile_curve`), as the viewport does not lay it.
+    // A film's print takes the look's place, as it takes the curve's.
     let look = edit
         .look_lut
         .look_under(loader, edit.display_curve)
+        .filter(|_| !global.source.is_film())
         .filter(|l| !l.is_off())
         .filter(|l| global.profile_curve().is_none() || greycard_edit::look::over_profile_curve(l));
     // The plane is only read where a shift asks for it; the pixel's
@@ -3780,6 +3783,141 @@ mod tests {
                 );
             }
         }
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A sidecar's position over the camera's in every format that
+    /// carries EXIF, with a source and with none; and under Metadata
+    /// None neither, the camera's nor the sidecar's.
+    #[test]
+    fn a_sidecar_position_is_carried_over_the_cameras_and_stripped_with_the_rest() {
+        use ::rawler::exif::ExifGPS;
+        use ::rawler::formats::tiff::Rational;
+        let (w, h) = (24usize, 16usize);
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.2; w * h * 3],
+        };
+        let mut metadata = RawMetadata {
+            exif: Default::default(),
+            model: "EOS R6m2".into(),
+            make: "Canon".into(),
+            lens: None,
+            unique_image_id: None,
+            rating: None,
+        };
+        let whole = |d: u32| {
+            [
+                Rational::new(d, 1),
+                Rational::new(0, 1),
+                Rational::new(0, 1),
+            ]
+        };
+        metadata.exif.gps = Some(ExifGPS {
+            gps_latitude_ref: Some("N".into()),
+            gps_latitude: Some(whole(10)),
+            gps_longitude_ref: Some("E".into()),
+            gps_longitude: Some(whole(20)),
+            ..Default::default()
+        });
+        let edit = greycard_edit::Edit::default();
+        let dir = scratch("sidecar-position");
+        let origin = Origin {
+            said: Rights::default().with_position(greycard_core::exif::Position::new(
+                -41.2865,
+                174.7762,
+                Some(17.5),
+            )),
+            ..Origin::default()
+        };
+        let number = |r: Rational| f64::from(r.n) / f64::from(r.d);
+        let degrees = |c: [Rational; 3]| number(c[0]) + number(c[1]) / 60.0 + number(c[2]) / 3600.0;
+        for format in [
+            Format::Jpeg,
+            Format::Png,
+            Format::Tiff,
+            Format::Tiff8,
+            Format::WebP,
+        ] {
+            for policy in Metadata::ALL {
+                let settings = Settings {
+                    format,
+                    metadata: policy,
+                    ..Settings::default()
+                };
+                let rendered = render(
+                    &image,
+                    &edit,
+                    &greycard_edit::NoStores,
+                    (w as u32, h as u32),
+                    &settings,
+                    &Default::default(),
+                    1.0,
+                    None,
+                    finish::Source::SCENE,
+                    None,
+                    None,
+                );
+                for (i, source) in [Some(&metadata), None].into_iter().enumerate() {
+                    let what = format!("{} {} source {}", format.name(), policy.name(), i == 0);
+                    let path = dir.join(format!("p-{}-{i}.{}", policy.name(), format.extension()));
+                    write(&rendered, &settings, &path, source, &origin).unwrap();
+                    let gps = greycard_core::picture::decode_picture_path(&path)
+                        .unwrap_or_else(|e| panic!("{what}: {e}"))
+                        .metadata
+                        .exif
+                        .gps;
+                    if policy == Metadata::None {
+                        assert_eq!(gps, None, "{what}");
+                        continue;
+                    }
+                    let gps = gps.unwrap_or_else(|| panic!("{what}: no GPS"));
+                    assert_eq!(gps.gps_latitude_ref.as_deref(), Some("S"), "{what}");
+                    assert_eq!(gps.gps_longitude_ref.as_deref(), Some("E"), "{what}");
+                    let lat = degrees(gps.gps_latitude.unwrap());
+                    let lon = degrees(gps.gps_longitude.unwrap());
+                    assert!((lat - 41.2865).abs() < 1e-6, "{what}: {lat}");
+                    assert!((lon - 174.7762).abs() < 1e-6, "{what}: {lon}");
+                    assert_eq!(gps.gps_altitude.map(number), Some(17.5), "{what}");
+                    assert_eq!(gps.gps_altitude_ref, Some(0), "{what}");
+                }
+            }
+        }
+        // With no sidecar position the camera's stands, as before.
+        let settings = Settings {
+            format: Format::Jpeg,
+            ..Settings::default()
+        };
+        let rendered = render(
+            &image,
+            &edit,
+            &greycard_edit::NoStores,
+            (w as u32, h as u32),
+            &settings,
+            &Default::default(),
+            1.0,
+            None,
+            finish::Source::SCENE,
+            None,
+            None,
+        );
+        let path = dir.join("camera.jpg");
+        write(
+            &rendered,
+            &settings,
+            &path,
+            Some(&metadata),
+            &Origin::default(),
+        )
+        .unwrap();
+        let gps = greycard_core::picture::decode_picture_path(&path)
+            .unwrap()
+            .metadata
+            .exif
+            .gps
+            .expect("the camera's GPS");
+        assert_eq!(gps.gps_latitude.map(degrees), Some(10.0));
         crate::testing::remove_dir_retry(&dir);
     }
 

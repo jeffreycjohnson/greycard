@@ -578,6 +578,31 @@ fn check_leica(c: &mut Check, style: &CameraStyle, kv: &HashMap<String, String>)
     c.eq("style fixed", style.style_fixed, fixed);
 }
 
+/// A Ricoh GR's Image Control against exiv2's `Exif.Pentax.ImageTone`,
+/// where exiv2 finds the note: the names the reader gives the codes
+/// whose parameters it reads, which may be fixed, and every other code
+/// named or not but never fixed.
+fn check_ricoh(c: &mut Check, style: &CameraStyle, kv: &HashMap<String, String>) {
+    let Some(code) = kv
+        .get("Exif.Pentax.ImageTone")
+        .and_then(|v| v.split(' ').next()?.parse::<i64>().ok())
+    else {
+        return;
+    };
+    let expected = match code {
+        256 => Some("Standard"),
+        257 => Some("Vivid"),
+        262 => Some("Positive Film"),
+        264 => Some("Retro"),
+        267 => Some("Negative Film"),
+        _ => None,
+    };
+    match expected {
+        Some(name) => c.eq("image control", style.style.as_deref(), Some(name)),
+        None => c.eq("image control fixed", style.style_fixed, false),
+    }
+}
+
 #[test]
 fn camera_style_agrees_with_exiv2() {
     let files = samples();
@@ -605,6 +630,16 @@ fn camera_style_agrees_with_exiv2() {
             .cloned()
             .unwrap_or_else(|| "?".into());
         let maker = Maker::from_make(&make);
+        // The makers whose raws the reader declines: any but those it
+        // reads, and a Ricoh that is not a GR (a Pentax body).
+        // A Canon CRW too: exiv2 reads its Make from the CIFF heap, but
+        // the reader reads no CIFF and answers none for it.
+        let crw = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("crw"));
+        let declined = maker == Maker::Other
+            || crw
+            || (maker == Maker::Ricoh && !body.to_ascii_uppercase().starts_with("RICOH GR"));
         let mut c = Check {
             tally: &mut tally,
             body,
@@ -618,7 +653,7 @@ fn camera_style_agrees_with_exiv2() {
             }
         };
         let Some(style) = style else {
-            c.eq("maker", Maker::Other, maker);
+            c.eq("maker declined", true, declined);
             *counts.entry((Maker::Other, None)).or_default() += 1;
             compared += 1;
             continue;
@@ -659,6 +694,7 @@ fn camera_style_agrees_with_exiv2() {
                 c.eq("style fixed", style.style_fixed, srgb);
             }
             (Maker::Leica, "dng") => check_leica(&mut c, &style, &kv),
+            (Maker::Ricoh, "dng") => check_ricoh(&mut c, &style, &kv),
             _ => c.eq("style", style.style.clone(), None),
         }
         compared += 1;

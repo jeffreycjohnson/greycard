@@ -13,6 +13,7 @@ use crate::common::load;
 pub(crate) fn info(file: &std::path::Path) -> Result<()> {
     let frame = load(file)?;
     println!("camera        {}", camera_name(&frame.make, &frame.model));
+    print_style(file);
     print_exposure(&frame.shot);
     println!(
         "sensor        {}x{} x{} samples",
@@ -58,6 +59,15 @@ pub(crate) fn info(file: &std::path::Path) -> Result<()> {
         ),
         None => println!("crop          none"),
     }
+    // What an edit with no crop is framed to: a frame the camera chose,
+    // or the stitched area of a DNG with a transparency mask.
+    if let Some(c) = frame.shot.camera_frame {
+        let f = c.frame;
+        println!(
+            "camera frame  {}x{} at ({}, {})",
+            f.width, f.height, f.x, f.y
+        );
+    }
     println!("orientation   {:?}", frame.orientation);
     let shot = &frame.shot;
     println!(
@@ -102,6 +112,22 @@ pub(crate) fn info(file: &std::path::Path) -> Result<()> {
         print_dng(file, &frame);
     }
     Ok(())
+}
+
+/// What the style reader makes of the file, the camera match's view of
+/// it, in one line; under `GREYCARD_STYLE_DEBUG=1`, the maker note's
+/// bytes it was read from too (a Ricoh GR's).
+fn print_style(file: &std::path::Path) {
+    match greycard_core::decode::CameraStyle::read(file) {
+        Ok(Some(style)) => println!("style         {}", style.summary()),
+        Ok(None) => println!("style         not read for this camera"),
+        Err(e) => println!("style         unreadable ({e})"),
+    }
+    if std::env::var_os("GREYCARD_STYLE_DEBUG").is_some_and(|v| v == "1") {
+        for line in greycard_core::decode::style_debug_path(file) {
+            println!("{line}");
+        }
+    }
 }
 
 /// What decides a DNG's own render: each IFD's tags as the file holds

@@ -10,7 +10,8 @@
 //! them are made ([`depth`]). Once that open's develop has landed, the
 //! frame is still open in the editor, nothing is queued, no save waits
 //! on a develop, no reduced develop is in hand, and the window has been
-//! quiet for [`QUIET`], the worker decodes one neighbor and makes its
+//! quiet for [`QUIET`] (the next frame of a walk waits only
+//! [`AFTER_A_STEP`], where a stage is short to wait out), the worker decodes one neighbor and makes its
 //! base as an open would, and shelves it as a base left behind is
 //! shelved ([`Shelf::put`]): same key, same budget, the least recently
 //! left going first. One neighbor at a time, so no more than one frame is
@@ -240,6 +241,33 @@ impl Neighbors {
         }
     }
 
+    /// How long the window must be quiet before the next of them begins:
+    /// [`AFTER_A_STEP`] for the frame the next step reaches, when a
+    /// step that way opened this one, nothing has touched it since
+    /// (`untouched`, its masks settled), and what a request would meet
+    /// is short: the machine's stages are ([`Idle::quick`]), and the
+    /// frame is not on a network share (`far`), whose read alone can
+    /// take seconds and cannot give way. [`Self::quiet`] for any other,
+    /// and for that one too once it has given way.
+    fn wait(&self, now: &Idle<'_>) -> Duration {
+        if now.untouched && !now.settling && now.quick && !now.far && self.next_step().is_some() {
+            AFTER_A_STEP
+        } else {
+            self.quiet
+        }
+    }
+
+    /// The frame the next step reaches, where it is the next to be made
+    /// after a step that way and has not given way: the one that may
+    /// begin [`AFTER_A_STEP`].
+    pub(super) fn next_step(&self) -> Option<&Path> {
+        self.waiting
+            .front()
+            .filter(|n| n.side == self.heading.ahead && n.steps <= 1)
+            .filter(|_| self.heading.streak > 0 && self.quiet == QUIET)
+            .map(|n| n.path.as_path())
+    }
+
     /// Those beyond `depth` let go, the order kept; the first time, the
     /// files of those left are what the list names.
     fn trim(&mut self, depth: Depth) {
@@ -286,6 +314,46 @@ pub(super) const QUIET: Duration = crate::reduced::IDLE;
 #[cfg(any(test, feature = "testing"))]
 pub(super) const QUIET: Duration = Duration::from_millis(120);
 
+/// How long the window is left alone before the next frame of a walk is
+/// begun, while the open one is only looked at: someone stepping
+/// through the strip is likelier to step again than to take up a
+/// slider, and a step within [`QUIET`] would find no base. Long enough
+/// that a key held down or pressed again at once starts none. Only where
+/// the slider would meet little ([`Neighbors::wait`]).
+#[cfg(not(any(test, feature = "testing")))]
+pub(super) const AFTER_A_STEP: Duration = Duration::from_millis(200);
+// Under test, as much shorter than the quiet there.
+#[cfg(any(test, feature = "testing"))]
+pub(super) const AFTER_A_STEP: Duration = Duration::from_millis(40);
+
+/// The longest a stage may run for a prefetch to begin so soon after a
+/// step, where a slider taken up next is likeliest to meet it.
+pub(super) const STAGE_MOST: Duration = Duration::from_millis(500);
+
+/// The longest the last prefetch ran without asking whether to give
+/// way, which is what a request sent meanwhile waits out; none until
+/// one has been made.
+#[derive(Debug, Default)]
+pub(super) struct LongestStage(Option<Duration>);
+
+impl LongestStage {
+    /// A prefetch ran, its longest stage `longest`, to its base or
+    /// (`gave_way`) not all of its stages: those say a machine is slow,
+    /// and not that it is quick.
+    pub(super) fn ran(&mut self, longest: Duration, gave_way: bool) {
+        self.0 = match self.0 {
+            Some(known) if gave_way => Some(known.max(longest)),
+            None if gave_way => None,
+            _ => Some(longest),
+        };
+    }
+
+    /// Whether it is known to be no longer than [`STAGE_MOST`].
+    pub(super) fn quick(&self) -> bool {
+        self.0.is_some_and(|longest| longest <= STAGE_MOST)
+    }
+}
+
 /// What the idle worker does about the neighbors.
 #[derive(Debug)]
 pub(super) enum Due {
@@ -312,6 +380,20 @@ pub(super) struct Idle<'a> {
     pub shelf: Option<&'a Shelf>,
     /// How long since the window last asked for a develop or one ended.
     pub idle: Duration,
+    /// Nothing has touched the open frame since its open landed: no
+    /// develop asked for, no control moved.
+    pub untouched: bool,
+    /// Masks its base asked for wait for the develops to settle
+    /// (`masks::settle`): they come before a neighbor, and a develop
+    /// with them after.
+    pub settling: bool,
+    /// A request meets no long stage of a prefetch here: the worker has
+    /// a graphics card, and the last prefetch's stages were short
+    /// ([`LongestStage::quick`]).
+    pub quick: bool,
+    /// The frame the next step reaches ([`Neighbors::next_step`]) is on
+    /// a network share ([`Peeks::far`]).
+    pub far: bool,
     /// A frame is open in the editor: not culling, the grid, or none.
     pub frame_open: bool,
     /// The window's device was lost, and the worker has not yet taken
@@ -362,8 +444,9 @@ pub(super) fn due(
         *queued = None;
         return Due::Nothing;
     }
-    if now.idle < neighbors.quiet {
-        return Due::Wait(neighbors.quiet - now.idle);
+    let quiet = neighbors.wait(now);
+    if now.idle < quiet {
+        return Due::Wait(quiet - now.idle);
     }
     // Counted in bases as a prefetch makes them, without the guide
     // plane the open frame's carries; each put is checked at its own
@@ -644,6 +727,16 @@ impl Peeks {
     pub(super) fn set_remote(&mut self, check: RemoteFs) {
         self.remote = Some(check);
         self.said.clear();
+    }
+
+    /// Whether the folder of `raw` is on a network share, or may be, as
+    /// the check says ([`Self::not_to_peek`]), with nothing said of it.
+    /// Never asked with the queue held: the system may be slow to answer
+    /// (a Windows drive letter whose mapping is being restored), and the
+    /// window sends to the queue.
+    pub(super) fn far(&self, raw: &Path) -> bool {
+        self.remote
+            .is_some_and(|check| check(raw.parent().unwrap_or(Path::new(""))).is_some())
     }
 
     /// Why the folder of `raw` is not to be read ahead, and whether it is
@@ -1299,9 +1392,104 @@ mod tests {
             waiting,
             shelf,
             idle,
+            untouched: false,
+            settling: false,
+            quick: true,
+            far: false,
             frame_open: true,
             device_lost: false,
         }
+    }
+
+    /// After a step, the frame the next step reaches waits only
+    /// [`AFTER_A_STEP`] while the open one is untouched, and the rest of
+    /// the list the whole quiet. Touched, opened by a jump, or given way
+    /// once, the next frame waits as the rest do.
+    #[test]
+    fn the_next_frame_of_a_walk_waits_less_while_the_open_one_is_untouched() {
+        let open = base(40, 30);
+        let shelf = Shelf::new(Budget::Bytes(size(40, 30) * 5));
+        let after = |idle: Duration, untouched: bool| Idle {
+            untouched,
+            ..now(Some(3), Some(&open), false, Some(&shelf), idle)
+        };
+        let waits = |queued: &mut Option<Neighbors>, untouched: bool| match due(
+            queued,
+            &mut None,
+            &after(Duration::ZERO, untouched),
+        ) {
+            Due::Wait(wait) => wait,
+            other => panic!("{other:?}"),
+        };
+
+        let mut queued = both(3);
+        assert_eq!(waits(&mut queued, true), AFTER_A_STEP);
+        assert_eq!(waits(&mut queued, false), QUIET, "touched");
+        let Due::Fetch(n) = due(&mut queued, &mut None, &after(AFTER_A_STEP, true)) else {
+            panic!("due after a step");
+        };
+        assert_eq!(n.side, Side::Next);
+        assert_eq!(waits(&mut queued, true), QUIET, "the one behind");
+
+        // With a long stage to wait out, the open frame's masks still to
+        // be made, or the next frame on a share.
+        let wait = |now: Idle| match due(&mut both(3), &mut None, &now) {
+            Due::Wait(wait) => wait,
+            other => panic!("{other:?}"),
+        };
+        let slow = Idle {
+            quick: false,
+            ..after(Duration::ZERO, true)
+        };
+        assert_eq!(wait(slow), QUIET, "slow stages");
+        let settling = Idle {
+            settling: true,
+            ..after(Duration::ZERO, true)
+        };
+        assert_eq!(wait(settling), QUIET, "its masks settling");
+        let share = Idle {
+            far: true,
+            ..after(Duration::ZERO, true)
+        };
+        assert_eq!(wait(share), QUIET, "on a share");
+
+        // Given way once: the doubled quiet, untouched or not.
+        let round = queued.as_ref().unwrap().round;
+        queued.as_mut().unwrap().gave_way(*n, round);
+        assert_eq!(waits(&mut queued, true), QUIET * 2);
+
+        // Opened by a jump, or by a step back.
+        let mut queued = both(3);
+        queued.as_mut().unwrap().heading.streak = 0;
+        assert_eq!(waits(&mut queued, true), QUIET);
+
+        // The second ahead, the nearest left out of the list.
+        let mut queued = both(3);
+        queued.as_mut().unwrap().waiting[0].steps = 2;
+        assert_eq!(waits(&mut queued, true), QUIET);
+    }
+
+    /// The last prefetch made says whether the stages are short, none
+    /// before the first; one given way only that they are long.
+    #[test]
+    fn the_last_prefetch_says_whether_the_stages_are_short() {
+        let ms = Duration::from_millis;
+        let mut stage = LongestStage::default();
+        assert!(!stage.quick(), "none measured");
+        stage.ran(ms(90), true);
+        assert!(!stage.quick(), "only its first stages");
+        stage.ran(ms(290), false);
+        assert!(stage.quick());
+        stage.ran(STAGE_MOST, false);
+        assert!(stage.quick());
+        stage.ran(ms(1200), true);
+        assert!(!stage.quick(), "long before it gave way");
+        stage.ran(ms(90), true);
+        assert!(!stage.quick(), "still");
+        stage.ran(ms(290), false);
+        assert!(stage.quick(), "quick again");
+        stage.ran(ms(700), false);
+        assert!(!stage.quick());
     }
 
     /// While a lost device waits to be taken up no prefetch begins, and

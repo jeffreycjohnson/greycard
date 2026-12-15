@@ -66,11 +66,12 @@ pub fn preset_fitted(
 /// shows no switch for the curve, and its own is the default, so a
 /// curve laid on one could not be seen or set back (yet a fitted look
 /// would still go by it), and one taken from one is no choice anybody
-/// made.
+/// made. The film, a raw's alone too, likewise.
 pub fn curve_fitted(preset: &Preset, file: &Path) -> Preset {
     let mut out = preset.clone();
     if greycard_core::picture::is_picture_path(file) {
-        out.sections.retain(|s| *s != Section::DisplayCurve);
+        out.sections
+            .retain(|s| !matches!(s, Section::DisplayCurve | Section::Film));
     }
     out
 }
@@ -228,7 +229,7 @@ mod tests {
         let raw = dir.join("IMG_0001.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 21}, "current": {"version": 21, "light": {"exposure": 0.5}}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 22}, "current": {"version": 22, "light": {"exposure": 0.5}}}"#;
         std::fs::write(&path, newer).unwrap();
         let mut sidecar = Sidecar::load_as_file(&raw).unwrap().unwrap();
         let mut edit = greycard_edit::Edit::default();

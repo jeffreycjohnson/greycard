@@ -13,7 +13,7 @@ use crate::testing::{
 use crate::worker::{Outcome, Worker};
 use greycard_library::fixture::{A7, R5, R6, write_frame};
 
-/// Below a fluent menu's lowest entry, its frame's margin (5 px) and
+/// Below a menu's lowest entry, its card's inset (5 px) and
 /// its shadow's blur (16 px), which must fit in the window too.
 const BELOW_THE_LOWEST: f32 = 5.0 + 16.0;
 
@@ -31,11 +31,11 @@ fn entry(app: &App, title: &str) -> Option<ElementHandle> {
         .find(|e| e.accessible_label().as_deref() == Some(title))
 }
 
-/// The foot of the lowest entry of the menus up.
+/// The foot of the lowest entry of the menus up, from its card's top.
 fn foot(app: &App) -> f32 {
     menu_entries(app)
         .iter()
-        .map(|e| e.absolute_position().y + e.size().height)
+        .map(|e| crate::testing::menu_entry_foot(app, e))
         .fold(0.0, f32::max)
 }
 
@@ -326,7 +326,7 @@ impl Archives {
 #[test]
 fn the_archive_menus_offer_all_archives_only_past_the_window() {
     // What the frame menu holds at this height (`MenuFit.rows(0)`).
-    const FIT: usize = 27;
+    const FIT: usize = 37;
     for n in [2, FIT, FIT + 1, 400] {
         let a = archives(&format!("menus-{n}"), n);
         let app = &a.app;

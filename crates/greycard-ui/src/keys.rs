@@ -192,6 +192,17 @@ pub(crate) const TABLE: &[Group] = &[
                 "↑ ↓",
                 marked::tr!("In the grid, the frame above or below (with Shift, added)"),
             ),
+            // Lightroom's Compare keys, with a frame kept by C.
+            line(
+                &["Down"],
+                marked::tr!("In Cull, swap the frame kept on the left with the one beside it"),
+            ),
+            line(
+                &["Up"],
+                marked::tr!(
+                    "In Cull, keep the frame beside the left one in its place, and bring in the next"
+                ),
+            ),
             shown(
                 // With Ctrl too, as master took them.
                 &[
@@ -416,11 +427,32 @@ pub(crate) const TABLE: &[Group] = &[
                 marked::tr!("Sync the selected frames to the open one"),
             ),
             acts("crop", &["C", "R"], "C or R", marked::tr!("Crop, and Done")),
+            // Crop's other line, as V has two: Cull has no crop.
+            acts(
+                "crop",
+                &["C", "R"],
+                "C or R",
+                marked::tr!(
+                    "In Cull, keep the open frame on the left while comparing two, and let it go"
+                ),
+            ),
             acts(
                 "remove",
                 &["H", "Q"],
                 "H or Q",
                 marked::tr!("Retouch: heal, clone, and fill, and back"),
+            ),
+            act(
+                "effects",
+                &["Shift+E"],
+                marked::tr!(
+                    "Effects: vignette, grain, bloom, halation, diffusion, and lens blur, and back"
+                ),
+            ),
+            act(
+                "film",
+                &["Shift+F"],
+                marked::tr!("Film: the negative and the paper it is printed on, and back"),
             ),
             act(
                 "white-balance",

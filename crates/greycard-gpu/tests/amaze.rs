@@ -309,6 +309,44 @@ fn the_batches_meet_without_a_seam() {
     }
 }
 
+/// The same mosaic gives the same result to the bit, run after run, on
+/// a frame five tiles across and four down. Two runs once matched on a
+/// real card only in part, the differences in a band of every tile's
+/// columns, while the software device was exact: so the message says
+/// where the differences fall in a tile (`x mod 128`, the step).
+#[test]
+fn every_run_is_the_same_to_the_bit() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    const RUNS: usize = 8;
+    let (w, h) = (600, 420);
+    for name in ["RGGB", "GBRG"] {
+        let pattern = bayer(name);
+        for (scene, samples) in scenes(w, h, &pattern) {
+            let first = ctx.demosaic_amaze(&samples, w, h, &pattern).unwrap();
+            for run in 1..RUNS {
+                let again = ctx.demosaic_amaze(&samples, w, h, &pattern).unwrap();
+                let differ: Vec<usize> = (0..first.len())
+                    .filter(|&k| first[k].to_bits() != again[k].to_bits())
+                    .map(|k| k / 3)
+                    .collect();
+                let columns = differ.iter().map(|&p| (p % w) % 128);
+                let (lo, hi) = columns.fold((usize::MAX, 0), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                assert!(
+                    differ.is_empty(),
+                    "{name} {scene}: run {run} differs from the first at {} of {} samples, \
+                     x mod 128 from {lo} to {hi}, first at ({}, {})",
+                    differ.len(),
+                    first.len(),
+                    differ[0] % w,
+                    differ[0] / w,
+                );
+            }
+        }
+    }
+}
+
 /// The outer ring of three pixels is the reference's border routine to
 /// the bit: it is made on the host by the same function and written on
 /// the device, in one batch and in batches of a row of tiles.

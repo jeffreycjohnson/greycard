@@ -846,6 +846,36 @@ pub fn step_of(r: f32) -> usize {
     ((r / LOW_RADIUS).ceil() as usize).max(1)
 }
 
+/// The unit of [`up_tap`]'s weight at step `s`: `1 / 2s`, rounded once
+/// here, so the GPU, which may round a division 2.5 ULP off, multiplies
+/// by the same bits.
+#[inline]
+pub fn up_unit(s: usize) -> f32 {
+    1.0 / (2 * s) as f32
+}
+
+/// Where the bilinear brought up by `s` reads pixel `t` of the frame, on
+/// a grid of `n` texels: the texel at or before `(t + 0.5) / s - 0.5`
+/// and the next one's weight, held to the grid's ends. The index is
+/// found in integers and the weight is `(2t + 1 - s) mod 2s` units of
+/// [`up_unit`], a correctly rounded product, so every device and every
+/// window of rows finds the same texel and the same weight: a float
+/// division a device rounds just under a whole number would read the
+/// texel before, outside a strip's window.
+#[inline]
+pub fn up_tap(t: usize, s: usize, n: usize) -> (usize, f32) {
+    let k = 2 * t as i64 + 1 - s as i64;
+    if k < 0 {
+        return (0, 0.0);
+    }
+    let two_s = 2 * s as i64;
+    let i = (k / two_s) as usize;
+    if i + 1 >= n {
+        return (n.saturating_sub(1), 0.0);
+    }
+    (i, (k % two_s) as f32 * up_unit(s))
+}
+
 /// How far past a rectangle [`blur`] reads the prepared planes, in
 /// pixels, at `R` = `radius`.
 pub fn margin(radius: f32) -> usize {
@@ -910,9 +940,7 @@ fn disc_layer(
     let reach = disc.reach as i64;
     let (lw, lh) = (fw.div_ceil(s), fh.div_ceil(s));
     // The blurred texels the bilinear reads for `out`.
-    let low_of = |x: usize, n: usize| {
-        ((x as f32 + 0.5) / s as f32 - 0.5).clamp(0.0, (n - 1) as f32) as usize
-    };
+    let low_of = |x: usize, n: usize| up_tap(x, s, n).0;
     let (bx0, bx1) = (
         low_of(out.x, lw),
         (low_of(out.x + out.width - 1, lw) + 1).min(lw - 1),
@@ -1024,15 +1052,11 @@ fn disc_layer(
         .enumerate()
         .for_each(|(j, row)| {
             let y = out.y + j;
-            let v = ((y as f32 + 0.5) / s as f32 - 0.5).clamp(0.0, (lh - 1) as f32);
-            let y0 = v as usize;
-            let ty = v - y0 as f32;
+            let (y0, ty) = up_tap(y, s, lh);
             let y1 = (y0 + 1).min(lh - 1);
             for (i, o) in row.iter_mut().enumerate() {
                 let x = out.x + i;
-                let u = ((x as f32 + 0.5) / s as f32 - 0.5).clamp(0.0, (lw - 1) as f32);
-                let x0 = u as usize;
-                let tx = u - x0 as f32;
+                let (x0, tx) = up_tap(x, s, lw);
                 let x1 = (x0 + 1).min(lw - 1);
                 let at = |xx: usize, yy: usize| blurred[(yy - by0) * bw + (xx - bx0)];
                 let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));

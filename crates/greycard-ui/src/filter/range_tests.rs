@@ -62,35 +62,42 @@ fn crossed_bounds_take_the_tightest() {
     assert_eq!(ends("iso<=800 iso<=50 iso<=3200"), (0, 0, true));
 }
 
-/// An older build's ISO and focal length chips, kept in the settings
-/// or a smart collection, load as the range's terms in the text: one
-/// value exactly, more from the lowest to the highest; a held-out
-/// value is dropped (see `ranged_terms`). The other facets' chips load as chips.
+/// Discrete ISO and focal length picks (from Ctrl/Cmd+click) round-trip
+/// through `Saved` without collapsing into a continuous range, while
+/// held-out values on ranged facets are still dropped.
 #[test]
 fn kept_iso_and_focal_chips_load_as_the_ranges_terms() {
     let kept: Saved = serde_json::from_str(
-        r#"{"stars": 0, "exact": false, "flags": [], "labels": [], "text": "\"harbor",
+        r#"{"stars": 0, "exact": false, "flags": [], "labels": [], "text": "harbor",
                 "facets": {"iso": ["3200", "200", "800"], "focal": ["35"], "camera": ["R6"]},
                 "not_facets": {"iso": ["6400"], "mm": ["50"]}}"#,
     )
     .unwrap();
     let read = kept.filter();
-    assert_eq!(read.text, "\"harbor\" iso>=200 iso<=3200 focal:35");
-    assert!(read.chosen(Facet::Iso).is_empty() && read.held_out(Facet::Iso).is_empty());
-    assert!(read.chosen(Facet::Focal).is_empty() && read.held_out(Facet::Focal).is_empty());
+    assert_eq!(read.text, "harbor");
+    assert_eq!(
+        read.chosen(Facet::Iso),
+        ["3200".to_string(), "200".to_string(), "800".to_string()]
+    );
+    assert_eq!(read.chosen(Facet::Focal), ["35".to_string()]);
+    assert!(read.held_out(Facet::Iso).is_empty());
+    assert!(read.held_out(Facet::Focal).is_empty());
     assert_eq!(read.chosen(Facet::Camera), ["R6".to_string()]);
     let typed = read.typed();
     assert!(typed.errors.is_empty(), "{:?}", typed.errors);
-    assert_eq!(ends(&read.text), (1, 4, true));
-    assert_eq!(
-        range_ends(&read.text, NumberField::Focal, &[24.0, 35.0, 50.0]),
-        (1, 1, true)
-    );
-    // Kept again, the terms are in the text and no chip is.
+    // Round-trips cleanly without losing discrete ISO/focal selections.
     let again = Saved::of(&read);
-    assert!(!again.facets.contains_key("iso") && !again.not_facets.contains_key("mm"));
+    assert_eq!(
+        again.facets.get("iso").map(Vec::as_slice),
+        Some(&["3200".to_string(), "200".to_string(), "800".to_string()][..])
+    );
+    assert_eq!(
+        again.facets.get("focal").map(Vec::as_slice),
+        Some(&["35".to_string()][..])
+    );
+    assert!(!again.not_facets.contains_key("mm"));
     assert_eq!(again.filter(), read);
-    // `--filter` at launch: the same terms go to the text, under
+    // `--filter` at launch: ranged terms still go to the text, under
     // the field's own name.
     let (rest, wanted) = from_cli("camera:R6 iso:800 mm>=24 harbor");
     assert_eq!(rest, "iso:800 focal>=24 harbor");
@@ -129,7 +136,7 @@ fn held_out_values_are_logged_once_when_opened() {
         .finish();
     tracing::subscriber::with_default(subscriber, || {
         for _ in 0..5 {
-            assert_eq!(kept.filter().text, "iso:200");
+            assert_eq!(kept.filter().chosen(Facet::Iso), ["200".to_string()]);
         }
         assert_eq!(kept.opened(), kept.filter());
     });
@@ -333,4 +340,25 @@ fn kept_as_typed(text: &str, out: &str, gone: &dyn Fn(&str) -> bool) {
     {
         assert_eq!(&out[a.1..], &text[before[l].1..], "{text:?} -> {out:?}");
     }
+}
+
+/// A column's value picks its range alone, the field's other bounds
+/// gone and every other word kept.
+#[test]
+fn a_span_replaces_the_fields_bounds() {
+    assert_eq!(
+        with_span("beach iso>=200 lens:35", Facet::Iso, "800", "800"),
+        "beach lens:35 iso>=800 iso<=800"
+    );
+    assert_eq!(
+        with_span("", Facet::Focal, "24", "70"),
+        "focal>=24 focal<=70"
+    );
+    assert_eq!(with_span("beach", Facet::Camera, "x", "y"), "beach");
+    let values = [100.0, 200.0, 800.0, 1600.0];
+    let text = with_span("", Facet::Iso, "200", "800");
+    assert_eq!(
+        range_ends(&text, ranged(Facet::Iso).unwrap(), &values),
+        (1, 2, true)
+    );
 }

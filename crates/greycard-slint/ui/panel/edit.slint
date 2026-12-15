@@ -4,6 +4,7 @@
 
 import { Theme, LabelColumn } from "../theme.slint";
 import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { MenuOption, DropdownButton } from "../kit/dropdown.slint";
 
 export component LightSection inherits Section {
     in-out property <float> exposure;
@@ -49,6 +50,12 @@ export component LightSection inherits Section {
     switchable: true;
     on <=> root.light-enabled;
     switched => { root.view-changed(); }
+    // Exposure, Highlights, Shadows, Whites, and Blacks from the
+    // frame's own histogram, in the header so it takes no row.
+    action: root.auto-shown ? @tr("Auto") : "";
+    action-button: true;
+    action-enabled: root.raw-input;
+    action-clicked => { root.light-auto(); }
     // Named so the tests find it.
     exposure := EditSlider {
         label: @tr("Exposure");
@@ -142,18 +149,6 @@ export component LightSection inherits Section {
         scale: 100;
         text: (root.blacks >= 0 ? "+" : "") + round(root.blacks * 100) + "%";
         changed(v) => { root.view-changed(); }
-    }
-    // Exposure, Highlights, Shadows, Whites, and Blacks from the
-    // frame's own histogram.
-    if root.auto-shown: HorizontalLayout {
-        spacing: Theme.space-2;
-        padding-top: Theme.space-1;
-        alignment: end;
-        auto-button := PanelButton {
-            text: @tr("Auto");
-            enabled: root.raw-input;
-            clicked => { root.light-auto(); }
-        }
     }
     // Its name on the label column, the choice from where the sliders'
     // tracks start to the row's end, as the rows above it.
@@ -899,40 +894,30 @@ export component GrainSection inherits Section {
 }
 
 // Bloom, Halation, and Diffusion: light spread in the scene before
-// the tone curve, a develop op the worker runs after the Detail section
-// and before the sharpen. Each Amount a share, each Radius thousandths
+// the tone curve, one develop op the worker runs after the Detail
+// section and before the sharpen, each effect a section of the Effects
+// tab with its own switch. Each Amount a share, each Radius thousandths
 // of the frame's long edge, each Threshold stops over a diffuse white,
-// the Hue Oklab degrees: the edit's own units. Every Amount at zero is
-// no op.
-export component EffectsSection inherits Section {
-    in-out property <bool> effects-enabled;
-    in-out property <bool> collapsed-effects;
+// the Hue Oklab degrees: the edit's own units. An effect switched off
+// is its Amount at zero, and every Amount at zero is no op.
+export component BloomSection inherits Section {
+    in-out property <bool> bloom-enabled;
+    in-out property <bool> collapsed-bloom;
     in-out property <float> bloom-amount;
     in-out property <float> bloom-radius;
     in-out property <float> bloom-threshold;
-    in-out property <float> halation-amount;
-    in-out property <float> halation-radius;
-    in-out property <float> halation-threshold;
-    in-out property <float> halation-hue;
-    in-out property <float> diffusion-amount;
-    in-out property <float> diffusion-radius;
-    in property <brush> hue-circle;
     callback develop-changed();
 
-    title: @tr("EFFECTS");
-    icon: @image-url("../icons/film.svg");
-    collapsed <=> root.collapsed-effects;
+    // Effects tab: a lens's glow around the brightest light
+    title: @tr("BLOOM");
+    icon: @image-url("../icons/bloom.svg");
+    collapsed <=> root.collapsed-bloom;
     switchable: true;
-    on <=> root.effects-enabled;
+    on <=> root.bloom-enabled;
     switched => { root.develop-changed(); }
-    Text {
-        text: @tr("Bloom");
-        color: root.effects-enabled ? Theme.text : Theme.text-muted;
-        font-size: Theme.font-sm;
-    }
     bloom-amount-slider := EditSlider {
         label: @tr("Amount");
-        enabled: root.effects-enabled;
+        enabled: root.bloom-enabled;
         minimum: 0;
         maximum: 1;
         default: 0;
@@ -945,7 +930,7 @@ export component EffectsSection inherits Section {
     }
     bloom-radius-slider := EditSlider {
         label: @tr("Radius");
-        enabled: root.effects-enabled;
+        enabled: root.bloom-enabled;
         logarithmic: true;
         minimum: 0.001;
         maximum: 0.02;
@@ -959,7 +944,7 @@ export component EffectsSection inherits Section {
     }
     bloom-threshold-slider := EditSlider {
         label: @tr("Threshold");
-        enabled: root.effects-enabled;
+        enabled: root.bloom-enabled;
         minimum: -4;
         maximum: 2;
         default: 0;
@@ -969,15 +954,28 @@ export component EffectsSection inherits Section {
         text: (root.bloom-threshold >= 0 ? "+" : "") + round(root.bloom-threshold * 100) / 100 + " EV";
         changed(v) => { root.develop-changed(); }
     }
-    Rectangle { height: Theme.space-1; }
-    Text {
-        text: @tr("Halation");
-        color: root.effects-enabled ? Theme.text : Theme.text-muted;
-        font-size: Theme.font-sm;
-    }
+}
+
+export component HalationSection inherits Section {
+    in-out property <bool> halation-enabled;
+    in-out property <bool> collapsed-halation;
+    in-out property <float> halation-amount;
+    in-out property <float> halation-radius;
+    in-out property <float> halation-threshold;
+    in-out property <float> halation-hue;
+    in property <brush> hue-circle;
+    callback develop-changed();
+
+    // Effects tab: a film's red glow around bright light
+    title: @tr("HALATION");
+    icon: @image-url("../icons/halation.svg");
+    collapsed <=> root.collapsed-halation;
+    switchable: true;
+    on <=> root.halation-enabled;
+    switched => { root.develop-changed(); }
     halation-amount-slider := EditSlider {
         label: @tr("Amount");
-        enabled: root.effects-enabled;
+        enabled: root.halation-enabled;
         minimum: 0;
         maximum: 1;
         default: 0;
@@ -990,7 +988,7 @@ export component EffectsSection inherits Section {
     }
     halation-radius-slider := EditSlider {
         label: @tr("Radius");
-        enabled: root.effects-enabled;
+        enabled: root.halation-enabled;
         logarithmic: true;
         minimum: 0.001;
         maximum: 0.02;
@@ -1004,7 +1002,7 @@ export component EffectsSection inherits Section {
     }
     halation-threshold-slider := EditSlider {
         label: @tr("Threshold");
-        enabled: root.effects-enabled;
+        enabled: root.halation-enabled;
         minimum: -4;
         maximum: 2;
         default: 0;
@@ -1016,7 +1014,7 @@ export component EffectsSection inherits Section {
     }
     halation-hue-slider := EditSlider {
         label: @tr("Hue");
-        enabled: root.effects-enabled;
+        enabled: root.halation-enabled;
         tinted: true;
         tint: root.hue-circle;
         minimum: 0;
@@ -1028,15 +1026,25 @@ export component EffectsSection inherits Section {
         text: round(root.halation-hue) + "\u{00b0}";
         changed(v) => { root.develop-changed(); }
     }
-    Rectangle { height: Theme.space-1; }
-    Text {
-        text: @tr("Diffusion");
-        color: root.effects-enabled ? Theme.text : Theme.text-muted;
-        font-size: Theme.font-sm;
-    }
+}
+
+export component DiffusionSection inherits Section {
+    in-out property <bool> diffusion-enabled;
+    in-out property <bool> collapsed-diffusion;
+    in-out property <float> diffusion-amount;
+    in-out property <float> diffusion-radius;
+    callback develop-changed();
+
+    // Effects tab: a mist filter's soft spread of all the light
+    title: @tr("DIFFUSION");
+    icon: @image-url("../icons/cloud.svg");
+    collapsed <=> root.collapsed-diffusion;
+    switchable: true;
+    on <=> root.diffusion-enabled;
+    switched => { root.develop-changed(); }
     diffusion-amount-slider := EditSlider {
         label: @tr("Amount");
-        enabled: root.effects-enabled;
+        enabled: root.diffusion-enabled;
         minimum: 0;
         maximum: 0.5;
         default: 0;
@@ -1049,7 +1057,7 @@ export component EffectsSection inherits Section {
     }
     diffusion-radius-slider := EditSlider {
         label: @tr("Radius");
-        enabled: root.effects-enabled;
+        enabled: root.diffusion-enabled;
         logarithmic: true;
         minimum: 0.005;
         maximum: 0.08;
@@ -1169,6 +1177,107 @@ export component LensBlurSection inherits Section {
             primary: root.picking == "Focus";
             clicked => { root.pick-started("Focus"); }
         }
+    }
+}
+
+// The film simulation: a negative printed on a paper, in the display
+// curve's place (`greycard_edit::Film`). The stocks are the film data's,
+// by id, named as the data names them; the Exposure in stops on the
+// print, over the grey match the edit recorded when its pair was chosen.
+export component FilmSection inherits Section {
+    in-out property <bool> film-enabled;
+    in-out property <bool> collapsed-film;
+    in-out property <string> film-negative;
+    in-out property <string> film-paper;
+    in property <string> film-negative-name;
+    in property <string> film-paper-name;
+    in property <[MenuOption]> film-negatives;
+    in property <[MenuOption]> film-papers;
+    in-out property <float> film-exposure;
+    in-out property <bool> film-halation;
+    in-out property <bool> film-grain;
+    callback develop-changed();
+
+    title: @tr("FILM");
+    icon: @image-url("../icons/film.svg");
+    collapsed <=> root.collapsed-film;
+    switchable: true;
+    on <=> root.film-enabled;
+    switched => { root.develop-changed(); }
+    HorizontalLayout {
+        padding-bottom: Theme.space-1;
+        film-negative-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            // Film: the menu of negative stocks
+            text: @tr("Film stock");
+            color: root.film-enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        film-negative-menu := DropdownButton {
+            accessible-name: film-negative-words.text;
+            enabled: root.film-enabled;
+            text: root.film-negative-name;
+            current: root.film-negative;
+            options: root.film-negatives;
+            selected(id) => {
+                root.film-negative = id;
+                root.develop-changed();
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-bottom: Theme.space-1;
+        film-paper-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            // Film: the paper the negative is printed on
+            text: @tr("Paper");
+            color: root.film-enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        film-paper-menu := DropdownButton {
+            accessible-name: film-paper-words.text;
+            enabled: root.film-enabled;
+            text: root.film-paper-name;
+            current: root.film-paper;
+            options: root.film-papers;
+            selected(id) => {
+                root.film-paper = id;
+                root.develop-changed();
+            }
+        }
+    }
+    film-exposure-slider := EditSlider {
+        label: @tr("Exposure");
+        enabled: root.film-enabled;
+        // greycard_edit::film::EXPOSURE.
+        minimum: -3;
+        maximum: 3;
+        default: 0;
+        step: 0.05;
+        steps: Steps.exposure;
+        value <=> root.film-exposure;
+        text: (root.film-exposure >= 0 ? "+" : "") + round(root.film-exposure * 100) / 100 + " EV";
+        changed(v) => { root.develop-changed(); }
+    }
+    film-halation-toggle := Toggle {
+        label: @tr("Halation");
+        column: LabelColumn.width;
+        enabled: root.film-enabled;
+        checked <=> root.film-halation;
+        toggled => { root.develop-changed(); }
+    }
+    film-grain-toggle := Toggle {
+        label: @tr("Grain");
+        column: LabelColumn.width;
+        enabled: root.film-enabled;
+        checked <=> root.film-grain;
+        toggled => { root.develop-changed(); }
     }
 }
 

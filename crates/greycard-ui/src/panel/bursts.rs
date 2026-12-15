@@ -1,7 +1,9 @@
 //! Stack bursts, in the frame menu beside the stacks' own actions: the
 //! bursts of each folder the list shows (`greycard_library::bursts`),
-//! frames seconds apart with near-identical previews, made a stack
-//! each through the stacks' store, the sharpest frame on top, closed.
+//! frames seconds apart with near-identical previews, and the shots of
+//! a focus bracket the camera numbered, made a stack each through the
+//! stacks' store, the top first (the sharpest frame of a burst, the
+//! first shot of a bracket), closed.
 //! A frame already in a stack is left where it is, and splits a run it
 //! stands in: the user's own grouping wins over a guess.
 //!
@@ -133,7 +135,8 @@ struct Job {
     running: Running,
 }
 
-/// What it found: each burst's frames, the sharpest first, as a
+/// What it found: each burst's frames, the top first (the sharpest
+/// frame of a burst, the first shot of a bracket), as a
 /// stack's references want them (the path as the index keys it and the
 /// content hash).
 struct Done {
@@ -509,6 +512,101 @@ mod tests {
         assert_eq!(on_disk(&dir), stacks);
 
         drop(reader);
+        drop(writer);
+        state.borrow_mut().views.index_reader = None;
+        drop(app);
+        drop(worker);
+        drop(state);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Two folders of a focus bracket's shots a minute apart, whose
+    /// heads hold no preview: Stack bursts makes the first folder's
+    /// five one closed stack in shot order, shot 1 on top; in the
+    /// second, shots 3 and 4 stacked by hand first split its six into
+    /// two stacks either side of the hand's.
+    #[test]
+    fn a_bracket_lands_as_one_stack_with_its_first_shot_on_top() {
+        use greycard_core::testing::olympus_head_with;
+        let dir = crate::testing::scratch_dir("stack-bursts-bracket");
+        let root = dir.join("photos");
+        let (a, b) = (root.join("a"), root.join("b"));
+        for (folder, shots) in [(&a, 5u16), (&b, 6)] {
+            std::fs::create_dir_all(folder).unwrap();
+            for n in 1..=shots {
+                let drive = [5, n, 64, 0, 4, 39];
+                std::fs::write(
+                    folder.join(format!("P{n}.ORF")),
+                    olympus_head_with(1, [8, 8, 5184, 3888], [0, 0, 5183, 3887], Some(&drive)),
+                )
+                .unwrap();
+            }
+        }
+        let db = dir.join("index").join("library.sqlite");
+        let mut writer = greycard_library::Library::open(&db).unwrap();
+        writer.index_tree(&root, &mut |_| {}).unwrap();
+        // The heads are no raws the decoder opens: their make and time
+        // set here, a minute apart, and their maker's tags read by the
+        // next pass.
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "UPDATE files SET make = 'OM Digital Solutions', \
+             camera = 'OM Digital Solutions OM-1', style_read = 0, \
+             taken = '2026-12-09 10:0' || substr(name, 2, 1) || ':00';",
+        )
+        .unwrap();
+        drop(conn);
+        writer.index_tree(&root, &mut |_| {}).unwrap();
+        let app = window(0);
+        app.set_grid_open(true);
+        let (state, worker) = state_for(&app, Vec::new());
+        {
+            let mut st = state.borrow_mut();
+            st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+            st.views.sort = crate::sort::Kept::by_name();
+            st.views.library.roots.add(&root).unwrap();
+            let collections = dir.join(crate::collections::DIR);
+            st.views.collections.dir = Some(collections.clone());
+            st.views.stacks =
+                crate::stacks::Store::load(greycard_library::stacks::dir_in(&collections));
+        }
+        open_view(&state, &app, &worker, View::Roots(None));
+        land_sent(&state, &app, &worker);
+        assert_eq!(app.get_thumbs().row_count(), 11);
+
+        // b's shots 3 and 4 by hand.
+        {
+            let mut st = state.borrow_mut();
+            let refs = [b.join("P3.ORF"), b.join("P4.ORF")]
+                .iter()
+                .map(|p| {
+                    let f = st.file_by_path(p).unwrap();
+                    let hint = hint_of_file(&st, f).unwrap();
+                    Reference {
+                        hash: greycard_library::hash_file(Path::new(&hint)).unwrap(),
+                        hint,
+                        version: None,
+                    }
+                })
+                .collect();
+            st.views.stacks.make(refs);
+        }
+
+        app.invoke_stack_bursts();
+        assert_eq!(app.get_status(), "9 frames stacked");
+        let in_order =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+        let mut want = vec![
+            in_order(&["P1.ORF", "P2.ORF", "P3.ORF", "P4.ORF", "P5.ORF"]),
+            in_order(&["P1.ORF", "P2.ORF"]),
+            in_order(&["P3.ORF", "P4.ORF"]),
+            in_order(&["P5.ORF", "P6.ORF"]),
+        ];
+        want.sort();
+        assert_eq!(on_disk(&dir), want, "each in shot order, shot 1 on top");
+        // Closed: the grid shows the four tops.
+        assert_eq!(app.get_thumbs().row_count(), 4);
+
         drop(writer);
         state.borrow_mut().views.index_reader = None;
         drop(app);

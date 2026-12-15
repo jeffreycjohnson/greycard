@@ -35,6 +35,51 @@ fn the_shaders_parse_and_validate() {
     }
 }
 
+/// No shader of the window's writes where FXC, the DX12 compiler where
+/// wgpu finds no DXC, cannot (`greycard_gpu::fxc`): with one, the
+/// window's pipeline is refused and the start dies (issue 600). A
+/// variant is the full shader with parts left out, so the full one
+/// stands for them.
+#[test]
+fn no_shader_writes_where_fxc_cannot() {
+    let shaders = [
+        ("viewport.wgsl", include_str!("../viewport.wgsl")),
+        ("scope.wgsl", include_str!("../scope.wgsl")),
+        ("peaking.wgsl", include_str!("../peaking.wgsl")),
+        ("osharp.wgsl", include_str!("../osharp.wgsl")),
+    ];
+    // Every shader file in the crate is in the list, so a new one is
+    // not missed.
+    fn wgsl_files(dir: &std::path::Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("the source folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                wgsl_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "wgsl") {
+                out.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+    }
+    let mut files = Vec::new();
+    wgsl_files(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    for file in files {
+        assert!(
+            shaders.iter().any(|(name, _)| *name == file),
+            "{file} is not in this test's list"
+        );
+    }
+    for (name, source) in shaders {
+        let bad = greycard_gpu::fxc::unaddressable_writes(source);
+        assert!(
+            bad.is_empty(),
+            "{name}: writes FXC cannot compile: {bad:#?}"
+        );
+    }
+}
+
 /// A literal of the viewport shader's, `const NAME: f32 = value;` at
 /// the start of a line.
 fn shader_literal(name: &str) -> f32 {
@@ -7997,9 +8042,6 @@ fn stacked_flattenings_agree_on_both_sides() {
 /// amplifier's removal does that as well as a cause's.
 #[test]
 fn the_shader_is_the_cpu_over_random_edits() {
-    let Some((device, queue)) = device("the random parity check") else {
-        return;
-    };
     let env = |name: &str| {
         std::env::var(name).ok().and_then(|v| {
             let v = v.trim();
@@ -8009,7 +8051,7 @@ fn the_shader_is_the_cpu_over_random_edits() {
             }
         })
     };
-    let seed = env("GREYCARD_PARITY_SEED").unwrap_or(0x6772_6579);
+    let seed = env("GREYCARD_PARITY_SEED").unwrap_or(PARITY_SEED);
     let edits = env("GREYCARD_PARITY_EDITS").unwrap_or(400);
     let only = env("GREYCARD_PARITY_ONLY");
     let skip = std::env::var("GREYCARD_PARITY_SKIP")
@@ -8027,6 +8069,36 @@ fn the_shader_is_the_cpu_over_random_edits() {
                 })
         })
         .unwrap_or(0);
+    match only {
+        Some(k) => parity_sweep(seed, &[k], skip, true),
+        None => parity_sweep(seed, &(0..edits).collect::<Vec<_>>(), skip, false),
+    }
+}
+
+/// The sweep's seed when none is given.
+const PARITY_SEED: u64 = 0x6772_6579;
+
+/// Edits of the default seed past the 400 the sweep runs, which once
+/// failed, drawn on their own: 966, a shaped scene near 1e19 (Whites
+/// near its top over a bright green) whose floor overflowed, inf over
+/// inf, to colors the two sides made differently; 1137, a color curve's
+/// shift at black, a color of no Oklab lightness, which the gamut op
+/// passed with its cast or took to black as the cube roots' rounding
+/// put its lightness either side of zero. A change to `random_case`
+/// draws other edits here; the floor's and the op's own tests in
+/// `gamut.rs` hold the two causes.
+#[test]
+fn the_sweeps_pinned_edits_agree() {
+    parity_sweep(PARITY_SEED, &[966, 1137], 0, false);
+}
+
+/// The sweep over the edits `ks` of `seed`, the parts in `skip` left
+/// at their defaults. `replay` shows each edit whether it fails or not
+/// and holds a single edit to no mean.
+fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
+    let Some((device, queue)) = device("the random parity check") else {
+        return;
+    };
     let started = std::time::Instant::now();
     let image = parity_frame();
     let (w, h) = (image.width, image.height);
@@ -8417,11 +8489,7 @@ fn the_shader_is_the_cpu_over_random_edits() {
     let mut unsettled = 0usize;
     let mut most_unsettled = (0usize, 0u64);
     let mut refined = 0usize;
-    let range = match only {
-        Some(k) => k..k + 1,
-        None => 0..edits,
-    };
-    for k in range {
+    for &k in ks {
         let case = random_case(seed, k, skip, aspect, &pool, &tables, &tones);
         let Outcome {
             worst: d,
@@ -8438,7 +8506,7 @@ fn the_shader_is_the_cpu_over_random_edits() {
         } = run(&case);
         // A replayed edit is shown whether it fails or not, so a
         // device it passes on can be read beside one it fails on.
-        if only.is_some() && d <= tolerance {
+        if replay && d <= tolerance {
             eprintln!("  {:#?}", case.edit);
         }
         wide += n;
@@ -8496,7 +8564,7 @@ fn the_shader_is_the_cpu_over_random_edits() {
             }
             eprintln!("  within tolerance without: {parts:?}");
         }
-        if only.is_some() {
+        if replay {
             eprintln!("  {:#?}", case.edit);
             eprintln!(
                 "  look {:?}, source {:?}, guide {:?}, space {:?}, profile curve {:?}",
@@ -8511,7 +8579,7 @@ fn the_shader_is_the_cpu_over_random_edits() {
         }
         failed.push((k, d, share_lit, parts));
     }
-    let count = if only.is_some() { 1 } else { edits };
+    let count = ks.len();
     let mean = steep_sum / count as f64;
     eprintln!(
         "{count} edits, GPU against CPU: at most {:.2} levels from the CPU's answers, \
@@ -8533,13 +8601,13 @@ fn the_shader_is_the_cpu_over_random_edits() {
     );
     // A single edit replayed has no run to hold to the mean.
     assert!(
-        only.is_some() || mean <= STEEP_MEAN,
+        replay || mean <= STEEP_MEAN,
         "seed {seed:#x}: {:.2}% of pixels steep over the run",
         100.0 * mean
     );
     let unsettled_mean = unsettled as f64 / count as f64;
     assert!(
-        only.is_some() || unsettled_mean <= UNSETTLED_MEAN,
+        replay || unsettled_mean <= UNSETTLED_MEAN,
         "seed {seed:#x}: {unsettled_mean:.1} channels an edit unsettled over the run"
     );
     assert!(
@@ -8653,6 +8721,9 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         effects: _,
         // The develop's, before the finish.
         lens_blur: _,
+        // The develop's last stage, which hands the finish a film's
+        // print (`Source::Film`).
+        film: _,
         // The develop's, before the finish.
         demosaic: _,
         // The develop's, before the finish.

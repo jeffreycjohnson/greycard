@@ -29,6 +29,9 @@ pub struct Kept {
     /// A raw's pieces as its metadata reader brought them in, the gaps
     /// zeroed, and its path.
     raw: Option<(PathBuf, Arc<crate::decode::Filled>)>,
+    /// The camera's rating asked of the raw after its probe and stance
+    /// ([`Kept::for_rating`]).
+    rating: bool,
 }
 
 thread_local! {
@@ -50,6 +53,18 @@ impl Drop for Restore<'_> {
 }
 
 impl Kept {
+    /// Reads kept for a caller that asks the camera's rating of a raw
+    /// after its probe and stance: that read brings in the rating's
+    /// packet too and keeps the raw's pieces, so the rating is answered
+    /// from them and the file not opened again. Only for such a caller:
+    /// any other pays a read and holds a buffer for nothing.
+    pub fn for_rating() -> Self {
+        Kept {
+            rating: true,
+            ..Kept::default()
+        }
+    }
+
     /// The raw's pieces kept here no longer counted at the gate on the
     /// buffers a file's length (`decode::buffers`): these reads are
     /// held for a later look while the reader that took them goes on,
@@ -121,6 +136,12 @@ pub fn forget(path: &Path) {
             k.raw = None;
         }
     });
+}
+
+/// Whether the reads kept on this thread are for a caller that asks
+/// the camera's rating next ([`Kept::for_rating`]).
+pub(crate) fn wants_rating() -> bool {
+    KEPT.with(|k| k.borrow().as_ref().is_some_and(|k| k.rating))
 }
 
 /// The pieces of the raw at `path` its metadata reader brought in,

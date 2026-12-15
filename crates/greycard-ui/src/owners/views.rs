@@ -6,10 +6,6 @@ use std::path::PathBuf;
 
 use crate::{collections, filter, library, panel, roots, rows, sort, stacks, tree, versions};
 
-/// The ranged facets' values as read, and the hash of the frames they
-/// were read for.
-pub(crate) type RangesKept = (u64, Vec<(filter::Facet, Vec<greycard_library::FacetCount>)>);
-
 /// The library views: what the browser lists and in what order, the
 /// filter and the index behind it, the roots, collections, stacks and
 /// folder tree, the selection beside the current frame, the
@@ -78,6 +74,13 @@ pub(crate) struct Views {
     /// first and how many.
     pub(crate) pictured: [(usize, usize); 2],
     pub(crate) filter: filter::Filter,
+    /// The Library filter's Metadata columns, left to right.
+    pub(crate) filter_columns: Vec<filter::Facet>,
+    /// The Date column's years and months shown open, by key ("2026",
+    /// "2026-04").
+    pub(crate) date_open: std::collections::HashSet<String>,
+    /// The filters saved under a name (`panel::filter_presets`).
+    pub(crate) filter_saved: crate::panel::filter_presets::Store,
     /// The library index's thread, which indexes the open folder and
     /// each frame after its sidecar is written; none in a test, or
     /// when the library could not be opened.
@@ -114,13 +117,9 @@ pub(crate) struct Views {
     /// `index_passed` was just answered for this filter, and the list
     /// about to be made need not ask again.
     pub(crate) index_pass_ready: bool,
-    /// The facets' counts as last read, kept when a read comes back
-    /// busy.
-    pub(crate) facets_last: RefCell<Vec<(filter::Facet, Vec<greycard_library::FacetCount>)>>,
-    /// The ranged facets' values over the whole folder, kept against a
-    /// hash of the frames they were read for, and read again only when
-    /// those change (`library::folder_values`).
-    pub(crate) ranges_last: RefCell<Option<RangesKept>>,
+    /// The counts of the facets the index answers, read off the
+    /// window's thread (`library::want_narrowed`).
+    pub(crate) narrowed: RefCell<library::Narrowed>,
     /// The library's roots, their counts and their watcher.
     pub(crate) library: roots::Library,
     /// The collections and smart collections, and what the browser

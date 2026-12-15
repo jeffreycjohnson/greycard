@@ -16,8 +16,11 @@ mod focus;
 mod pef;
 mod rating;
 pub mod rawler_backend;
+mod sequence;
 mod sparse;
 pub mod style;
+mod transparency;
+pub mod xmp_crop;
 
 pub(crate) use buffers::Filled;
 pub use buffers::{
@@ -27,6 +30,7 @@ pub use buffers::{
 #[cfg(feature = "testing")]
 pub use buffers::{hold_all_but, hold_budget, idle_pooled, pool_idle_buffer, take_in_line};
 pub use rating::CameraRating;
+pub use sequence::{Bracket, Sequence};
 
 /// One line for the log on the buffers a file's length the readers
 /// hold ([`buffers`]): out, pooled, the peak, those the decoder kept,
@@ -38,8 +42,9 @@ pub use rawler_backend::{
     CameraWhite, IndexRead, MosaicRead, Probe, RawMetadata, RawlerDecoder, inside_decoder,
 };
 pub use style::{
-    Adaptive, AdaptiveKind, CameraStyle, IfdFacts, Maker, MapFacts, dng_facts_stream,
-    exposure_lift_path, exposure_lift_stream, focal_length_35mm_path as focal_length_35mm,
+    Adaptive, AdaptiveKind, AdaptiveValue, CameraStyle, IfdFacts, Maker, MapFacts,
+    dng_facts_stream, exposure_lift_path, exposure_lift_stream,
+    focal_length_35mm_path as focal_length_35mm, style_debug_path, style_debug_stream,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use style::{LIFT_HEAD_READS, lift_heads_read_under};
@@ -430,9 +435,28 @@ pub fn camera_frame_path(path: impl AsRef<Path>) -> Result<Option<crate::raw::Ca
     Ok(frame.develops_at(size).then_some(frame))
 }
 
-/// The extensions of the raws [`camera_frame_path`] can find a frame in:
+/// What the camera says of the raw at `path`'s place in a sequence it
+/// shot ([`Sequence`]): an Olympus or OM System focus bracket's shot.
+/// `None` for any other file. Read from the maker note with no decode.
+pub fn sequence_path(path: impl AsRef<Path>) -> Result<Option<Sequence>> {
+    let path = path.as_ref();
+    if !may_have_sequence(path) {
+        return Ok(None);
+    }
+    rawler_backend::guarded(
+        || rawler_backend::half_copy_at(path),
+        || sequence::sequence_stream(std::io::BufReader::new(std::fs::File::open(path)?)),
+    )
+}
+
+/// The extensions of the raws [`sequence_path`] can find a shot in:
 /// Olympus's and OM System's. Another maker read later adds its own.
-const FRAMED_EXTENSIONS: [&str; 2] = ["orf", "ori"];
+const SEQUENCE_EXTENSIONS: [&str; 2] = ["orf", "ori"];
+
+/// The extensions of the raws [`camera_frame_path`] can find a frame in:
+/// Olympus's and OM System's, and a DNG with a transparency mask (a
+/// merged panorama's). Another maker read later adds its own.
+const FRAMED_EXTENSIONS: [&str; 3] = ["orf", "ori", "dng"];
 
 /// Whether the file at `path` may decode with a saturation level above
 /// its white ([`crate::raw::Levels::saturation`]), by its name alone: a
@@ -501,6 +525,15 @@ pub fn may_have_camera_frame(path: &Path) -> bool {
         .is_some_and(|e| FRAMED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Whether the file at `path` is of a kind [`sequence_path`] can find a
+/// shot in, by its name alone: what spares every other file a read of
+/// its head.
+pub fn may_have_sequence(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| SEQUENCE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// Where the camera focused, read from the file's head with no decode,
 /// as fractions of the picture its decode cuts to before the file's
 /// orientation turns it, with that orientation; `None` when the file
@@ -542,6 +575,15 @@ pub fn focus_point_path(
 /// How much of a file's head [`focus_point_path`] reads at once.
 const FOCUS_HEAD: u64 = 128 << 10;
 
+/// [`camera_frame_path`]'s read of a file held in memory, guarded, with
+/// no check against the decoder's size: what the fuzz target reads.
+/// None where nothing will read.
+pub fn camera_frame_bytes(bytes: &[u8]) -> Option<crate::raw::CameraFrame> {
+    rawler_backend::guarded(|| None, || style::frame_stream(std::io::Cursor::new(bytes)))
+        .ok()
+        .flatten()
+}
+
 /// [`focus_point_path`] on a file's bytes in memory, unguarded.
 pub fn focus_point_bytes(bytes: &[u8]) -> Result<Option<(crate::raw::FocusPoint, Orientation)>> {
     focus::focus_head(std::io::Cursor::new(bytes))
@@ -577,13 +619,15 @@ pub fn mosaic_path(path: impl AsRef<Path>) -> Result<Option<crate::raw::Mosaic>>
 /// saves beside a High Res Shot's `.ORF`, which never takes its stem's
 /// short names or JPEG ([`always_yields`]). `pef` is Pentax's own
 /// raw, `3fr` Hasselblad's, `srw` Samsung's, `gpr` GoPro's (a DNG whose
-/// samples are VC-5 coded, [`may_be_dng`]). Hasselblad's `fff`, which
-/// Phocus writes, is not taken: rawler's 3FR decoder reads it, but
-/// picks compressed or not by the body's table rather than by the file,
-/// and none has been seen. The order is the one a camera JPEG picks its
-/// raw by among raws of one stem (`greycard_library::pairs::raw_rank`).
-pub const RAW_EXTENSIONS: [&str; 13] = [
-    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "srw", "gpr", "ori",
+/// samples are VC-5 coded, [`may_be_dng`]), `crw` the CIFF raw of
+/// early Canon bodies. Hasselblad's `fff`, which Phocus writes, is not
+/// taken: rawler's 3FR decoder reads it, but picks compressed or not by
+/// the body's table rather than by the file, and none has been seen.
+/// The order is the one a camera JPEG picks its raw by among raws of
+/// one stem (`greycard_library::pairs::raw_rank`).
+pub const RAW_EXTENSIONS: [&str; 14] = [
+    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "srw", "gpr", "crw",
+    "ori",
 ];
 
 /// Whether a file's name begins with a dot, as a hidden file's does:
@@ -594,6 +638,59 @@ pub const RAW_EXTENSIONS: [&str; 13] = [
 pub fn is_hidden(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
+}
+
+/// The extensions of the folders that are another program's picture
+/// library: a macOS package, which the Finder shows as one file, full of
+/// that program's own pictures (its previews, thumbnails, and smart
+/// previews as DNGs, beside the originals it manages). A walk below a
+/// root does not go into one: a Lightroom import that added a disk's top
+/// folders as roots took an Apple Photos library's derivatives for
+/// hundreds of thousands of frames. Apple Photos' library and the one it
+/// migrated from, iPhoto's, and Aperture's; Lightroom's previews, smart
+/// previews, and helper (`.lrdata`) and its catalog's data
+/// (`.lrcat-data`); iMovie's and Final Cut Pro's libraries, with their
+/// stills and thumbnails. Not an app or a bundle, which a photographer
+/// may name a folder of pictures, nor a Capture One catalog, which may
+/// hold originals managed there that are wanted here.
+pub const PACKAGE_EXTENSIONS: [&str; 8] = [
+    "photoslibrary",
+    "migratedphotolibrary",
+    "photolibrary",
+    "aplibrary",
+    "lrdata",
+    "lrcat-data",
+    "imovielibrary",
+    "fcpbundle",
+];
+
+/// Whether a folder's name says it is another program's package
+/// ([`PACKAGE_EXTENSIONS`]), by its extension in any case and on any
+/// platform: such folders reach Linux and Windows on a share or a disk
+/// from a Mac. The name alone is asked, so a file of that name says yes
+/// too; callers ask it of folders.
+pub fn is_package(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| PACKAGE_EXTENSIONS.iter().any(|p| e.eq_ignore_ascii_case(p)))
+}
+
+/// Whether a walk below a root passes over this folder, and all under
+/// it: one hidden ([`is_hidden`]) or another program's package
+/// ([`is_package`]). Every walk that finds frames or folders asks this
+/// of the folders it finds, never of the root it was given, so a root
+/// that is itself a package is walked.
+pub fn is_passed_over(folder: &Path) -> bool {
+    is_hidden(folder) || is_package(folder)
+}
+
+/// Whether a path relative to a root lies in a package, or is one: a
+/// folder or file the walks of that root never reach.
+pub fn is_in_package(relative: &Path) -> bool {
+    relative.components().any(|c| match c {
+        std::path::Component::Normal(name) => is_package(Path::new(name)),
+        _ => false,
+    })
 }
 
 /// Whether a path's extension is one of a raw's.
@@ -926,6 +1023,44 @@ mod tests {
         assert_eq!(of("P1.ORI", &dng), ShortNames::Yields);
     }
 
+    /// Another program's package is known by its folder's extension, in
+    /// any case; a name that only holds one, or ends in another, is not.
+    #[test]
+    fn a_package_is_known_by_its_extension_in_any_case() {
+        for name in [
+            "Photos Library.photoslibrary",
+            "Photos Library.PhotosLibrary",
+            "Lightroom Catalog Previews.lrdata",
+            "Lightroom Catalog Smart Previews.LRDATA",
+            "Catalog.lrcat-data",
+            "Aperture Library.aplibrary",
+            "Aperture Library.migratedphotolibrary",
+            "iPhoto Library.photolibrary",
+            "Movies.imovielibrary",
+        ] {
+            assert!(super::is_package(&Path::new("/share").join(name)), "{name}");
+            assert!(super::is_passed_over(&Path::new("/share").join(name)));
+        }
+        for name in [
+            "photoslibrary",
+            "Shoot.lrcat",
+            "day",
+            "Trip.app",
+            "Prints.bundle",
+            "Pictures.cocatalog",
+        ] {
+            assert!(
+                !super::is_package(&Path::new("/share").join(name)),
+                "{name}"
+            );
+        }
+        assert!(super::is_passed_over(Path::new("/share/.greycard")));
+        assert!(super::is_in_package(Path::new(
+            "Old/Photos Library.photoslibrary/resources/derivatives"
+        )));
+        assert!(!super::is_in_package(Path::new("Old/2024/day")));
+    }
+
     /// A dot at the head of a file's name hides it; a dot inside a
     /// name, or a hidden folder above it, does not. Hidden or not, the
     /// extension still says which decoder opens it.
@@ -1014,6 +1149,104 @@ mod tests {
             assert!(!super::may_have_headroom(&p), "{name}");
         }
         assert!(!super::is_raw_path(Path::new("/shoot/GOPR0001.GPR.xmp")));
+    }
+
+    /// Canon's `.CRW` is a raw in any case and an ordinary one; a
+    /// camera JPEG of its stem picks it before a DNG made from it, and
+    /// the `.THM` the camera saves beside it is no raw.
+    #[test]
+    fn a_crw_is_a_raw_of_its_own() {
+        use super::{ShortNames, short_names};
+        for name in ["CRW_0099.CRW", "crw_0099.crw", "CRW_0099.Crw"] {
+            let p = Path::new("/shoot").join(name);
+            assert!(super::is_raw_path(&p), "{name}");
+            assert!(!super::always_yields(&p), "{name}");
+            assert!(!super::may_have_focus_point(&p), "{name}");
+            assert!(!super::may_have_camera_frame(&p), "{name}");
+            assert!(!super::may_have_headroom(&p), "{name}");
+            assert!(!super::may_be_dng(&p), "{name}");
+        }
+        let of = |raw: &str, names: &[&str]| short_names(Path::new(raw), names);
+        assert_eq!(
+            of("C1.CRW", &["C1.CRW", "C1.THM", "C1.xmp"]),
+            ShortNames::Alone
+        );
+        assert_eq!(of("C1.CRW", &["C1.CRW", "C1.DNG"]), ShortNames::Shared);
+        assert!(!super::is_raw_path(Path::new("/shoot/C1.CRW.xmp")));
+        assert!(!super::is_raw_path(Path::new("/shoot/C1.THM")));
+    }
+
+    /// With `GREYCARD_SAMPLES` a folder of raws: every Canon CRW in it
+    /// or under it decodes to a sane frame, its preview read or its
+    /// lack told without an error, and the index reads its camera. The
+    /// public EOS D60 sample at raw.pixls.us is one. Ignored, since it
+    /// wants the samples.
+    #[test]
+    #[ignore = "reads the folder named by GREYCARD_SAMPLES"]
+    fn the_samples_crws_decode() {
+        let Some(dir) = std::env::var_os("GREYCARD_SAMPLES") else {
+            eprintln!("set GREYCARD_SAMPLES to a folder of raws");
+            return;
+        };
+        let mut crws = Vec::new();
+        let mut folders = vec![std::path::PathBuf::from(dir)];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if super::is_hidden(&path) {
+                    continue;
+                }
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("crw"))
+                {
+                    crws.push(path);
+                }
+            }
+        }
+        crws.sort();
+        if crws.is_empty() {
+            eprintln!("no CRW under GREYCARD_SAMPLES; nothing decoded");
+            return;
+        }
+        for path in &crws {
+            let name = path.display();
+            assert!(super::is_raw_path(path), "{name}");
+            let frame = super::decode_path(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(frame.make, "Canon", "{name}");
+            let crop = frame.crop.expect("a CRW's active area");
+            assert!(crop.width > crop.height && crop.height > 1000, "{name}");
+            let white = frame.levels.white.at(0, 0, 0);
+            let black = frame.levels.black.at(0, 0, 0);
+            assert!(
+                black > 0.0 && black < white / 8.0,
+                "{name}: {black} {white}"
+            );
+            let gains = frame.as_shot_coefficients.expect("as-shot white");
+            assert!(gains.iter().all(|g| g.is_finite() && *g > 0.0), "{gains:?}");
+            assert!(!frame.calibrations.is_empty(), "{name}");
+            let preview = super::preview_path(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let (probe, ..) = super::index_read_path(path).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(
+                (probe.make.as_str(), probe.model.as_str()),
+                ("Canon", frame.model.as_str())
+            );
+            println!(
+                "{name}: {} {}, {}x{} cut to {}x{}, black {black}, white {white}, {:?}, \
+                 preview {:?}, taken {:?}",
+                frame.make,
+                frame.model,
+                frame.width,
+                frame.height,
+                crop.width,
+                crop.height,
+                frame.orientation,
+                preview.map(|(p, o)| (p.width(), p.height(), o)),
+                probe.taken,
+            );
+        }
     }
 
     /// A merge of ours is told by its tag with no decode; a camera's

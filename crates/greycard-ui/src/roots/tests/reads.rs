@@ -93,6 +93,7 @@ fn a_list_read_out_across_the_lens_switch_lands_as_it_says_now() {
             from_row: rows::FromRow::read(),
             id: None,
             trouble: None,
+            gone: false,
         },
     )]
     .into();
@@ -132,6 +133,7 @@ fn a_merge_over_folders_all_gone_completes() {
                     from_row: rows::FromRow::read(),
                     id: None,
                     trouble: None,
+                    gone: false,
                 },
             )
         })
@@ -474,6 +476,201 @@ fn a_folder_that_does_not_answer_is_said_and_overtaken() {
     assert_eq!(state.borrow().files, next_files);
     tests::NOT_ANSWERING.with(|n| n.borrow_mut().clear());
     drop(state);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// Issue 615: a folder under a root that answers, whose own listing does
+/// not (a share answering its root while a folder hangs), holds no read
+/// of the roots' view: the list lands with that folder's frames kept from
+/// their rows, without its listing, and the other root's frames with
+/// them. The folder is neither readable nor unreadable, so the next read
+/// looks again, and the frame on screen in it is not taken for gone. A
+/// folder that answers that it is not there loses its frames, as before.
+#[test]
+fn a_folder_that_does_not_answer_keeps_its_frames_and_holds_no_read() {
+    let dir = scratch("quiet-folder");
+    let (root, other) = (dir.join("root"), dir.join("other"));
+    let (d, e, f) = (root.join("d"), root.join("e"), other.join("f"));
+    for x in [&d, &e, &f] {
+        std::fs::create_dir_all(x).unwrap();
+    }
+    let in_d = frames(&d, &["d1.tif", "d2.tif"]);
+    let in_e = frames(&e, &["e1.tif"]);
+    let in_f = frames(&f, &["f1.tif"]);
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_tree(&root, &mut |_| {}).unwrap();
+    writer.index_tree(&other, &mut |_| {}).unwrap();
+    let app = window(0);
+    let (state, worker) = state_for(&app, Vec::new());
+    {
+        let mut st = state.borrow_mut();
+        st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+        st.views.sort = crate::sort::Kept::by_name();
+        st.views.index_path = Some(db.clone());
+        st.views.library.roots.add(&root).unwrap();
+        st.views.library.roots.add(&other).unwrap();
+    }
+    // d stops answering and e is deleted; d is deleted as well, so a
+    // listing of it would have dropped its frames.
+    tests::NOT_ANSWERING.with(|n| n.borrow_mut().push(d.clone()));
+    crate::testing::remove_dir_retry(&d);
+    crate::testing::remove_dir_retry(&e);
+    open_view(&state, &app, &worker, View::Roots(None));
+    assert_eq!(land_all(&state, &app, &worker), 1);
+    let has = |st: &State, p: &PathBuf| st.files.contains(p);
+    {
+        let st = state.borrow();
+        assert!(in_d.iter().all(|p| has(&st, p)), "{:?}", st.files);
+        assert!(has(&st, &in_f[0]), "the other root's frame");
+        assert!(!has(&st, &in_e[0]), "the folder that answered gone");
+        assert_eq!(st.files.len(), 3);
+        let lib = &st.views.library;
+        assert!(lib.offline.is_empty(), "no root is offline");
+        assert!(!lib.readable.contains(&d) && !lib.unreadable.contains(&d));
+        assert!(lib.unreadable.contains(&e));
+        assert!(!lib.loading);
+    }
+    // The frame on screen in d, and a merge read: still listed.
+    {
+        let mut st = state.borrow_mut();
+        let at = st.files.iter().position(|p| *p == in_d[0]).unwrap();
+        st.current = Some(at);
+    }
+    assert!(refresh_view(&state, &app, &worker));
+    let look = SENT.with(|s| s.borrow_mut().pop()).unwrap();
+    assert!(!look.known.contains(&d), "looked at again");
+    land(&state, &app, &worker, look.run());
+    {
+        let st = state.borrow();
+        assert!(in_d.iter().all(|p| has(&st, p)), "{:?}", st.files);
+        assert_eq!(st.files.len(), 3);
+        assert!(!st.views.library.merging);
+    }
+    tests::NOT_ANSWERING.with(|n| n.borrow_mut().clear());
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The share of `hangs_in_one_folder`, its folder that never answers,
+/// and when to let that folder's looks go (the test is done).
+static SHARE: std::sync::Mutex<Option<(PathBuf, PathBuf)>> = std::sync::Mutex::new(None);
+static SHARE_LET_GO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct LetShareGo;
+
+impl Drop for LetShareGo {
+    fn drop(&mut self) {
+        SHARE_LET_GO.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A folder's real look, except that the share's stuck folder never
+/// answers until the test is done.
+fn hangs_in_one_folder(path: &Path) -> bool {
+    let stuck = SHARE.lock().unwrap().as_ref().map(|(_, s)| s.clone());
+    if stuck.as_deref() == Some(path) {
+        while !SHARE_LET_GO.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    checks::there(path)
+}
+
+/// The share for a path under it, else one local disk.
+fn share_or_disk(path: &Path) -> PathBuf {
+    match SHARE.lock().unwrap().as_ref() {
+        Some((share, _)) if path.starts_with(share) => share.clone(),
+        _ => PathBuf::from("/"),
+    }
+}
+
+/// Issue 615, through the read's real looks: a folder on a share that
+/// never answers stops only that share's later folders. A folder on a
+/// local disk listed after it, deleted, is looked at and its frame
+/// dropped on that read; a folder deleted on the share after the stuck
+/// one is not looked at, and keeps its frame.
+#[test]
+fn a_stuck_share_folder_holds_back_no_other_disk_s_folders() {
+    let _go = LetShareGo;
+    let dir = scratch("stuck-share");
+    let (share, disk) = (dir.join("a-share"), dir.join("b-local"));
+    let names: Vec<String> = (0..16).map(|i| format!("a{i:02}")).collect();
+    let mut on_share = Vec::new();
+    for n in &names {
+        let d = share.join(n);
+        std::fs::create_dir_all(&d).unwrap();
+        on_share.extend(frames(&d, &[&format!("{n}.tif")]));
+    }
+    let (b, y, z) = (share.join("b"), disk.join("y"), disk.join("z"));
+    for x in [&b, &y, &z] {
+        std::fs::create_dir_all(x).unwrap();
+    }
+    let in_b = frames(&b, &["b1.tif"]);
+    let in_y = frames(&y, &["y1.tif"]);
+    let in_z = frames(&z, &["z1.tif"]);
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_tree(&share, &mut |_| {}).unwrap();
+    writer.index_tree(&disk, &mut |_| {}).unwrap();
+    let app = window(0);
+    let (state, worker) = state_for(&app, Vec::new());
+    {
+        let mut st = state.borrow_mut();
+        st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+        st.views.sort = crate::sort::Kept::by_name();
+        st.views.index_path = Some(db.clone());
+        st.views.library.roots.add(&share).unwrap();
+        st.views.library.roots.add(&disk).unwrap();
+    }
+    *SHARE.lock().unwrap() = Some((share.clone(), share.join("a00")));
+    let checks: &'static Checks = Box::leak(Box::new(Checks::with(
+        hangs_in_one_folder,
+        Duration::from_secs(60),
+        Instant::now,
+        share_or_disk,
+    )));
+    let wait = Duration::from_millis(500);
+    tests::PATH_CHECKS.with(|c| *c.borrow_mut() = Some((checks, wait, Duration::from_secs(30))));
+    crate::testing::remove_dir_retry(&b);
+    crate::testing::remove_dir_retry(&z);
+    let started = Instant::now();
+    open_view(&state, &app, &worker, View::Roots(None));
+    assert_eq!(land_all(&state, &app, &worker), 1);
+    assert!(started.elapsed() < Duration::from_secs(20), "one wait");
+    {
+        let st = state.borrow();
+        assert!(
+            on_share.iter().all(|p| st.files.contains(p)),
+            "{:?}",
+            st.files
+        );
+        assert!(st.files.contains(&in_b[0]), "the share's later folder kept");
+        assert!(st.files.contains(&in_y[0]));
+        assert!(
+            !st.files.contains(&in_z[0]),
+            "the local disk's deleted folder"
+        );
+        assert_eq!(st.files.len(), 18);
+        let lib = &st.views.library;
+        assert!(lib.unreadable.contains(&z));
+        assert!(!lib.readable.contains(&b) && !lib.unreadable.contains(&b));
+        assert!(!lib.readable.contains(&share.join("a00")));
+    }
+    // Asked again: the stuck look still out, no thread more for it.
+    let threads = checks.started.load(Ordering::Relaxed);
+    open_view(&state, &app, &worker, View::Roots(None));
+    assert_eq!(land_all(&state, &app, &worker), 1);
+    assert_eq!(state.borrow().files.len(), 18);
+    // 15 share folders, y, and z looked at afresh; a00 and b not.
+    assert_eq!(checks.started.load(Ordering::Relaxed), threads + 15 + 2);
+    tests::PATH_CHECKS.with(|c| *c.borrow_mut() = None);
+    *SHARE.lock().unwrap() = None;
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
     crate::testing::remove_dir_retry(&dir);
 }
 

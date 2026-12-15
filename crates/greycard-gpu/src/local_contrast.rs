@@ -156,7 +156,7 @@ fn expand_template(name: &str, template: &str, replacements: &[(&str, &str)]) ->
 
 /// Generates radius-specialized WGSL from `local_contrast_box.wgsl` with
 /// unrolled workgroup loads and window summations.
-fn box_source(radius: u32) -> String {
+pub(crate) fn box_source(radius: u32) -> String {
     let row_reach = ROW_TILE + 2 * radius;
     let col_cells = COL_W * (COL_H + 2 * radius);
     let constants = format!(
@@ -227,7 +227,7 @@ fn fused_constants(radius: u32, (pw, ph): (u32, u32)) -> String {
 }
 
 /// Generates radius-specialized WGSL for the fused single-pass box mean.
-fn fused_box_source(radius: u32) -> String {
+pub(crate) fn fused_box_source(radius: u32) -> String {
     let (patch, _) = fused_patches(radius);
     let (sw, sh) = (patch.0 + 2 * radius, patch.1 + 2 * radius);
     let constants = fused_constants(radius, patch);
@@ -253,7 +253,7 @@ fn fused_box_source(radius: u32) -> String {
 }
 
 /// Generates radius-specialized WGSL for the fused guided-filter moments pass.
-fn fused_moments_source(radius: u32) -> String {
+pub(crate) fn fused_moments_source(radius: u32) -> String {
     let (_, patch) = fused_patches(radius);
     let (sw, sh) = (patch.0 + 2 * radius, patch.1 + 2 * radius);
     let constants = fused_constants(radius, patch);

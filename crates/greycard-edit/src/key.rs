@@ -228,6 +228,11 @@ pub const DEPTH_VERSION: &str = "depth-2";
 /// change to either that moves a pixel. An edit whose lens blur acts
 /// takes it in with [`DEPTH_VERSION`] ([`LENS_BLUR_STAGES`]).
 pub const LENS_BLUR: &str = "lens-blur-1";
+/// The film simulation's model (`greycard-film`) and the pack it reads
+/// (its files pinned by hash in that crate's store): raised for any
+/// change to either that moves a pixel. Taken in only while the film
+/// acts ([`crate::Film::acts`]), so no key written before it moves.
+pub const FILM: &str = "film-1";
 /// What an acting lens blur's key takes in, in order.
 pub const LENS_BLUR_STAGES: &[&str] = &[LENS_BLUR, DEPTH_VERSION];
 
@@ -479,6 +484,11 @@ impl Edit {
                 hasher.update(&(stage.len() as u64).to_le_bytes());
                 hasher.update(stage.as_bytes());
             }
+        }
+        if self.film.acts() {
+            hasher.update(b"film\0");
+            hasher.update(&(FILM.len() as u64).to_le_bytes());
+            hasher.update(FILM.as_bytes());
         }
         for Read { name, contents } in read {
             hasher.update(&(name.len() as u64).to_le_bytes());
@@ -1119,6 +1129,29 @@ mod tests {
         assert_eq!(now, key(&on, &[LENS_BLUR, DEPTH_VERSION]));
         assert_ne!(now, key(&on, &["lens-blur-raised", DEPTH_VERSION]));
         assert_ne!(now, key(&on, &[LENS_BLUR, "depth-raised"]));
+    }
+
+    /// The film's version is in the key of an edit whose film acts and
+    /// of no other; a default film writes nothing, so an edit read from
+    /// a file written before it keys as it did.
+    #[test]
+    fn the_film_keys_its_edits_alone() {
+        let before = Edit::from_json(r#"{"version": 10, "light": {"exposure": 0.5}}"#).unwrap();
+        let mut now = before.clone();
+        now.film = crate::Film::default();
+        assert_eq!(
+            before.develop_key_with(&[], None),
+            now.develop_key_with(&[], None)
+        );
+        assert!(!now.to_json().contains("film"));
+        let mut on = before.clone();
+        on.film.enabled = true;
+        on.film.negative = "kodak_portra_400".into();
+        on.film.paper = "kodak_portra_endura".into();
+        let mut off = on.clone();
+        off.film.enabled = false;
+        let keys = [&before, &on, &off].map(|e| e.develop_key_with(&[], None));
+        assert!(keys[0] != keys[1] && keys[1] != keys[2] && keys[0] != keys[2]);
     }
 
     /// The camera's frame takes part in the key of an edit with no

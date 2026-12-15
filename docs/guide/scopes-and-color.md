@@ -9,8 +9,8 @@ greycard's colors don't match another app.
 ## The histogram and the scopes
 
 The scopes sit at the top of the right panel, under the file's name,
-and stay there while the sections scroll. They are hidden while you
-cull. Pick one from the row under it:
+and stay there while the sections scroll. Pick one from the row under
+it:
 
 | Scope | Shows |
 |---|---|
@@ -21,6 +21,12 @@ cull. Pick one from the row under it:
 
 The scope you pick is remembered. The histogram also shows behind the
 curve in **CURVES**, on the Develop tab and in a mask.
+
+In Cull on the **Camera JPEG**, the scopes read the picture on screen,
+not a develop: the camera's JPEG, or a version's own picture when you
+compare versions. In a compare they read the frame you chose. The
+pointer's readout, the clipping squares, and **Selection** are the
+develop's, and are not there.
 
 Point at the picture and the scope shows that spot. Its levels, 0 to
 255, appear at the top of the scope: **R**, **G** and **B**, and **L**

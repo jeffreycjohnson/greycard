@@ -33,7 +33,7 @@ use rayon::prelude::*;
 
 use super::{CaCorrector, DevelopSettings, Developed, Prepared, demosaic_prepared, finish};
 use crate::error::Result;
-use crate::raw::{CfaPattern, Orientation, RawFrame};
+use crate::raw::{CfaPattern, Mosaic, Orientation, RawFrame};
 
 /// The bin: two photosites each way, one Bayer cell.
 pub const BIN: usize = 2;
@@ -74,9 +74,53 @@ pub fn bin_for(width: usize, height: usize) -> usize {
 }
 
 /// The smallest bin of `pattern`: [`XTRANS_BIN`] for X-Trans, [`BIN`]
-/// for anything else.
+/// for Bayer, and for another RGB pattern the smallest square whose
+/// every cell holds each color ([`rgb_cell`]).
 pub fn cell_of(pattern: &CfaPattern) -> usize {
-    if pattern.is_xtrans() { XTRANS_BIN } else { BIN }
+    match pattern.mosaic() {
+        Mosaic::XTrans => XTRANS_BIN,
+        Mosaic::OtherRgb => rgb_cell(pattern),
+        Mosaic::Bayer | Mosaic::Other => BIN,
+    }
+}
+
+/// The smallest bin, from [`BIN`] up, whose every cell holds red,
+/// green and blue at least once, wherever the cells fall on the
+/// pattern: 2 for the 4x2 RGBGBGRG. Cells fall on the pattern
+/// with the period of the bin and the pattern together, so that
+/// period's cells are all there are to look at. Every 3x3 window of a
+/// [`Mosaic::OtherRgb`] holds all three colors
+/// ([`CfaPattern::bilinear_fills`]), so a bin of three always serves.
+fn rgb_cell(pattern: &CfaPattern) -> usize {
+    if every_cell_holds_every_color(pattern, BIN) {
+        BIN
+    } else {
+        3
+    }
+}
+
+/// Whether each `bin` by `bin` cell of `pattern`'s mosaic, from the
+/// origin, holds all three colors.
+fn every_cell_holds_every_color(pattern: &CfaPattern, bin: usize) -> bool {
+    let period = |side: usize| side * bin / gcd(side, bin);
+    let (rows, cols) = (period(pattern.height), period(pattern.width));
+    (0..rows).step_by(bin).all(|cy| {
+        (0..cols).step_by(bin).all(|cx| {
+            let mut seen = [false; 3];
+            for y in cy..cy + bin {
+                for x in cx..cx + bin {
+                    if let Some(c) = pattern.color_at(y, x).rgb_index() {
+                        seen[c] = true;
+                    }
+                }
+            }
+            seen.iter().all(|&s| s)
+        })
+    })
+}
+
+fn gcd(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { gcd(b, a % b) }
 }
 
 /// The bin `cell` for a mosaic of this size when its binned long edge
@@ -90,12 +134,15 @@ pub fn bin_for_cell(cell: usize, width: usize, height: usize) -> usize {
 }
 
 /// A bin `pattern` can take: an X-Trans bin past one goes up to a
-/// multiple of [`XTRANS_BIN`], so no cell misses a color.
+/// multiple of [`XTRANS_BIN`], and another RGB pattern's to a multiple
+/// of its [`cell_of`], so no cell misses a color.
 fn fit_bin(pattern: &CfaPattern, bin: usize) -> usize {
-    if bin > 1 && pattern.is_xtrans() {
-        bin.div_ceil(XTRANS_BIN) * XTRANS_BIN
-    } else {
-        bin.max(1)
+    match pattern.mosaic() {
+        Mosaic::XTrans | Mosaic::OtherRgb if bin > 1 => {
+            let cell = cell_of(pattern);
+            bin.div_ceil(cell) * cell
+        }
+        _ => bin.max(1),
     }
 }
 
@@ -361,6 +408,45 @@ mod tests {
         assert_eq!(fit_bin(&CfaPattern::xtrans(), 2), 3);
         assert_eq!(fit_bin(&CfaPattern::xtrans(), 1), 1);
         assert_eq!(fit_bin(&CfaPattern::rggb(), 2), 2);
+    }
+
+    /// Another RGB pattern bins by the smallest square whose every cell
+    /// holds each color: two for the 4x2 RGBGBGRG at every phase, three
+    /// for a 3x1 RGB, whose cells of two miss a color, and a bin asked
+    /// between goes up to a multiple of it.
+    #[test]
+    fn another_rgb_pattern_bins_by_a_cell_that_holds_every_color() {
+        use crate::raw::CfaColor::{Blue as B, Green as G, Red as R};
+        let want = [0.5, 1.0, 0.25];
+        let super_ccd = CfaPattern::new(4, 2, vec![R, G, B, G, B, G, R, G]).unwrap();
+        for dy in 0..2 {
+            for dx in 0..4 {
+                let pattern = super_ccd.shifted(dx, dy);
+                assert_eq!(cell_of(&pattern), 2, "phase {dx},{dy}");
+                let samples = mosaic(13, 10, |y, x| {
+                    want[pattern.color_at(y, x).rgb_index().unwrap()]
+                });
+                let (rgb, w, h) = bin_mosaic(&samples, 13, 10, &pattern, 2);
+                assert_eq!((w, h), (6, 5));
+                for px in rgb.as_chunks::<3>().0 {
+                    assert_eq!(px, &want, "phase {dx},{dy}");
+                }
+            }
+        }
+        assert_eq!(fit_bin(&super_ccd, 3), 4);
+        assert_eq!(fit_bin(&super_ccd, 1), 1);
+        let stripes = CfaPattern::new(3, 1, vec![R, G, B]).unwrap();
+        assert_eq!(stripes.mosaic(), Mosaic::OtherRgb);
+        assert_eq!(cell_of(&stripes), 3);
+        assert_eq!(fit_bin(&stripes, 2), 3);
+        assert_eq!(fit_bin(&stripes, 4), 6);
+        let samples = mosaic(15, 9, |y, x| {
+            want[stripes.color_at(y, x).rgb_index().unwrap()]
+        });
+        let (rgb, _, _) = bin_mosaic(&samples, 15, 9, &stripes, 3);
+        for px in rgb.as_chunks::<3>().0 {
+            assert_eq!(px, &want);
+        }
     }
 
     /// The reduced develop of an X-Trans frame is the full one's color

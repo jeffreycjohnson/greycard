@@ -322,6 +322,22 @@ impl FilmDevelop {
         }
     }
 
+    /// The development laid out for a twin elsewhere.
+    pub(crate) fn baked(&self) -> crate::baked::Develop {
+        crate::baked::Develop {
+            plain: self.curves.clone(),
+            couplers: self
+                .couplers
+                .as_ref()
+                .map(|(before, matrix, dmax)| crate::baked::Couplers {
+                    before: before.clone(),
+                    matrix: *matrix,
+                    dmax: *dmax,
+                    positive: self.positive,
+                }),
+        }
+    }
+
     /// Density above the base for a log exposure: NaN in, NaN out; an
     /// infinity held at the curves' ends. The two steps below, one
     /// after the other.

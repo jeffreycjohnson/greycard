@@ -244,6 +244,17 @@ pub fn camera_stars_on_first(f: &Path, sidecar: &mut Sidecar) {
     if sidecar.meta.rating == 0
         && greycard_core::decode::is_raw_path(f)
         && Sidecar::find(f).is_none()
+    {
+        camera_stars_on_new(f, sidecar);
+    }
+}
+
+/// [`camera_stars_on_first`] for a writer that has looked for the
+/// frame's `.gcd` itself and found none: the look is two stats, a round
+/// trip each over a share, and its answer is the writer's already.
+pub fn camera_stars_on_new(f: &Path, sidecar: &mut Sidecar) {
+    if sidecar.meta.rating == 0
+        && greycard_core::decode::is_raw_path(f)
         && let Some(Some(stars)) = camera_stars_read(f)
     {
         sidecar.rating_as_read(stars);

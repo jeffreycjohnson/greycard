@@ -286,8 +286,8 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
         std::fs::read_to_string(Path::new(greycard_slint::PANEL_DIR).join("frame-menu.slint"))
             .unwrap();
     let item = menu
-        .split("MenuItem {")
-        .zip(menu.split("MenuItem {").skip(1))
+        .split("PopItem {")
+        .zip(menu.split("PopItem {").skip(1))
         .find(|(_, body)| body.contains("root.merge-focus()"))
         .map(|(guard, _)| guard.rsplit('\n').next().unwrap().to_string())
         .expect("the item");

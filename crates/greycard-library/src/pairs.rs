@@ -410,6 +410,38 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A Canon `.CRW` takes a JPEG of its stem as any raw does, in
+    /// either case and before a DNG of its stem, on disk as in a list;
+    /// the camera's `.THM` beside it is neither.
+    #[test]
+    fn a_crw_takes_its_jpeg() {
+        let paired = pair(paths(&["/s/C1.JPG", "/s/C1.CRW"]), false);
+        assert_eq!(paired.frames, paths(&["/s/C1.CRW"]));
+        assert_eq!(
+            paired.companions,
+            vec![(PathBuf::from("/s/C1.CRW"), paths(&["/s/C1.JPG"]))]
+        );
+        let lower = pair(paths(&["/s/c2.jpg", "/s/c2.crw"]), false);
+        assert_eq!(lower.frames, paths(&["/s/c2.crw"]));
+        let dng = pairs_in(&paths(&["/s/K.DNG", "/s/K.JPG", "/s/K.CRW"]));
+        assert_eq!(dng, vec![(2, 1)]);
+        let key = pair_key(b"/s", Path::new("C1.CRW"), "raw");
+        assert_eq!(key.as_deref(), Some(&b"/s\0c1"[..]));
+        assert_eq!(pair_key(b"/s", Path::new("c1.JPG"), "jpeg"), key);
+        assert_eq!(stem_key(Path::new("/s/C1.THM")), None);
+
+        let dir = crate::index::tests::scratch("pairs-crw");
+        for name in ["P.CRW", "P.JPG", "P.THM", "P.CRW.gcd", "P.xmp"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert_eq!(
+            companions_on_disk(&dir.join("P.CRW")),
+            vec![dir.join("P.JPG")]
+        );
+        assert_eq!(raw_on_disk(&dir.join("P.JPG")), Some(dir.join("P.CRW")));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn only_raws_and_jpegs_have_a_stem_to_pair_by() {
         assert_eq!(

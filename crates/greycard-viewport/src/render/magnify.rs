@@ -15,6 +15,16 @@
 //! 125% a snap would make blocks of one, one, one and two, a beat
 //! that reads as broken, so a fraction stays smooth ([`blocked`]).
 //!
+//! The grain is read on the picture's pixels past 1:1 at any zoom,
+//! blocks or no ([`magnified`]), as the export reads it once a pixel:
+//! a small Size is finer than a pixel, and read at each target pixel
+//! it would show grain no export holds (issue 597). Under the blocks
+//! each block takes its pixel's grain; without them the grain is the
+//! bilinear of the four pixels' about it, as the picture is
+//! (`grain_between` in the shader), both from a field drawn ahead
+//! once a picture pixel (`grain_field`). What it matches is the full-size export, not
+//! one resized smaller, whose pixels are larger than the picture's.
+//!
 //! The snap is of the position, not a nearest sampler, because the
 //! texture is not always the picture at its own size: one reduced to
 //! fit the device holds a box of pixels a texel, and the loupe's copy

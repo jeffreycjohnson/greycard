@@ -122,37 +122,15 @@ pub use greycard_library::filter::Saved;
 /// the filter it stands for is this module's.
 pub trait SavedBar {
     fn of(filter: &Filter) -> Saved;
-    /// The filter kept, a facet this build does not know left out. ISO
-    /// and focal length chips, kept by a build that had them, come back
-    /// as the range's terms in the text ([`ranged_terms`]). Quiet: it is
-    /// asked at every rebuild, of every smart collection.
+    /// Restores the saved filter, ignoring unknown facets while preserving
+    /// discrete picks (including multi-selected ISO and focal length values)
+    /// alongside any text range terms. Quiet: called on every smart
+    /// collection rebuild.
     fn filter(&self) -> Filter;
     /// [`SavedBar::filter`] for a filter put back on the bar (the last
-    /// session's, a smart collection opened), the log told once of any
-    /// held-out ISO or focal value it drops.
+    /// session's, a smart collection opened), logging once any held-out
+    /// ISO or focal value it drops.
     fn opened(&self) -> Filter;
-}
-
-/// The terms that stand for a ranged facet's chips as an older build
-/// kept them: the values chosen as one range, from the lowest to the
-/// highest (`iso:800` for one value, `iso>=400 iso<=1600` for more,
-/// which also takes the values between them). A value that is not a
-/// number is dropped. Values held out are dropped too ([`SavedBar::opened`]
-/// logs them): a held-out chip let a frame with no value through, and
-/// `iso!=v` would hide it, so the filter widens in plain view rather
-/// than hiding frames no one asked to hide.
-fn ranged_terms(facet: Facet, on: &[String]) -> Vec<String> {
-    let name = facet.field();
-    fn number(v: &str) -> Option<(f64, &str)> {
-        v.trim().parse::<f64>().ok().map(|n| (n, v.trim()))
-    }
-    let mut on: Vec<(f64, &str)> = on.iter().map(String::as_str).filter_map(number).collect();
-    on.sort_by(|a, b| a.0.total_cmp(&b.0));
-    match (on.first(), on.last()) {
-        (Some(lo), Some(hi)) if lo.0 == hi.0 => vec![format!("{name}:{}", lo.1)],
-        (Some(lo), Some(hi)) => vec![format!("{name}>={}", lo.1), format!("{name}<={}", hi.1)],
-        _ => Vec::new(),
-    }
 }
 
 impl SavedBar for Saved {
@@ -189,8 +167,13 @@ impl SavedBar for Saved {
             ..Filter::default()
         };
         for (field, values) in &self.facets {
-            if let Some(facet) = Facet::from_field(field).filter(|f| ranged(*f).is_none()) {
-                filter.facets[facet_slot(facet)] = values.clone();
+            if let Some(facet) = Facet::from_field(field) {
+                let slot = &mut filter.facets[facet_slot(facet)];
+                for v in values {
+                    if !slot.contains(v) {
+                        slot.push(v.clone());
+                    }
+                }
             }
         }
         for (field, values) in &self.not_facets {
@@ -198,13 +181,6 @@ impl SavedBar for Saved {
                 filter.not_facets[facet_slot(facet)] = values.clone();
             }
         }
-        // ISO and the focal length have no chips: an older build's come
-        // back as the range's terms.
-        let terms: Vec<String> = RANGED
-            .iter()
-            .flat_map(|(facet, _)| ranged_terms(*facet, &kept(&self.facets, *facet)))
-            .collect();
-        filter.text = append(std::mem::take(&mut filter.text), &terms);
         filter
     }
 
@@ -320,14 +296,14 @@ pub fn facet_caption(facet: Facet) -> &'static str {
         // Filter bar: a facet's chip
         Facet::Lens => marked::tr!("Lens"),
         // Filter bar: a facet's chip
-        Facet::Kind => marked::tr!("Kind"),
+        Facet::Kind => marked::tr!("File type"),
         // Filter bar: a facet's chip
         Facet::Style => marked::tr!("Style"),
         Facet::Iso => "ISO",
         // Filter bar: a facet's chip, the focal length
-        Facet::Focal => marked::tr!("Focal"),
+        Facet::Focal => marked::tr!("Focal length"),
         // Filter bar: a facet's chip, the capture day
-        Facet::Date => marked::tr!("Day"),
+        Facet::Date => marked::tr!("Date"),
         // Filter bar: a facet's chip
         Facet::Keyword => marked::tr!("Keyword"),
     }
@@ -373,6 +349,29 @@ pub fn facet_chip_text(facet: Facet, label: &str) -> String {
         Facet::Kind if label == greycard_library::filter::RAW => tr!("Raw"),
         Facet::Kind => label.to_uppercase(),
         _ => label.to_string(),
+    }
+}
+
+/// The part of kind `kind` ("stars", "flag", "label" or "facet") and
+/// code `code` (a facet's slot in [`Facet::ALL`], 0 otherwise) taken
+/// off `filter`: its chips on and held out. A range is its terms out
+/// of the text ([`without_range`]), the window's to do.
+pub fn clear_part(filter: &mut Filter, kind: &str, code: usize) {
+    match kind {
+        "stars" => filter.stars = Stars::default(),
+        "flag" => {
+            filter.flags.clear();
+            filter.not_flags.clear();
+        }
+        "label" => {
+            filter.labels.clear();
+            filter.not_labels.clear();
+        }
+        "facet" if code < Facet::ALL.len() => {
+            filter.facets[code].clear();
+            filter.not_facets[code].clear();
+        }
+        _ => {}
     }
 }
 
@@ -578,6 +577,21 @@ pub fn with_range(text: &str, facet: Facet, moved_low: bool, low: &str, high: &s
     append(kept, &terms)
 }
 
+/// The text with the facet's range set to `low`..=`high`, as keys a
+/// term writes ("800", "23.9"): every bound on the field spliced out
+/// and both ends written, as a Metadata column's value picks one
+///. Every other byte stays as typed.
+pub fn with_span(text: &str, facet: Facet, low: &str, high: &str) -> String {
+    if ranged(facet).is_none() {
+        return text.to_string();
+    }
+    let name = facet.field();
+    append(
+        without_range(text, facet),
+        &[format!("{name}>={low}"), format!("{name}<={high}")],
+    )
+}
+
 /// The text with the facet's range bounds spliced out, every other byte
 /// as typed: the folder's whole range, which asks nothing.
 pub fn without_range(text: &str, facet: Facet) -> String {
@@ -728,6 +742,38 @@ impl Filter {
         );
     }
 
+    /// The Attribute section's Type menu, read from the File
+    /// type chips it shares with the Metadata section: "" with none,
+    /// a kind alone ("raw" or a format's), "!raw" with Raw alone held
+    /// out, and "mixed" for any other set the chips were given.
+    pub fn kind_choice(&self) -> String {
+        let raw = greycard_library::filter::RAW;
+        match (self.chosen(Facet::Kind), self.held_out(Facet::Kind)) {
+            ([], []) => String::new(),
+            ([kind], []) => kind.clone(),
+            ([], [out]) if out == raw => "!raw".to_string(),
+            _ => "mixed".to_string(),
+        }
+    }
+
+    /// A pick from the Type menu: the File type chips set to it alone,
+    /// as [`Filter::kind_choice`] reads them back. Any other key, as
+    /// "mixed", leaves them as they are.
+    pub fn choose_kind(&mut self, key: &str) {
+        let raw = greycard_library::filter::RAW;
+        let at = facet_slot(Facet::Kind);
+        let (on, out): (Vec<String>, Vec<String>) = match key {
+            "" => (Vec::new(), Vec::new()),
+            "!raw" => (Vec::new(), vec![raw.to_string()]),
+            k if greycard_library::filter::kinds().contains(&k) => {
+                (vec![k.to_string()], Vec::new())
+            }
+            _ => return,
+        };
+        self.facets[at] = on;
+        self.not_facets[at] = out;
+    }
+
     /// Whether the chips answered in hand ([`in_hand`]) pass this
     /// frame, `except`'s own set aside for that facet's count: the
     /// keyword asked of the sidecar, as the text field's keyword
@@ -758,7 +804,13 @@ impl Filter {
     /// not answered in hand with a chip on, less `except`'s own group
     /// — which is how a facet's count sets its own row aside.
     pub fn index_filter(&self, typed: &Typed, except: Option<Facet>) -> greycard_library::Filter {
-        let mut terms = typed.index.clone();
+        let skip_num = except.and_then(ranged);
+        let mut terms: Vec<Term> = typed
+            .index
+            .iter()
+            .filter(|t| !matches!(t, Term::Number { field, .. } if Some(*field) == skip_num))
+            .cloned()
+            .collect();
         for facet in Facet::ALL {
             if in_hand(facet) || Some(facet) == except {
                 continue;
@@ -905,7 +957,7 @@ impl Filter {
                 Facet::Camera => tr!("camera {}", said),
                 Facet::Lens => tr!("lens {}", said),
                 Facet::Kind => tr!(
-                    "kind {}",
+                    "file type {}",
                     join(values.iter().map(|v| facet_chip_text(Facet::Kind, v)))
                 ),
                 Facet::Style => tr!("style {}", said),

@@ -143,7 +143,8 @@ SHA256SUMS` on a Mac).
    Library's culling loupe. You see the camera's own preview first;
    greycard's develop replaces it a moment later.
 3. **Edit** using the right tool strip in Develop: **Edit**, **Crop**,
-   **Masks**, **Retouch**, and **Info** at the bottom.
+   **Masks**, **Retouch**, **Effects**, **Film** (with the film data and a
+   raw), and **Info** at the bottom.
 4. **Export** with **Export...** or **Ctrl+Shift+E**.
 
 Your edits are saved as you go, in a `.gcd` file beside each raw. Copy
@@ -174,8 +175,9 @@ next start ([Scale](guide/settings.md#scale)).
 Working with your photos:
 
 - [Folders and the library](guide/library.md): opening folders, library
-  roots, the folder tree, filtering, sorting, collections, a raw's
-  camera JPEG, where edits are kept, RawTherapee profiles
+  roots, the folder tree, the filter and saved filters, sorting,
+  collections, a raw's camera JPEG, where edits are kept, RawTherapee
+  profiles
 - [Importing](guide/import.md): from a card, a folder where it is, or
   a Lightroom Classic catalog
 - [Culling and rating](guide/culling.md): ratings, flags, labels,
@@ -187,7 +189,8 @@ Working with your photos:
 
 Editing:
 
-- [The Develop tab](guide/develop.md): every section of the panel
+- [The Develop tab](guide/develop.md): every section of the panel,
+  the Effects tab's too
 - [Crop and retouch](guide/crop-and-retouch.md)
 - [Masks](guide/masks.md)
 - [Scopes and color](guide/scopes-and-color.md)
@@ -240,6 +243,8 @@ shows your own.
 | ← → | Previous or next frame |
 | Shift+← → | Previous or next frame, added to the selection |
 | ↑ ↓ | In the grid, the frame above or below (with Shift, added) |
+| ↓ | In Cull, swap the frame kept on the left with the one beside it |
+| ↑ | In Cull, keep the frame beside the left one in its place, and bring in the next |
 | Home, End | The first or the last frame (with Shift, added) |
 | Alt+← → | In the grid, back or forward through the folders visited |
 | Ctrl+A | Select every frame shown |
@@ -307,8 +312,10 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Ctrl+C | Copy the open frame's settings |
 | Ctrl+V | Paste them onto the selected frames |
 | Ctrl+Shift+S | Sync the selected frames to the open one |
-| C or R | Crop, and Done |
+| C or R | Crop, and Done; in Cull, keep the open frame on the left while comparing two, and let it go |
 | H or Q | Retouch: heal, clone, and fill, and back |
+| Shift+E | Effects: vignette, grain, bloom, halation, diffusion, and lens blur, and back |
+| Shift+F | Film: the negative and the paper it is printed on, and back |
 | W | White balance from a neutral patch: the pipette |
 | M | New mask with a Linear, placed by the next drag |
 | Shift+M | New mask with a Radial, placed by the next drag |
@@ -317,6 +324,7 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Ctrl+[ Ctrl+] | Brush opacity, less and more |
 | O | Show the mask; in the crop, the next guide over it |
 | Shift+O | In the crop, turn the golden spiral or the triangles |
+| \ | Show the frame as it was, and back |
 | Y | Show the Original beside the edit, and back |
 | Shift+Y | Side by side or split |
 | ↑ ↓ ← →, + − | Nudge the focused slider, or its typed value with ↑ ↓; Shift on an arrow for more, Ctrl on the slider for less, and Shift on a drag for finer |
@@ -328,7 +336,7 @@ with a drag moves the picture; a tap of **Space** still zooms.
 
 | Key | Does |
 |---|---|
-| Ctrl+F or / | Filter the folder by rating, flag, label or words |
+| Ctrl+F or / | Type in the filter, which also narrows by rating, flag, label, or metadata |
 | Ctrl+O | Open a folder |
 | Ctrl+Shift+I | Import from a card |
 | Ctrl+Shift+E | Export |

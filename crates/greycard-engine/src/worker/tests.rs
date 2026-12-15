@@ -43,6 +43,7 @@ fn run_fake_set(
                 turn: 0,
                 time_shift: 0,
                 said: Default::default(),
+                read_position: false,
                 seed_blend: false,
                 ours: None,
                 moved_from: None,
@@ -4213,6 +4214,38 @@ fn walking_worker() -> (Worker, std::sync::mpsc::Receiver<u64>) {
     (worker, rx)
 }
 
+/// [`walking_worker`], each landing with its time, taken on the
+/// worker's own thread: no wait it makes after is measured short by a
+/// test that heard of the landing late.
+fn timed_worker() -> (Worker, std::sync::mpsc::Receiver<(u64, Instant)>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let worker = Worker::new(move |o| {
+        if let Outcome::Developed { generation, .. } | Outcome::Failed { generation, .. } = o {
+            let landed = (generation, Instant::now());
+            tx.lock().unwrap().send(landed).unwrap();
+        }
+    });
+    (worker, rx)
+}
+
+/// A device to lend a worker as the window lends its own
+/// (`Worker::set_gpu`), or none on a machine with no adapter.
+fn device_to_lend(label: &str) -> Option<(greycard_gpu::wgpu::Device, greycard_gpu::wgpu::Queue)> {
+    use greycard_gpu::wgpu;
+    let instance = greycard_gpu::instance();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .ok()?;
+    eprintln!("adapter: {}", adapter.get_info().name);
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some(label),
+        required_limits: adapter.limits(),
+        ..Default::default()
+    }))
+    .ok()
+}
+
 fn open_default(path: &std::path::Path, generation: u64) -> Job {
     Job::Open {
         path: path.to_path_buf(),
@@ -4839,21 +4872,7 @@ fn walk_timing() {
         super::prefetch::watch(&super::engine::file_label(path));
     }
     let (worker, rx) = walking_worker();
-    let device = {
-        use greycard_gpu::wgpu;
-        let instance = greycard_gpu::instance();
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .ok()
-            .and_then(|adapter| {
-                eprintln!("adapter: {}", adapter.get_info().name);
-                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                    label: Some("walk timing"),
-                    required_limits: adapter.limits(),
-                    ..Default::default()
-                }))
-                .ok()
-            })
-    };
+    let device = device_to_lend("walk timing");
     match &device {
         Some((d, q)) => worker.set_gpu(d, q),
         None => skipped("the walk's timing"),
@@ -6564,9 +6583,10 @@ fn at(image: &WorkingImage, u: f32) -> f32 {
     image.data[(y * image.width + x) * 3]
 }
 
-/// A removal whose window is past the remove's largest is made by LaMa,
-/// as before, and its start says so (issue 310): `lesser` on its
-/// `Filling`, and not on a removal the remove makes, nor on a Patch.
+/// A thin removal whose window is past four times the remove's largest
+/// is made by LaMa, and its start says so (issue 310): `lesser` on its
+/// `Filling`; not on a wide removal past it, which the remove makes
+/// taken down further, nor on one within it, nor on a Patch.
 #[test]
 fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
     use greycard_edit::retouch::{Method, Patch};
@@ -6580,19 +6600,30 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
         remove,
         ..Default::default()
     };
+    // Across the frame and as deep as it allows: a window past 4096
+    // round a hole LaMa would see at half its pixels.
+    let wide = Patch {
+        radius: 0.03,
+        ..fill(4, vec![[0.03, 0.034], [0.97, 0.034]], true)
+    };
     let edit = Edit {
         retouch: Retouch {
             enabled: true,
             patches: vec![
-                // Across the frame: a window past 4096.
+                // Across the frame, thin: a window past 4096.
                 fill(1, vec![[0.02, 0.034], [0.98, 0.034]], true),
                 fill(2, vec![[0.5, 0.034]], true),
                 fill(3, vec![[0.3, 0.034]], false),
+                wide,
             ],
         },
         ..Default::default()
     };
-    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    // A machine the remove runs on.
+    let mut ai = Ai::for_test(
+        greycard_ai::Store::at("no-store"),
+        vec![greycard_ai::Provider::WebGpu, greycard_ai::Provider::Cpu],
+    );
     ai.fill_by_test = Some(0.9);
     let input = picture_input(&Arc::new(image));
     let said = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -6606,7 +6637,7 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
     };
     let mut base = None;
     let mut round = Round::first();
-    for _ in 0..4 {
+    for _ in 0..5 {
         develop_round(
             &input,
             &edit,
@@ -6627,7 +6658,8 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
         [
             ("Fill 1".to_string(), true),
             ("Fill 2".to_string(), false),
-            ("Fill 3".to_string(), false)
+            ("Fill 3".to_string(), false),
+            ("Fill 4".to_string(), false)
         ]
     );
 }
@@ -8160,6 +8192,7 @@ fn a_set_short_by_the_engines_own_sets_waits_for_nothing() {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: dir.join(format!("waits-none-{i}.jpg")),
@@ -8234,6 +8267,7 @@ fn a_set_short_of_the_card_waits_once() {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: dir.join(format!("waits-once-{i}.jpg")),
@@ -8580,6 +8614,7 @@ fn a_set_short_of_the_card_gives_it_back_once() {
         turn: 0,
         time_shift: 0,
         said: Default::default(),
+        read_position: false,
         seed_blend: false,
         ours: None,
         out: dir.join(format!("short-set-{i}.jpg")),
@@ -8647,6 +8682,7 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         turn: 0,
         time_shift: 0,
         said: Default::default(),
+        read_position: false,
         seed_blend: false,
         ours: None,
         out: dir.join(format!("short-set-big-{i}.jpg")),
@@ -8720,6 +8756,7 @@ fn a_canceled_set_is_not_tried_again_at_512() {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: dir.join("short-set-cancel.jpg"),
@@ -10622,6 +10659,7 @@ fn a_set_queued_behind_another_sees_its_last_file() {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: out.clone(),
@@ -10690,6 +10728,7 @@ fn overwrite_if_changed_passes_over_only_its_own_current_file() {
         turn: 0,
         time_shift: 0,
         said: Box::new(greycard_render::export::said_of(meta)),
+        read_position: false,
         seed_blend: false,
         ours,
         out: out.clone(),
@@ -10804,6 +10843,7 @@ fn a_set_s_frames_are_written_beside_the_next_develop_with_room() {
                 turn: 0,
                 time_shift: 0,
                 said: Default::default(),
+                read_position: false,
                 seed_blend: false,
                 ours: None,
                 out: dir.join(format!("beside-{i}.jpg")),
@@ -11181,6 +11221,210 @@ fn keep_moving(
 /// How many times a test whose moves overslept the quiet is run again
 /// before it is given up as a machine too loaded to say.
 const OVERSLEPT_TRIES: usize = 4;
+
+/// The same for a test each of whose tries is quick and needs a whole
+/// prefetch without a stall.
+const LOADED_TRIES: usize = 20;
+
+/// After a step, the next frame's base is begun before the whole quiet
+/// is out, once a prefetch has been made and its stages were short. It
+/// waits the whole quiet with none made yet, with a slider moved on the
+/// open frame once it landed, with no graphics card, and for a frame on
+/// a network share.
+#[test]
+fn a_step_begins_the_next_frame_sooner_only_where_a_slider_meets_little() {
+    use super::prefetch::{AFTER_A_STEP, AtCheck, QUIET, at_next_check, said};
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Case {
+        Plain,
+        Touched,
+        NoCard,
+        OnShare,
+        /// On a share, the third step off it.
+        OffShare,
+    }
+    static SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    fn on_share(_folder: &std::path::Path) -> Option<String> {
+        SHARED
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then(|| "a network mount (nfs4)".into())
+    }
+    let Some((device, queue)) = device_to_lend("the wait after a step") else {
+        skipped("the wait after a step");
+        return;
+    };
+    // From each of three frames' landings to the first check of the next
+    // one's prefetch: no prefetch made before the first, one before the
+    // others.
+    let begun_after = |attempt: usize, case: Case| {
+        let names = ["A", "B", "C", "D"].map(|n| format!("pf-soon-{attempt}-{case:?}-{n}.dng"));
+        let (dir, p) = dngs(
+            &format!("prefetch-soon-{attempt}-{case:?}"),
+            &names.each_ref().map(String::as_str),
+            96,
+            64,
+        );
+        let (worker, rx) = timed_worker();
+        if case != Case::NoCard {
+            worker.set_gpu(&device, &queue);
+        }
+        SHARED.store(true, std::sync::atomic::Ordering::SeqCst);
+        if matches!(case, Case::OnShare | Case::OffShare) {
+            worker.set_remote_check(on_share);
+        }
+        let wait = std::time::Duration::from_secs(60);
+        let step = |open: usize| {
+            if case == Case::OffShare && open == 2 {
+                SHARED.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            let generation = open as u64 + 1;
+            let (at_tx, at_rx) = std::sync::mpsc::channel();
+            let (go_tx, go_rx) = std::sync::mpsc::channel();
+            at_next_check(&p[open + 1], AtCheck::Hold(at_tx, go_rx));
+            worker.send(open_default(&p[open], generation));
+            worker.neighbors(
+                generation,
+                Heading::steady(Side::Next),
+                vec![deep_at(&p[open + 1], Side::Next, 1)],
+            );
+            let (of, landed) = rx.recv_timeout(wait).expect("the open lands");
+            assert_eq!(of, generation);
+            // Touched too late to hold the short wait back, it says
+            // nothing.
+            let mut in_time = true;
+            if case == Case::Touched {
+                // Past the end of the develop, which follows its delivery.
+                std::thread::sleep(QUIET / 12);
+                worker.window_at_work();
+                in_time = landed.elapsed() < AFTER_A_STEP;
+            }
+            at_rx.recv_timeout(wait).expect("held");
+            let after = in_time.then(|| landed.elapsed());
+            go_tx.send(()).unwrap();
+            until("the next frame's base made", &|| {
+                said(&names[open + 1])
+                    .iter()
+                    .any(|l| l.starts_with("prefetched"))
+            });
+            after
+        };
+        let after = [step(0), step(1), step(2)];
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+        after
+    };
+    // Never sooner than it may, however loaded the machine. Sooner where
+    // it may be takes one try that met no stall: a stage held up past
+    // half a second rightly keeps the whole wait at the next step.
+    for (case, sooner) in [
+        (Case::Plain, [false, true, true]),
+        (Case::Touched, [false; 3]),
+        (Case::NoCard, [false; 3]),
+        (Case::OnShare, [false; 3]),
+        (Case::OffShare, [false, false, true]),
+    ] {
+        let right = (0..LOADED_TRIES).any(|attempt| {
+            let after = begun_after(attempt, case);
+            eprintln!("{case:?}: begun after {after:?}");
+            let steps = || after.iter().zip(sooner);
+            for (after, may) in steps() {
+                assert!(may || after.is_none_or(|a| a >= QUIET), "{case:?}");
+            }
+            if sooner.contains(&true) {
+                steps().any(|(after, may)| may && after.is_some_and(|a| a < QUIET))
+            } else {
+                after.iter().all(Option::is_some)
+            }
+        });
+        assert!(right, "{case:?}");
+    }
+}
+
+/// The check of what the next frame's folder is on is asked with the
+/// queue free: the window sends to the worker while a slow one runs. Nor
+/// is it asked before the short wait is out.
+#[test]
+fn a_slow_check_for_a_share_never_holds_the_window() {
+    use super::prefetch::{AFTER_A_STEP, said};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+    static ANSWER: AtomicBool = AtomicBool::new(false);
+    fn slow(_folder: &std::path::Path) -> Option<String> {
+        ASKED.lock().unwrap().get_or_insert_with(Instant::now);
+        while !ANSWER.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        None
+    }
+    let Some((device, queue)) = device_to_lend("a slow check for a share") else {
+        skipped("a slow check for a share");
+        return;
+    };
+    for attempt in 0..LOADED_TRIES {
+        let names = ["A", "B", "C"].map(|n| format!("pf-slow-{attempt}-{n}.dng"));
+        let (dir, p) = dngs(
+            &format!("prefetch-slow-check-{attempt}"),
+            &names.each_ref().map(String::as_str),
+            96,
+            64,
+        );
+        let (worker, rx) = timed_worker();
+        worker.set_gpu(&device, &queue);
+        worker.set_remote_check(slow);
+        let wait = std::time::Duration::from_secs(60);
+        let open = |at: usize| {
+            let generation = at as u64 + 1;
+            worker.send(open_default(&p[at], generation));
+            worker.neighbors(
+                generation,
+                Heading::steady(Side::Next),
+                vec![deep_at(&p[at + 1], Side::Next, 1)],
+            );
+            let (landed, at) = rx.recv_timeout(wait).expect("the open lands");
+            assert_eq!(landed, generation);
+            at
+        };
+        let made = |name: &String| said(name).iter().any(|l| l.starts_with("prefetched"));
+        open(0);
+        until("the first prefetch", &|| made(&names[1]));
+        assert!(ASKED.lock().unwrap().is_none(), "nothing hangs on it yet");
+        let landed = open(1);
+        until("the check asked, or the next frame made without", &|| {
+            ASKED.lock().unwrap().is_some() || made(&names[2])
+        });
+        let Some(asked) = *ASKED.lock().unwrap() else {
+            // A stage of the first prefetch held up past half a second by
+            // a loaded machine: no short wait, and nothing to ask.
+            worker.stop();
+            crate::testing::remove_dir_retry(&dir);
+            continue;
+        };
+        // A job sent within the short wait is not held by it.
+        assert!(asked - landed >= AFTER_A_STEP, "{:?}", asked - landed);
+        // The check answers after 5 s whatever happens, so a window held
+        // fails the test rather than hang it.
+        let answering = std::thread::spawn(|| {
+            let began = Instant::now();
+            while began.elapsed().as_secs() < 5 && !ANSWER.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            ANSWER.swap(true, Ordering::SeqCst)
+        });
+        worker.neighbors(
+            2,
+            Heading::steady(Side::Next),
+            vec![deep_at(&p[2], Side::Next, 1)],
+        );
+        let held = ANSWER.swap(true, Ordering::SeqCst);
+        answering.join().unwrap();
+        assert!(!held, "the window waited for the check");
+        until("the next frame made after the answer", &|| made(&names[2]));
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+        return;
+    }
+    panic!("the machine too loaded to say");
+}
 
 /// A slider moved on the open frame (the window's preview, which asks
 /// the worker for nothing) has a prefetch under way give way at its next

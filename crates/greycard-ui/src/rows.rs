@@ -78,7 +78,7 @@ pub(crate) fn from_disk(
     sidecars: Option<greycard_edit::Placement>,
     fresh: greycard_edit_io::on_disk::Fresh,
 ) -> Held {
-    from_disk_knowing(path, sidecars, fresh, Knows::NOTHING)
+    from_disk_knowing(path, sidecars, fresh, Ask::NOTHING)
 }
 
 /// File `file`, standing in from a row a pass has not read for its
@@ -99,23 +99,209 @@ pub(crate) fn lift_standing_in(st: &mut State, file: usize) {
     greycard_edit_io::on_disk::lift_unrecorded(&path, &mut st.sidecars[file], Lift::Known(start));
 }
 
-/// [`from_disk`] with what is known of the frame's capture lift and
-/// its camera's stars: its row's (`FromRow::knows`), so a frame whose
-/// row has them opens nothing.
+/// [`from_disk`] with what the frame's row asks of the read ([`Ask`]):
+/// what is known of its capture lift and its camera's stars, so a frame
+/// whose row has them opens nothing, and whether a `.gcd` not found is
+/// looked at again ([`look_again`]).
 pub(crate) fn from_disk_knowing(
     path: &std::path::Path,
     sidecars: Option<greycard_edit::Placement>,
     fresh: greycard_edit_io::on_disk::Fresh,
-    knows: Knows,
+    ask: Ask,
 ) -> Held {
-    greycard_library::held::from_disk_knowing(
+    let mut held = greycard_library::held::from_disk_knowing(
         path,
         sidecars,
         fresh,
         crate::panel::browser::header_shape,
-        knows,
+        ask.knows,
+    );
+    look_again(
+        std::slice::from_ref(&path.to_path_buf()),
+        std::slice::from_mut(&mut held),
+        &[ask.looks],
+    );
+    held
+}
+
+/// What a frame's row asks of a read of its sidecar.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Ask {
+    /// What the row knows of the frame's lift and its camera's stars
+    /// ([`FromRow::knows`]).
+    pub(crate) knows: Knows,
+    /// The row stands in with a `.gcd`, an edit, an export, or a version
+    /// on record ([`on_record`]): a `.gcd` not found is looked at again
+    /// ([`look_again`]).
+    pub(crate) looks: bool,
+}
+
+impl Ask {
+    /// Nothing known, nothing on record.
+    pub(crate) const NOTHING: Ask = Ask {
+        knows: Knows::NOTHING,
+        looks: false,
+    };
+
+    /// What `row` asks.
+    pub(crate) fn of(row: &FromRow) -> Ask {
+        Ask {
+            knows: row.knows(),
+            looks: on_record(row),
+        }
+    }
+}
+
+/// Whether `row` stands in with a `.gcd` (marks alone in it are the
+/// frame's), an edit, an export, or a version on record: a read that
+/// finds no `.gcd` then is not believed over it, unless it was surely
+/// deleted ([`take`]).
+fn on_record(row: &FromRow) -> bool {
+    !row.read && (row.gcd || row.edited || row.exported || !row.versions.is_empty())
+}
+
+/// The status line's words for a frame left alone, its `.gcd` not found
+/// where its row has one ([`take`]).
+pub(crate) fn missing_words(path: &Path) -> String {
+    tr!(
+        "{name}: sidecar missing, left alone",
+        name = file_name(path)
     )
 }
+
+/// [`missing_words`] for `n` frames: one by its name, more by their
+/// count.
+fn missing_words_for(st: &State, files: &[usize]) -> Option<String> {
+    match files {
+        [] => None,
+        [one] => st.files.get(*one).map(|p| missing_words(p)),
+        many => Some(tr!("{n} photo: sidecar missing, left alone"
+            | "{n} photos: sidecars missing, left alone" % many.len())),
+    }
+}
+
+/// The status line's words for those of `cells` whose files were left
+/// alone, their `.gcd` not found ([`missing_words`]); none when none
+/// were. What an action over a set says over its own report, the
+/// refusal being the word that matters.
+pub(crate) fn missing_said(st: &State, cells: &[usize]) -> Option<String> {
+    let mut files: Vec<usize> = Vec::new();
+    for &c in cells {
+        if let Some(f) = st.file_at(c)
+            && left_missing(st, f)
+            && !files.contains(&f)
+        {
+            files.push(f);
+        }
+    }
+    missing_words_for(st, &files)
+}
+
+/// Whether file `file`'s last read did not take for its `.gcd` not
+/// found ([`FromRow::missing`]).
+fn left_missing(st: &State, file: usize) -> bool {
+    st.from_row
+        .get(file)
+        .is_some_and(|r| r.unread.is_some() && r.missing)
+}
+
+/// Each of `held` (`paths`' reads) that found no `.gcd` where `looks`
+/// says its row has one on record, looked at again
+/// ([`Sidecar::surely_none_in`]) and marked `gone` when it was surely
+/// deleted; one whose places would not be looked at (`Sidecar::look`,
+/// a hidden folder locked) is a sidecar that could not be read, not one
+/// missing. Only on a local volume ([`local_volume`]): on a share the
+/// stat's "not found" and the save's own check read the same cached
+/// view, and the row's refusal stands. Each folder is listed once,
+/// whatever number of its frames are looked at, and the folders on the
+/// rayon pool. It asks the disk, as the read does, on the read's thread.
+fn look_again(paths: &[PathBuf], held: &mut [Held], looks: &[bool]) {
+    use rayon::prelude::*;
+    let mut folders: HashMap<&Path, Vec<usize>> = HashMap::new();
+    for (i, (path, h)) in paths.iter().zip(held.iter()).enumerate() {
+        if looks.get(i).copied().unwrap_or(false) && h.trouble == Some(Trouble::Missing) {
+            folders
+                .entry(path.parent().unwrap_or(Path::new(".")))
+                .or_default()
+                .push(i);
+        }
+    }
+    if folders.is_empty() {
+        return;
+    }
+    // Each frame: surely deleted (`Ok(true)`), or not (`Ok(false)`), or
+    // its sidecar's places would not be looked at (the error).
+    let found: Vec<(usize, Result<bool, String>)> = folders
+        .into_par_iter()
+        .flat_map_iter(|(folder, frames)| {
+            // A look that failed otherwise than "not there": a sidecar
+            // that could not be read, not one missing.
+            let (unlooked, frames): (Vec<_>, Vec<_>) = frames
+                .into_iter()
+                .map(|i| (i, Sidecar::look(&paths[i])))
+                .partition(|(_, look)| look.is_err());
+            let mut out: Vec<(usize, Result<bool, String>)> = unlooked
+                .into_iter()
+                .map(|(i, look)| {
+                    (
+                        i,
+                        Err(look.err().map(|e| e.to_string()).unwrap_or_default()),
+                    )
+                })
+                .collect();
+            if !local_volume(folder) {
+                tracing::info!(
+                    "{}: not on a local volume; {} sidecar(s) not found there are not taken \
+                     for deleted",
+                    folder.display(),
+                    frames.len()
+                );
+                return out;
+            }
+            let beside = greycard_edit::Listing::of(folder);
+            let hidden = greycard_edit::Listing::of(&folder.join(greycard_edit::SIDECAR_FOLDER));
+            out.extend(
+                frames
+                    .into_iter()
+                    .map(|(i, _)| (i, Ok(Sidecar::surely_none_in(&paths[i], &beside, &hidden)))),
+            );
+            out
+        })
+        .collect();
+    for (i, found) in found {
+        match found {
+            Ok(gone) => held[i].gone = gone,
+            Err(e) => held[i].trouble = Some(Trouble::Unreadable(e)),
+        }
+    }
+}
+
+/// Whether `folder` is on a local volume: its canonical form (a symbolic
+/// link or a junction into a share followed, `dunce::canonicalize`; one
+/// that will not resolve is not local) judged by the system's list of
+/// mounts alone (`mounts::not_to_peek`: the mount table on Linux,
+/// `getfsstat` on macOS, the path's form and `GetDriveTypeW` on Windows;
+/// anything it cannot tell is not local). In a test, a folder the test
+/// puts on a share ([`ON_A_SHARE`]) is not, by its canonical form.
+fn local_volume(folder: &Path) -> bool {
+    let Ok(folder) = dunce::canonicalize(folder) else {
+        return false;
+    };
+    #[cfg(test)]
+    if ON_A_SHARE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|d| folder.starts_with(d))
+    {
+        return false;
+    }
+    greycard_ui::mounts::not_to_peek(&folder).is_none()
+}
+
+/// The folders a test says are on a share, for [`local_volume`].
+#[cfg(test)]
+pub(crate) static ON_A_SHARE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// `sidecar`, about to become file `file`'s in place of what memory
 /// holds (another writer's copy, a join, a copy read before the lens
@@ -235,10 +421,11 @@ pub(crate) fn bring(
 
 /// Each of `paths` read from disk on the rayon pool, as [`bring`] reads
 /// a file with no row, with what its row knows of its lift and its
-/// camera's stars (`knows`, one a path: [`knows_of`]).
+/// camera's stars and whether a `.gcd` not found is looked at again
+/// (`knows`, one a path: [`knows_of`]).
 pub(crate) fn bring_knowing(
     paths: &[PathBuf],
-    knows: &[Knows],
+    knows: &[Ask],
     sidecars: Option<greycard_edit::Placement>,
     fresh: greycard_edit_io::on_disk::Fresh,
     read: Option<&AtomicUsize>,
@@ -246,16 +433,16 @@ pub(crate) fn bring_knowing(
 ) -> Vec<Held> {
     use rayon::prelude::*;
     debug_assert_eq!(paths.len(), knows.len());
-    paths
+    let mut held: Vec<Held> = paths
         .par_iter()
         .zip(knows.par_iter())
-        .map(|(path, knows)| {
+        .map(|(path, ask)| {
             let mut held = greycard_library::held::from_disk_knowing(
                 path,
                 sidecars,
                 fresh,
                 shape,
-                knows.clone(),
+                ask.knows.clone(),
             );
             hold_unreadable(&mut held, path);
             if let Some(read) = read {
@@ -263,13 +450,15 @@ pub(crate) fn bring_knowing(
             }
             held
         })
-        .collect()
+        .collect();
+    let looks: Vec<bool> = knows.iter().map(|a| a.looks).collect();
+    look_again(paths, &mut held, &looks);
+    held
 }
 
-/// What each of `paths`' rows knows of its frame's lift and its
-/// camera's stars ([`FromRow::knows`]); a path not in the list has none
-/// to say, and is read.
-pub(crate) fn knows_of(st: &State, paths: &[PathBuf]) -> Vec<Knows> {
+/// What each of `paths`' rows asks of its read ([`Ask::of`]); a path not
+/// in the list has nothing to say, and is read.
+pub(crate) fn knows_of(st: &State, paths: &[PathBuf]) -> Vec<Ask> {
     let at: HashMap<&Path, usize> = st
         .files
         .iter()
@@ -281,7 +470,7 @@ pub(crate) fn knows_of(st: &State, paths: &[PathBuf]) -> Vec<Knows> {
         .map(|p| {
             at.get(p.as_path())
                 .and_then(|&f| st.from_row.get(f))
-                .map_or(Knows::NOTHING, FromRow::knows)
+                .map_or(Ask::NOTHING, Ask::of)
         })
         .collect()
 }
@@ -424,27 +613,27 @@ pub(crate) fn refused(st: &State, c: usize, what: &str) -> Option<String> {
     }
     let name = file_name(st.path_at(c)?);
     let file = st.file_at(c)?;
-    Some(
-        if st.from_row.get(file).is_some_and(|r| r.unread.is_some()) {
-            tr!(
-                "{name}'s sidecar could not be read: {what}",
-                name = name,
-                what = what
-            )
-        } else if st.views.pick_pending.as_deref() == st.path_at(c).map(PathBuf::as_path) {
-            tr!(
-                "{name}'s sidecar is still being read: {what}",
-                name = name,
-                what = what
-            )
-        } else {
-            tr!(
-                "{name}'s sidecar did not come in: {what}",
-                name = name,
-                what = what
-            )
-        },
-    )
+    Some(if left_missing(st, file) {
+        missing_words(&st.files[file])
+    } else if st.from_row.get(file).is_some_and(|r| r.unread.is_some()) {
+        tr!(
+            "{name}'s sidecar could not be read: {what}",
+            name = name,
+            what = what
+        )
+    } else if st.views.pick_pending.as_deref() == st.path_at(c).map(PathBuf::as_path) {
+        tr!(
+            "{name}'s sidecar is still being read: {what}",
+            name = name,
+            what = what
+        )
+    } else {
+        tr!(
+            "{name}'s sidecar did not come in: {what}",
+            name = name,
+            what = what
+        )
+    })
 }
 
 /// What runs on the window's thread once a request's sidecars are in:
@@ -1176,7 +1365,7 @@ type QueuedRead = (
     u64,
     u64,
     Vec<PathBuf>,
-    Vec<Knows>,
+    Vec<Ask>,
     Option<greycard_edit::Placement>,
     greycard_edit_io::on_disk::Fresh,
 );
@@ -1623,12 +1812,12 @@ pub(crate) fn load_file(st: &mut State, app: &App, file: usize) -> bool {
         app.set_status(why.into());
         return false;
     }
-    let knows = st.from_row[file].knows();
+    let ask = Ask::of(&st.from_row[file]);
     let held = from_disk_knowing(
         &st.files[file],
         st.window.sidecars(),
         st.window.fresh(),
-        knows,
+        ask,
     );
     take(st, app, file, held)
 }
@@ -1638,8 +1827,8 @@ pub(crate) fn load_file(st: &mut State, app: &App, file: usize) -> bool {
 #[cfg(test)]
 pub(crate) fn reread_file(st: &mut State, app: &App, file: usize) -> bool {
     let path = st.files[file].clone();
-    let knows = st.from_row[file].knows();
-    let held = from_disk_knowing(&path, st.window.sidecars(), st.window.fresh(), knows);
+    let ask = Ask::of(&st.from_row[file]);
+    let held = from_disk_knowing(&path, st.window.sidecars(), st.window.fresh(), ask);
     retake_file(st, app, file, held)
 }
 
@@ -1674,6 +1863,9 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
     let mut to_read: Vec<usize> = Vec::new();
     let mut offline: Option<PathBuf> = None;
     let mut unread: Option<String> = None;
+    // Files left alone, their `.gcd` not found: said once, by their
+    // number when more than one, after the reads.
+    let mut missing: Vec<usize> = Vec::new();
     for &c in cells {
         let Some(file) = st.file_at(c) else {
             continue;
@@ -1682,6 +1874,10 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
             kept.push(c);
         } else if let Some(root) = offline_root(st, c) {
             offline.get_or_insert(root);
+        } else if left_missing(st, file) {
+            if !missing.contains(&file) {
+                missing.push(file);
+            }
         } else if let Some(why) = &st.from_row[file].unread {
             // A request's read just failed on it: left out, not read
             // again on the window's thread.
@@ -1709,12 +1905,12 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
         0 => {}
         1 => {
             let file = to_read[0];
-            let knows = st.from_row[file].knows();
+            let ask = Ask::of(&st.from_row[file]);
             let held = from_disk_knowing(
                 &st.files[file],
                 st.window.sidecars(),
                 st.window.fresh(),
-                knows,
+                ask,
             );
             if !take(st, app, file, held) {
                 failed.push(file);
@@ -1723,7 +1919,7 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
         n => {
             let started = std::time::Instant::now();
             let paths: Vec<PathBuf> = to_read.iter().map(|&f| st.files[f].clone()).collect();
-            let lifts: Vec<Knows> = to_read.iter().map(|&f| st.from_row[f].knows()).collect();
+            let lifts: Vec<Ask> = to_read.iter().map(|&f| Ask::of(&st.from_row[f])).collect();
             // The window waits on the pool: its mapped header read,
             // never a raw read whole; each frame's lift and stars its
             // row's.
@@ -1745,6 +1941,14 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
                 started.elapsed().as_secs_f64() * 1e3
             );
         }
+    }
+    for &file in &failed {
+        if left_missing(st, file) && !missing.contains(&file) {
+            missing.push(file);
+        }
+    }
+    if let Some(said) = missing_words_for(st, &missing) {
+        app.set_status(said.into());
     }
     // A sidecar that could not be read is left out: whatever the
     // caller would write, it would write over the frame's own. A
@@ -1782,35 +1986,54 @@ fn take(st: &mut State, app: &App, file: usize, held: Held) -> bool {
         sidecar,
         from_row,
         trouble,
+        gone,
         ..
     } = held;
-    let standing_in = st.from_row.get(file).is_some_and(|r| !r.read);
+    let recorded = st.from_row.get(file).is_some_and(on_record);
+    // A sidecar the row has on record, which the read looked at again
+    // and found surely deleted on a local volume (`look_again`): the row
+    // is stale, and the frame opens as new (issue 603). Nothing here asks
+    // the disk.
+    let deleted = recorded && trouble == Some(Trouble::Missing) && gone;
+    let missing = trouble == Some(Trouble::Missing) && recorded && !deleted;
     let why = match &trouble {
         Some(Trouble::Unreadable(e)) => Some(unreadable_words(&st.files[file], e)),
-        Some(Trouble::Missing)
-            if standing_in
-                && (st.from_row[file].edited
-                    || st.from_row[file].exported
-                    || !st.from_row[file].versions.is_empty()) =>
-        {
+        Some(Trouble::Missing) if missing => {
             // A version, edited or not, is data the default must not go
             // over: its cell would go at the next turn, and the next save
-            // would write a sidecar without it over the real one.
-            Some(tr!(
-                "{}'s sidecar was not found, though the library has an edit, an \
-                 export or a version of it on record; nothing is written over it",
-                file_name(&st.files[file])
-            ))
+            // would write a sidecar without it over the real one. Marks
+            // alone in a `.gcd` are the frame's too.
+            tracing::warn!(
+                "{}: its sidecar was not found, though the library has a sidecar, an edit, \
+                 an export or a version of it on record; nothing is written over it",
+                st.files[file].display()
+            );
+            Some(missing_words(&st.files[file]))
         }
         _ => None,
     };
+    if deleted {
+        tracing::info!(
+            "{}: its sidecar is gone, though the library had a sidecar, an edit, an export \
+             or a version of it on record; opened as a new frame",
+            file_name(&st.files[file])
+        );
+        // The row brought up to date, its marks and versions with it.
+        if let Some(indexer) = &st.views.index {
+            indexer.file(st.files[file].clone());
+        }
+    }
     if let Some(why) = why {
-        tracing::warn!("{why}");
+        // The missing case said its detail above.
+        if !missing {
+            tracing::warn!("{why}");
+        }
         app.set_status(why.clone().into());
         // A loaded frame read again (another writer's file) is held
         // too, keeping what it held.
         st.from_row[file].read = false;
         st.from_row[file].unread = Some(why);
+        st.from_row[file].missing = missing;
         return false;
     }
     st.sidecars[file] = sidecar;
@@ -3069,6 +3292,7 @@ mod camera_frames {
             start: None,
             camera_stars: None,
             camera_words: None,
+            gcd: false,
         }
     }
 

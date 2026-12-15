@@ -123,7 +123,6 @@ fn vng_rgb_at(x: i32, y: i32) -> vec3<f32> {
     if fc4(0, y) == 2u || fc4(1, y) == 2u {
         row_color = 2u;
     }
-    let other_color = 2u - row_color;
     let g = plane_c[at(x, y)];
     var own: f32;
     var other: f32;
@@ -145,11 +144,12 @@ fn vng_rgb_at(x: i32, y: i32) -> vec3<f32> {
         own = max(h, 0.0);
         other = max(v, 0.0);
     }
-    var px = vec3<f32>(0.0);
-    px[row_color] = min(own, params.ceiling);
-    px[1] = min(g, params.ceiling);
-    px[other_color] = min(other, params.ceiling);
-    return px;
+    // By a select, not `px[row_color]`: FXC cannot index a vector to
+    // write it outside a counted loop (issue 600).
+    let mine = min(own, params.ceiling);
+    let theirs = min(other, params.ceiling);
+    let red = row_color == 0u;
+    return vec3<f32>(select(theirs, mine, red), min(g, params.ceiling), select(mine, theirs, red));
 }
 
 // Writes VNG4 RGB into `rgb`, or blends it into the detail demosaic in `rgb`

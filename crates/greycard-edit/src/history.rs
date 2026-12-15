@@ -190,18 +190,47 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
             "Grain".to_string()
         });
     }
-    if b.effects != a.effects {
-        out.push(if b.effects.enabled != a.effects.enabled {
-            switched("Effects", a.effects.enabled)
-        } else {
-            "Effects".to_string()
-        });
+    let (x, y) = (&b.effects, &a.effects);
+    for (name, moved, was, now) in [
+        (
+            "Bloom",
+            x.bloom != y.bloom,
+            x.bloom.enabled,
+            y.bloom.enabled,
+        ),
+        (
+            "Halation",
+            x.halation != y.halation,
+            x.halation.enabled,
+            y.halation.enabled,
+        ),
+        (
+            "Diffusion",
+            x.diffusion != y.diffusion,
+            x.diffusion.enabled,
+            y.diffusion.enabled,
+        ),
+    ] {
+        if moved {
+            out.push(if was != now {
+                switched(name, now)
+            } else {
+                name.to_string()
+            });
+        }
     }
     if b.lens_blur != a.lens_blur {
         out.push(if b.lens_blur.enabled != a.lens_blur.enabled {
             switched("Lens blur", a.lens_blur.enabled)
         } else {
             "Lens blur".to_string()
+        });
+    }
+    if b.film != a.film {
+        out.push(if b.film.enabled != a.film.enabled {
+            switched("Film", a.film.enabled)
+        } else {
+            "Film".to_string()
         });
     }
     if b.demosaic != a.demosaic {
@@ -980,16 +1009,28 @@ mod tests {
         assert!(describe(&base, &e, &[]).starts_with("Grain o"));
         let mut e = base.clone();
         e.effects.halation.amount = 0.4;
-        assert_eq!(describe(&base, &e, &[]), "Effects");
+        assert_eq!(describe(&base, &e, &[]), "Halation");
         let mut off = e.clone();
-        off.effects.enabled = false;
-        assert_eq!(describe(&e, &off, &[]), "Effects off");
+        off.effects.halation.enabled = false;
+        assert_eq!(describe(&e, &off, &[]), "Halation off");
+        let mut off = e.clone();
+        off.effects.bloom.enabled = false;
+        assert_eq!(describe(&e, &off, &[]), "Bloom off");
+        let mut e = base.clone();
+        e.effects.diffusion.radius = 0.02;
+        assert_eq!(describe(&base, &e, &[]), "Diffusion");
         let mut e = base.clone();
         e.lens_blur.enabled = true;
         assert_eq!(describe(&base, &e, &[]), "Lens blur on");
         let mut moved = e.clone();
         moved.lens_blur.focus = Some(0.4);
         assert_eq!(describe(&e, &moved, &[]), "Lens blur");
+        let mut e = base.clone();
+        e.film.enabled = true;
+        assert_eq!(describe(&base, &e, &[]), "Film on");
+        let mut moved = e.clone();
+        moved.film.exposure = 0.5;
+        assert_eq!(describe(&e, &moved, &[]), "Film");
         let mut e = base.clone();
         e.output_sharpen.amount = 0.6;
         assert_eq!(describe(&base, &e, &[]), "Output sharpen 60%");

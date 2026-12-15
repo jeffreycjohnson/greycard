@@ -4,6 +4,7 @@
 // the window, as the frame menu is; the names say where they were
 // clicked and the window opens it there.
 
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, MenuFit } from "../theme.slint";
 import { RecentFolder } from "../structs.slint";
 
@@ -112,8 +113,8 @@ export component FolderName inherits Rectangle {
     }
 }
 
-// The list, placed where the name was clicked. Zero-sized and never
-// enabled itself, so it takes no click of its own.
+// The list, placed where the name was clicked. Zero-sized, and the
+// menu draws nothing until it opens, so it takes no click of its own.
 export component RecentMenu inherits Rectangle {
     in property <[RecentFolder]> folders;
     /// A folder chosen, by its path.
@@ -123,28 +124,25 @@ export component RecentMenu inherits Rectangle {
 
     /// Open the list at (x, y), the window's logical pixels.
     public function open(x: length, y: length) {
-        area.show({ x: x - self.absolute-position.x, y: y - self.absolute-position.y });
+        area.open(x - self.absolute-position.x, y - self.absolute-position.y);
     }
 
-    area := ContextMenuArea {
-        enabled: false;
-        Menu {
-            MenuItem {
-                title: @tr("Recently opened");
-                enabled: false;
-            }
-            MenuSeparator { }
-            if root.folders.length == 0: MenuItem {
-                title: @tr("No folders yet");
-                enabled: false;
-            }
-            // Beside the heading and its separator.
-            for i in min(root.folders.length, MenuFit.rows(2)): MenuItem {
-                title: root.folders[i].title;
-                checkable: true;
-                checked: root.folders[i].open;
-                activated => { root.chosen(root.folders[i].path); }
-            }
+    area := PopMenu {
+        PopItem {
+            text: @tr("Recently opened");
+            enabled: false;
+        }
+        PopLine { }
+        if root.folders.length == 0: PopItem {
+            text: @tr("No folders yet");
+            enabled: false;
+        }
+        // Beside the heading and its separator.
+        for i in min(root.folders.length, MenuFit.rows(2)): PopItem {
+            text: root.folders[i].title;
+            checkable: true;
+            checked: root.folders[i].open;
+            activated => { root.chosen(root.folders[i].path); }
         }
     }
 }

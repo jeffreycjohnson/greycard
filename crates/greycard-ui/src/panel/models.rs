@@ -409,6 +409,7 @@ pub(crate) fn show(st: &mut State, app: &App) {
     app.set_models_folder_chosen(st.develop.store.as_ref().is_some_and(|s| s.chosen()));
     app.set_models_folder_free(folder_free(st));
     app.set_models_move_offer(st.sheets.models.move_offer.is_some());
+    crate::panel::film_data::show(st, app);
 }
 
 #[cfg(test)]

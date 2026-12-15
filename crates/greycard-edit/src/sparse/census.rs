@@ -102,6 +102,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("effects", 19, "{}"),
     ("lens_blur", 20, "{}"),
     ("enum lens_blur::Shape::Round", 20, "variant"),
+    ("film", 21, "{}"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -443,6 +444,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         grain => grain_tree,
         effects => effects_tree,
         lens_blur => lens_blur_tree,
+        film => film_tree,
         demosaic => en_of(demosaic_enum),
         highlight_fill,
         camera => camera_tree,
@@ -723,7 +725,6 @@ fn grain_tree(g: &Grain) -> Value {
 
 fn effects_tree(e: &Effects) -> Value {
     take!(e, Effects {
-        enabled,
         bloom => bloom_tree,
         halation => halation_tree,
         diffusion => diffusion_tree,
@@ -741,6 +742,21 @@ fn lens_blur_tree(b: &crate::LensBlur) -> Value {
     })
 }
 
+fn film_tree(f: &crate::Film) -> Value {
+    take!(
+        f,
+        crate::Film {
+            enabled,
+            negative,
+            paper,
+            base,
+            exposure,
+            halation,
+            grain,
+        }
+    )
+}
+
 fn lens_blur_shape_enum() -> Enum<crate::lens_blur::Shape> {
     use crate::lens_blur::Shape;
     variants!("lens_blur::Shape", Shape {
@@ -752,6 +768,7 @@ fn bloom_tree(b: &crate::effects::Bloom) -> Value {
     take!(
         b,
         crate::effects::Bloom {
+            enabled,
             amount,
             radius,
             threshold,
@@ -763,6 +780,7 @@ fn halation_tree(h: &crate::effects::Halation) -> Value {
     take!(
         h,
         crate::effects::Halation {
+            enabled,
             amount,
             radius,
             threshold,
@@ -772,7 +790,14 @@ fn halation_tree(h: &crate::effects::Halation) -> Value {
 }
 
 fn diffusion_tree(d: &crate::effects::Diffusion) -> Value {
-    take!(d, crate::effects::Diffusion { amount, radius })
+    take!(
+        d,
+        crate::effects::Diffusion {
+            enabled,
+            amount,
+            radius
+        }
+    )
 }
 
 fn camera_tree(c: &Camera) -> Value {
@@ -1019,19 +1044,21 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.vignette.place = crate::vignette::Place::Display;
     e.grain.roughness = 0.8;
     e.effects = Effects {
-        enabled: false,
         bloom: crate::effects::Bloom {
+            enabled: false,
             amount: 0.3,
             radius: 0.2,
             threshold: 0.6,
         },
         halation: crate::effects::Halation {
+            enabled: false,
             amount: 0.4,
             radius: 0.005,
             threshold: -2.0,
             hue: 20.0,
         },
         diffusion: crate::effects::Diffusion {
+            enabled: false,
             amount: 0.5,
             radius: 0.7,
         },
@@ -1043,6 +1070,15 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         range: 0.2,
         boost: 0.6,
         shape: crate::lens_blur::Shape::Round,
+    };
+    e.film = crate::Film {
+        enabled: true,
+        negative: "kodak_portra_400".into(),
+        paper: "kodak_portra_endura".into(),
+        base: Some(-0.5),
+        exposure: 0.25,
+        halation: false,
+        grain: false,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.lut = LutChoice::Named("A look".into());
@@ -1946,6 +1982,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.past_edge = false;
         e.effects = Effects::default();
         e.lens_blur = Default::default();
+        e.film = Default::default();
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");

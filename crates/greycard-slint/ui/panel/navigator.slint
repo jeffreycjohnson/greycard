@@ -3,9 +3,64 @@
 
 import { Theme } from "../theme.slint";
 import { Section } from "../controls.slint";
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
+
+component NavChoice inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> menu: true;
+    callback clicked();
+    callback chevron();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    horizontal-stretch: 1;
+    height: Theme.control-height - 6px;
+    border-radius: Theme.radius-sm;
+    background: root.on ? Theme.raised : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Theme.quick; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: Theme.space-1;
+        padding-right: Theme.space-1;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            accessible-role: none;
+            text: root.text;
+            color: root.on || ta.has-hover ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-xs;
+            font-weight: root.on ? Theme.weight-medium : Theme.weight-regular;
+            vertical-alignment: center;
+        }
+        if root.menu: chevron-box := Rectangle {
+            width: 18px;
+            height: parent.height;
+            border-radius: Theme.radius-sm;
+            background: chevron-ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: Theme.quick; }
+            Image {
+                source: @image-url("../icons/chevron-down.svg");
+                colorize: chevron-ta.has-hover ? Theme.text : Theme.text-muted;
+                width: 10px;
+                height: 10px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+            chevron-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.chevron(); }
+            }
+        }
+    }
+}
 
 export component NavigatorSection inherits Section {
-    in property <string> zoom-text;
     in-out property <bool> collapsed-navigator;
     in property <image> navigator;
     in property <bool> nav-partial;
@@ -13,28 +68,131 @@ export component NavigatorSection inherits Section {
     in property <float> nav-top;
     in property <float> nav-width;
     in property <float> nav-height;
+    in property <bool> crop-preview: false;
+    in property <float> crop-x: 0;
+    in property <float> crop-y: 0;
+    in property <float> crop-w: 1;
+    in property <float> crop-h: 1;
     // A frame is chosen, so its picture is here or on its way: the
     // box holds its place while there is none yet.
     in property <bool> reserve;
     callback navigate(float, float);
     callback focus-keys();
+    callback fit-asked();
+    callback fill-asked();
+    callback level-asked(float);
+    callback menu-done();
+    in-out property <bool> levels-shown: false;
+    in property <string> zoom-mode: "fit";
+    in property <float> zoom-level: 1;
+    in-out property <string> fit-pref: "fit";
+    in-out property <float> user-level: 1.0 / 3;
+    changed zoom-level => {
+        if (root.zoom-mode == "custom") { root.user-level = root.zoom-level; }
+    }
+    callback zoom-at(float, float, float);
+    function apply-fit() {
+        if (root.fit-pref == "fill") { root.fill-asked(); } else { root.fit-asked(); }
+    }
 
     title: @tr("NAVIGATOR");
     icon: @image-url("../icons/maximize.svg");
-    note: root.zoom-text;
     collapsed <=> root.collapsed-navigator;
-    empty: root.navigator.width <= 0 && !root.reserve;
+    empty: false;
+    zoom-row := HorizontalLayout {
+        spacing: Theme.space-1;
+        fit-button := NavChoice {
+            text: root.fit-pref == "fill" ? @tr("zoom" => "FILL") : @tr("zoom" => "FIT");
+            on: root.zoom-mode == root.fit-pref;
+            clicked => { root.focus-keys(); root.apply-fit(); }
+            chevron => { root.focus-keys(); fits.open(0, self.height); }
+            fits := PopMenu {
+                PopItem {
+                    text: @tr("zoom" => "Fit");
+                    checkable: true;
+                    checked: root.zoom-mode == "fit";
+                    activated => { root.fit-pref = "fit"; root.apply-fit(); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("zoom" => "Fill");
+                    checkable: true;
+                    checked: root.zoom-mode == "fill";
+                    activated => { root.fit-pref = "fill"; root.apply-fit(); root.menu-done(); }
+                }
+            }
+        }
+        one-button := NavChoice {
+            text: "100%";
+            on: root.zoom-mode == "100";
+            menu: false;
+            clicked => { root.focus-keys(); root.level-asked(1); }
+        }
+        levels-button := NavChoice {
+            text: round(root.user-level * 1000) / 10 + "%";
+            on: root.zoom-mode == "custom";
+            clicked => { root.focus-keys(); root.level-asked(root.user-level); }
+            chevron => { root.focus-keys(); levels.open(0, self.height); }
+            property <bool> asked: root.levels-shown;
+            changed asked => {
+                if (self.asked) {
+                    root.levels-shown = false;
+                    root.focus-keys();
+                    levels.open(0, self.height);
+                }
+            }
+            levels := PopMenu {
+                for z in [{ level: 1.0 / 16, title: "6%" }, { level: 0.125, title: "12%" },
+                          { level: 0.25, title: "25%" }, { level: 1.0 / 3, title: "33%" },
+                          { level: 0.5, title: "50%" }, { level: 2.0 / 3, title: "66%" }]: PopItem {
+                    text: z.title;
+                    checkable: true;
+                    checked: root.zoom-mode == "custom" && abs(root.user-level - z.level) < 0.001;
+                    activated => { root.user-level = z.level; root.level-asked(z.level); root.menu-done(); }
+                }
+                PopLine { }
+                PopItem {
+                    text: "100%";
+                    checkable: true;
+                    checked: root.zoom-mode == "100";
+                    activated => { root.level-asked(1); root.menu-done(); }
+                }
+                PopLine { }
+                for z in [{ level: 2, title: "200%" }, { level: 3, title: "300%" },
+                          { level: 4, title: "400%" }, { level: 8, title: "800%" },
+                          { level: 16, title: "1600%" }]: PopItem {
+                    text: z.title;
+                    checkable: true;
+                    checked: root.zoom-mode == "custom" && abs(root.user-level - z.level) < 0.001;
+                    activated => { root.user-level = z.level; root.level-asked(z.level); root.menu-done(); }
+                }
+            }
+        }
+    }
     // One height, the pane's width at 3:2 but never past a 3:2 box
-    // 260 px wide, whatever the frame's shape and while it is on its
+    // 300 px wide, whatever the frame's shape and while it is on its
     // way: a frame loading, or a portrait after a landscape, moves
     // nothing below, and a wide pane keeps its height for the lists.
     // The frame is fitted inside and centered, so a panorama still
-    // takes the whole width. With nothing chosen, and in Cull, the
-    // header alone.
+    // takes the whole width. With nothing chosen, the header and its
+    // zooms alone.
     if root.navigator.width > 0 || root.reserve: held := Rectangle {
         property <bool> has: root.navigator.width > 0;
-        property <float> aspect: self.has ? root.navigator.width / max(1, root.navigator.height) : 1.5;
-        height: min(self.width, 260px) / 1.5;
+        property <int> clip-x: root.crop-preview ? floor(root.crop-x * root.navigator.width) : 0;
+        property <int> clip-y: root.crop-preview ? floor(root.crop-y * root.navigator.height) : 0;
+        property <int> clip-w: root.crop-preview
+            ? max(1, min(root.navigator.width - self.clip-x, ceil(root.crop-w * root.navigator.width)))
+            : root.navigator.width;
+        property <int> clip-h: root.crop-preview
+            ? max(1, min(root.navigator.height - self.clip-y, ceil(root.crop-h * root.navigator.height)))
+            : root.navigator.height;
+        property <float> aspect: self.has ? self.clip-w / max(1, self.clip-h) : 1.5;
+        pure function frame-x(at: float) -> float {
+            (self.clip-x + at * self.clip-w) / max(1, root.navigator.width)
+        }
+        pure function frame-y(at: float) -> float {
+            (self.clip-y + at * self.clip-h) / max(1, root.navigator.height)
+        }
+        height: min(self.width, 300px) / 1.5;
         property <length> shown-w: min(self.width, self.height * self.aspect);
         property <length> shown-h: self.shown-w / self.aspect;
         clip: true;
@@ -46,6 +204,10 @@ export component NavigatorSection inherits Section {
             height: parent.shown-h;
             Image {
                 source: root.navigator;
+                source-clip-x: held.clip-x;
+                source-clip-y: held.clip-y;
+                source-clip-width: held.clip-w;
+                source-clip-height: held.clip-h;
                 width: 100%;
                 height: 100%;
                 image-fit: fill;
@@ -59,21 +221,35 @@ export component NavigatorSection inherits Section {
                 y: root.nav-top * parent.height;
                 width: root.nav-width * parent.width;
                 height: root.nav-height * parent.height;
-                border-width: root.nav-partial ? 1px : 0px;
+                // Hidden during crop preview since the box uses full-frame coordinates.
+                border-width: root.nav-partial && !root.crop-preview ? 1px : 0px;
                 border-color: Theme.over-text;
-                background: root.nav-partial ? #ffffff1a : transparent;
+                background: root.nav-partial && !root.crop-preview ? #ffffff1a : transparent;
             }
             TouchArea {
+                // Require both presses to occur while zoomed so zooming in
+                // then immediately panning does not trigger a reset.
+                property <bool> before-zoomed;
+                property <bool> now-zoomed;
                 mouse-cursor: pointer;
                 pointer-event(e) => {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        self.before-zoomed = self.now-zoomed;
+                        self.now-zoomed = root.zoom-mode != "fit" && root.zoom-mode != "fill";
                         root.focus-keys();
-                        root.navigate(self.mouse-x / self.width, self.mouse-y / self.height);
+                        if (root.zoom-mode == "fit" || root.zoom-mode == "fill") {
+                            root.zoom-at(held.frame-x(self.mouse-x / self.width), held.frame-y(self.mouse-y / self.height), root.user-level);
+                        } else {
+                            root.navigate(held.frame-x(self.mouse-x / self.width), held.frame-y(self.mouse-y / self.height));
+                        }
                     }
+                }
+                double-clicked => {
+                    if (self.before-zoomed && self.now-zoomed) { root.apply-fit(); }
                 }
                 moved => {
                     if (self.pressed) {
-                        root.navigate(self.mouse-x / self.width, self.mouse-y / self.height);
+                        root.navigate(held.frame-x(self.mouse-x / self.width), held.frame-y(self.mouse-y / self.height));
                     }
                 }
             }

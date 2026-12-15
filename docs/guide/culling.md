@@ -50,7 +50,7 @@ one on a version and every cell of that file follows.
 
 When a second camera's clock was off, its frames sort in the wrong
 place among the first camera's. Select every frame from that camera
-(the **Camera** chip in the [filter](library.md#chips) does it in one
+(the **Camera** column in the [filter](library.md#metadata) does it in one
 click), right-click one, and choose **Shift capture time...**. Type
 the difference, such as `+0:05:00` for a clock five minutes slow, or
 `5m`, `-1h`, `30s`; or switch to **Set this frame to** and type the
@@ -65,10 +65,10 @@ An export's EXIF carries the shifted time, and so does the `.xmp`
 with **Write XMP sidecars** on. Ctrl+Z takes a shift back, as it does
 a rating.
 
-Sorting and the Day chips need the library index, so they follow a
+Sorting and the Date column need the library index, so they follow a
 shift for frames under one of your
 [roots](library.md#roots-your-library): there a list sorted by capture
-time puts the frames in their new places, and the Day chips count
+time puts the frames in their new places, and the Date column counts
 them on their new day. Frames the index does not hold keep their
 place.
 
@@ -122,7 +122,7 @@ are written into the frame's [exports](export.md#metadata) too.
 
 Keywords and the title are saved in the `.gcd`, and with **Write XMP
 sidecars** on they go into the XMP as well. The filter's **Keyword**
-chips and its `keyword:` term find the words you add.
+column and its `keyword:` term find the words you add.
 
 ## Culling mode
 
@@ -157,6 +157,10 @@ over a shoot you have edited. Each frame takes a moment to develop, as
 in Develop, and the camera's JPEG stands in until it does. greycard
 remembers the switch.
 
+The scopes at the top of the panel read whichever picture is on
+screen, so they stay in place as you switch
+([The histogram and the scopes](scopes-and-color.md#the-histogram-and-the-scopes)).
+
 Compare (**V**, and the **Compare** buttons) is the camera JPEG's
 alone, and is not offered while Developed is on: switch back to
 **Camera JPEG** to compare frames side by side.
@@ -174,12 +178,21 @@ They fill in once greycard has indexed the folder.
   does the same at 3:1. At 1:1 you always
   see the camera's full JPEG, even on an edited frame, and in compare
   every frame shows its own, versions of one frame excepted.
+- On the camera's JPEG the zoom stays as you move between frames, and
+  a frame of another size opens centered; **Developed** opens each
+  frame fitted. With **Settings > Interface > Keep the zoom between
+  frames** on, both keep the zoom, on the same spot of a frame of any
+  size, or where you left it on a frame you zoomed or panned on
+  earlier.
 - **Shift+J** paints the sharpest parts of each frame green, to see
   at a glance where the focus landed
   ([Focus peaking](scopes-and-color.md#focus-peaking)).
 - **V** cycles through comparing 1, 2 or 4 frames side by side. The
   **Compare** buttons (**1**, **2**, **4**) do the same. Click a frame
   in the compare view to choose it.
+- **C**, or the pin beside the **Compare** buttons, keeps the open
+  frame on the left while you go through the others beside it
+  ([Keeping one frame](#keeping-one-frame)).
 - **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo your rating, flag, and
   label changes from this session. They don't touch any edit. In
   the library the same keys take back a rating, flag, or label too
@@ -198,6 +211,30 @@ They fill in once greycard has indexed the folder.
 A word over the picture confirms each key, such as the new rating.
 When the key makes the frame fall outside the filter, the word says
 so too ("No stars; hidden by the filter").
+
+### Keeping one frame
+
+To find the best of a burst, keep the best so far in place and go
+through the rest beside it. Press **C**, or click the pin beside the
+**Compare** buttons: the open frame goes to the left, marked **Kept**,
+and compare goes to two frames if it was not there already. Then:
+
+- **← →** change only the frame on the right, through the frames the
+  filter shows.
+- **↓** swaps the two.
+- **↑** keeps the frame on the right in place of the left one, and
+  brings in the next. At the last frame the one it replaces comes in
+  beside it.
+
+The frame on the right is the open one, so ratings, flags, labels,
+and **Move on** are its own. To rate the kept frame, click it: it stays
+on the left, and the next arrow goes back to the frames on the right.
+**Space** and **Z** zoom both to the same spot, and the status line
+names the kept frame.
+
+**C** or the pin again lets the frame go, and compare goes back to
+frames next to each other. So do **V**, the **1** and **4** buttons,
+leaving Cull, and a filter that hides the kept frame.
 
 ### Comparing versions
 
@@ -231,8 +268,9 @@ that aren't reachable right now, or are slow to read.
   wrong way up. The **[** and **]** keys do the same, in culling, the
   grid, and the loupe, unless a brush or a repair tool is in hand,
   when they size it. In culling nothing is developed.
-- **Show** filters the folder by rating, flag, label or words, the
-  same filter as the grid's header. See [the library](library.md).
+- **Show** is the filter, the same one as the grid's header: its
+  **Text**, **Attribute**, and **Metadata** sections stacked to fit the
+  panel. See [the filter](library.md#the-filter).
 - **Move on after a rating, flag or label** steps to the next frame
   after each key, so rating a shoot is one key a frame. It is off
   until you turn it on, and acts only when one frame is selected. It
@@ -320,6 +358,10 @@ top, until you open it.
   you are looking at, frames taken up to two seconds apart that look
   alike, and stacks each one, closed, with its sharpest frame on top,
   by the same focus score the Sort menu's **Focus** sorts by.
+  A focus bracket from an Olympus or OM System camera is stacked by
+  the shot numbers the camera wrote, however far apart its frames
+  were taken and however much they differ, in shot order with the
+  first shot on top.
   Frames already in a stack are left as they are. The first time it
   reads each frame's embedded preview, which takes about a minute for
   a card of raws, longer for Fuji's large previews; the index keeps

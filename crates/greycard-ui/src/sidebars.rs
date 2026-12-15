@@ -81,6 +81,22 @@ pub(crate) const DEVELOP_TOOLS: &[Entry] = &[
         action: "remove",
         icon: icon!("eraser.svg"),
     },
+    Entry {
+        id: "effects",
+        // Tool strip: Vignette, Grain, Bloom, Halation, Diffusion, and Lens blur
+        name: || tr!("Effects"),
+        action: "effects",
+        icon: icon!("sparkles.svg"),
+    },
+    // Drawn only where the film's data is and the frame is a raw
+    // (`film-shown`); its place here and in the dots stays.
+    Entry {
+        id: "film",
+        // Tool strip: the film simulation, a negative printed on a paper
+        name: || tr!("Film"),
+        action: "film",
+        icon: icon!("film.svg"),
+    },
 ];
 
 /// Library's right tool strip: Info, which shows METADATA beside the grid.
@@ -122,18 +138,31 @@ fn model(entries: &[Entry]) -> ModelRc<SidebarEntry> {
 }
 
 /// Return which Develop tools have non-default edits, in [`DEVELOP_TOOLS`] order:
-/// Crop checks geometry, Masks checks adjustments, Retouch checks patches, and
-/// Edit checks the remaining fields via [`greycard_library::is_default_edit`].
+/// Crop checks geometry, Masks checks adjustments, Retouch checks patches,
+/// Effects checks its sections' fields (every raw and picture default has
+/// them at theirs), Film whether the film is on, and Edit checks the
+/// remaining fields via
+/// [`greycard_library::is_default_edit`].
 pub(crate) fn tool_dots(
     edit: &greycard_edit::Edit,
     path: &std::path::Path,
     iso: Option<Option<u32>>,
 ) -> Vec<bool> {
+    let plain = greycard_edit::Edit::default();
+    let effects = edit.vignette != plain.vignette
+        || edit.grain != plain.grain
+        || edit.effects != plain.effects
+        || edit.lens_blur != plain.lens_blur;
     let rest = || {
         let mut rest = edit.clone();
         rest.geometry = Default::default();
         rest.adjustments.clear();
         rest.retouch.patches.clear();
+        rest.vignette = plain.vignette;
+        rest.grain = plain.grain;
+        rest.effects = plain.effects;
+        rest.lens_blur = plain.lens_blur;
+        rest.film = plain.film.clone();
         !greycard_library::is_default_edit(&rest, path, iso)
     };
     DEVELOP_TOOLS
@@ -142,6 +171,8 @@ pub(crate) fn tool_dots(
             "crop" => edit.geometry != Default::default(),
             "masks" => !edit.adjustments.is_empty(),
             "remove" => !edit.retouch.patches.is_empty(),
+            "effects" => effects,
+            "film" => edit.film.enabled,
             _ => rest(),
         })
         .collect()
@@ -240,11 +271,11 @@ mod tests {
         let (at, size) = crate::testing::by_id(&app, "App::develop-card");
         crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         assert!(app.get_info_expanded(), "a click opens the card");
-        let remove_y = icon("remove").absolute_position().y;
+        let effects_y = icon("effects").absolute_position().y;
         let info_y = icon("info").absolute_position().y;
         assert!(
-            info_y > remove_y + 100.0,
-            "info sits at bottom of right strip: {info_y} vs {remove_y}"
+            info_y > effects_y + 100.0,
+            "info sits at bottom of right strip: {info_y} vs {effects_y}"
         );
         icon("edit").invoke_accessible_default_action();
         crate::testing::settle(&app);
@@ -253,6 +284,19 @@ mod tests {
         // H is Retouch, as Q is; I is Info, and again puts it away.
         crate::testing::press(&app, "h");
         assert_eq!(app.get_tool_lit(), "remove");
+        // Shift+E is Effects, after Retouch on the strip; its icon too.
+        crate::testing::press_shift(&app, "E");
+        assert_eq!(app.get_panel_tab(), "Effects");
+        assert_eq!(app.get_tool_lit(), "effects");
+        crate::testing::press_shift(&app, "E");
+        assert!(app.get_right_hidden(), "Shift+E again hides the panel");
+        icon("effects").invoke_accessible_default_action();
+        assert!(!app.get_right_hidden());
+        assert_eq!(app.get_panel_tab(), "Effects");
+        assert!(
+            icon("effects").absolute_position().y > icon("remove").absolute_position().y,
+            "Effects under Retouch"
+        );
         crate::testing::press(&app, "i");
         assert_eq!(app.get_tool_lit(), "info");
         crate::testing::press(&app, "i");
@@ -430,6 +474,96 @@ mod tests {
         assert_eq!(read["library"], [true, true]);
     }
 
+    /// At the window's least size Develop's right strip still holds
+    /// its five tools and Info at its foot, apart, all in the window
+    /// (670 by 531 when this was written).
+    #[test]
+    fn the_develop_strip_fits_at_the_least_window() {
+        use slint::ComponentHandle;
+        let app = crate::testing::window(3);
+        let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+        app.invoke_select(0);
+        crate::testing::settle(&app);
+        let (w, h) = (app.get_least_width(), app.get_least_height());
+        app.window().set_size(slint::LogicalSize::new(w, h));
+        crate::testing::settle(&app);
+        let icon = |id: &str| {
+            let e = crate::testing::keyed(&app, "StripIcon::root", id)
+                .unwrap_or_else(|| panic!("the {id} icon"));
+            (e.absolute_position().y, e.size().height)
+        };
+        let (effects, size) = icon("effects");
+        let (info, _) = icon("info");
+        assert!(info >= effects + size, "Info under Effects at {h}");
+        assert!(info + size <= h, "Info in the window at {h}");
+    }
+
+    /// The Effects tab for the owner's eye, drawn by Slint's software
+    /// renderer: its sections at their defaults, Bloom and Halation in
+    /// use with Diffusion switched off and the tool's dot lit, every
+    /// section folded, and the Edit tab after the move. Run with
+    /// `GREYCARD_EFFECTS_CAPTURES=DIR` and `--ignored`.
+    #[test]
+    #[ignore]
+    fn capture_the_effects_tab() {
+        use slint::ComponentHandle;
+        let Some(dir) = std::env::var_os("GREYCARD_EFFECTS_CAPTURES") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::testing::drawing_backend();
+        let app = crate::testing::window(3);
+        crate::panel::order::install(&app);
+        let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+        app.invoke_select(0);
+        let shot = |app: &App, name: &str, h: f32| {
+            app.window().set_size(slint::LogicalSize::new(1600.0, h));
+            app.set_panel_scroll(0.0);
+            for _ in 0..8 {
+                i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(200));
+                crate::testing::settle(app);
+            }
+            let s = app.window().take_snapshot().expect("a drawing backend");
+            image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec())
+                .unwrap()
+                .save(dir.join(format!("{name}.png")))
+                .unwrap();
+        };
+        let folds = |folded: bool| {
+            for (_, _, set) in crate::panel::edit::FOLDS {
+                set(&app, folded);
+            }
+        };
+        folds(false);
+        app.set_panel_tab("Effects".into());
+        shot(&app, "1-effects-defaults", 1000.0);
+        shot(&app, "1-effects-defaults-whole", 2300.0);
+        app.set_bloom_amount(0.4);
+        app.set_bloom_threshold(-1.0);
+        app.set_halation_amount(0.3);
+        app.set_halation_hue(30.0);
+        app.set_diffusion_amount(0.2);
+        app.set_diffusion_enabled(false);
+        app.set_collapsed_vignette(true);
+        app.set_collapsed_grain(true);
+        app.set_collapsed_lens_blur(true);
+        app.set_develop_tool_dots(ModelRc::new(VecModel::from(vec![
+            false, false, false, false, true,
+        ])));
+        shot(&app, "2-effects-bloom-halation-diffusion-off", 1000.0);
+        folds(true);
+        shot(&app, "3-effects-folded", 1000.0);
+        folds(false);
+        app.set_panel_tab("Develop".into());
+        shot(&app, "4-edit-tab-whole", 4000.0);
+        folds(true);
+        // Slint's software renderer panics on CURVES folded or scrolled
+        // part out of view over an open frame; it is left open here.
+        app.set_collapsed_curves(false);
+        shot(&app, "4-edit-tab-folded", 1000.0);
+    }
+
     #[test]
     fn show_loupe_stays_in_grid_when_no_folder_is_open() {
         let app = crate::testing::window(0);
@@ -472,20 +606,47 @@ mod tests {
         let raw = std::path::Path::new("a.nef");
         let dots = |e: &Edit| tool_dots(e, raw, None);
         let ids: Vec<_> = DEVELOP_TOOLS.iter().map(|t| t.id).collect();
-        assert_eq!(ids, ["edit", "crop", "masks", "remove"]);
+        assert_eq!(ids, ["edit", "crop", "masks", "remove", "effects", "film"]);
         let base = Edit::default();
-        assert_eq!(dots(&base), [false; 4]);
+        assert_eq!(dots(&base), [false; 6]);
         let mut e = base.clone();
         e.light.exposure = 0.5;
-        assert_eq!(dots(&e), [true, false, false, false]);
+        assert_eq!(dots(&e), [true, false, false, false, false, false]);
         let mut e = base.clone();
         e.geometry.angle = 2.0;
-        assert_eq!(dots(&e), [false, true, false, false]);
+        assert_eq!(dots(&e), [false, true, false, false, false, false]);
         let mut e = base.clone();
         e.adjustments.push(Adjustment::default());
-        assert_eq!(dots(&e), [false, false, true, false]);
+        assert_eq!(dots(&e), [false, false, true, false, false, false]);
         let mut e = base.clone();
         e.retouch.patches.push(Patch::default());
-        assert_eq!(dots(&e), [false, false, false, true]);
+        assert_eq!(dots(&e), [false, false, false, true, false, false]);
+        // The film lights the Film tab's dot alone while it is on; its
+        // stocks named with it off light none.
+        let mut e = base.clone();
+        e.film.negative = "kodak_portra_400".into();
+        e.film.paper = "kodak_portra_endura".into();
+        assert_eq!(dots(&e), [false; 6]);
+        e.film.enabled = true;
+        assert_eq!(dots(&e), [false, false, false, false, false, true]);
+        // The Effects tab's sections light its dot and not Edit's, each
+        // of them, a switch as well as a slider.
+        let effects: [fn(&mut Edit); 7] = [
+            |e| e.vignette.amount = -1.0,
+            |e| e.grain.amount = 0.3,
+            |e| e.effects.bloom.amount = 0.2,
+            |e| e.effects.halation.enabled = false,
+            |e| e.effects.diffusion.radius = 0.03,
+            |e| e.lens_blur.enabled = true,
+            |e| e.grain.enabled = false,
+        ];
+        for set in effects {
+            let mut e = base.clone();
+            set(&mut e);
+            assert_eq!(dots(&e), [false, false, false, false, true, false], "{e:?}");
+        }
+        // A picture's default is the effects' default too.
+        let jpeg = std::path::Path::new("a.jpg");
+        assert_eq!(tool_dots(&Edit::for_picture(), jpeg, None), [false; 6]);
     }
 }

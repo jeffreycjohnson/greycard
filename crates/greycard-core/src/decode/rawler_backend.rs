@@ -1151,7 +1151,20 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         frame.orientation = o;
     }
     frame.shot = shot_of(&metadata);
-    frame.shot.camera_frame = camera_frame_of(source, frame.crop);
+    // A DNG with no crop develops whole, and its mask's frame is of
+    // that whole; any other raw's frame is kept only for its crop.
+    let dng = decoder.format_hint() == ::rawler::decoders::FormatHint::DNG;
+    let cut = match frame.crop {
+        None if dng => Some(Rect {
+            x: 0,
+            y: 0,
+            width: frame.width,
+            height: frame.height,
+        }),
+        crop => crop,
+    };
+    frame.shot.camera_frame = camera_frame_of(source, cut);
+    frame.shot.merged = merged_of(source);
     let area = frame
         .crop
         .map_or((frame.width, frame.height), |c| (c.width, c.height));
@@ -1513,6 +1526,24 @@ fn camera_frame_of(source: &RawSource, crop: Option<Rect>) -> Option<crate::raw:
     }
 }
 
+/// Whether another program merged the raw from several frames, as its
+/// DNG says (`style::merged_stream`); a file the reader cannot read was
+/// not.
+fn merged_of(source: &RawSource) -> bool {
+    match super::style::merged_stream(std::io::Cursor::new(source.buf())) {
+        Ok(merged) => {
+            if merged {
+                log::info!("a merge another program made: no lens profile picked by itself");
+            }
+            merged
+        }
+        Err(e) => {
+            log::debug!("whether it is a merge: {e}");
+            false
+        }
+    }
+}
+
 /// The pixels a photosite of a frame the camera merged into more
 /// pixels than its sensor has (`style::merged_sensor_stream`), its
 /// valid `area` over the sensor's; none for every other frame, and for
@@ -1588,6 +1619,7 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
         focus_distance: exif.subject_distance.as_ref().and_then(rational),
         iso: iso_of(exif),
         exposure_time: exif.exposure_time.as_ref().and_then(rational),
+        merged: false,
         camera_frame: None,
         focus_point: None,
         exposure_lift: None,
@@ -1860,7 +1892,7 @@ pub(crate) fn iso_of(exif: &::rawler::exif::Exif) -> Option<u32> {
 pub fn frame_from_rawler(image: RawImage) -> Result<RawFrame> {
     let layout = match &image.photometric {
         _ if is_monochrome(&image) => SensorLayout::Monochrome,
-        RawPhotometricInterpretation::Cfa(config) => SensorLayout::Cfa(cfa_pattern(&config.cfa)?),
+        RawPhotometricInterpretation::Cfa(config) => SensorLayout::Cfa(config_pattern(config)?),
         _ => SensorLayout::Linear,
     };
 
@@ -2263,6 +2295,14 @@ fn xyz_to_camera(
         }
     }
     m
+}
+
+/// A mosaic's pattern and layout: [`cfa_pattern`], staggered when its
+/// photosites are (a DNG's `CFALayout` other than 1, a Super CCD RAF
+/// as rawler hands it out), which no demosaic of ours reads.
+fn config_pattern(config: &::rawler::rawimage::CFAConfig) -> Result<CfaPattern> {
+    let staggered = config.layout != ::rawler::cfa::CFALayout::Rectangular;
+    Ok(cfa_pattern(&config.cfa)?.with_stagger(staggered))
 }
 
 fn cfa_pattern(cfa: &CFA) -> Result<CfaPattern> {
@@ -2960,6 +3000,78 @@ mod tests {
             Some(WhiteLevel::new(vec![4000])),
             false,
         )
+    }
+
+    /// A 16x8 mosaic of the 4x2 RGBGBGRG a converter writes for a Super
+    /// CCD body, its photosites laid out as `layout` says, to be
+    /// written as a DNG.
+    fn a_super_ccd_mosaic(layout: ::rawler::cfa::CFALayout) -> RawImage {
+        use ::rawler::cfa::PlaneColor;
+        use ::rawler::decoders::Camera;
+        use ::rawler::pixarray::PixU16;
+        use ::rawler::rawimage::{BlackLevel, CFAConfig, WhiteLevel};
+
+        let (w, h) = (16usize, 8usize);
+        let data: Vec<u16> = (0..w * h).map(|i| 600 + (i as u16 * 37) % 900).collect();
+        let cfa = CFA::try_new_with_size("RGBGBGRG", 4, 2).unwrap();
+        let mut camera = Camera::new();
+        camera.make = "Test".into();
+        camera.model = "Super CCD".into();
+        camera.clean_make = camera.make.clone();
+        camera.clean_model = camera.model.clone();
+        camera.cfa = cfa.clone();
+        RawImage::new(
+            camera,
+            PixU16::new_with(data, w, h),
+            1,
+            [1.0, 1.0, 1.0, f32::NAN],
+            RawPhotometricInterpretation::Cfa(CFAConfig {
+                layout,
+                ..CFAConfig::new(&cfa, &PlaneColor::default())
+            }),
+            Some(BlackLevel::new(&[100u16], 1, 1, 1)),
+            Some(WhiteLevel::new(vec![4000])),
+            false,
+        )
+    }
+
+    /// A DNG whose photosites are staggered (`CFALayout` 2, the S100FS
+    /// DNG's) is a mosaic of no kind, in the decode's pattern and in
+    /// the index's read of its tags alike, and the develop refuses it
+    /// as such; the same pattern on a square grid is another RGB
+    /// mosaic, which the develop takes.
+    #[test]
+    fn a_staggered_dng_is_no_mosaic_of_ours() {
+        use ::rawler::cfa::CFALayout;
+        for (layout, want) in [
+            (CFALayout::Rectangular, Mosaic::OtherRgb),
+            (CFALayout::StaggeredA, Mosaic::Other),
+            (CFALayout::StaggeredC, Mosaic::Other),
+        ] {
+            let bytes = dng_bytes(&a_super_ccd_mosaic(layout), |_| {});
+            let frame = RawlerDecoder.decode_bytes(&bytes).unwrap();
+            let SensorLayout::Cfa(pattern) = &frame.layout else {
+                panic!("{layout:?}: a mosaic");
+            };
+            assert_eq!(pattern.staggered, layout != CFALayout::Rectangular);
+            assert_eq!(pattern.mosaic(), want, "{layout:?}");
+            let source = RawSource::new_from_slice(&bytes);
+            assert_eq!(dng_mosaic(&source).unwrap(), Some(want), "{layout:?}");
+            let developed = crate::develop::develop(&frame, &Default::default());
+            match want {
+                // Past the door: it stops only on the fixture's want of
+                // a color matrix.
+                Mosaic::OtherRgb => assert!(
+                    !matches!(developed, Err(Error::Unsupported(_))),
+                    "{developed:?}"
+                ),
+                _ => assert_eq!(
+                    developed.unwrap_err().to_string(),
+                    "unsupported: this build does not develop a 4x2 RGBGBGRG mosaic; \
+                     it demosaics 2x2 Bayer and 6x6 X-Trans",
+                ),
+            }
+        }
     }
 
     /// `raw` written as an uncompressed DNG through rawler's writer,
@@ -5501,7 +5613,7 @@ mod tests {
             };
             // The index's read: the probe and the mosaic as the whole
             // file gives them, and the style as the file read whole.
-            let ((probe, mosaic, style, frame, _), index_read) = index_read_counted(path).unwrap();
+            let ((probe, mosaic, style, frame, ..), index_read) = index_read_counted(path).unwrap();
             let (whole_probe, whole_mosaic) = probe_and_mosaic_source(&whole(), path).unwrap();
             assert_eq!(probe, whole_probe, "{}", path.display());
             assert_eq!(
@@ -6146,7 +6258,7 @@ fn white_unguarded(path: &Path) -> Result<CameraWhite> {
 fn mosaic_of(image: &RawImage) -> Option<Mosaic> {
     match &image.photometric {
         RawPhotometricInterpretation::Cfa(config) => {
-            cfa_pattern(&config.cfa).ok().map(|p| p.mosaic())
+            config_pattern(config).ok().map(|p| p.mosaic())
         }
         _ => None,
     }
@@ -6218,14 +6330,17 @@ fn probe_and_mosaic_with(path: &Path, ends: Ends) -> Result<(Probe, MosaicRead, 
 /// What the library's index reads of a raw: its probe, its kind of
 /// mosaic, the maker's style ([`CameraStyle::read`]), the style's failure
 /// apart, since the probe beside it stands, the camera's frame
-/// (`decode::camera_frame_path`), none where it will not read, and the
-/// rating the camera wrote ([`super::CameraRating`]).
+/// (`decode::camera_frame_path`), none where it will not read, the
+/// rating the camera wrote ([`super::CameraRating`]), and the frame's
+/// place in a sequence the camera shot (`decode::sequence_path`), its
+/// failure apart, as the style's is.
 pub type IndexRead = (
     Probe,
     MosaicRead,
     Result<Option<super::style::CameraStyle>>,
     Option<crate::raw::CameraFrame>,
     super::CameraRating,
+    Result<Option<super::Sequence>>,
 );
 
 /// [`IndexRead`] from the pieces of the file its metadata is in (see
@@ -6260,8 +6375,16 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
         let (probe, mosaic, read) = probe_and_mosaic_with(path, cr3_ends)?;
         let frame = super::camera_frame_path(path).ok().flatten();
         let style = super::style::CameraStyle::read(path);
+        let sequence = super::sequence_path(path);
         return Ok((
-            (probe, mosaic, style, frame, super::CameraRating::default()),
+            (
+                probe,
+                mosaic,
+                style,
+                frame,
+                super::CameraRating::default(),
+                sequence,
+            ),
             read,
         ));
     };
@@ -6280,6 +6403,12 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
         log::debug!("{}: the camera's frame: {e}", path.display());
         None
     });
+    // The frame's place in a sequence, from Camera Settings in the note
+    // the frame's read has just walked.
+    let sequence = guarded(
+        || half_copy_at(path),
+        || super::sequence::sequence_stream(&mut sparse),
+    );
     // rawler's box parser, which the CR3's walk runs, panics on some
     // damaged heads; that is a file read whole, as an error is.
     let pieces = match guarded(|| None, || Ok(fetch(&mut sparse)?)) {
@@ -6313,7 +6442,7 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
                 // Kept for a probe or a stance of the file after this
                 // read, which need no more of it than this one did.
                 crate::kept::keep_raw(path, &buf);
-                return Ok(((probe, m, style, frame, rating), tried));
+                return Ok(((probe, m, style, frame, rating, sequence), tried));
             }
             // Told by the compression tag, or by a make and model the
             // decoder's table lacks, which the pieces hold: the whole
@@ -6323,7 +6452,10 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
                 // The probe read from them; a stance that wants more
                 // reads the file again.
                 crate::kept::keep_raw(path, &buf);
-                return Ok(((probe, MosaicRead::Unknown, style, frame, rating), tried));
+                return Ok((
+                    (probe, MosaicRead::Unknown, style, frame, rating, sequence),
+                    tried,
+                ));
             }
             Ok((_, Err(e))) => {
                 log::debug!(
@@ -6358,7 +6490,10 @@ fn index_read_with(path: &Path, fetch: Pieces) -> Result<(IndexRead, u64)> {
                 log::warn!("{}: its mosaic: {e}", path.display());
                 MosaicRead::Unknown
             });
-            Ok(((probe, mosaic, style, frame, rating), tried + read))
+            Ok((
+                (probe, mosaic, style, frame, rating, sequence),
+                tried + read,
+            ))
         },
     )
 }
@@ -6449,6 +6584,15 @@ fn dng_mosaic(source: &RawSource) -> Result<Option<Mosaic>> {
         return Ok(Some(Mosaic::Other));
     };
     if dims.value.count() != 2 || pattern.value.count() > MAX_CFA * MAX_CFA {
+        return Ok(Some(Mosaic::Other));
+    }
+    // Staggered photosites (`CFALayout` other than 1) are no mosaic a
+    // demosaic of ours reads, whatever the pattern, as the decode's
+    // pattern says ([`config_pattern`]).
+    let layout = values(raw.get_entry(::rawler::tags::DngTag::CFALayout))
+        .and_then(|v| v.first().copied())
+        .unwrap_or(1);
+    if layout != 1 {
         return Ok(Some(Mosaic::Other));
     }
     let planes = raw
@@ -6835,9 +6979,11 @@ fn probe_and_stance_with(
     match read_pieces(path, pieces) {
         Ok(Some((buf, read))) => {
             let head = head_of(&buf);
+            let buf = std::sync::Arc::new(buf);
             let source = buf.source().with_path(path);
             match guarded(|| None, || probe_and_stance_said(&source, path)) {
                 Ok((probe, stance, _)) if stance.1.is_some() => {
+                    keep_for_rating(path, &buf);
                     return Ok((probe, stance, read, Some(head)));
                 }
                 // Told by the compression tag, or by a make and model the
@@ -6847,6 +6993,7 @@ fn probe_and_stance_with(
                 Ok((probe, stance, Some(why)))
                     if why.contains(NIKON_HE) || why.ends_with(UNKNOWN_CAMERA) =>
                 {
+                    keep_for_rating(path, &buf);
                     return Ok((probe, stance, read, Some(head)));
                 }
                 Ok(_) => log::debug!("{}: no size from its pieces; read on", path.display()),
@@ -6884,6 +7031,15 @@ fn probe_and_stance_with(
     )
 }
 
+/// The pieces a probe and stance read, kept for a caller that asks the
+/// camera's rating next ([`crate::kept::Kept::for_rating`]) and for no
+/// other: the buffer is the file's length.
+fn keep_for_rating(path: &Path, pieces: &std::sync::Arc<Filled>) {
+    if crate::kept::wants_rating() {
+        crate::kept::keep_raw(path, pieces);
+    }
+}
+
 /// The file at `path` in a buffer of its length, zeros but for the
 /// pieces `pieces` reads into place, and the bytes read; none for a
 /// format with no pieces known.
@@ -6899,6 +7055,19 @@ fn read_pieces(path: &Path, pieces: Pieces) -> std::io::Result<Option<(Filled, u
         Ok(known) => known,
         Err(e) => return Err(std::io::Error::other(e.to_string())),
     };
+    // For a caller that asks the camera's rating next
+    // ([`crate::kept::Kept::for_rating`]), the rating too, its packet a
+    // block or two past the pieces at the most: the pieces kept then
+    // answer for it, as the index's do ([`index_read_with`]), and the
+    // file is not opened again. A read that fails leaves the pieces
+    // without the packet, and the frame without the camera's stars.
+    if known && crate::kept::wants_rating() {
+        sparse.take_failed();
+        super::rating::read(&mut sparse);
+        if let Some(e) = sparse.take_failed() {
+            log::warn!("{}: its rating was not read: {e}", path.display());
+        }
+    }
     Ok(known.then(|| sparse.into_parts()))
 }
 

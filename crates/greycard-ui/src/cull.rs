@@ -31,6 +31,7 @@ pub use crate::rejects::{
 };
 
 pub mod lightbox;
+pub mod scope;
 
 /// [`move_rejects_as`] as the shoot's own folder has it, for the tests:
 /// an orphaned sidecar written over, and the camera's JPEG beside a raw
@@ -395,6 +396,32 @@ pub fn nearest_row(shown: &[usize], file: usize) -> Option<usize> {
     }
     let at = shown.partition_point(|&f| f < file);
     Some(at.min(shown.len() - 1))
+}
+
+/// The row nearest `cell` in `shown`, the one after it first, that is
+/// not `kept`'s: what stands beside a kept frame when the frame that
+/// did is gone from the list. None when there is no other.
+pub fn nearest_beside(shown: &[usize], cell: usize, kept: usize) -> Option<usize> {
+    let at = shown.partition_point(|&f| f < cell);
+    (at..shown.len())
+        .chain((0..at).rev())
+        .find(|&r| shown[r] != kept)
+}
+
+/// The row a step of `by` from row `from` lands on with `kept` standing
+/// on the left of the compare: the row it would be, or one further the
+/// same way where that is `kept`'s. The row it started from when there
+/// is none further.
+pub fn step_beside(shown: &[usize], from: usize, by: i64, kept: usize) -> usize {
+    let last = shown.len() as i64 - 1;
+    let at = (from as i64 + by).clamp(0, last.max(0));
+    let is_kept = |r: i64| shown.get(r as usize) == Some(&kept);
+    let further = at + by.signum();
+    match (is_kept(at), (0..=last).contains(&further)) {
+        (false, _) => at as usize,
+        (true, true) => further as usize,
+        (true, false) => from,
+    }
 }
 
 /// The tile at a point of the view, physical pixels.

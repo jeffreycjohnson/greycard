@@ -464,7 +464,8 @@ pub fn pack_id(hashes: &BTreeMap<String, String>) -> String {
     hex(&h.finalize())[..16].to_string()
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+/// Bytes' SHA-256 in lower-case hex, as an entry pins a file.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
@@ -906,59 +907,7 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    /// A small profile in upstream's JSON, the shape a real one has
-    /// with made-up numbers.
-    pub(crate) fn synthetic_profile(id: &str, film: bool) -> Value {
-        let wl: Vec<f64> = (0..BANDS).map(spectra::wavelength).collect();
-        let row3 = |i: usize| json!([-(i as f64) * 0.01, -1.0, -2.0]);
-        let le: Vec<f64> = (0..16).map(|i| -3.0 + 7.0 * i as f64 / 15.0).collect();
-        let dc: Vec<Value> = le
-            .iter()
-            .map(|l| json!([l + 3.0, l + 3.1, l + 3.2]))
-            .collect();
-        let layers: Vec<Value> = le
-            .iter()
-            .map(|_| json!([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], [0.7, 0.8, 0.9]]))
-            .collect();
-        // A NaN at the first band, as upstream's data has at the ends.
-        let mut cd: Vec<Value> = (0..BANDS).map(row3).collect();
-        cd[0] = json!([null, null, null]);
-        let mut base: Vec<Value> = (0..BANDS).map(|_| json!(0.1)).collect();
-        base[0] = Value::Null;
-        json!({
-            "metadata": {"version": "0.3.2", "copyright": "test", "created": "2026-01-01", "license": "test"},
-            "info": {
-                "stock": id, "name": "Test", "type": "negative",
-                "support": if film { "film" } else { "paper" },
-                "stage": if film { "filming" } else { "printing" },
-                "use": "still", "antihalation": "strong",
-                "target_print": if film { json!("test_paper") } else { Value::Null },
-                "channel_model": "color", "densitometer": "status_M",
-                "log_sensitivity_density_over_min": 0.2,
-                "reference_illuminant": if film { "D55" } else { "TH-KG3" },
-                "viewing_illuminant": "D50",
-                "fitted_cmy_midscale_neutral_density": [1, 2, 3]
-            },
-            "data": {
-                "wavelengths": wl,
-                "log_sensitivity": (0..BANDS).map(row3).collect::<Vec<_>>(),
-                "hanatos2025_adaptation_window_params": if film { json!([430.0, 30.0, 590.0, 70.0]) } else { json!([]) },
-                "hanatos2025_adaptation_surface_params": if film { json!([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]) } else { json!([]) },
-                "channel_density": cd,
-                "base_density": base,
-                "midscale_neutral_density": vec![0.5; BANDS],
-                "log_exposure": le,
-                "density_curves": dc,
-                "density_curves_layers": layers,
-                "density_curves_model": {
-                    "model_type": "cdfs",
-                    "centers": [[0.0, 1.0], [0.0, 1.0], [0.0, 1.0]],
-                    "amplitudes": [[0.5, 0.5], [0.5, 0.5], [0.5, 0.5]],
-                    "sigmas": [[0.3, 0.3], [0.3, 0.3], [0.3, 0.3]]
-                }
-            }
-        })
-    }
+    pub(crate) use crate::testing::synthetic_profile;
 
     fn parse(v: &Value, stem: &str) -> Result<Profile, Error> {
         Profile::from_json(v.to_string().as_bytes(), stem)

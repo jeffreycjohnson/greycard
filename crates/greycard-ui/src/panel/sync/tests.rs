@@ -394,7 +394,7 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     assert_eq!(state.borrow().views.loads.whats(), ["sync"]);
     // In, the sync runs on what they said.
     assert_eq!(crate::rows::land_pending(&state, &app, &worker), 1);
-    assert_eq!(app.get_status(), "synced 21 sections onto 3 frames");
+    assert_eq!(app.get_status(), "synced 24 sections onto 3 frames");
     {
         let st = state.borrow();
         for s in &st.sidecars[1..] {
@@ -412,7 +412,7 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     app.set_exposure(-0.5);
     app.invoke_sync_open_asked();
     app.invoke_sync_applied();
-    assert_eq!(app.get_status(), "synced 21 sections onto 3 frames");
+    assert_eq!(app.get_status(), "synced 24 sections onto 3 frames");
     assert_eq!(crate::rows::land_pending(&state, &app, &worker), 0);
     assert_eq!(state.borrow().sidecars[3].current().light.exposure, -0.5);
     crate::rows::HOLD_MOSAICS.with(|h| h.set(false));
@@ -461,12 +461,12 @@ fn a_sidecar_read_landing_under_a_mosaics_read_leaves_no_bar_behind() {
     assert!(!ran.get());
     crate::rows::land_mosaics(&state, &app, &worker, mosaics);
     assert!(ran.get());
-    assert_eq!(app.get_status(), "synced 21 sections onto 1 frame");
+    assert_eq!(app.get_status(), "synced 24 sections onto 1 frame");
     assert!(state.borrow().views.loads.since.is_none());
     let later = std::time::Instant::now() + std::time::Duration::from_secs(90);
     crate::rows::bar_tick(&state, &app, &worker, later);
     assert!(!app.get_loading_shown());
-    assert_eq!(app.get_status(), "synced 21 sections onto 1 frame");
+    assert_eq!(app.get_status(), "synced 24 sections onto 1 frame");
     crate::rows::HOLD_MOSAICS.with(|h| h.set(false));
     crate::testing::remove_dir_retry(&dir);
 }
@@ -551,7 +551,7 @@ fn apply_lays_the_current_frame_over_the_others_and_saves_them() {
     assert!(app.get_sync_open());
     app.invoke_sync_applied();
     assert!(!app.get_sync_open());
-    assert_eq!(app.get_status(), "synced 21 sections onto 1 frame");
+    assert_eq!(app.get_status(), "synced 24 sections onto 1 frame");
 
     let st = state.borrow();
     // The frame synced from kept what it had and recorded the
@@ -2213,7 +2213,7 @@ fn a_pasted_display_curve_shows_on_the_frame_on_screen() {
     assert_eq!(app.get_display_curve(), agx);
     assert!(
         app.get_status()
-            .starts_with("pasted 20 sections from IMG_0002.JPG"),
+            .starts_with("pasted 22 sections from IMG_0002.JPG"),
         "{}",
         app.get_status()
     );
@@ -2240,7 +2240,7 @@ fn a_preset_saved_from_a_picture_carries_no_display_curve() {
     app.set_preset_name("Bright".into());
     app.invoke_preset_saved();
     assert!(
-        app.get_status().starts_with("saved Bright (21 sections)"),
+        app.get_status().starts_with("saved Bright (23 sections)"),
         "{}",
         app.get_status()
     );
@@ -4624,6 +4624,7 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
         start,
         camera_stars: None,
         camera_words: None,
+        gcd: false,
     };
     {
         let mut st = state.borrow_mut();
@@ -4934,12 +4935,11 @@ fn a_crop_pasted_with_the_crop_tool_up_lands_and_undoes() {
     assert!(app.get_crop_mode());
 }
 
-/// A paste lays the EFFECTS section as it lays the Grain: whole with
-/// its row, or one effect alone with its part, each frame's own left
-/// where the choice does not reach; a paste of the Light alone leaves
-/// every frame's effects as they were.
+/// A paste lays each effect as the section it is, its switch with it,
+/// each frame's own left where the choice does not reach; a paste of
+/// the Light alone leaves every frame's effects as they were.
 #[test]
-fn a_paste_carries_the_effects_whole_or_one_effect() {
+fn a_paste_carries_each_effect_as_its_section() {
     let app = window(3);
     let (state, worker) = state_for(&app, folder(3));
     let mut glow = Edit::default();
@@ -4947,6 +4947,7 @@ fn a_paste_carries_the_effects_whole_or_one_effect() {
     glow.effects.bloom.amount = 0.5;
     glow.effects.halation.amount = 0.3;
     glow.effects.halation.hue = 20.0;
+    glow.effects.diffusion.enabled = false;
     let mut own = Edit::default();
     own.effects.diffusion.amount = 0.2;
     {
@@ -4966,22 +4967,56 @@ fn a_paste_carries_the_effects_whole_or_one_effect() {
         Edit::default().effects
     );
     assert_eq!(st.line(2).unwrap().current().effects, own.effects);
-    paste(
-        &mut st,
-        &Choice {
-            parts: vec![greycard_edit::preset::Part::EffectsHalation],
-            ..Choice::default()
-        },
-    );
+    paste(&mut st, &Choice::whole(&[Section::Halation]));
     let two = st.line(2).unwrap().current().effects;
     assert_eq!(two.halation, glow.effects.halation);
     assert_eq!(
         (two.bloom, two.diffusion),
         (own.effects.bloom, own.effects.diffusion)
     );
-    paste(&mut st, &Choice::whole(&[Section::Effects]));
+    paste(
+        &mut st,
+        &Choice::whole(&[Section::Bloom, Section::Halation, Section::Diffusion]),
+    );
     for f in [1, 2] {
         assert_eq!(st.line(f).unwrap().current().effects, glow.effects, "{f}");
+    }
+}
+
+/// A paste lays the FILM section whole, its stocks and the base
+/// recorded for them; a paste of the Light alone leaves each frame's
+/// film as it was.
+#[test]
+fn a_paste_carries_the_film_whole() {
+    let app = window(3);
+    let (state, worker) = state_for(&app, folder(3));
+    let mut gold = Edit::default();
+    gold.film.enabled = true;
+    gold.film.negative = "kodak_gold_200".into();
+    gold.film.paper = "kodak_portra_endura".into();
+    gold.film.base = Some(-0.28);
+    gold.film.exposure = 0.3;
+    let mut own = Edit::default();
+    own.film.enabled = true;
+    own.film.negative = "kodak_portra_400".into();
+    own.film.paper = "kodak_portra_endura".into();
+    own.film.base = Some(-0.29);
+    {
+        let mut st = state.borrow_mut();
+        st.sidecars[0].record(gold.clone());
+        st.sidecars[2].record(own.clone());
+    }
+    app.invoke_select(1);
+    let mut st = state.borrow_mut();
+    copy_settings_of(&mut st, &app, 0);
+    let paste = |st: &mut State, choice: &Choice| {
+        paste_onto(st, &app, &worker, &[1, 2], choice, &[], |_, _| None);
+    };
+    paste(&mut st, &Choice::whole(&[Section::Light]));
+    assert_eq!(st.line(2).unwrap().current().film, own.film);
+    paste(&mut st, &Choice::whole(&[Section::Film]));
+    for f in [1, 2] {
+        assert_eq!(st.line(f).unwrap().current().film, gold.film, "{f}");
     }
 }
 

@@ -258,7 +258,9 @@ fn tiff_raw(file: impl Read + Seek) -> Result<Option<Note>> {
         Maker::Sony => sony::read(&mut tiff, &ifd0, endian)?,
         Maker::Panasonic => panasonic::read(&mut tiff, &ifd0, endian)?,
         Maker::Olympus | Maker::OmDigital => olympus::read(&mut tiff, &ifd0, endian)?,
-        Maker::Fujifilm | Maker::Hasselblad | Maker::Leica | Maker::Other => return Ok(None),
+        Maker::Fujifilm | Maker::Hasselblad | Maker::Leica | Maker::Ricoh | Maker::Other => {
+            return Ok(None);
+        }
     };
     Ok(Some(Note::Spot(spot, orientation)))
 }

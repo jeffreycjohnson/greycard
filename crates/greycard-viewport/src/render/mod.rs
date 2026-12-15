@@ -20,6 +20,7 @@ use greycard_gpu::wgpu as gpu;
 use greycard_render::finish::{DepthRef, Local, MAX_LOCALS, RasterRef, Source};
 
 mod draw;
+mod grain_field;
 mod inputs;
 mod lend;
 #[cfg(test)]
@@ -47,6 +48,8 @@ pub use variants::VariantBuild;
 mod variants_tests;
 #[cfg(test)]
 mod vignette_tests;
+#[cfg(test)]
+mod whites_pole_tests;
 mod wide_mean;
 
 use self::locals::{Brushes, LocalsGpu, locals_gpu, range_reads};
@@ -189,6 +192,10 @@ pub struct View {
     pub weigh_share: bool,
     pub vignette: Vignette,
     pub grain: Grain,
+    /// The film's Grain switch (`Edit::film`): on a film's print
+    /// ([`Source::Film`]) its grain stands in for [`View::grain`]
+    /// ([`View::picture_grain`]).
+    pub film_grain: bool,
     /// The unsharp mask on the finished picture, its radius in the
     /// window's pixels under 1:1 and the full-size picture's past it
     /// (`osharp`).
@@ -282,6 +289,7 @@ impl View {
             weigh_share: false,
             vignette: Vignette::default(),
             grain: Grain::default(),
+            film_grain: false,
             output_sharpen: OutputSharpen::default(),
             warn: Warn::default(),
             peaking: None,
@@ -309,9 +317,16 @@ impl View {
             display_curve: edit.display_curve,
             vignette: edit.vignette,
             grain: edit.grain,
+            film_grain: edit.film.grain,
             output_sharpen: edit.output_sharpen,
             ..View::blank()
         }
+    }
+
+    /// The picture's own grain as the view draws it: none on a film's
+    /// print whose film lays its own on (`finish::film_grain`).
+    pub fn picture_grain(&self) -> Grain {
+        greycard_render::finish::film_grain(self.grain, self.source, self.film_grain)
     }
 }
 
@@ -436,6 +451,9 @@ pub struct Renderer {
     /// 8 bytes a texel of the source, 360 MB at 45 MP
     /// ([`Renderer::sync_wide`]).
     wide_mean: wide_mean::WideMean,
+    /// The grain past 1:1, drawn ahead once a picture pixel of what
+    /// the view shows ([`grain_field`]).
+    grain_field: grain_field::GrainField,
     /// The developed picture in memory while its texture is lent to the
     /// card for a model's run, a stand-in drawn meanwhile
     /// ([`Renderer::lend`]).
@@ -649,6 +667,18 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // The grain past 1:1 drawn ahead, half floats read by
+                // load.
+                gpu::BindGroupLayoutEntry {
+                    binding: 19,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 // The brushes, a layer each.
                 gpu::BindGroupLayoutEntry {
                     binding: 9,
@@ -757,6 +787,7 @@ impl Renderer {
         let variants = variants::Variants::new(wgsl, &pipeline_layout, build);
         let osharp = osharp::OutputSharpen::new(device, &shader, &pipeline_layout);
         let wide_mean = wide_mean::WideMean::new(device, &shader);
+        let grain_field = grain_field::GrainField::new(device, &shader);
         let sampler = device.create_sampler(&gpu::SamplerDescriptor {
             label: Some("viewport"),
             mag_filter: gpu::FilterMode::Linear,
@@ -806,6 +837,7 @@ impl Renderer {
             most_taps: minify::MOST_TAPS,
             osharp,
             wide_mean,
+            grain_field,
             lent: None,
             device: device.clone(),
             queue: queue.clone(),

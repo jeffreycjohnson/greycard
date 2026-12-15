@@ -407,6 +407,7 @@ fn export_set(
                 turn: 0,
                 time_shift: 0,
                 said: Default::default(),
+                read_position: false,
                 seed_blend: false,
                 ours: None,
                 moved_from: None,

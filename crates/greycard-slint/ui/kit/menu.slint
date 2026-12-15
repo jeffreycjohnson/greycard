@@ -1,0 +1,639 @@
+// Menus drawn in the window (§907):
+// every dropdown and right-click menu. A `PopMenu` holds its rows
+// as children (`PopItem`, `PopLine`, `PopSub`), written as Slint's own
+// `Menu` is, with rows behind `if` and `for`.
+
+import { Theme, MenuFit } from "../theme.slint";
+
+/// An open menu's card in window coordinates.
+export struct MenuCard {
+    number: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+}
+
+/// What the open menus share, as a menu's rows cannot reach the menu
+/// they sit in. Menus number themselves (`menus`), and a menu's rows
+/// take its number as the menu is opened and they are made
+/// (`building`).
+export global MenuState {
+    /// Moved by a choice made or by Esc: every open menu shuts.
+    in-out property <int> shut: 0;
+    in-out property <int> menus: 0;
+    in-out property <int> building: 0;
+    /// The keys asked, in menu `want-menu`, for the row that starts at
+    /// `want` going down (`dir` 1) or ends there going up (-1), a
+    /// separator's room either way. `asked` is a count moved at each
+    /// ask. The row there takes the keys, and one that is off passes
+    /// the ask on to the row past it.
+    in-out property <int> want-menu: 0;
+    in-out property <length> want;
+    in-out property <int> dir: 1;
+    in-out property <int> asked: 0;
+    /// The row the pointer or the keys came to last: its menu, and the
+    /// menu it opens (0 for a plain row), and `came` a count moved at
+    /// each. A submenu shuts when a row beside its own is come to.
+    in-out property <int> came-menu: 0;
+    in-out property <int> came-sub: 0;
+    in-out property <int> came: 0;
+    in-out property <int> seen-menu: 0;
+    in-out property <length> seen-top;
+    in-out property <length> seen-foot;
+    in-out property <int> seen: 0;
+    in-out property <int> building-depth: 0;
+    /// The open menus' cards by depth, the root menu's first.
+    in-out property <[MenuCard]> cards: [{}, {}, {}, {}];
+    /// The pointer rested on (`press` false) or clicked (`press` true)
+    /// a row of menu `point-menu`, under a submenu's popup, at
+    /// `point-x`, `point-y` in the window. A count moved at each.
+    in-out property <int> point-menu: 0;
+    in-out property <length> point-x;
+    in-out property <length> point-y;
+    in-out property <bool> point-press: false;
+    in-out property <int> pointed: 0;
+    /// Left pressed in menu `back-menu`: a submenu shuts, the keys back
+    /// on the row that opened it. A count moved at each.
+    in-out property <int> back-menu: 0;
+    in-out property <int> back: 0;
+    /// Moved at each menu's opening: a pick's late hand-back of the
+    /// keys to the window leaves a menu opened since alone.
+    in-out property <int> opened: 0;
+    /// A menu about to open (`sub` is true for a submenu), for Rust to
+    /// record how many popups stand under the root menu so a popover it
+    /// sits in stays up when the menu shuts.
+    callback opening(bool);
+    /// The open menus shut now, before anything the pick set off takes
+    /// the keys: Slint gives a closing popup's keys back to what had
+    /// them when it opened.
+    callback shut-now();
+    /// The open menus deeper than `depth` shut now, before a row of
+    /// the menu at `depth` takes the keys: Slint gives the keys back to
+    /// the row that opened a closing submenu.
+    callback shut-above(int);
+    /// The row at `want` of menu `menu`, going `dir`, asked for.
+    public function ask(menu: int, want: length, dir: int) {
+        root.want-menu = menu;
+        root.want = want;
+        root.dir = dir;
+        root.asked += 1;
+    }
+    public function come(menu: int, sub: int) {
+        root.came-menu = menu;
+        root.came-sub = sub;
+        root.came += 1;
+    }
+    public function point(menu: int, x: length, y: length, press: bool) {
+        root.point-menu = menu;
+        root.point-x = x;
+        root.point-y = y;
+        root.point-press = press;
+        root.pointed += 1;
+    }
+    public function see(menu: int, top: length, foot: length) {
+        root.seen-menu = menu;
+        root.seen-top = top;
+        root.seen-foot = foot;
+        root.seen += 1;
+    }
+}
+
+/// The height of a row, which the lists fed to a menu are cut to fit
+/// the window by (`MenuFit`).
+global MenuSizes {
+    out property <length> row: MenuFit.row;
+    /// The card's inset round its rows: its border and padding.
+    out property <length> inset: 5px;
+    /// A separator's height, the most room between two rows.
+    out property <length> line: 9px;
+    out property <length> tallest: max(MenuFit.row + 2 * root.inset, MenuFit.window-height - 2 * root.inset);
+    out property <length> overlap: 2px;
+    /// Whether a row from `top`, `high` tall, is the one asked for.
+    /// Bridges up to two consecutive separators (`2 * line < row`).
+    public pure function is-asked(top: length, high: length) -> bool {
+        if (MenuState.dir > 0) {
+            return top >= MenuState.want - 0.5px && top <= MenuState.want + 2 * root.line + 0.5px;
+        }
+        return top + high <= MenuState.want + 0.5px && top + high >= MenuState.want - 2 * root.line - 0.5px;
+    }
+    public pure function holds(c: MenuCard, x: length, y: length, inset: length) -> bool {
+        return x >= c.x + inset && x < c.x + c.width - inset && y >= c.y + inset && y < c.y + c.height - inset;
+    }
+    /// Whether the point passed on (`MenuState.point`) is on the row
+    /// at `x`, `y`.
+    public pure function pointed-at(x: length, y: length, w: length, h: length) -> bool {
+        return MenuState.point-x >= x && MenuState.point-x < x + w && MenuState.point-y >= y && MenuState.point-y < y + h;
+    }
+    /// The depth of the topmost menu under `depth` whose card holds the
+    /// point, or -1.
+    public pure function under(depth: int, x: length, y: length) -> int {
+        if (depth >= 3 && root.holds(MenuState.cards[2], x, y, 0px)) {
+            return 2;
+        }
+        if (depth >= 2 && root.holds(MenuState.cards[1], x, y, 0px)) {
+            return 1;
+        }
+        if (depth >= 1 && root.holds(MenuState.cards[0], x, y, 0px)) {
+            return 0;
+        }
+        return -1;
+    }
+}
+
+/// A menu: a card of rows, opened at a point of the element it is
+/// declared in by `open(x, y)`. It draws nothing and takes no clicks
+/// itself. A click outside it, a choice, or Esc shuts it.
+export component PopMenu inherits Rectangle {
+    /// The narrowest the card is. Its rows widen it past this.
+    in property <length> min-menu-width: 160px;
+    /// The rest are set by `PopSub` for its submenu: its depth and
+    /// where its card goes. The card opens at `anchor-x`, or ends at
+    /// `anchor-left` when it does not fit on the right.
+    in property <bool> is-sub: false;
+    in property <int> depth: 0;
+    in property <length> anchor-x;
+    in property <length> anchor-left;
+    in property <length> anchor-y;
+    /// Whether the menu is up.
+    out property <bool> shown: pop.is-open;
+    out property <int> number;
+    property <length> at-x;
+    property <length> at-y;
+    // No size of its own: outside a layout it covers its parent, so
+    // `open`'s point is measured from the parent's top left, as
+    // Slint's `ContextMenuArea` measures it (an element given a size and no
+    // place is centered). In a layout, the caller sizes it to nothing.
+    property <int> shut: MenuState.shut;
+    changed shut => { root.shut-it(); }
+
+    /// Up at `x`, `y` of the element it is declared in, the keys its
+    /// own: Down then reaches its first row.
+    public function open(x: length, y: length) {
+        root.at-x = x;
+        root.at-y = y;
+        // Numbered at its first opening: `init` does not run for a
+        // submenu declared in a menu's rows.
+        if (root.number == 0) {
+            MenuState.menus += 1;
+            root.number = MenuState.menus;
+        }
+        // The rows are made as it shows, each taking its menu's number.
+        MenuState.building = root.number;
+        MenuState.building-depth = root.depth;
+        MenuState.opened += 1;
+        MenuState.opening(root.is-sub);
+        pop.show();
+    }
+    function pass-on(x: length, y: length, press: bool) {
+        let at = MenuSizes.under(root.depth, x, y);
+        if (at >= 0 && MenuSizes.holds(MenuState.cards[at], x, y, MenuSizes.inset)) {
+            MenuState.point(MenuState.cards[at].number, x, y, press);
+        }
+    }
+    public function shut-it() {
+        if (pop.is-open) {
+            MenuState.shut-above(root.depth - 1);
+        }
+    }
+
+    // The popup covers the window, so the pointer over the menus under
+    // it, or outside them all, reaches its backdrop: Slint gives the
+    // pointer to the topmost popup alone. Elements in a popup report
+    // `absolute-position` from its corner, which is the window's.
+    pop := PopupWindow {
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        width: MenuFit.window-width;
+        height: MenuFit.window-height;
+        close-policy: no-auto-close;
+        back := TouchArea {
+            property <length> px;
+            property <length> py;
+            // A press outside every menu shuts them all. A click on a
+            // menu under this one goes to the row there.
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.move) {
+                    self.px = self.mouse-x;
+                    self.py = self.mouse-y;
+                    if (rest.running) {
+                        rest.restart();
+                    } else {
+                        rest.start();
+                    }
+                } else if (e.kind == PointerEventKind.down && MenuSizes.under(root.depth, self.mouse-x, self.mouse-y) < 0) {
+                    MenuState.shut-now();
+                    MenuState.shut += 1;
+                }
+            }
+            clicked => {
+                root.pass-on(self.mouse-x, self.mouse-y, true);
+            }
+        }
+        // The pointer at rest on a menu under this one, a moment after
+        // its last move, so a slant across rows on the way to this menu
+        // passes them by.
+        rest := Timer {
+            interval: 250ms;
+            running: false;
+            triggered => {
+                self.stop();
+                if (back.has-hover) {
+                    root.pass-on(back.px, back.py, false);
+                }
+            }
+        }
+        card := Rectangle {
+            // In the window, kept inside it.
+            x: root.is-sub && root.anchor-x + self.width > MenuFit.window-width ? max(0px, root.anchor-left - self.width) : max(0px, min(root.is-sub ? root.anchor-x : root.absolute-position.x + root.at-x, MenuFit.window-width - self.width));
+            y: max(0px, min(root.is-sub ? root.anchor-y : root.absolute-position.y + root.at-y, MenuFit.window-height - self.height));
+            property <MenuCard> place: {
+                number: root.number,
+                x: self.x,
+                y: self.y,
+                width: self.width,
+                height: self.height,
+            };
+            init => { MenuState.cards[root.depth] = self.place; }
+            changed place => { MenuState.cards[root.depth] = self.place; }
+            width: max(root.min-menu-width, rows.preferred-width + 2 * MenuSizes.inset);
+            height: min(rows.preferred-height + 2 * MenuSizes.inset, MenuSizes.tallest);
+            background: Theme.surface;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: Theme.shadow-md;
+            // The padding round the rows takes its clicks.
+            TouchArea { }
+            // Made at each opening, so it takes the keys then: Down
+            // reaches the first row.
+            keys := FocusScope {
+                width: 0px;
+                height: 0px;
+                init => { self.focus(); }
+                key-pressed(e) => {
+                    if (e.text == Key.DownArrow) {
+                        MenuState.ask(root.number, 0, 1);
+                        return accept;
+                    }
+                    if (e.text == Key.UpArrow) {
+                        MenuState.ask(root.number, rows.preferred-height, -1);
+                        return accept;
+                    }
+                    if (e.text == Key.Escape) {
+                        MenuState.shut-now();
+                        MenuState.shut += 1;
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            // Use `tallest` instead of reading `flick.height` here: querying
+            // layout geometry inside a changed handler can prevent conditional
+            // rows from receiving subsequent focus updates.
+            property <int> seen: MenuState.seen;
+            property <length> view: MenuSizes.tallest - 2 * MenuSizes.inset;
+            changed seen => {
+                if (MenuState.seen-menu == root.number) {
+                    if (MenuState.seen-top + flick.content-y < 0) {
+                        flick.content-y = -MenuState.seen-top;
+                    } else if (MenuState.seen-foot + flick.content-y > self.view) {
+                        flick.content-y = self.view - MenuState.seen-foot;
+                    }
+                }
+            }
+            flick := Flickable {
+                x: MenuSizes.inset;
+                y: MenuSizes.inset;
+                width: parent.width - 2 * MenuSizes.inset;
+                height: parent.height - 2 * MenuSizes.inset;
+                content-width: self.width;
+                content-height: rows.preferred-height;
+                rows := VerticalLayout {
+                    width: flick.content-width;
+                    height: flick.content-height;
+                    accessible-role: list;
+                    @children
+                }
+            }
+        }
+    }
+}
+
+// What a row does with the keys, shared by a plain row and a submenu's:
+// Up and Down ask for the row before or after it in its menu.
+component RowKeys inherits FocusScope {
+    in property <int> menu;
+    /// The row's top and foot in its menu.
+    in property <length> top;
+    in property <length> foot;
+    callback act();
+    callback right();
+    key-pressed(e) => {
+        if (e.text == Key.Return || e.text == " ") {
+            root.act();
+            return accept;
+        }
+        if (e.text == Key.DownArrow) {
+            MenuState.ask(root.menu, root.foot, 1);
+            return accept;
+        }
+        if (e.text == Key.UpArrow) {
+            MenuState.ask(root.menu, root.top, -1);
+            return accept;
+        }
+        if (e.text == Key.RightArrow) {
+            root.right();
+            return accept;
+        }
+        if (e.text == Key.LeftArrow) {
+            MenuState.back-menu = root.menu;
+            MenuState.back += 1;
+            return accept;
+        }
+        if (e.text == Key.Escape) {
+            MenuState.shut-now();
+            MenuState.shut += 1;
+            return accept;
+        }
+        return reject;
+    }
+}
+
+/// A row that does something: its words, a key at its right, and a
+/// check before it when `checked`.
+export component PopItem inherits Rectangle {
+    in property <string> text;
+    /// A key that does the same, muted at the row's right.
+    in property <string> hint;
+    /// A picture before the words, in the check's place.
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <bool> checked: false;
+    /// Said to a screen reader as a choice that is on or off.
+    in property <bool> checkable: false;
+    callback activated();
+    property <int> menu;
+    property <int> depth;
+    init => {
+        root.menu = MenuState.building;
+        root.depth = MenuState.building-depth;
+    }
+    // Every menu shut at once, then what the row does: Slint hands a
+    // closing menu's keys back, so a sheet the pick opens takes them
+    // after that.
+    function act() {
+        if (root.enabled) {
+            MenuState.shut-now();
+            // The menus' own record that they are shut.
+            MenuState.shut += 1;
+            root.activated();
+        }
+    }
+    property <int> asked: MenuState.asked;
+    changed asked => {
+        if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.y, root.height)) {
+            if (root.enabled) {
+                fs.focus();
+            } else {
+                MenuState.ask(root.menu, MenuState.dir > 0 ? root.y + root.height : root.y, MenuState.dir);
+            }
+        }
+    }
+    // The pointer on this row under a submenu: a click picks it, a
+    // rest takes the keys, which shuts the submenu.
+    property <int> pointed: MenuState.pointed;
+    changed pointed => {
+        if (MenuState.point-menu == root.menu && root.enabled && MenuSizes.pointed-at(root.absolute-position.x, root.absolute-position.y, root.width, root.height)) {
+            MenuState.shut-above(root.depth);
+            if (MenuState.point-press) {
+                root.act();
+            } else {
+                fs.focus();
+            }
+        }
+    }
+    property <bool> lit: root.enabled && (ta.has-hover || fs.has-focus);
+    height: MenuSizes.row;
+    min-width: row.preferred-width;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-sm;
+    background: root.lit ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable || root.checked;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.act(); }
+    ta := TouchArea {
+        enabled: root.enabled;
+        changed has-hover => {
+            if (self.has-hover) {
+                fs.focus();
+            }
+        }
+        clicked => { root.act(); }
+    }
+    fs := RowKeys {
+        menu: root.menu;
+        top: root.y;
+        foot: root.y + root.height;
+        act => { root.act(); }
+        changed has-focus => {
+            if (self.has-focus) {
+                MenuState.come(root.menu, 0);
+                MenuState.see(root.menu, root.y, root.y + root.height);
+            }
+        }
+    }
+    row := HorizontalLayout {
+        padding-left: Theme.space-1;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-1 + 2px;
+        Rectangle {
+            width: 14px;
+            Image {
+                visible: root.checked || root.icon.width > 0;
+                source: root.checked ? @image-url("../icons/check.svg") : root.icon;
+                width: 14px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                colorize: root.enabled ? Theme.text : Theme.text-muted;
+                accessible-role: none;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+/// A rule between groups of rows.
+export component PopLine inherits Rectangle {
+    height: MenuSizes.line;
+    accessible-role: none;
+    Rectangle {
+        x: Theme.space-1;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 2 * Theme.space-1;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+/// A row that opens a menu beside it: its rows are its children. It
+/// opens on a rest of the pointer, a click, or Right, to the right of
+/// its menu when it fits in the window and to the left otherwise. Left
+/// in it, or another row of this menu come to, shuts it.
+export component PopSub inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> enabled: true;
+    property <int> menu;
+    property <int> depth;
+    init => {
+        root.menu = MenuState.building;
+        root.depth = MenuState.building-depth;
+    }
+    function open-sub(by-keys: bool) {
+        if (!root.enabled) {
+            return;
+        }
+        sub.open(0, 0);
+        MenuState.come(root.menu, sub.number);
+        if (by-keys) {
+            MenuState.ask(sub.number, 0, 1);
+        }
+    }
+    property <int> asked: MenuState.asked;
+    changed asked => {
+        if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.y, root.height)) {
+            if (root.enabled) {
+                fs.focus();
+            } else {
+                MenuState.ask(root.menu, MenuState.dir > 0 ? root.y + root.height : root.y, MenuState.dir);
+            }
+        }
+    }
+    // The pointer on this row under another submenu: it opens this
+    // row's in its place.
+    property <int> pointed: MenuState.pointed;
+    changed pointed => {
+        if (MenuState.point-menu == root.menu && !sub.shown && MenuSizes.pointed-at(root.absolute-position.x, root.absolute-position.y, root.width, root.height)) {
+            MenuState.shut-above(root.depth);
+            fs.focus();
+            root.open-sub(false);
+        }
+    }
+    // Another row of this menu come to: the submenu shuts.
+    property <int> came: MenuState.came;
+    changed came => {
+        if (sub.shown && MenuState.came-menu == root.menu && MenuState.came-sub != sub.number) {
+            sub.shut-it();
+        }
+    }
+    // Left in the submenu: shut, the keys back on this row.
+    property <int> back: MenuState.back;
+    changed back => {
+        if (sub.shown && MenuState.back-menu == sub.number) {
+            sub.shut-it();
+            fs.focus();
+        }
+    }
+    property <bool> lit: root.enabled && (ta.has-hover || sub.shown || fs.has-focus);
+    height: MenuSizes.row;
+    min-width: row.preferred-width;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-sm;
+    background: root.lit ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: sub.shown;
+    accessible-action-default => { root.open-sub(true); }
+    accessible-action-expand => { root.open-sub(true); }
+    ta := TouchArea {
+        enabled: root.enabled;
+        changed has-hover => {
+            if (self.has-hover) {
+                fs.focus();
+            }
+        }
+        clicked => { root.open-sub(false); }
+    }
+    Timer {
+        interval: 200ms;
+        running: ta.has-hover && !sub.shown;
+        triggered => { root.open-sub(false); }
+    }
+    fs := RowKeys {
+        menu: root.menu;
+        top: root.y;
+        foot: root.y + root.height;
+        act => { root.open-sub(true); }
+        right => { root.open-sub(true); }
+        changed has-focus => {
+            if (self.has-focus) {
+                if (!sub.shown) {
+                    MenuState.come(root.menu, sub.number);
+                }
+                MenuState.see(root.menu, root.y, root.y + root.height);
+            }
+        }
+    }
+    row := HorizontalLayout {
+        padding-left: Theme.space-1;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-1 + 2px;
+        Rectangle {
+            width: 14px;
+            Image {
+                source: root.icon;
+                width: 14px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                colorize: root.enabled ? Theme.text : Theme.text-muted;
+                accessible-role: none;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+        Image {
+            source: @image-url("../icons/chevron-right.svg");
+            width: 12px;
+            height: 12px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.text-muted;
+            accessible-role: none;
+        }
+    }
+    sub := PopMenu {
+        is-sub: true;
+        depth: root.depth + 1;
+        anchor-x: root.absolute-position.x + root.width + MenuSizes.inset - MenuSizes.overlap;
+        anchor-left: root.absolute-position.x - MenuSizes.inset + MenuSizes.overlap;
+        anchor-y: root.absolute-position.y - MenuSizes.inset;
+        @children
+    }
+}

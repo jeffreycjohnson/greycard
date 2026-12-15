@@ -399,7 +399,9 @@ pub(crate) struct FoldedScanner {
 }
 
 /// The curve a linear output is kept through in a folded table, and
-/// its inverse.
+/// its inverse. greycard-gpu's film.wgsl hard-codes the inverse
+/// (`bt2020_decode`); `baked::tests` and greycard-gpu's film test fail
+/// if the two drift apart.
 pub(crate) fn fold_shape(v: f64) -> f64 {
     RgbSpace::Rec2020.encode(v)
 }
@@ -448,7 +450,7 @@ pub struct Builds {
 }
 
 /// The last-built of each part, by key.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Slots {
     pub(crate) exposing: Option<(ExposingKey, Arc<Exposing>)>,
     pub(crate) enlarger: Option<(EnlargerKey, Arc<Enlarger>)>,
@@ -478,8 +480,10 @@ pub(crate) fn cached<K: PartialEq, T>(
 }
 
 /// Models of one pack, each part kept from the last model that built
-/// it and reused while its key holds.
-#[derive(Debug)]
+/// it and reused while its key holds. A clone shares the parts (each
+/// an [`Arc`]): a caller that keeps one behind a lock takes a clone
+/// out, builds on it with the lock let go, and puts it back.
+#[derive(Debug, Clone)]
 pub struct ModelCache {
     pack: Arc<Pack>,
     slots: Slots,

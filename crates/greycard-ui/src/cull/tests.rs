@@ -907,7 +907,7 @@ const STALE: &[u8] = br#"{"saved": 1}"#;
 fn a_newer_build_s_orphan_is_neither_written_over_nor_taken_away() {
     let (dir, rejects) = shoot_with_rejects("newer-orphan");
     let hidden = greycard_edit::SIDECAR_FOLDER;
-    let newer = r#"{"floors": {"read": 10, "write": 21}, "current": {"version": 21}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 22}, "current": {"version": 22}}"#;
     for (name, orphan, body) in [
         ("A.CR3", rejects.join("A.CR3.gcd"), newer.as_bytes()),
         (
@@ -1685,4 +1685,19 @@ fn a_dropped_worker_and_prefetcher_leave_no_threads() {
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+#[test]
+fn a_step_beside_a_kept_frame_goes_past_it() {
+    let shown = [2, 4, 6, 8];
+    assert_eq!(step_beside(&shown, 0, 1, 8), 1);
+    assert_eq!(step_beside(&shown, 0, 1, 4), 2, "past it");
+    assert_eq!(step_beside(&shown, 2, -1, 4), 0);
+    assert_eq!(step_beside(&shown, 2, 1, 8), 2, "kept at the end");
+    assert_eq!(step_beside(&shown, 1, -1, 2), 1);
+    assert_eq!(step_beside(&shown, 3, 1, 2), 3, "the end itself");
+    assert_eq!(nearest_beside(&shown, 5, 2), Some(2), "the one after");
+    assert_eq!(nearest_beside(&shown, 5, 6), Some(3));
+    assert_eq!(nearest_beside(&shown, 8, 8), Some(2), "else before");
+    assert_eq!(nearest_beside(&[8], 8, 8), None);
 }

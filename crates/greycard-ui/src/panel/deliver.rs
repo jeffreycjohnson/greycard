@@ -143,8 +143,9 @@ pub(crate) fn highlight_fill_takes(frame: Option<&greycard_core::raw::RawFrame>)
 /// remove ([`Outcome::Filling`]).
 pub(crate) fn filling_words(name: &str, made: usize, of: usize, lesser: bool) -> String {
     if lesser {
-        // Status line: a Best or Fast fill whose window is past the
-        // remove's largest, made by Patch's model instead.
+        // Status line: a Best or Fast fill made by Patch's model
+        // instead: a long thin stroke across a window past the remove's
+        // largest, or a window past it the remove cannot make here.
         tr!(
             "developing... {name} is too large for remove, using Patch instead",
             name = name
@@ -975,11 +976,23 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // on the same place, when the develop's frame is laid out.
             st.develop.stood_view = crate::panel::cull::stood_view(&st, generation);
             // The picture held from the last file gives way, fitted,
-            // unless this frame was zoomed into since.
+            // unless this frame was zoomed into since, or the zoom is
+            // kept between frames, and the frame left's view carried to
+            // this one waits to be placed (`viewport::frame_on_show`).
             let held = st.develop.held.is_some();
             crate::panel::mask::held_let_go(&mut st);
             if held && st.develop.stood_view.is_none() {
-                st.develop.zoom = 0.0;
+                let open = st.current;
+                let carried = open
+                    .and_then(|c| crate::panel::viewport::arriving_for(&st, c))
+                    .map(|a| (a.zoom, a.free));
+                match carried {
+                    Some((zoom, free)) => {
+                        st.develop.zoom = zoom;
+                        st.develop.zoom_free = free;
+                    }
+                    None => st.develop.zoom = 0.0,
+                }
             }
             // A new source, or a fit view, is centered on the next
             // frame, by the render, which knows the frame's size (the
@@ -1348,6 +1361,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 // a turn to wait for): a capture may go.
                 st.launch.awaiting_turn = false;
             }
+            crate::panel::edit::develop_answered(&mut st, app);
         }
         // By the file, not the generation: a slider moved during the
         // open's develop has moved the generation on.
@@ -1444,6 +1458,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     st.launch.failed = true;
                     let _ = slint::quit_event_loop();
                 }
+                crate::panel::edit::develop_answered(&mut st, app);
             }
         }
         Outcome::Mask {
@@ -1953,6 +1968,20 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             );
             crate::panel::models::pump(&mut st, app);
         }
+        Outcome::FilmFetching { done, total } => {
+            crate::panel::film_data::progress(&mut state.borrow_mut(), app, done, total);
+        }
+        Outcome::FilmFetched => {
+            let mut st = state.borrow_mut();
+            crate::panel::film_data::landed(&mut st, app, None, false);
+            // An edit with a film on, developed without it, has it now.
+            if st.develop.edit.film.enabled && st.culling.cull.is_none() {
+                develop_again(&mut st, app);
+            }
+        }
+        Outcome::FilmFetchFailed { message, stopped } => {
+            crate::panel::film_data::landed(&mut state.borrow_mut(), app, Some(&message), stopped);
+        }
         Outcome::SetFrameStarted { set, index, name } => {
             let mut st = state.borrow_mut();
             if exporting(&st, &set) {
@@ -2196,7 +2225,8 @@ fn develop_for(st: &mut State, app: &App, arrived: impl Fn(&greycard_ai::Model) 
         .and_then(|t| greycard_ai::denoiser_for(t, xtrans))
         .is_some_and(&arrived);
     // Either fill model: a patch drawn for the remove is LaMa's where
-    // its window is past the remove's.
+    // it is a thin stroke across a window past the remove's, or a
+    // window past it the remove cannot make here.
     let fill = (arrived(&greycard_ai::FILL)
         || arrived(&greycard_ai::REMOVE)
         || arrived(&greycard_ai::REMOVE_FAST))
@@ -2414,6 +2444,13 @@ fn sidecar_beside(st: &State, source: &Path) -> greycard_edit::Sidecar {
                 .sidecar
         }
     }
+}
+
+/// Whether the worker reads the position a geotagger put in the XMP
+/// beside the file at `source` (`queue::Frame::read_position`): when
+/// its sidecar would be read, with sidecars on and its root online.
+fn reads_position(st: &State, source: &Path) -> bool {
+    st.window.sidecars().is_some() && crate::rows::offline_root_of(st, source).is_none()
 }
 
 /// The version cell `c` is, as an export names it: none for the file's
@@ -2693,6 +2730,7 @@ fn start_set_beside(
                         None => sidecar.meta.time_shift,
                     },
                     said: Box::new(greycard_render::export::said_of(&sidecar.meta)),
+                    read_position: reads_position(st, &source),
                     source,
                     edit,
                     version,
@@ -3195,6 +3233,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 Some(crate::jobs::Kind::Import) => app.invoke_import_stop(),
                 Some(crate::jobs::Kind::Match) => app.invoke_match_cancel(),
                 Some(crate::jobs::Kind::Archive) => app.invoke_archive_cancel(),
+                Some(crate::jobs::Kind::Film) => {
+                    crate::panel::film_data::stop(&mut state.borrow_mut(), &app);
+                }
                 _ => {}
             }
         });

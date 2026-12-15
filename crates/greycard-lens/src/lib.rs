@@ -203,6 +203,11 @@ pub enum Pick<'a> {
 /// a profile made on this body is used, at its own. One made on
 /// another body, for a body the database does not know, would be read
 /// at the wrong scale, and gives nothing, with a word in the log.
+///
+/// A picture another program merged from several frames
+/// (`Shot::merged`, a stitched panorama) is in no one frame's geometry:
+/// the lens its file names gives it nothing by itself, and a lens
+/// picked by hand still applies.
 pub fn picked_correction(
     db: Option<&Database>,
     (make, model, shot, raw): (&str, &str, &Shot, bool),
@@ -211,6 +216,10 @@ pub fn picked_correction(
     orientation: Orientation,
 ) -> Option<LensCorrection> {
     let c = match pick {
+        Pick::FromFile if shot.merged => {
+            log::debug!("{make} {model}: a merged picture, no lens profile picked by itself");
+            None
+        }
         Pick::FromFile => db?
             .profile_for(make, model, shot, raw)
             .map(|p| p.correction(width, height, shot, Wanted::ALL)),
@@ -545,6 +554,60 @@ mod tests {
             },
             dng: Default::default(),
         }
+    }
+
+    /// A merged panorama's DNG (its transparency mask, or its packet's
+    /// `aux:IsMergedPanorama`), decoded, with a lens the database knows:
+    /// the file's lens gives it no profile by itself, and one picked by
+    /// hand still applies. The same frame without the mask and the
+    /// marker gets its lens's profile.
+    #[test]
+    fn a_merged_picture_gets_no_profile_by_itself() {
+        use greycard_core::decode::Decoder;
+        use greycard_core::testing::panorama::{Panorama, packet, panorama_dng};
+        let db = db();
+        let lens = "Canon RF 24-105mm F4L IS USM";
+        let decoded = |p: Panorama| {
+            let frame = greycard_core::decode::rawler_backend::RawlerDecoder
+                .decode_bytes(&panorama_dng(&p))
+                .unwrap();
+            Shot {
+                lens_make: Some("Canon".into()),
+                lens_model: Some("RF24-105mm F4 L IS USM".into()),
+                focal_length: Some(37.0),
+                f_number: Some(5.6),
+                ..frame.shot
+            }
+        };
+        let pick = |shot: &Shot, pick: Pick| {
+            picked_correction(
+                Some(&db),
+                ("Canon", "EOS R6", shot, true),
+                pick,
+                (6000, 4000),
+                Orientation::Normal,
+            )
+        };
+        let masked = decoded(Panorama::default());
+        let marked = decoded(Panorama {
+            opaque: None,
+            reduced: None,
+            packet: Some(packet("")),
+            ..Default::default()
+        });
+        let plain = decoded(Panorama {
+            opaque: None,
+            reduced: None,
+            ..Default::default()
+        });
+        assert!(masked.merged && marked.merged && !plain.merged);
+        assert!(pick(&masked, Pick::FromFile).is_none());
+        assert!(pick(&marked, Pick::FromFile).is_none());
+        let found = pick(&plain, Pick::FromFile).expect("the lens's profile");
+        assert!(found.distortion.is_some() && found.vignetting.is_some());
+        assert!(found.chromatic_aberration.is_some());
+        let by_hand = pick(&masked, Pick::Named(lens)).expect("the lens picked by hand");
+        assert_eq!(by_hand, found);
     }
 
     #[test]

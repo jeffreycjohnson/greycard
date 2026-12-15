@@ -8,7 +8,7 @@
 //! the foreground estimate's start (its means summed in a tree). The
 //! picture is held to [`MEAN_OF_PEAK`], [`P999_OF_PEAK`], and
 //! [`MOST_OF_PEAK`] of its peak, the pixels the reference returns as
-//! they were within 1e-5 of the value, and Amount 0 to the bit. On
+//! they were within [`kept_bound`], and Amount 0 to the bit. On
 //! lavapipe the measured differences sit far inside them; each test
 //! prints what it saw (`--nocapture`).
 //!
@@ -37,6 +37,29 @@ const P999_OF_PEAK: f32 = 5e-5;
 /// The largest absolute difference: the 0.1% past the percentile are
 /// not to be arbitrarily wrong.
 const MOST_OF_PEAK: f32 = 1e-3;
+
+/// How far the GPU may put a sample the reference returns as it was.
+/// In focus with nothing in front the op returns the pixel itself, on
+/// both: 1e-5 of the value (1e-3 at least) leaves room for a circle of
+/// confusion a device puts a few ULP off where the alpha leaves 1. Seen through the background
+/// (alpha `a` under 1) the op returns `me + (1 - a) (blurred - bg)`, and
+/// the reference keeps the pixel only where `blurred - bg` cancels to 0.
+/// Both are the background's level, not the pixel's: next to a 1e30
+/// sample held to the ceiling, `bg` is in the thousands, where one ULP
+/// of `blurred` is 1.2e-4. So a second term, `8 eps (1 - a) |bg|`: a
+/// Radeon RX 7800 XT measured one ULP, 0.6 eps of `bg`, at a pixel of
+/// 0.018 by a `bg` of 1651 (issue 601), and the bilinears and the
+/// layers laid over each round `blurred` once or twice more. Where `bg`
+/// is the picture's level (a few at most) the term is under 3e-6
+/// absolute; under a pixel the reference keeps on purpose it is 0.
+fn kept_bound(value: f32, alpha: f32, back_part: f32, bg: f32) -> f32 {
+    let seen = if alpha < 1.0 && back_part > 0.0 {
+        (1.0 - alpha) * bg.abs()
+    } else {
+        0.0
+    };
+    1e-5 * value.abs().max(1e-3) + 8.0 * f32::EPSILON * seen
+}
 
 fn context() -> Option<Context> {
     match Context::own() {
@@ -118,10 +141,21 @@ fn compare(
         .lens_blur_image(image, q, focus, blur, None)
         .unwrap_or_else(|e| panic!("{what}: {e}"));
     assert_eq!((gpu.width, gpu.height), (cpu.width, cpu.height), "{what}");
-    check(what, image, &cpu, &gpu)
+    check(what, image, q, focus, &cpu, &gpu)
 }
 
-fn check(what: &str, image: &WorkingImage, cpu: &WorkingImage, gpu: &WorkingImage) -> f32 {
+/// The GPU's picture against the reference's, `q` and `focus` the ones
+/// both were made with (for the reference's planes, which
+/// [`kept_bound`] reads).
+fn check(
+    what: &str,
+    image: &WorkingImage,
+    q: &[f32],
+    focus: &Focus,
+    cpu: &WorkingImage,
+    gpu: &WorkingImage,
+) -> f32 {
+    let prepared = op::prepare(image, q, None, focus);
     let peak = cpu
         .data
         .iter()
@@ -142,11 +176,12 @@ fn check(what: &str, image: &WorkingImage, cpu: &WorkingImage, gpu: &WorkingImag
         diffs.push(d);
         // A sample the reference returns as it was.
         if a.to_bits() == image.data[i].to_bits() {
-            let r = d / a.abs().max(1e-3);
-            kept_worst = kept_worst.max(r);
+            let (alpha, _, back_part) = prepared.parts_at(i / 3);
+            let bound = kept_bound(a, alpha, back_part, prepared.planes_at(i / 3).0[i % 3]);
+            kept_worst = kept_worst.max(d / bound);
             assert!(
-                r <= 1e-5,
-                "{what}: kept sample {i} is {a} on the CPU and {b} on the GPU"
+                d <= bound,
+                "{what}: kept sample {i} is {a} on the CPU and {b} on the GPU (bound {bound:.2e})"
             );
         }
     }
@@ -159,7 +194,7 @@ fn check(what: &str, image: &WorkingImage, cpu: &WorkingImage, gpu: &WorkingImag
     let most = diffs.last().copied().unwrap_or(0.0);
     println!(
         "{what}: mean {:.2e}, 99.9th {:.2e}, most {most:.2e} of a peak {peak:.3} \
-         ({:.1e}, {:.1e}, {:.1e} of it); kept samples within {kept_worst:.1e}",
+         ({:.1e}, {:.1e}, {:.1e} of it); kept samples within {kept_worst:.2} of their bound",
         mean,
         p999,
         mean / peak as f64,
@@ -565,6 +600,8 @@ fn by_strips_the_gpu_blur_is_its_whole_to_the_bit() {
             check(
                 "strips at 1200 wide",
                 &image,
+                &q,
+                &focus,
                 &op::lens_blur(&image, &q, None, &focus, &blur),
                 &strips,
             );
@@ -629,7 +666,7 @@ fn real_size_steps_match_the_reference() {
         let whole = ctx
             .lens_blur_image(&image, &q, &focus, &blur, None)
             .unwrap_or_else(|e| panic!("{what}: {e}"));
-        check(&what, &image, &cpu, &whole);
+        check(&what, &image, &q, &focus, &cpu, &whole);
         if let Some(rows) = rows {
             let strips = ctx
                 .lens_blur_image(&image, &q, &focus, &blur, Some(rows))
@@ -876,7 +913,7 @@ fn from_the_models_depth_the_blur_matches_the_reference() {
             None,
         )
         .unwrap();
-    check("from the model's depth", &image, &cpu, &gpu);
+    check("from the model's depth", &image, &q, &focus, &cpu, &gpu);
 }
 
 /// The stage's time on whatever device the environment gives, at 24,

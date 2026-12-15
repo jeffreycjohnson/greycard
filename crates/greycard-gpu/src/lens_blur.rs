@@ -89,9 +89,10 @@ struct Params {
     luma: [f32; 4],
     consts: [f32; 4],
     bins: [[f32; 4]; 3],
+    grid: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 224);
+const _: () = assert!(std::mem::size_of::<Params>() == 240);
 
 /// The shader's 2D workgroup edge.
 const GROUP: u32 = 16;
@@ -1510,6 +1511,7 @@ impl Context {
                 other: [lw32, lh as u32],
                 origin: [oy as i32, 0],
                 ints2: [ax0 as i32, by0 as i32, layer.ints2[2], layer.ints2[3]],
+                grid: [reference::up_unit(s), 0.0, 0.0, 0.0],
                 ..layer
             },
             binds,
@@ -1547,9 +1549,7 @@ impl Grid {
         let disc = DiscRows::of(r / s as f32);
         let reach = disc.reach as i64;
         let (lw, lh) = ((fw as usize).div_ceil(s), (fh as usize).div_ceil(s));
-        let low_of = |x: usize, n: usize| {
-            ((x as f32 + 0.5) / s as f32 - 0.5).clamp(0.0, (n - 1) as f32) as usize
-        };
+        let low_of = |x: usize, n: usize| reference::up_tap(x, s, n).0;
         let by0 = low_of(oy as usize, lh);
         let by1 = (low_of((oy + oh - 1) as usize, lh) + 1).min(lh - 1);
         let (gy0, gy1) = (by0 as i64 - reach..=by1 as i64 + reach)
@@ -1674,6 +1674,7 @@ mod tests {
             ("luma", offset_of!(Params, luma)),
             ("consts", offset_of!(Params, consts)),
             ("bins", offset_of!(Params, bins)),
+            ("grid", offset_of!(Params, grid)),
         ] {
             let member = members
                 .iter()

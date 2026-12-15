@@ -314,7 +314,7 @@ fn patch_fits(half: u32, patch: u32) -> bool {
 /// overlaps at most 2x2 blocks for [`mark_block`]) that fits workgroup memory,
 /// then shrinks it evenly across the required patch count to minimize wasted
 /// edge overhang.
-fn patch_for(half: u32, full: u32) -> u32 {
+pub(crate) fn patch_for(half: u32, full: u32) -> u32 {
     let widest = (1..=reference::BLOCK as u32)
         .rev()
         .find(|&p| patch_fits(half, p))
@@ -330,7 +330,7 @@ fn patch_for(half: u32, full: u32) -> u32 {
 /// sums (`taps_along`, `taps_down`) so Naga does not emit per-iteration loop
 /// guards. Each addition is wrapped in `pinned(...)` so fast-math compilers
 /// preserve exact loop summation order while still fusing multiply-adds.
-fn iterate_source(half: u32, patch: u32) -> String {
+pub(crate) fn iterate_source(half: u32, patch: u32) -> String {
     let sum = |term: &dyn Fn(u32) -> String| {
         let mut lines = String::new();
         lines.push_str(&format!("    var acc = w.k[0] * mem[{}];\n", term(0)));

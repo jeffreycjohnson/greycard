@@ -50,8 +50,9 @@ read from maker notes.
 From ExifTool (https://exiftool.org), under the same terms as Perl
 (GPL-1.0-or-later or the Artistic License), copyright Phil Harvey: the
 layouts of the makers' focus point, sensor area, and picture style
-tags (Canon.pm, FujiFilm.pm, Nikon.pm, Olympus.pm, Panasonic.pm, and
-Sony.pm). The reading code is greycard's own.
+tags (Canon.pm, FujiFilm.pm, MakerNotes.pm, Nikon.pm, Olympus.pm,
+Panasonic.pm, Pentax.pm, and Sony.pm). The reading code is greycard's
+own.
 
 From Pillow (https://python-pillow.org), Pillow's bilinear resampling
 (src/libImaging/Resample.c), used to size a picture for the people
@@ -162,10 +163,15 @@ coupler settings (runtime/params_builder.py), the spectral upsampling
 (utils/gamut_compression.py), the table lookups (utils/fast_interp.py,
 utils/fast_interp_lut.py, utils/lut.py), the density curves and DIR
 couplers (model/density_curves.py, model/develop.py,
-model/couplers.py, utils/morph_curves.py), and the filming, printing,
+model/couplers.py, utils/morph_curves.py), the filming, printing,
 and scanning stages (runtime/stages, runtime/services,
-runtime/params_schema.py, utils/conversions.py), in greycard-film. Its
-profiles are not part of greycard.
+runtime/params_schema.py, utils/conversions.py), the halation,
+scatter, and unsharp mask (model/diffusion.py), the grain
+(model/grain.py), the glare (model/glare.py), the Gaussian blurs and
+their exponential fit (utils/fast_gaussian_filter.py), the
+lognormal draw (utils/fast_stats.py), and the auto exposure meter
+(utils/autoexposure.py), in greycard-film. Its profiles
+are not part of greycard.
 
 From rawler (https://github.com/dnglab/dnglab), LGPL-2.1, copyright
 2026 Daniel Vogelbacher: a DNG's ProfileGainTableMap read and looked
@@ -232,6 +238,14 @@ license written beside it there.
   Microsoft's CPU-only ONNX Runtime, on Windows ARM64 and on an x86-64
     processor the shipped runtime cannot run on: MIT License, its
     LICENSE kept beside it.
+  The film data, spektrafilm by Andrea Volpato
+    (https://github.com/andreavolpato/spektrafilm, src/spektrafilm/data
+    at commit 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc), fetched unmodified
+    from that commit when the user asks for it in Settings: its film and
+    paper profiles CC BY-SA 4.0, as its SPEKTRAFILM_LICENSE.txt states,
+    kept beside them; the spectral upsampling table, the KG3 heat filter
+    curve, and the neutral print filters carry no license of their own
+    and are taken under the repository's GPL-3.0-or-later.
 
 
 ================================================================================

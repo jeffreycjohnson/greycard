@@ -2,11 +2,11 @@
 // with the filter, and the cells riding on one scrolled offset, under
 // a row of tiles for the folders in the folder open.
 
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, MenuFit } from "../theme.slint";
 import { Thumb, ThumbCell, FolderTile, SortMenu, GridHead, GridPlace } from "../structs.slint";
 import { ButtonKeys, FrameDrag, NameTip, PanelButton, ScrollBand, SizeSlider, ThumbBadges, ThumbMarks, ThumbStack, ThumbTag, TipArea } from "../controls.slint";
-import { FilterBar, HeaderRanges, SortButton } from "filter.slint";
-import { FilterState } from "../stores/filters.slint";
+import { FilterBar, FilterRoom, SortButton } from "filter.slint";
 import { LoadingCard } from "loading.slint";
 
 // A button on the lightbox's bar: an icon alone on the bar's dark
@@ -281,7 +281,7 @@ export component GridSheet inherits Rectangle {
     function open-tile-menu(i: int, x: length, y: length) {
         root.focus-keys();
         root.menu-tile = i;
-        tile-menu.show({ x: x - tile-menu.absolute-position.x, y: y - tile-menu.absolute-position.y });
+        tile-menu.open(x - tile-menu.absolute-position.x, y - tile-menu.absolute-position.y);
     }
     callback grid-wheel(length, bool);
     callback grid-relay();
@@ -308,13 +308,12 @@ export component GridSheet inherits Rectangle {
     /// Whether the filter bar is shown under the header's top row;
     /// off, the header is that row alone and the filter still applies.
     in property <bool> filter-bar: true;
-    /// The filter kept as a smart collection: its name asked for.
-    callback filter-save-smart();
-    /// Whether the bar offers Save...: not over a collection.
-    in property <bool> filter-can-save: true;
-    /// The lines the bar's top row takes (`FilterBar.top-lines`), as
-    /// the bar last said: the header's height counts them.
-    property <int> filter-top-lines: 1;
+    /// Which of the bar's sections are open (Text, Attribute,
+    /// Metadata), and a toggle of one, for the settings to keep.
+    in-out property <bool> filter-text-open;
+    in-out property <bool> filter-attribute-open;
+    in-out property <bool> filter-metadata-open;
+    callback filter-tabs-changed();
     /// The bar's Sort menu, and its two picks.
     in property <SortMenu> sort-menu;
     callback sort-picked(int);
@@ -389,27 +388,16 @@ export component GridSheet inherits Rectangle {
         // window's height and re-flow once the header came in.
         head := Rectangle {
             visible: !root.lightbox;
-            // Two rows of controls and two of chips: the selection's
-            // line, the filter's meta chips with its words, and its
-            // facets on two rows, camera and lens first, the rest under
-            // them. Spelled out rather than asked of the layout: a
-            // header whose height settles a frame late re-flows the
-            // sheet twice on the way in, and the second re-flow is a
-            // folder's worth of thumbnails asked for again. The
-            // facets' rows are there before the index has anything to
-            // put in them for the same reason, and a row the folder
-            // has no facet for leaves its room empty. The ranges' row,
-            // between them, is there only while a range has values,
-            // and the header grows by it: room left for it always would
-            // be a gap over most folders. So is the bar's top row's
-            // second line and on, at a window too narrow for its chips
-            // and its words side by side; one where they fit.
+            // Two rows: the selection's line, then the filter's tabs,
+            // and under them its open sections. Spelled out rather
+            // than asked of the layout: a header whose height settles
+            // a frame late re-flows the sheet twice on the way in, and
+            // the second re-flow is a folder's worth of thumbnails
+            // asked for again.
             height: root.lightbox ? 0px
-                : root.filter-bar ? 2 * Theme.control-height + 2 * (Theme.control-height - 4px)
-                    + 5 * Theme.space-2 + 1px
-                    + (root.filter-top-lines - 1) * (Theme.control-height + Theme.space-1)
-                    + HeaderRanges.room(FilterState.iso-range.values.length > 1,
-                        FilterState.focal-range.values.length > 1, self.width - 2 * Theme.space-4)
+                : root.filter-bar ? 2 * Theme.control-height + 3 * Theme.space-2 + 1px
+                    + FilterRoom.sections(root.filter-text-open, root.filter-attribute-open,
+                        root.filter-metadata-open)
                 : Theme.control-height + 2 * Theme.space-2 + 1px;
             clip: true;
             background: Theme.surface;
@@ -531,28 +519,23 @@ export component GridSheet inherits Rectangle {
                         clicked => {
                             root.focus-keys();
                             if (root.archive-choices.length > 1) {
-                                archive-menu.show({ x: 0, y: self.height });
+                                archive-menu.open(0, self.height);
                             } else {
                                 root.archive-pressed(0);
                             }
                         }
-                        archive-menu := ContextMenuArea {
-                            width: 0px;
-                            height: 0px;
-                            enabled: false;
-                            Menu {
-                                // Past what the window holds, as the
-                                // frame menu's archives are: the last
-                                // row is All archives..., the whole
-                                // list as a sheet.
-                                for i in root.archive-cut ? MenuFit.rows(1) : root.archive-choices.length: MenuItem {
-                                    title: root.archive-choices[i];
-                                    activated => { root.archive-pressed(i); }
-                                }
-                                if root.archive-cut: MenuItem {
-                                    title: @tr("All archives...");
-                                    activated => { root.archive-all(); }
-                                }
+                        archive-menu := PopMenu {
+                            // Past what the window holds, as the
+                            // frame menu's archives are: the last
+                            // row is All archives..., the whole
+                            // list as a sheet.
+                            for i in root.archive-cut ? MenuFit.rows(1) : root.archive-choices.length: PopItem {
+                                text: root.archive-choices[i];
+                                activated => { root.archive-pressed(i); }
+                            }
+                            if root.archive-cut: PopItem {
+                                text: @tr("All archives...");
+                                activated => { root.archive-all(); }
                             }
                         }
                     }
@@ -568,51 +551,46 @@ export component GridSheet inherits Rectangle {
                         icon: @image-url("../icons/folder-open.svg");
                         clicked => {
                             root.focus-keys();
-                            rejects-menu.show({ x: 0, y: self.height });
+                            rejects-menu.open(0, self.height);
                         }
-                        rejects-menu := ContextMenuArea {
-                            width: 0px;
-                            height: 0px;
-                            enabled: false;
-                            Menu {
-                                MenuItem {
-                                    title: root.reject-count == 0 ? @tr("No rejects to move")
-                                        : @tr("Move {n} reject..." | "Move {n} rejects..." % root.reject-count);
-                                    enabled: root.reject-count > 0;
-                                    activated => { root.rejects-asked(); }
-                                }
-                                if root.back-count > 0: MenuItem {
-                                    title: root.back-count > 1
-                                        ? @tr("Move {n} frame back to {}" | "Move {n} frames back to {}" % root.back-count, root.back-to)
-                                        : @tr("Move back to {}", root.back-to);
-                                    activated => { root.move-back(); root.menu-done(); }
-                                }
-                                MenuSeparator { }
-                                // These two, and Move rejects above,
-                                // open a sheet that takes the
-                                // focus itself, so no `menu-done`: its
-                                // timer would take the focus back to the
-                                // window's keys after the sheet had it,
-                                // and Return on the sheet would answer
-                                // nothing. The timer is for a pick from
-                                // a sub-menu, and this menu has none.
-                                MenuItem {
-                                    title: @tr("Delete rejects folder...");
-                                    enabled: !root.queue-view;
-                                    activated => { root.delete-asked("rejects"); }
-                                }
-                                if root.archive-rejects-choices.length > 0: MenuSeparator { }
-                                // Beside the menu's five rows above; past
-                                // them, as the archive button's are,
-                                // All archives... last.
-                                for i in root.rejects-cut ? MenuFit.rows(6) : root.archive-rejects-choices.length: MenuItem {
-                                    title: root.archive-rejects-choices[i];
-                                    activated => { root.archive-rejects-asked(i); }
-                                }
-                                if root.rejects-cut: MenuItem {
-                                    title: @tr("All archives...");
-                                    activated => { root.archive-rejects-all(rejects-button.text); }
-                                }
+                        rejects-menu := PopMenu {
+                            PopItem {
+                                text: root.reject-count == 0 ? @tr("No rejects to move")
+                                    : @tr("Move {n} reject..." | "Move {n} rejects..." % root.reject-count);
+                                enabled: root.reject-count > 0;
+                                activated => { root.rejects-asked(); }
+                            }
+                            if root.back-count > 0: PopItem {
+                                text: root.back-count > 1
+                                    ? @tr("Move {n} frame back to {}" | "Move {n} frames back to {}" % root.back-count, root.back-to)
+                                    : @tr("Move back to {}", root.back-to);
+                                activated => { root.move-back(); root.menu-done(); }
+                            }
+                            PopLine { }
+                            // These two, and Move rejects above,
+                            // open a sheet that takes the
+                            // focus itself, so no `menu-done`: its
+                            // timer would take the focus back to the
+                            // window's keys after the sheet had it,
+                            // and Return on the sheet would answer
+                            // nothing. The timer is for a pick from
+                            // a sub-menu, and this menu has none.
+                            PopItem {
+                                text: @tr("Delete rejects folder...");
+                                enabled: !root.queue-view;
+                                activated => { root.delete-asked("rejects"); }
+                            }
+                            if root.archive-rejects-choices.length > 0: PopLine { }
+                            // Beside the menu's five rows above; past
+                            // them, as the archive button's are,
+                            // All archives... last.
+                            for i in root.rejects-cut ? MenuFit.rows(6) : root.archive-rejects-choices.length: PopItem {
+                                text: root.archive-rejects-choices[i];
+                                activated => { root.archive-rejects-asked(i); }
+                            }
+                            if root.rejects-cut: PopItem {
+                                text: @tr("All archives...");
+                                activated => { root.archive-rejects-all(rejects-button.text); }
                             }
                         }
                     }
@@ -633,17 +611,13 @@ export component GridSheet inherits Rectangle {
                 }
                 // Made and unmade by an `if`, unlike the header: the
                 // bar comes and goes only from the Settings sheet, and
-                // the one re-flow then is the change asked for. Its top
-                // row's lines reach the header's height as the bar says
-                // them; its chips are built a step after the sheet's
-                // first layout, so at a width where they wrap the sheet
-                // holds its scroll by the line they add.
+                // the one re-flow then is the change asked for.
                 if root.filter-bar: FilterBar {
-                    init => { root.filter-top-lines = self.top-lines; }
-                    changed top-lines => { root.filter-top-lines = self.top-lines; }
                     takes-focus: true;
-                    can-save: root.filter-can-save;
-                    save-smart => { root.filter-save-smart(); }
+                    text-open <=> root.filter-text-open;
+                    attribute-open <=> root.filter-attribute-open;
+                    metadata-open <=> root.filter-metadata-open;
+                    tabs-changed => { root.filter-tabs-changed(); }
                     sort: root.sort-menu;
                     sort-shown <=> root.sort-shown;
                     sort-picked(i) => { root.sort-picked(i); }
@@ -661,9 +635,9 @@ export component GridSheet inherits Rectangle {
             // it; `changed` is for the window resizing under it. A
             // change of height alone moves no cell across the sheet:
             // the scroll holds, by the header's change too, so that a
-            // header grown or shrunk by a line of the filter's chips
-            // (a count that gained a digit) leaves the cells still on
-            // screen. Into or out of the lightbox lays out afresh.
+            // header grown or shrunk (a filter section opened or shut)
+            // leaves the cells still on screen. Into or out of the
+            // lightbox lays out afresh.
             init => {
                 root.grid-w = self.width;
                 root.grid-h = self.height;
@@ -1400,17 +1374,12 @@ export component GridSheet inherits Rectangle {
                 focus-keys => { root.focus-keys(); }
             }
             // One menu for the tiles, placed where the right-click was,
-            // as the frame menu is one for the window. Zero-sized and
-            // never enabled itself, so it takes no click of its own.
-            tile-menu := ContextMenuArea {
-                width: 0px;
-                height: 0px;
-                enabled: false;
-                Menu {
-                    MenuItem {
-                        title: @tr("Reveal in file manager");
-                        activated => { root.tile-reveal(root.menu-tile); root.menu-done(); }
-                    }
+            // as the frame menu is one for the window. It draws nothing
+            // until it opens, so it takes no click of its own.
+            tile-menu := PopMenu {
+                PopItem {
+                    text: @tr("Reveal in file manager");
+                    activated => { root.tile-reveal(root.menu-tile); root.menu-done(); }
                 }
             }
             if root.loading-shown: LoadingCard {

@@ -1,0 +1,95 @@
+// A button naming a choice and the menu that changes it.
+
+import { PopMenu, PopItem, PopLine } from "menu.slint";
+import { Theme } from "../theme.slint";
+
+/// One line of a `DropdownButton`'s menu: its key and its words.
+export struct MenuOption {
+    key: string,
+    label: string,
+}
+
+/// A button that says its choice (`text ▾`) and opens a menu of the
+/// choices, the one in force checked. The menu is drawn in the window
+/// (`PopMenu`).
+export component DropdownButton inherits Rectangle {
+    in property <string> text;
+    in property <string> current: "";
+    in property <[MenuOption]> options: [];
+    in property <[string]> items: [];
+    /// Plain entries under the choices, after a separator: what the
+    /// menu does rather than what it picks.
+    in property <[MenuOption]> actions: [];
+    in property <string> accessible-name: "";
+    in property <bool> enabled: true;
+    callback selected(string);
+    callback action(string);
+
+    horizontal-stretch: 0;
+    width: row.preferred-width;
+    height: Theme.control-height - 4px;
+    border-radius: Theme.radius-sm;
+    background: !root.enabled ? Theme.base
+        : ta.pressed ? Theme.pressed
+        : ta.has-hover ? Theme.hover
+        : Theme.raised;
+    animate background { duration: Theme.quick; }
+
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
+    accessible-value: root.current != "" ? root.current : root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) { menu.open(0px, self.height + 2px); }
+    }
+
+    row := HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-1 + 2px;
+        spacing: Theme.space-1;
+        Text {
+            accessible-role: none;
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        Image {
+            accessible-role: none;
+            source: @image-url("../icons/chevron-down.svg");
+            colorize: ta.has-hover ? Theme.text : Theme.text-muted;
+            width: 11px;
+            height: 11px;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.enabled) { menu.open(0px, parent.height + 2px); }
+        }
+    }
+
+    menu := PopMenu {
+        for opt in root.options: PopItem {
+            text: opt.label;
+            checkable: true;
+            checked: opt.key == root.current;
+            activated => { root.selected(opt.key); }
+        }
+        for name in root.items: PopItem {
+            text: name;
+            checkable: true;
+            checked: name == root.current;
+            activated => { root.selected(name); }
+        }
+        if root.actions.length > 0 && (root.options.length > 0 || root.items.length > 0): PopLine { }
+        for act in root.actions: PopItem {
+            text: act.label;
+            activated => { root.action(act.key); }
+        }
+    }
+}

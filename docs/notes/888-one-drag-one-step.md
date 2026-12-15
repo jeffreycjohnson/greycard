@@ -1,4 +1,4 @@
-# One drag, one step (2026-12-11)
+# §888. One drag, one step
 
 A step of the history is the panel at rest: every change starts the
 save timer (`schedule_save` in `greycard-ui/src/panel/edit.rs`), and

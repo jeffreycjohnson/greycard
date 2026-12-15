@@ -79,11 +79,11 @@ const GROUP: u32 = 16;
 /// Maximum reduction factor specialized with unrolled `factor x factor` block
 /// sums (covers up to 12288px / 102 MP). Larger factors fall back to
 /// `dehaze.wgsl`'s dynamic `block_sums` loop so shader size stays bounded.
-const MAX_UNROLLED_FACTOR: u32 = 8;
+pub(crate) const MAX_UNROLLED_FACTOR: u32 = 8;
 
 /// Generates specialized WGSL from `dehaze_sums.wgsl` with unrolled row-major
 /// block additions for one reduction `factor`.
-fn sums_source(factor: u32) -> String {
+pub(crate) fn sums_source(factor: u32) -> String {
     use std::fmt::Write;
     let mut sums = String::new();
     for dy in 0..factor {

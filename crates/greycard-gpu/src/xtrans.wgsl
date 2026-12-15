@@ -205,7 +205,11 @@ fn fill(@builtin(global_invocation_id) id: vec3<u32>) {
     let col = t.left + id.x;
     var v = vec3<f32>(0.0);
     if row < t.mrow && col < t.mcol {
-        v[fcol(row, col)] = textureLoad(mosaic, vec2<u32>(col, row), 0).x;
+        // The site's channel by a select, not `v[c]`: FXC cannot index a
+        // vector to write it outside a counted loop (issue 600).
+        let c = vec3<u32>(min(fcol(row, col), 2u));
+        let site = textureLoad(mosaic, vec2<u32>(col, row), 0).x;
+        v = select(v, vec3<f32>(site), c == vec3<u32>(0u, 1u, 2u));
     }
     let p = i32(id.y * TS + id.x);
     for (var d = 0; d < 4; d++) {
@@ -301,14 +305,16 @@ fn solitary(@builtin(global_invocation_id) id: vec3<u32>) {
     var h = fcol(row, colstart + 1u) ^ ((((col - colstart) / 3u) & 1u) * 2u);
     var rix = base() + px(t, row, col);
     var i = 1;
-    var color: array<array<f32, 6>, 3>;
+    // Three rows of six as one array, row h at 6h: FXC cannot index an array
+    // in an array to write it (issue 600).
+    var color: array<f32, 18>;
     var diff: array<f32, 6>;
     for (var d = 0u; d < 6u; d++) {
         diff[d] = 0.0;
         for (var c = 0u; c < 2u; c++) {
             let o = i << c;
             let g = pin(pin(pin(2.0 * rgb[at(t, rix, 1u)]) - rgb[at(t, rix + o, 1u)]) - rgb[at(t, rix - o, 1u)]);
-            color[h][d] = pin(pin(g + rgb[at(t, rix + o, h)]) + rgb[at(t, rix - o, h)]);
+            color[h * 6u + d] = pin(pin(g + rgb[at(t, rix + o, h)]) + rgb[at(t, rix - o, h)]);
             if d > 1u {
                 let e = pin(pin(pin(rgb[at(t, rix + o, 1u)] - rgb[at(t, rix - o, 1u)]) - rgb[at(t, rix + o, h)])
                     + rgb[at(t, rix - o, h)]);
@@ -318,12 +324,12 @@ fn solitary(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         if d > 2u && (d & 1u) == 1u && diff[d - 1u] < diff[d] {
             for (var c = 0u; c < 2u; c++) {
-                color[c * 2u][d] = color[c * 2u][d - 1u];
+                color[c * 12u + d] = color[c * 12u + d - 1u];
             }
         }
         if (d & 1u) == 1u || d < 2u {
             for (var c = 0u; c < 2u; c++) {
-                rgb[at(t, rix, c * 2u)] = pin(0.5 * color[c * 2u][d]);
+                rgb[at(t, rix, c * 2u)] = pin(0.5 * color[c * 12u + d]);
             }
             rix += PLANE;
         }
@@ -544,9 +550,14 @@ fn output(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var d = 0u; d < ndir; d++) {
         if hm[d] >= most {
             let rix = i32(d) * PLANE + i32(y * TS + x);
-            for (var c = 0u; c < 3u; c++) {
-                avg[c] = pin(avg[c] + rgb[at(t, rix, c)]);
-            }
+            // Built whole, no component written by index: FXC writes
+            // one only by unrolling every loop around it, and it cannot
+            // unroll this one to `ndir` (X3511, issue 600).
+            avg = vec3<f32>(
+                pin(avg.x + rgb[at(t, rix, 0u)]),
+                pin(avg.y + rgb[at(t, rix, 1u)]),
+                pin(avg.z + rgb[at(t, rix, 2u)]),
+            );
             n += 1u;
         }
     }

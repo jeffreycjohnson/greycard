@@ -63,10 +63,9 @@
 # packaged binaries are started on the runner, and the tarball goes up
 # with the AppImage only once both are built and checked, so a leg
 # that fails anywhere ships nothing, as the Windows on ARM leg does.
-# Nobody has run its package on an ARM Linux machine, so it may fail
-# without holding up the others (tentative: true, read by
-# continue-on-error), as the Windows on ARM leg may, and its row
-# stops it after three hours rather than GitHub's six.
+# Its package shipped with 0.14.0 and 0.14.1 and is in use, so it is
+# no longer tentative: a failure holds the release up, as the x86-64
+# leg's does.
 # aarch64-linux-package.yml builds the same package by hand from any
 # branch.
 #
@@ -182,14 +181,12 @@ jobs:
             host: x86_64-apple-darwin
             runtime: prebuilt
             tentative: true
-          # pyke's CPU-only runtime and no Dawn, and allowed to fail:
-          # see the header.
+          # pyke's CPU-only runtime and no Dawn: see the header.
           - os: ubuntu-24.04-arm
             package: aarch64-linux
             ext: tar.gz
             host: aarch64-unknown-linux-gnu
             runtime: cpu
-            tentative: true
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.tentative == true }}
     # Still read-only: actions: read lets SignPath's step have GitHub

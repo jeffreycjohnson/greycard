@@ -70,4 +70,7 @@ pub(crate) struct Culling {
     /// carries the same point across the frame's own turn
     /// (`cull::lay_out_current`).
     pub(crate) laid: Option<crate::owners::Laid>,
+    /// The scopes of the camera's JPEG the loupe shows, made on a
+    /// thread of their own (`cull::ask_scope`).
+    pub(crate) scope: crate::cull::scope::Binner,
 }

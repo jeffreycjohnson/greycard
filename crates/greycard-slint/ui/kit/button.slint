@@ -2,6 +2,80 @@ import { Theme } from "../theme.slint";
 import { ButtonKeys } from "globals.slint";
 import { TipArea } from "tip.slint";
 
+/// A square button with a picture and no words: its `label` names it
+/// to a screen reader and is its tip unless `tip` says otherwise, and
+/// `danger` tints it red under the pointer.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    /// Its name to a screen reader, and its tip with no `tip` set.
+    in property <string> label;
+    /// The words at the pointer, where they are not `label`'s.
+    in property <string> tip: "";
+    in property <bool> show-tip: true;
+    in property <length> icon-size: 14px;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    in property <bool> quiet: true;
+    in property <bool> focusable: false;
+    callback clicked();
+
+    width: Theme.control-height-sm;
+    height: self.width;
+    border-radius: Theme.radius-sm;
+    background: !root.enabled ? transparent
+        : ta.pressed ? Theme.pressed
+        : ta.has-hover ? Theme.hover
+        : root.quiet ? transparent : Theme.raised;
+    border-width: root.focusable && fs.has-focus ? 1px : 0px;
+    border-color: Theme.focus-ring;
+    animate background { duration: Theme.quick; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            if (root.focusable) { fs.focus(); }
+            root.clicked();
+        }
+    }
+
+    Image {
+        accessible-role: none;
+        source: root.icon;
+        colorize: !root.enabled ? Theme.text-muted
+            : root.danger && ta.has-hover ? Theme.warn-red
+            : ta.has-hover ? Theme.text
+            : Theme.text-secondary;
+        width: root.icon-size;
+        height: root.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled && root.focusable;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.enabled) { root.clicked(); }
+                return accept;
+            }
+            return ButtonKeys.pass(e) ? accept : reject;
+        }
+    }
+
+    ta := TipArea {
+        words: root.show-tip ? (root.tip != "" ? root.tip : root.label) : "";
+        enabled: root.enabled || root.tip != "";
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (!root.enabled) { return; }
+            if (root.focusable) { fs.focus(); }
+            root.clicked();
+        }
+    }
+}
+
 // A button: text, an optional icon, secondary by default.
 export component PanelButton inherits Rectangle {
     in property <string> text;

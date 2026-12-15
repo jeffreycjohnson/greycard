@@ -423,6 +423,7 @@ fn an_export_from_a_version_is_named_for_it() {
         turn: 0,
         time_shift: 0,
         said: Default::default(),
+        read_position: false,
         seed_blend: false,
         ours: None,
         out: named[1].0.clone(),
@@ -554,22 +555,34 @@ fn a_roots_view_lists_versions_from_the_index() {
     crate::testing::remove_scratch(state, &dir);
 }
 
-/// Review probe: the row lists an edited version, the file's own line
-/// unedited; the `.gcd` is not found at the read (a share's hiccup,
-/// as the guard in `rows::take` is for). The guard asks the file's own
-/// marks alone, so the default is taken, the version's cell goes, and
-/// a rating then writes a sidecar without the version.
-#[test]
-fn a_missing_sidecar_with_a_version_on_record_is_not_taken() {
-    let dir = crate::testing::scratch_dir("versions-probe-missing");
+/// A roots view over a shoot of two frames, indexed from the disk: `a`
+/// exported, with a version edited, so its row says exported and lists
+/// the version (its own line unedited); every frame standing in from its
+/// row.
+struct Indexed {
+    dir: PathBuf,
+    a: PathBuf,
+    id: String,
+    db: PathBuf,
+    app: App,
+    state: Rc<Shared>,
+    worker: Rc<Worker>,
+}
+
+fn indexed_shoot(what: &str) -> Indexed {
+    let dir = crate::testing::scratch_dir(what);
     let root = dir.join("shoot");
     let (a, _b, id) = shoot(&root);
     let mut s = Sidecar::load_as_file(&a).unwrap().unwrap();
-    s.meta.rating = 0;
     s.line_mut(Some(&id)).unwrap().record({
         let mut e = Edit::for_picture();
         e.light.exposure = 0.6;
         e
+    });
+    s.line.last_export = Some(greycard_edit::Exported {
+        file: dir.join("a.jpg").display().to_string(),
+        at: 1,
+        ..Default::default()
     });
     s.save(&a).unwrap();
     let db = dir.join("index").join("library.sqlite");
@@ -593,82 +606,322 @@ fn a_missing_sidecar_with_a_version_on_record_is_not_taken() {
         crate::roots::View::Roots(Some(root.clone())),
     );
     crate::roots::land_sent(&state, &app, &worker);
-    assert_eq!(
-        cells(&state.borrow()),
-        [(0, None), (0, Some(id.clone())), (1, None)]
-    );
-    // The sidecar is not there at the read.
-    let gcd = Sidecar::find(&a).unwrap();
-    let aside = dir.join("aside.gcd");
-    greycard_core::testing::rename_retry(&gcd, &aside);
-    let took = crate::rows::load_frame(&mut state.borrow_mut(), &app, 1);
-    greycard_core::testing::rename_retry(&aside, &gcd);
-    crate::versions::settle_pending(&mut state.borrow_mut(), &app, &worker);
-    let left = cells(&state.borrow());
-    crate::testing::remove_scratch(state, &dir);
-    assert!(
-        !took && left.len() == 3,
-        "a read that found no sidecar where the row lists an edited \
-         version was taken: took {took}, cells {left:?}"
-    );
+    {
+        let st = state.borrow();
+        assert_eq!(cells(&st), [(0, None), (0, Some(id.clone())), (1, None)]);
+        let r = &st.from_row[0];
+        assert!(!r.read && r.exported && r.versions.len() == 1);
+    }
+    Indexed {
+        dir,
+        a,
+        id,
+        db,
+        app,
+        state,
+        worker,
+    }
 }
 
-/// The sidecar deleted on purpose: the read is refused while the
-/// row lists the version; once the index's row says no sidecar and
-/// no versions, the next read takes the default and the version's
-/// cell goes.
-#[test]
-fn a_deleted_sidecar_recovers_when_the_row_follows() {
-    let dir = crate::testing::scratch_dir("versions-deleted-sidecar-recovers");
-    let root = dir.join("shoot");
-    let (a, _b, id) = shoot(&root);
-    let db = dir.join("index").join("library.sqlite");
-    greycard_library::Library::open(&db)
+/// `a`'s row in the index as it is now: (edited, exported, versions).
+fn row_marks(db: &Path, a: &Path) -> (bool, bool, usize) {
+    let row = greycard_library::Library::open_read_only(db)
         .unwrap()
-        .index_tree(&root, &mut |_| {})
-        .unwrap();
-    let app = window(0);
-    let (state, worker) = state_for(&app, Vec::new());
-    {
-        let mut st = state.borrow_mut();
-        st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
-        st.window.write_sidecars = true;
-        st.views.library.roots.add(&root).unwrap();
-        crate::roots::recount(&mut st);
-    }
-    crate::roots::open_view(
-        &state,
-        &app,
-        &worker,
-        crate::roots::View::Roots(Some(root.clone())),
-    );
-    crate::roots::land_sent(&state, &app, &worker);
-    assert_eq!(
-        cells(&state.borrow()),
-        [(0, None), (0, Some(id.clone())), (1, None)]
-    );
-    std::fs::remove_file(Sidecar::find(&a).unwrap()).unwrap();
-    let took = crate::rows::load_frame(&mut state.borrow_mut(), &app, 1);
-    assert!(!took, "refused");
-    greycard_library::Library::open(&db)
-        .unwrap()
-        .index_tree(&root, &mut |_| {})
-        .unwrap();
-    let row = greycard_library::Library::open_read_only(&db)
-        .unwrap()
-        .rows_of_with(std::slice::from_ref(&a), &mut |p| p.to_path_buf())
+        .rows_of_with(std::slice::from_ref(&a.to_path_buf()), &mut |p| {
+            p.to_path_buf()
+        })
         .unwrap()
         .remove(0)
         .expect("a row");
-    assert!(row.versions.is_empty(), "the pass saw no sidecar");
+    (row.edited, row.exported, row.versions.len())
+}
+
+/// Issue 603: the sidecar deleted on purpose, the frame and its folder
+/// answering. The read is taken: the frame opens as new, the version's
+/// cell goes, and the next save writes a fresh sidecar; the row, brought
+/// up to date as the indexer is asked to, has no marks left.
+#[test]
+fn a_deleted_sidecar_opens_as_a_new_frame() {
+    let Indexed {
+        dir,
+        a,
+        db,
+        app,
+        state,
+        worker,
+        ..
+    } = indexed_shoot("versions-deleted-sidecar");
+    std::fs::remove_file(Sidecar::find(&a).unwrap()).unwrap();
     {
         let mut st = state.borrow_mut();
-        crate::rows::apply_row(&mut st, 0, &row);
+        let took = crate::rows::load_frame(&mut st, &app, 1);
+        crate::versions::settle_pending(&mut st, &app, &worker);
+        assert!(took, "taken");
+        assert_eq!(cells(&st), [(0, None), (1, None)]);
+        assert!(st.from_row[0].read && st.from_row[0].unread.is_none());
+        assert!(st.sidecars[0].versions.is_empty());
+        assert_eq!(*st.sidecars[0].current(), Edit::for_picture());
+        assert_eq!(crate::panel::browser::frame_marks(&st, 0), (false, false));
+    }
+    assert_eq!(row_marks(&db, &a), (false, true, 1), "the row as it was");
+    app.invoke_select(0);
+    crate::rows::land_pending(&state, &app, &worker);
+    assert!(app.invoke_meta_key("4".into()));
+    assert!(crate::panel::saves::finish(&mut state.borrow_mut(), None));
+    let on_disk = Sidecar::load_as_file(&a).unwrap().expect("a fresh sidecar");
+    assert_eq!(on_disk.meta.rating, 4);
+    assert!(on_disk.versions.is_empty());
+    assert!(on_disk.line.last_export.is_none());
+    assert_eq!(*on_disk.current(), Edit::for_picture());
+    // What the indexer's thread does with the window's ask.
+    greycard_library::Library::open(&db)
+        .unwrap()
+        .index_file(&a)
+        .unwrap();
+    assert_eq!(row_marks(&db, &a), (false, false, 0));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The sidecar not found while it may only be out of reach: the frame's
+/// folder gone (a share dropped), the hidden folder's place no folder (a
+/// stat that fails but not as "not found"), a write of the `.gcd` on
+/// its way (a sync tool's temporary), or a `.gcd` that will not read.
+/// Each is refused as before, the row's marks and the version's cell
+/// kept.
+#[test]
+fn a_sidecar_out_of_reach_is_still_refused() {
+    let Indexed {
+        dir,
+        a,
+        db,
+        app,
+        state,
+        worker,
+        ..
+    } = indexed_shoot("versions-sidecar-out-of-reach");
+    let root = a.parent().unwrap().to_path_buf();
+    let gcd = Sidecar::find(&a).unwrap();
+    let bytes = std::fs::read(&gcd).unwrap();
+    let refused = |what: &str| {
+        let mut st = state.borrow_mut();
+        // Each a fresh read, as the next request makes.
+        st.from_row[0].unread = None;
         let took = crate::rows::load_frame(&mut st, &app, 0);
         crate::versions::settle_pending(&mut st, &app, &worker);
-        assert!(took);
-        assert_eq!(cells(&st), [(0, None), (1, None)]);
+        assert!(!took, "{what}: taken");
+        assert!(st.from_row[0].unread.is_some(), "{what}");
+        let r = &st.from_row[0];
+        assert!(!r.read && r.exported && r.versions.len() == 1);
+        assert_eq!(cells(&st).len(), 3, "{what}");
+    };
+    // The folder out of reach, the frame with it.
+    let away = dir.join("away");
+    greycard_core::testing::rename_retry(&root, &away);
+    refused("folder gone");
+    greycard_core::testing::rename_retry(&away, &root);
+    // A write of the sidecar on its way.
+    std::fs::remove_file(&gcd).unwrap();
+    let temp = root.join(".a.tif.gcd.syncing");
+    std::fs::write(&temp, b"").unwrap();
+    refused("a write on its way");
+    std::fs::remove_file(&temp).unwrap();
+    // The hidden folder's place a file: its stat fails, not "not found".
+    #[cfg(unix)]
+    {
+        let hidden = root.join(greycard_edit::SIDECAR_FOLDER);
+        std::fs::write(&hidden, b"").unwrap();
+        refused("a place that is no folder");
+        std::fs::remove_file(&hidden).unwrap();
     }
+    // On a share: the stat and the save's own check read one cached
+    // view there, so a sidecar not found is not taken for deleted.
+    crate::rows::ON_A_SHARE.lock().unwrap().push(root.clone());
+    refused("on a share");
+    crate::rows::ON_A_SHARE
+        .lock()
+        .unwrap()
+        .retain(|d| *d != root);
+    // One that will not read.
+    std::fs::write(&gcd, b"{ not json").unwrap();
+    refused("unreadable");
+    std::fs::write(&gcd, &bytes).unwrap();
+    assert_eq!(row_marks(&db, &a), (false, true, 1));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A folder reached through a symbolic link into a share is the share's:
+/// a read through the link that finds no sidecar where the row has one
+/// on record is not taken for deleted; the same folder local, it is.
+#[cfg(unix)]
+#[test]
+fn a_folder_linked_into_a_share_is_the_share_s() {
+    let dir = crate::testing::scratch_dir("versions-linked-share");
+    let nas = dir.join("nas");
+    std::fs::create_dir_all(nas.join("shoot")).unwrap();
+    greycard_library::fixture::write_frame(
+        &nas.join("shoot").join("a.tif"),
+        &greycard_library::fixture::R5,
+        1,
+    );
+    let link = dir.join("photos");
+    std::os::unix::fs::symlink(&nas, &link).unwrap();
+    let raw = link.join("shoot").join("a.tif");
+    let ask = crate::rows::Ask {
+        looks: true,
+        ..crate::rows::Ask::NOTHING
+    };
+    let read = || {
+        crate::rows::from_disk_knowing(
+            &raw,
+            Some(greycard_edit::Placement::Beside),
+            Default::default(),
+            ask.clone(),
+        )
+    };
+    let share = dunce::canonicalize(&nas).unwrap();
+    crate::rows::ON_A_SHARE.lock().unwrap().push(share.clone());
+    let held = read();
+    crate::rows::ON_A_SHARE
+        .lock()
+        .unwrap()
+        .retain(|d| *d != share);
+    assert_eq!(
+        held.trouble,
+        Some(greycard_edit_io::on_disk::Trouble::Missing)
+    );
+    assert!(!held.gone, "on the share, through the link");
+    assert!(read().gone, "the same folder local");
+    greycard_core::testing::remove_dir_retry(&dir);
+}
+
+/// The transient case: a read finds no sidecar while a write of it is
+/// on its way, and is refused; the sidecar back, the next read takes
+/// it, the version's edit and all, and nothing was written over it.
+#[test]
+fn a_sidecar_back_after_a_refused_read_is_read() {
+    let Indexed {
+        dir,
+        a,
+        id,
+        app,
+        state,
+        worker,
+        ..
+    } = indexed_shoot("versions-sidecar-back");
+    let gcd = Sidecar::find(&a).unwrap();
+    let before = std::fs::read(&gcd).unwrap();
+    let temp = gcd.with_file_name(".~a.tif.gcd.4242-0.tmp");
+    greycard_core::testing::rename_retry(&gcd, &temp);
+    let took = crate::rows::load_frame(&mut state.borrow_mut(), &app, 1);
+    assert!(!took, "refused while the write is on its way");
+    greycard_core::testing::rename_retry(&temp, &gcd);
+    {
+        let mut st = state.borrow_mut();
+        crate::versions::settle_pending(&mut st, &app, &worker);
+        assert_eq!(cells(&st).len(), 3);
+        assert!(crate::rows::reread_file(&mut st, &app, 0), "read");
+        crate::versions::settle_pending(&mut st, &app, &worker);
+        assert_eq!(cells(&st), [(0, None), (0, Some(id.clone())), (1, None)]);
+        let version = st.sidecars[0].version(&id).unwrap();
+        assert_eq!(version.line.current().light.exposure, 0.6);
+    }
+    assert_eq!(std::fs::read(&gcd).unwrap(), before, "nothing written");
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A sidecar that comes back after its frame opened as new (another
+/// writer put it back), before its edit was touched: a key's save takes
+/// it whole with the key's rating joined (`Sidecar::checked_against`,
+/// rule 3), the window holds it again, and no default is written over it.
+#[test]
+fn a_sidecar_back_after_its_frame_opened_as_new_is_not_written_over() {
+    let Indexed {
+        dir,
+        a,
+        id,
+        app,
+        state,
+        worker,
+        ..
+    } = indexed_shoot("versions-sidecar-back-after-new");
+    let gcd = Sidecar::find(&a).unwrap();
+    let aside = dir.join("aside.gcd");
+    greycard_core::testing::rename_retry(&gcd, &aside);
+    assert!(crate::rows::load_frame(&mut state.borrow_mut(), &app, 0));
+    // Its rating set an hour before the key: field times are seconds,
+    // and a tie within one is broken by the revisions, either way.
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&aside).unwrap()).unwrap();
+    let at = v["meta_at"]["rating"]
+        .as_str()
+        .expect("a rating time")
+        .to_string();
+    let (secs, rest) = at.split_once(' ').unwrap_or((at.as_str(), ""));
+    let earlier = format!("{} {rest}", secs.parse::<u64>().unwrap() - 3600);
+    v["meta_at"]["rating"] = earlier.trim_end().into();
+    std::fs::write(&aside, serde_json::to_vec(&v).unwrap()).unwrap();
+    greycard_core::testing::rename_retry(&aside, &gcd);
+    crate::versions::settle_pending(&mut state.borrow_mut(), &app, &worker);
+    app.invoke_select(0);
+    crate::rows::land_pending(&state, &app, &worker);
+    assert!(app.invoke_meta_key("4".into()));
+    assert!(crate::panel::saves::finish(&mut state.borrow_mut(), None));
+    let on_disk = Sidecar::load_as_file(&a).unwrap().unwrap();
+    assert_eq!(on_disk.meta.rating, 4, "the key's rating joined");
+    assert_eq!(
+        on_disk.version(&id).unwrap().line.current().light.exposure,
+        0.6,
+        "the version kept"
+    );
+    assert!(on_disk.line.last_export.is_some(), "the export kept");
+    assert!(
+        state.borrow().sidecars[0].version(&id).is_some(),
+        "held again"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A sidecar that comes back after its frame opened as new, and an
+/// edit made there before the next save: the save keeps the returned
+/// file beside the frame as `.other`, its version and export with it,
+/// and writes the edit made here as the frame's sidecar.
+#[test]
+fn a_sidecar_back_after_an_edit_on_its_new_frame_is_kept_beside() {
+    let Indexed {
+        dir,
+        a,
+        id,
+        app,
+        state,
+        worker,
+        ..
+    } = indexed_shoot("versions-sidecar-back-after-edit");
+    let gcd = Sidecar::find(&a).unwrap();
+    let before = std::fs::read(&gcd).unwrap();
+    let aside = dir.join("aside.gcd");
+    greycard_core::testing::rename_retry(&gcd, &aside);
+    assert!(crate::rows::load_frame(&mut state.borrow_mut(), &app, 0));
+    crate::versions::settle_pending(&mut state.borrow_mut(), &app, &worker);
+    app.invoke_select(0);
+    crate::rows::land_pending(&state, &app, &worker);
+    greycard_core::testing::rename_retry(&aside, &gcd);
+    app.set_exposure(0.9);
+    save(&app, &state);
+    assert!(crate::panel::saves::finish(&mut state.borrow_mut(), None));
+    assert_eq!(
+        app.get_status(),
+        "a.tif was edited elsewhere; other copy kept as a.tif.gcd.other"
+    );
+    let on_disk = Sidecar::load_as_file(&a).unwrap().unwrap();
+    assert_eq!(on_disk.current().light.exposure, 0.9, "the edit here");
+    assert!(on_disk.versions.is_empty());
+    let other = gcd.with_file_name("a.tif.gcd.other");
+    assert_eq!(std::fs::read(&other).unwrap(), before, "kept whole");
+    let kept = Sidecar::read_as_file(&other).unwrap();
+    assert_eq!(
+        kept.version(&id).unwrap().line.current().light.exposure,
+        0.6
+    );
+    assert!(kept.line.last_export.is_some());
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -955,6 +1208,7 @@ fn a_row_with_other_versions_moves_the_cells() {
         start: None,
         camera_stars: None,
         camera_words: None,
+        gcd: false,
     };
     let mut st = state.borrow_mut();
     assert!(crate::rows::apply_row(&mut st, 0, &row));

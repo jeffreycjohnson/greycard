@@ -418,31 +418,6 @@ pub(crate) struct OnScreen {
 }
 
 impl OnScreen {
-    /// The frame at `path` looked at: one stat, and the index asked
-    /// where its row went only when the file is not there.
-    pub(crate) fn look(
-        path: PathBuf,
-        id: Option<i64>,
-        index: Option<&greycard_library::Library>,
-    ) -> Self {
-        if path.exists() {
-            return OnScreen {
-                path: Some(path),
-                there: true,
-                moved_to: None,
-            };
-        }
-        let moved_to = id
-            .zip(index)
-            .and_then(|(id, lib)| lib.found_at(&[id]).ok()?.remove(&id))
-            .filter(|p| p.is_file());
-        OnScreen {
-            path: Some(path),
-            there: false,
-            moved_to,
-        }
-    }
-
     /// Whether `path` is the frame looked at, and its file was gone.
     fn gone(&self, path: &Path) -> bool {
         !self.there && self.path.as_deref() == Some(path)

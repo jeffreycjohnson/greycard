@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { PopMenu, PopItem, PopLine } from "menu.slint";
 
 // A field text or a number is typed into, drawn as the window's own
 // controls are: the segmented rows' and the lists' dark ground and thin
@@ -59,42 +60,49 @@ export component TextField inherits Rectangle {
             overflow: elide;
         }
         // The menu on a right click, as the window's own field had it.
-        ContextMenuArea {
+        // The words let a right press go by, so it reaches this area
+        // around them.
+        TouchArea {
             width: parent.width;
             height: parent.height;
             enabled: root.enabled;
-            Menu {
-                MenuItem {
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                    menu.open(self.mouse-x, self.mouse-y);
+                }
+            }
+            menu := PopMenu {
+                PopItem {
                     // A text field's right-click menu
-                    title: @tr("Undo");
+                    text: @tr("Undo");
                     activated => { input.undo(); }
                 }
-                MenuItem {
+                PopItem {
                     // A text field's right-click menu
-                    title: @tr("Redo");
+                    text: @tr("Redo");
                     activated => { input.redo(); }
                 }
-                MenuSeparator { }
-                MenuItem {
+                PopLine { }
+                PopItem {
                     // A text field's right-click menu
-                    title: @tr("Cut");
+                    text: @tr("Cut");
                     enabled: input.has-selection && root.input-type != InputType.password;
                     activated => { input.cut(); }
                 }
-                MenuItem {
+                PopItem {
                     // A text field's right-click menu
-                    title: @tr("Copy");
+                    text: @tr("Copy");
                     enabled: input.has-selection && root.input-type != InputType.password;
                     activated => { input.copy(); }
                 }
-                MenuItem {
+                PopItem {
                     // A text field's right-click menu
-                    title: @tr("Paste");
+                    text: @tr("Paste");
                     activated => { input.paste(); }
                 }
-                MenuItem {
+                PopItem {
                     // A text field's right-click menu
-                    title: @tr("Select All");
+                    text: @tr("Select All");
                     enabled: input.text != "";
                     activated => { input.select-all(); }
                 }
@@ -115,7 +123,18 @@ export component TextField inherits Rectangle {
                 vertical-alignment: center;
                 accepted => { root.accepted(self.text); }
                 edited => { root.edited(self.text); }
-                key-pressed(e) => { return root.key-pressed(e); }
+                key-pressed(e) => {
+                    if (root.key-pressed(e) == EventResult.accept) { return accept; }
+                    // The menu key, and Shift+F10 on Windows, open the
+                    // menu at the field's corner, as they open Slint's
+                    // `ContextMenuArea`.
+                    if (e.text == Key.Menu || (Platform.os == OperatingSystemType.windows
+                            && e.modifiers.shift && e.text == Key.F10)) {
+                        menu.open(0, self.height);
+                        return accept;
+                    }
+                    return reject;
+                }
                 cursor-position-changed(at) => {
                     if (at.x + self.slid < 0px) {
                         self.slid = -at.x;

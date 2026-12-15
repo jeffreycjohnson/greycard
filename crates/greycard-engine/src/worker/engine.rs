@@ -231,6 +231,16 @@ pub(super) fn run(
     // The file whose open failed last, with what it failed of, until an
     // open succeeds: a develop of that frame is answered with it.
     let mut failed_open: Option<(PathBuf, String)> = None;
+    // When the open frame's open landed, or the last of the fills the
+    // worker makes after it, if nothing else had touched the editor by
+    // then: the frame is only looked at.
+    let mut rested: Option<Instant> = None;
+    // The longest stage of the last prefetch, which a request sent
+    // meanwhile would have waited out.
+    let mut longest_stage = prefetch::LongestStage::default();
+    // The frame the next step reaches, by its list, and whether it is on
+    // a network share.
+    let mut far: Option<((u64, PathBuf), bool)> = None;
     // What the log was last told of the prefetch's depth and the
     // walk's direction, said again only when either changes.
     let mut depth_said: Option<(prefetch::Depth, prefetch::Side)> = None;
@@ -609,12 +619,42 @@ pub(super) fn run(
                         ai.held_beside(unified::Here::of(here_by_test).fitted_ram().is_some()),
                     );
                 }
+                let untouched = rested.is_some_and(|at| !edited.touched_after(at));
+                let quick = gpu.is_some() && longest_stage.quick();
+                // Whether the next frame is on a share, asked once a list
+                // and off the lock, then the queue looked at again. Only
+                // once the short wait is out, when its prefetch would
+                // begin: a job sent right after the landing is not held
+                // behind an answer slow to come.
+                let idle = edited.idle_for();
+                let next = (untouched && quick && q.settling.is_none())
+                    .then_some(q.neighbors.as_ref())
+                    .flatten()
+                    .and_then(|n| Some((n.round, n.next_step()?.to_path_buf())));
+                let on_share = far
+                    .as_ref()
+                    .filter(|(of, _)| Some(of) == next.as_ref())
+                    .map(|(_, on_share)| *on_share);
+                if let Some(next) = next
+                    && on_share.is_none()
+                    && idle >= prefetch::AFTER_A_STEP
+                {
+                    drop(q);
+                    let on_share = peeks.far(&next.1);
+                    far = Some((next, on_share));
+                    q = lock.lock().expect("worker queue");
+                    continue;
+                }
                 let now = prefetch::Idle {
                     landed,
                     open: base.as_ref(),
                     waiting: pending.is_some() || keep_in.is_some(),
                     shelf: shelf.as_ref(),
-                    idle: edited.idle_for(),
+                    idle,
+                    untouched,
+                    settling: q.settling.is_some(),
+                    quick,
+                    far: on_share.unwrap_or(false),
                     frame_open: edited.any_open(),
                     device_lost: q.gpu_lost.is_some(),
                 };
@@ -708,7 +748,15 @@ pub(super) fn run(
                         // What the list names first in line to stay,
                         // a base it skips as shelved among them.
                         shelf.bring_forward(&keep);
+                        // The longest it runs between two asks.
+                        let asked_at = std::cell::Cell::new(Instant::now());
+                        let longest = std::cell::Cell::new(std::time::Duration::ZERO);
+                        let ran = || {
+                            let since = asked_at.replace(Instant::now()).elapsed();
+                            longest.set(longest.get().max(since));
+                        };
                         let ahead = |facts: &crate::stages::Facts| {
+                            ran();
                             let q = lock.lock().expect("worker queue");
                             prefetch::with_window(
                                 prefetch::ahead(
@@ -733,6 +781,12 @@ pub(super) fn run(
                                 &ahead,
                             )
                         }));
+                        ran();
+                        match &held {
+                            Ok(Fetched::Landed) => longest_stage.ran(longest.get(), false),
+                            Ok(Fetched::Abandoned(..)) => longest_stage.ran(longest.get(), true),
+                            _ => {}
+                        }
                         edited.set_prefetching(false);
                         wake();
                         // A device the prefetch let go is gone for the open
@@ -1101,7 +1155,15 @@ pub(super) fn run(
         }
         // A frame of a set: written, counted, and the set said to be
         // done after its last; a panic in it is that frame's failure.
-        if let Job::ExportFrame { set, index, frame } = job {
+        if let Job::ExportFrame {
+            set,
+            index,
+            mut frame,
+        } = job
+        {
+            // Read here, not on the window's thread, and before the
+            // fingerprint, which it is part of.
+            frame.take_position();
             let mut panicked = false;
             // The frame was tried again for a short.
             let mut retried = false;
@@ -1481,6 +1543,14 @@ pub(super) fn run(
                 | Job::Fill { .. }
                 | Job::Settle { .. }
         );
+        // Whether the frame is as its open left it, this job the open or
+        // a fill the worker queued behind it.
+        let only_opened = match &job {
+            Job::Open { .. } => true,
+            Job::Fill { .. } => rested.is_some_and(|at| !edited.touched_after(at)),
+            _ => false,
+        };
+        let began = Instant::now();
         // A picture with no Part on it lets the People model go: it
         // holds about a gigabyte, and two with a picture's crops.
         if matches!(job, Job::Open { .. }) {
@@ -2579,6 +2649,7 @@ pub(super) fn run(
             Job::Fetch { .. }
             | Job::FetchRuntime { .. }
             | Job::FetchLenses
+            | Job::FetchFilm { .. }
             | Job::Gpu
             | Job::Thumbnail { .. }
             | Job::CachedThumbnail { .. }
@@ -2641,7 +2712,7 @@ pub(super) fn run(
             }
         }
         if developing {
-            edited.touch();
+            rested = edited.touch_at_rest(began).filter(|_| only_opened);
             if let Some(b) = &background {
                 b.hold(false);
             }

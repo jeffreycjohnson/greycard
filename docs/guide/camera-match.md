@@ -32,12 +32,14 @@ a slider, you get the camera's rendering of the changed picture.
 
 - **Canon `.CR3`, Fujifilm `.RAF`, Nikon `.NEF`, Sony `.ARW`,
   Panasonic `.RW2`, Olympus and OM System `.ORF` and `.ORI`,
-  Hasselblad `.3FR`, or Leica M11 `.DNG` raws.** greycard reads the
-  picture style, or a Leica's film style, from these. A Hasselblad has
+  Hasselblad `.3FR`, Leica M11 `.DNG`, or Ricoh GR `.DNG` raws.**
+  greycard reads the picture style, a Leica's film style, or a GR's
+  Image Control from these. A Hasselblad has
   none, only the camera's own rendering, so its frames whose JPEG is
   sRGB group by the body alone. A Leica is read only from an M11's own
   DNG; another Leica, or a DNG another program wrote, is not fitted
-  yet. Other makers' raws, and Canon's older `.CR2`, are not fitted
+  yet. A Ricoh is read from a GR III, GR IIIx, or GR IV's own DNG; a
+  Pentax body is not fitted yet. Other makers' raws, and Canon's older `.CR2`, are not fitted
   yet. A library
   indexed before a maker was read reads that maker's frames again on
   its next pass.
@@ -67,11 +69,12 @@ sample.
 | Camera | Tone settings |
 |---|---|
 | Canon | Auto Lighting Optimizer, Highlight Tone Priority |
-| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue |
+| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue *(a DR100 recipe of 20 or more frames with the same Color, Color Chrome, and Highlight/Shadow Tone settings gets its own named group and look)* |
 | Nikon | Active D-Lighting, Contrast or Saturation set to A |
 | Sony | Dynamic Range Optimizer (any level or Auto) |
 | Panasonic | Intelligent D-Range (Intelligent Exposure on older bodies) |
 | Olympus and OM System | Gradation at High Key, Low Key, or Auto, Highlight & Shadow Control (or the midtones) not at 0 |
+| Ricoh GR | Highlight Correction (On, or Auto when the camera applied it), Shadow Correction (any level or Auto), an Image Control parameter moved off 0, a white balance shift |
 
 Settings that render in place of the style, or draw over it, take the
 frame out of every group: it was not rendered in that style, so it is
@@ -81,6 +84,7 @@ picture style. So does a style that adapts to the scene itself.
 | Camera | Settings that replace the style |
 |---|---|
 | Canon | the Auto picture style |
+| Ricoh GR | the HDR Tone Image Control |
 | Nikon | the Auto Picture Control (and a custom one built on it), a scene mode, the Auto, scene and effects positions of the mode dial |
 | Sony | the scene modes, Intelligent Auto and Superior Auto, Auto HDR, a Picture Effect |
 | Panasonic | the scene modes and Intelligent Auto, the Auto photo style, HDR, a creative filter (Filter Settings) |
@@ -249,7 +253,8 @@ show it as missing.
 
 - Picture styles are read from Canon CR3, Fujifilm RAF, Nikon NEF, Sony
   ARW, Panasonic RW2, and Olympus and OM System ORF and ORI, and
-  film styles from a Leica M11's own DNG. A
+  film styles from a Leica M11's own DNG, and Image Controls from a
+  Ricoh GR's own DNG. A
   Hasselblad has one rendering, the camera's own: a 3FR whose JPEG is
   sRGB is fitted under the body's name, one in another color space is
   not fitted.
@@ -266,6 +271,12 @@ show it as missing.
   mix them; a high held-out error on that group is the sign. Photo
   styles the camera writes that greycard has no name for (some newer
   ones, such as the Leica looks and the cine styles) are not fitted.
+- A GR's Image Controls are fitted for Standard, Vivid, Positive
+  Film, Retro, and Negative Film. The monotone styles, Bleach Bypass,
+  and Cross Processing are named but not fitted yet: greycard cannot
+  read their settings. A Custom slot or a user mode records
+  its base Image Control and its own settings, so its frames group
+  under the base, and a slot with any setting moved is not fixed.
 - Sony's Picture Profiles are not read, so a frame shot under one may
   still group under its Creative Style.
 - A look fitted under **AgX** lands a little further from the camera

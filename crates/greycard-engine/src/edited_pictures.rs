@@ -596,6 +596,16 @@ impl Edited {
         *self.touched.lock().expect("touched") = Instant::now();
     }
 
+    /// A develop the worker began at `began` ended, which is a touch as
+    /// any end is ([`Edited::touch`]): when that was, if nothing else
+    /// had touched the editor since the develop began.
+    pub fn touch_at_rest(&self, began: Instant) -> Option<Instant> {
+        let mut touched = self.touched.lock().expect("touched");
+        let at_rest = *touched <= began;
+        *touched = Instant::now();
+        at_rest.then_some(*touched)
+    }
+
     /// How long since a develop was last asked for or ended, or a
     /// control on the frame last moved.
     pub fn idle_for(&self) -> std::time::Duration {
@@ -740,6 +750,15 @@ impl Edited {
         true
     }
 
+    /// The film's pack read, or read again after a download: a film
+    /// keyed before as off, or as neither while the read was out
+    /// (`film::keyed`), keys otherwise now, so every frame held under a
+    /// key has it read again when it is next looked up, as after
+    /// [`Edited::files_moved`].
+    pub fn film_moved(&self) {
+        self.read_all_again();
+    }
+
     /// The frames held as edited.
     pub fn held_frames(&self) -> Vec<Key> {
         self.wants().keys().cloned().collect()
@@ -757,6 +776,11 @@ impl Edited {
     /// the develop reads now, the file's camera frame taken in as the
     /// index takes it (`greycard_edit::key::framed_key`).
     pub fn key_of(&self, path: &Path, edit: &Edit) -> u64 {
+        // A film that acts in the edit is keyed by the pack's read, which
+        // this thread (never the window's) waits for; nothing else does.
+        if edit.film.acts() {
+            crate::film::pack();
+        }
         self.key_under(edit, path, camera_of(path))
     }
 
@@ -775,6 +799,11 @@ impl Edited {
         camera: Option<greycard_core::raw::CameraFrame>,
     ) -> u64 {
         let lenses = self.lenses();
+        // The film keyed as it acts here: a film carried to a machine
+        // with no pack keys as the picture made without it, and one
+        // keyed before the pack's read answers keys as neither.
+        let (keyed, unread) = crate::film::keyed(edit);
+        let edit = &*keyed;
         let key = match &*self.dirs.lock().expect("key dirs") {
             Some((looks, profiles)) => greycard_edit_io::key::develop_key_in(
                 edit,
@@ -783,6 +812,15 @@ impl Edited {
                 lenses.as_deref(),
             ),
             None => greycard_edit_io::key::develop_key(edit, lenses.as_deref()),
+        };
+        let key = match unread {
+            Some(salt) => {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (key, salt, "film unread").hash(&mut h);
+                h.finish()
+            }
+            None => key,
         };
         Self::framed(key, edit, path, camera)
     }
@@ -1844,11 +1882,13 @@ pub fn unturned(thumb: Thumb, (turns, flip): (u8, bool)) -> Thumb {
 }
 
 /// `picture` area-averaged to `size` on its long edge; left as it is
-/// when it is no larger. How every made size is made from the 2048.
+/// when it is no larger. How every made size is made from the 2048. A
+/// size of 0 is taken as 1, and a picture with no pixels is left as it is.
 pub fn shrunk(picture: &Thumb, size: u32) -> Thumb {
+    let size = size.max(1);
     let (w, h) = (picture.width, picture.height);
     let long = w.max(h);
-    if long <= size {
+    if w == 0 || h == 0 || long <= size {
         return picture.clone();
     }
     let scale = size as f64 / long as f64;
@@ -1959,6 +1999,25 @@ pub mod tests {
     use super::*;
     use crate::testing::edited::{Heard, rig};
 
+    /// A develop's end is a touch whether or not the editor was at rest
+    /// while it ran, and says which.
+    #[test]
+    fn a_develops_end_says_whether_the_editor_was_at_rest() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let began = Instant::now();
+        let ended = edited.touch_at_rest(began).expect("at rest");
+        assert!(ended >= began && !edited.touched_after(ended));
+
+        // A control moved while the next one runs.
+        let began = Instant::now();
+        while Instant::now() == began {}
+        edited.touch();
+        let moved = Instant::now();
+        while Instant::now() == moved {}
+        assert_eq!(edited.touch_at_rest(began), None);
+        assert!(edited.touched_after(moved), "a touch all the same");
+    }
+
     /// The edit's two recipes are apart from each other and from the
     /// camera's (the high bit), and from every value they held before,
     /// so a picture kept under a retired one is never read back.
@@ -2025,6 +2084,47 @@ pub mod tests {
         let headroom = greycard_edit::key::headroom_key(own, true);
         assert_eq!(edited.key_known(cr3, &edit), headroom);
         assert_eq!(edited.key_of(cr3, &edit), headroom);
+    }
+
+    /// A film on with no pack keys as the edit with the film off, and
+    /// once the pack is read with its stocks, as a key of its own; before
+    /// the read answers, as neither.
+    #[test]
+    fn a_film_keys_as_it_acts_here() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let pack = crate::film::made_pack();
+        let mut on = Edit::default();
+        on.film.enabled = true;
+        on.film.negative = "test_film".into();
+        on.film.paper = "test_paper".into();
+        let mut off = on.clone();
+        off.film.enabled = false;
+        let nef = Path::new("not-there/a.NEF");
+        let key = |e: &Edit| edited.key_known(nef, e);
+        let off_key = crate::film::with_read(Some(None), || key(&off));
+        let no_pack = crate::film::with_read(Some(None), || key(&on));
+        assert_eq!(no_pack, off_key, "no pack: the picture without the film");
+        let with_pack = crate::film::with_read(Some(Some(pack)), || key(&on));
+        assert_ne!(with_pack, off_key, "the pack: a key of its own");
+        let unread = crate::film::with_read(None, || key(&on));
+        assert!(unread != off_key && unread != with_pack, "unread: neither");
+    }
+
+    /// The film's pack read again: a key found is read again when the
+    /// frame is next looked up, as after a look moved.
+    #[test]
+    fn the_film_moved_reads_every_key_again() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let path = &Key::file("/x/IMG_0001.CR3");
+        assert!(edited.note(path, true, None, None));
+        edited.settle_key(path, "ab", 5, None);
+        assert_eq!(edited.shows(path), Shows::Edit(5));
+        edited.film_moved();
+        assert_eq!(
+            edited.shows(path),
+            Shows::Newest,
+            "read again, from a sidecar that is not there"
+        );
     }
 
     /// A DNG's pictures are keyed with the DNG decode's version, as its
@@ -3135,6 +3235,23 @@ pub mod tests {
         assert_eq!(shrunk(&big, 128).width, 128);
         assert_eq!(shrunk(&big, 128).height, 85);
         assert_eq!(shrunk(&big, 360), big);
+    }
+
+    /// A size of nothing gives one pixel, and a picture with no width or
+    /// height is left as it is: neither panics.
+    #[test]
+    fn shrinking_to_or_from_nothing_does_not_panic() {
+        let one = shrunk(&picture(300, 200), 0);
+        assert_eq!((one.width, one.height, one.rgb.len()), (1, 1, 3));
+        for (w, h) in [(0, 200), (300, 0), (0, 0)] {
+            let empty = Thumb {
+                width: w,
+                height: h,
+                rgb: Vec::new(),
+            };
+            assert_eq!(shrunk(&empty, 128), empty);
+            assert_eq!(shrunk(&empty, 0), empty);
+        }
     }
 
     /// Two frames of one content showing the same key (a New version's

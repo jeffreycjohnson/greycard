@@ -60,6 +60,11 @@ pub struct Wait {
     /// screen stays until the next picture is in hand, which is the
     /// rule the developed picture has always followed.
     pub showing: Option<usize>,
+    /// The frame's local preview is asked and not answered yet: on a
+    /// network mount the picture before stays meanwhile, and the view
+    /// goes empty only once that ask comes back with nothing
+    /// (`cull::waits_bare`).
+    pub local: bool,
 }
 
 impl Wait {
@@ -71,6 +76,7 @@ impl Wait {
             generation,
             stage: Stage::Asked,
             showing,
+            local: false,
         }
     }
 
@@ -84,6 +90,7 @@ impl Wait {
             generation,
             stage: Stage::Ready,
             showing: Some(cell),
+            local: false,
         }
     }
 
@@ -96,6 +103,7 @@ impl Wait {
             generation,
             stage: Stage::Shown,
             showing: Some(cell),
+            local: false,
         }
     }
 
@@ -143,25 +151,14 @@ pub struct Overlays {
     /// patches, the guide: everything placed in the developed
     /// picture's own coordinates.
     pub shapes: bool,
-    pub navigator: bool,
     pub scopes: bool,
 }
 
-/// What is drawn over the picture while the camera's JPEG stands in
-/// for the develop: nothing.
-///
-/// The shapes are placed in the developed picture's coordinates, and
-/// the camera's JPEG is neither that size nor that picture — it has
-/// no crop, no tone and no masks in it — so a crop rectangle or a
-/// radial's ellipse over it would be over a picture it does not
-/// belong to. The navigator and the scopes read the develop, and a
-/// histogram of the camera's rendering read as the frame's develop
-/// would be worse than no histogram: both wait, as they do in
-/// culling, and come back with the picture they describe.
+/// Hides shapes and scopes while the camera JPEG placeholder is active.
+/// Shapes use developed coordinates and scopes wait for developed output.
 pub fn overlays(placeholder_up: bool) -> Overlays {
     Overlays {
         shapes: !placeholder_up,
-        navigator: !placeholder_up,
         scopes: !placeholder_up,
     }
 }
@@ -370,11 +367,9 @@ mod tests {
     fn nothing_is_drawn_over_the_camera_picture() {
         let up = overlays(true);
         assert!(!up.shapes);
-        assert!(!up.navigator);
         assert!(!up.scopes);
         let down = overlays(false);
         assert!(down.shapes);
-        assert!(down.navigator);
         assert!(down.scopes);
     }
 

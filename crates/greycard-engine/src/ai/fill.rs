@@ -88,9 +88,9 @@ pub(super) type FillFailed = (Patch, Window, Option<u64>, String);
 pub enum Engine {
     /// LaMa, on any machine and any window, through its tiles.
     Lama,
-    /// The generative remove, on WebGPU, a window up to
-    /// [`greycard_ai::remove::FACTOR`] times
-    /// [`greycard_ai::remove::MAX`] a side, taken down to it past it.
+    /// The generative remove, on WebGPU, a window of any size taken
+    /// down to [`greycard_ai::remove::MAX`] a side past it, but for a
+    /// long thin stroke ([`greycard_ai::remove::takes`]).
     Remove,
 }
 
@@ -266,29 +266,50 @@ pub fn steps_for(patch: &Patch) -> greycard_ai::remove::Steps {
     }
 }
 
-/// The engine a Fill patch's `window`, at the picture's own pixels, is
-/// made by. A patch drawn for the remove ([`marks_remove`]) is made by
-/// it when the window fits it taken down by no more than
-/// [`greycard_ai::remove::FACTOR`] ([`greycard_ai::remove::factor_for`]);
-/// a bigger one is LaMa's through its tiles. Where the remove cannot
-/// run (its model missing or declined, no WebGPU), its patch is left
-/// as it was rather than made by LaMa, so an export there is not
-/// another picture than the window's.
+/// The engine a Fill patch's `window`, at the picture's own pixels,
+/// round a hole `depth` deep, is made by. A patch drawn for the remove
+/// ([`marks_remove`]) is made by it, the window taken down to
+/// [`greycard_ai::remove::MAX`] however large, unless LaMa would see it
+/// more than [`greycard_ai::remove::FACTOR`] times finer, as a long thin
+/// stroke past four times the remove's side ([`greycard_ai::remove::takes`]):
+/// that is LaMa's through its tiles. Where the remove cannot run (its
+/// model missing or declined, no WebGPU), a patch whose window is up to
+/// four times the remove's side is left as it was rather than made by
+/// LaMa, so an export there is not another picture than the window's;
+/// one past it ([`past_four`]) is LaMa's, as it was before the remove
+/// took such windows.
 pub fn engine_for(
     marked: bool,
     have_remove: bool,
     providers: &[Provider],
     window: Window,
+    depth: f32,
 ) -> Result<Engine, NoFill> {
-    if !marked || greycard_ai::remove::factor_for(window.width, window.height).is_none() {
+    let past = past_four(window);
+    if !marked || !greycard_ai::remove::takes(window.width, window.height, depth) {
         Ok(Engine::Lama)
     } else if !providers.contains(&Provider::WebGpu) {
-        Err(NoFill::NoGpu)
+        if past {
+            Ok(Engine::Lama)
+        } else {
+            Err(NoFill::NoGpu)
+        }
     } else if have_remove {
         Ok(Engine::Remove)
+    } else if past {
+        Ok(Engine::Lama)
     } else {
         Err(NoFill::Missing(&REMOVE))
     }
+}
+
+/// Whether `window` is past four times the remove's side
+/// ([`greycard_ai::remove::FACTOR`] times [`greycard_ai::remove::MAX`]):
+/// LaMa made every removal there before the remove took such windows,
+/// so where the remove cannot make one here, LaMa still does, rather
+/// than leave it as it was.
+pub(crate) fn past_four(window: Window) -> bool {
+    window.width.max(window.height) > greycard_ai::remove::FACTOR * greycard_ai::remove::MAX
 }
 
 /// The noise seed of a patch's variation: its id and its seed, so two
@@ -770,7 +791,8 @@ impl Ai {
         let size = (image.width, image.height);
         let hidden = self.hidden_key(window, size);
         let print = window_print(image, region, window);
-        self.fills
+        let under_another_crop = self
+            .fills
             .get(&(patch.id, patch.seed))
             .filter(|(p, w, k, pr, ..)| {
                 same_fill(p, patch)
@@ -778,7 +800,13 @@ impl Ai {
                     && *k != hidden
                     && prints_agree(pr, &print, PRINT_TOLERANCE, Compare::Every)
             })
-            .map(|(.., data)| Arc::clone(data))
+            .map(|(.., data)| Arc::clone(data));
+        // LaMa's, kept from before the remove took the window, while the
+        // remove makes it.
+        under_another_crop.or_else(|| {
+            self.superseded(patch, window, &print)
+                .map(|(.., data)| Arc::clone(data))
+        })
     }
 
     /// The engine the patch's fill is made by here, or why it is left
@@ -792,7 +820,7 @@ impl Ai {
         region: &Region,
         image: &WorkingImage,
     ) -> Result<Engine, NoFill> {
-        let (window, _) = self.window_of(patch, region, image);
+        let (window, depth) = self.window_of(patch, region, image);
         // Made with no model, by LaMa's name ([`Ai::held_to_card`]).
         #[cfg(any(test, feature = "testing"))]
         if self.fill_by_test.is_some() {
@@ -807,11 +835,20 @@ impl Ai {
         if patch.remove && self.providers.is_empty() {
             self.providers = Provider::available();
         }
-        let engine =
-            engine_for(patch.remove, have, &self.providers, window).map_err(|e| match e {
+        let engine = engine_for(patch.remove, have, &self.providers, window, depth).map_err(
+            |e| match e {
                 NoFill::Missing(_) => NoFill::Missing(needed),
                 e => e,
-            })?;
+            },
+        )?;
+        // Past four times the remove's side, LaMa's where the remove
+        // cannot hold it here, as it was before the remove took it.
+        let engine =
+            if engine == Engine::Remove && past_four(window) && !self.remove_holds(patch, window) {
+                Engine::Lama
+            } else {
+                engine
+            };
         if engine == Engine::Lama && !self.fill_available() {
             return Err(NoFill::Missing(&greycard_ai::FILL));
         }
@@ -819,8 +856,7 @@ impl Ai {
         // first model fails on such a card with the shader compiler's
         // words, and a failure here is not counted as a fill ahead.
         if engine == Engine::Remove
-            && let Some(why) =
-                remove_f16_refusal(greycard_ai::runtime::webgpu_shader_f16().as_ref())
+            && let Some(why) = self.f16_refusal()
         {
             return Err(NoFill::Failed(why));
         }
@@ -846,6 +882,134 @@ impl Ai {
         self.windows
             .insert(patch.id, (patch.clone(), size, window, depth));
         (window, depth)
+    }
+
+    /// The depth of the patch's hole in `window`, as [`Ai::window_of`]
+    /// last found it; unknown, as deep as can be, which the remove
+    /// takes ([`greycard_ai::remove::takes`]).
+    pub(super) fn depth_in(&self, patch: &Patch, window: Window) -> f32 {
+        self.windows
+            .get(&patch.id)
+            .filter(|(p, _, w, _)| same_fill(p, patch) && *w == window)
+            .map_or(f32::INFINITY, |(.., depth)| *depth)
+    }
+
+    /// Whether the remove would make `patch`'s fill in `window` here
+    /// now, where LaMa made it before the remove took windows past four
+    /// times its side: drawn for it, its window past four times that
+    /// and one it takes, and the remove able to hold it here
+    /// ([`Ai::remove_holds`]). A fill kept from LaMa for such a patch is
+    /// then made again by the remove ([`Ai::fill_from_disk`]); kept
+    /// otherwise.
+    pub(super) fn remove_runs_here(&self, patch: &Patch, window: Window) -> bool {
+        self.removal_by_size(patch, window) && past_four(window) && self.remove_holds(patch, window)
+    }
+
+    /// Whether the remove can make `patch`'s removal in `window` here,
+    /// as far as is known before the card is asked: its model in the
+    /// store, WebGPU with 16-bit floats in its shaders, a card that may
+    /// hold a run at its size ([`Ai::never_holds_removal`],
+    /// [`Ai::too_large_removal`]), and the remove not failed nor short
+    /// of the card on it in this process ([`Ai::lama_past_four`]).
+    pub(super) fn remove_holds(&self, patch: &Patch, window: Window) -> bool {
+        let has = |m: &Model| self.store.as_ref().is_some_and(|s| s.have(m));
+        let have = match patch.fill_choice() {
+            FillChoice::Fast => has(&REMOVE) && has(&REMOVE_FAST),
+            _ => has(&REMOVE),
+        };
+        // A test making fills with no model has the remove.
+        let have = have || self.fills_by_test();
+        let gpu = if self.providers.is_empty() {
+            Provider::available().contains(&Provider::WebGpu)
+        } else {
+            self.providers.contains(&Provider::WebGpu)
+        };
+        let lama_here = self
+            .lama_past_four
+            .get(&patch.id)
+            .is_some_and(|(p, w)| same_fill(p, patch) && *w == window);
+        have && gpu
+            && !lama_here
+            && self.never_holds_removal(patch, window).is_none()
+            && self.too_large_removal(patch, window).is_none()
+            && self.f16_refusal().is_none()
+    }
+
+    /// Whether `patch`, drawn for the remove, is made by LaMa here, as
+    /// far as is known before the card is asked: a thin stroke past
+    /// four times the remove's side, or a window past it the remove
+    /// cannot hold here ([`Ai::remove_holds`]). Said as the fill starts.
+    pub(crate) fn removal_made_by_lama(
+        &mut self,
+        patch: &Patch,
+        region: &Region,
+        image: &WorkingImage,
+    ) -> bool {
+        if !patch.remove {
+            return false;
+        }
+        let (window, _) = self.window_of(patch, region, image);
+        !self.removal_by_size(patch, window)
+            || (past_four(window) && !self.remove_holds(patch, window))
+    }
+
+    /// Why the remove cannot run on this adapter's shaders
+    /// ([`remove_f16_refusal`]), or None.
+    pub(super) fn f16_refusal(&self) -> Option<String> {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(f16) = self.f16_by_test {
+            return remove_f16_refusal(Some(&(f16, "a test's adapter".into())));
+        }
+        remove_f16_refusal(greycard_ai::runtime::webgpu_shader_f16().as_ref())
+    }
+
+    /// LaMa's fill kept for `patch` from before the remove took its
+    /// window past four times its side, read from disk while the
+    /// remove is to make it ([`Ai::superseded`]): for this window and
+    /// this picture under it.
+    fn superseded(&self, patch: &Patch, window: Window, print: &[[u16; 3]]) -> Option<&FillMade> {
+        self.superseded
+            .get(&(patch.id, patch.seed))
+            .filter(|(p, w, _, pr, ..)| {
+                same_fill(p, patch)
+                    && *w == window
+                    && prints_agree(pr, print, PRINT_TOLERANCE, Compare::Every)
+            })
+    }
+
+    /// `patch`'s removal past four times the remove's side made by
+    /// LaMa, as before the remove took such windows, where the remove
+    /// failed on it or the card was short of it when asked: LaMa's fill
+    /// kept for it served where there is one, else made; and the remove
+    /// not asked again for it until the file is opened again, so a card
+    /// that stays short brings no fill round and nothing made again.
+    fn lama_instead(
+        &mut self,
+        patch: &Patch,
+        region: &Region,
+        image: &WorkingImage,
+        window: Window,
+        told: &mut dyn FnMut(usize, usize),
+    ) -> Result<(FillData, Engine), NoFill> {
+        self.lama_past_four
+            .insert(patch.id, (patch.clone(), window));
+        let print = window_print(image, region, window);
+        if self.superseded(patch, window, &print).is_some()
+            && let Some(kept) = self.superseded.remove(&(patch.id, patch.seed))
+        {
+            let made = (Arc::clone(&kept.6), kept.4);
+            self.fills.insert((patch.id, patch.seed), kept);
+            return Ok(made);
+        }
+        self.fill_or_run(patch, region, image, |_| true, told)
+    }
+
+    /// Whether `patch` is a removal the remove makes in `window`, by
+    /// its size and its hole's depth ([`engine_for`]), whether or not
+    /// the remove can run here.
+    pub(crate) fn removal_by_size(&self, patch: &Patch, window: Window) -> bool {
+        patch.remove
+            && greycard_ai::remove::takes(window.width, window.height, self.depth_in(patch, window))
     }
 
     /// The region's window made up from what is around it, in the
@@ -943,7 +1107,7 @@ impl Ai {
                 Engine::Lama => {
                     let scale = greycard_ai::fill::scale_for(depth);
                     let lesser = if patch.remove {
-                        ", the window past the remove's largest"
+                        ", a thin hole in a window past the remove's largest"
                     } else {
                         ""
                     };
@@ -968,7 +1132,41 @@ impl Ai {
         // until the worker ends the loan ([`Ai::end_window_loan`]).
         let removal = self.held_to_card(patch, window, engine);
         let side = if removal {
-            let side = self.room_for_remove(patch, window)?;
+            // Past four times the remove's side, a card short of it now
+            // leaves the fill LaMa's, as it was before the remove took
+            // such windows: nothing refused, nothing said short.
+            let said = (
+                self.short.clone(),
+                self.fill_short,
+                self.short_failed,
+                self.short_figures,
+                self.hit_short,
+                self.short_ours,
+            );
+            let side = match self.room_for_remove(patch, window) {
+                Ok(side) => side,
+                Err(why) if past_four(window) => {
+                    // An export's patience is not spent on it either.
+                    (
+                        self.short,
+                        self.fill_short,
+                        self.short_failed,
+                        self.short_figures,
+                        self.hit_short,
+                        self.short_ours,
+                    ) = said;
+                    self.refused.remove(&patch.id);
+                    self.short_at_1024.remove(&patch.id);
+                    tracing::info!(
+                        "fill {}: the card is short of the remove for a window of {}x{} ({why:?}); LaMa's, as before the remove took such windows",
+                        patch.name(),
+                        window.width,
+                        window.height
+                    );
+                    return self.lama_instead(patch, region, image, window, told);
+                }
+                Err(why) => return Err(why),
+            };
             #[cfg(any(test, feature = "testing"))]
             self.rooms_by_test.push(self.fill_room.map(|b| b.room));
             side
@@ -993,7 +1191,16 @@ impl Ai {
         // served above. What it leaves is counted held only once it
         // loaded: a load that failed holds nothing.
         if removal {
-            self.load_remove(patch)?;
+            if let Err(why) = self.load_remove(patch) {
+                if past_four(window) {
+                    tracing::info!(
+                        "fill {}: the remove would not load ({why:?}); LaMa's, as before the remove took such windows",
+                        patch.name()
+                    );
+                    return self.lama_instead(patch, region, image, window, told);
+                }
+                return Err(why);
+            }
             self.removes_ran = true;
             self.fit_removal(patch, side);
         }
@@ -1067,7 +1274,7 @@ impl Ai {
         // The hidden pixels made the hole deeper: LaMa's scale follows,
         // so near a crop's edge LaMa may take the window down further
         // and fill softer, the regrain making up the grain.
-        let depth = if hidden.is_some() {
+        let lama_depth = if hidden.is_some() {
             greycard_ai::fill::depth(&hole, ww, wh)
         } else {
             depth
@@ -1078,17 +1285,25 @@ impl Ai {
         // as its own pixels here.
         let (filled, scale) = match engine {
             Engine::Lama => {
-                if patch.remove {
+                // Said by the depth the engine was chosen by, the hole
+                // before what the crop hides.
+                if patch.remove && !greycard_ai::remove::takes(ww, wh, depth) {
                     tracing::info!(
-                        "fill {}: a window of {ww}x{wh} is {:.2} times the remove's {}, past its {}; LaMa makes it",
+                        "fill {}: a window of {ww}x{wh} is {:.2} times the remove's {}, and LaMa sees its hole, {depth:.0} deep, more than {} times finer; LaMa makes it",
                         patch.name(),
                         ww.max(wh) as f32 / greycard_ai::remove::MAX as f32,
                         greycard_ai::remove::MAX,
                         greycard_ai::remove::FACTOR
                     );
+                } else if patch.remove {
+                    tracing::info!(
+                        "fill {}: a window of {ww}x{wh}, past four times the remove's {}, that the remove cannot make here; LaMa makes it",
+                        patch.name(),
+                        greycard_ai::remove::MAX
+                    );
                 }
                 let fill = self.fill.as_mut().expect("LaMa, loaded above");
-                let made = match fill.fill_window(&input, &hole, depth) {
+                let made = match fill.fill_window(&input, &hole, lama_depth) {
                     Ok(f) => f,
                     Err(e) => {
                         tracing::debug!("fill: {e}");
@@ -1140,6 +1355,10 @@ impl Ai {
                 let remove = self.remove.as_mut().expect("the remove, loaded above");
                 remove.hold_unet(self.fills_queued);
                 if let Err(e) = remove.set_steps(steps_for(patch)) {
+                    if past_four(window) {
+                        tracing::info!("fill {}: the remove failed ({e}); LaMa's", patch.name());
+                        return self.lama_instead(patch, region, image, window, told);
+                    }
                     return Err(self.remember_failure(patch, window, size, e.to_string()));
                 }
                 let made = remove.remove_window_at(&input, &hole, remove_seed(patch), side, told);
@@ -1149,6 +1368,13 @@ impl Ai {
                     Ok(f) => f,
                     Err(e) => {
                         tracing::debug!("remove: {e}");
+                        if past_four(window) {
+                            tracing::info!(
+                                "fill {}: the remove failed ({e}); LaMa's, as before the remove took such windows",
+                                patch.name()
+                            );
+                            return self.lama_instead(patch, region, image, window, told);
+                        }
                         return Err(self.remember_failure(patch, window, size, e.to_string()));
                     }
                 };

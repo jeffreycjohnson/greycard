@@ -2513,6 +2513,11 @@ fn run_end(steps: &Steps, plan: &[Place], i: usize) -> usize {
     }
     while end < steps.steps.len() {
         match &steps.steps[end] {
+            // The keep before the film is the CPU's, on the picture read
+            // back, so a move of the film walks again from it.
+            Step::Keep(_) if matches!(steps.steps.get(end + 1), Some(Step::Op(Stage::Film(_)))) => {
+                break;
+            }
             Step::Keep(_) => end += 1,
             Step::Op(
                 Stage::Ca(_)
@@ -3180,6 +3185,23 @@ fn cpu_op(
             walked.sharpen_mask = Some(mask);
             st.buf = Buf::Working(Arc::new(image));
         }
+        Stage::Film(stage) => {
+            // Giving way before it starts, as it runs to its end; the
+            // print is a picture rendered already, which the finish
+            // takes as one.
+            let image = owned(working(&mut st.buf));
+            let asked = Stage::Film(stage.clone());
+            let give_way = || hold.give_way_inside(&asked);
+            match crate::film::apply(image, stage, &give_way).map_err(failed)? {
+                crate::film::Applied::Printed(print) => {
+                    st.buf = Buf::Working(Arc::new(print));
+                    st.meta.source = Source::Film;
+                }
+                crate::film::Applied::GaveWay => {
+                    return Err(Retry::Stop(Stopped::GaveWay("film")));
+                }
+            }
+        }
         Stage::Finish(_) => unreachable!("the finish is the caller's"),
         // Reads the depth it was given and leaves the picture as it is.
         #[cfg(any(test, feature = "testing"))]
@@ -3409,9 +3431,14 @@ fn device_run(
     // An export's run: its picture is read back for the CPU's finish,
     // and nothing of it is kept on the device past the run: no upload,
     // no point, and no working set of a size the context did not hold.
+    // So is a run the film follows, which is the CPU's.
     let download = matches!(
-        steps.steps.get(end),
-        Some(Step::Op(Stage::Finish(crate::stages::Finish::Cpu { .. })))
+        steps.steps[end.min(steps.steps.len())..]
+            .iter()
+            .find(|s| !matches!(s, Step::Keep(_))),
+        Some(Step::Op(
+            Stage::Finish(crate::stages::Finish::Cpu { .. }) | Stage::Film(_)
+        ))
     );
     // The last op of the run writes the viewport's texture when the
     // shader is next.
@@ -5257,6 +5284,73 @@ mod tests {
             );
             assert!(worst <= 1e-4, "{worst:.3e}");
         }
+    }
+
+    /// An edit with the film walks as the same edit without it, then
+    /// the film's print of that picture (`film::apply`) to the bit, and
+    /// hands the finish a film's print. On a device the run before it
+    /// is read back for it, in the viewport too, whose picture then
+    /// comes in memory; a move of the film alone walks again from the
+    /// developed picture kept before it. On greycard-film's made pack.
+    #[test]
+    fn the_film_walks_as_its_stage_on_the_developed_picture() {
+        let pack = crate::film::use_made_pack();
+        let input = Input::Raw(frame());
+        let mut plain = edit();
+        plain.lens.defringe = false;
+        let mut on = plain.clone();
+        on.film.enabled = true;
+        on.film.negative = crate::film::default_negative(&pack).unwrap();
+        on.film.paper = crate::film::default_paper(&pack, &on.film.negative).unwrap();
+        on.film.base = Some(-0.5);
+        let purpose = Purpose::Export(Box::default());
+        let before = walk_cpu(&plain, &purpose, &input, 0, &mut Kept::new());
+        let after = walk_cpu(&on, &purpose, &input, 0, &mut Kept::new());
+        let stage = stages::stages(&on, &purpose, &input.facts(0), None)
+            .ops()
+            .find_map(|s| match s {
+                Stage::Film(f) => Some(f.clone()),
+                _ => None,
+            })
+            .expect("the film is a step");
+        let crate::film::Applied::Printed(print) =
+            crate::film::apply((*picture(&before)).clone(), &stage, &|| false).unwrap()
+        else {
+            panic!("gave way unasked")
+        };
+        assert_eq!(picture(&after).data, print.data);
+        assert_eq!(after.meta.source, Source::Film);
+        assert!(before.meta.source.is_scene());
+
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let viewport = stages::stages(&on, &Purpose::Viewport, &input.facts(0), None);
+        let vplan = plan(&viewport, &Purpose::Viewport, true);
+        let mut kept = Kept::new();
+        let walked = walk(
+            &viewport,
+            &vplan,
+            &input,
+            &mut kept,
+            &mut NoModels,
+            &mut gpu,
+            &NoHold,
+        )
+        .expect("the viewport walks");
+        assert!(matches!(walked.buf, Buf::Working(_)));
+        assert_eq!(walked.meta.source, Source::Film);
+        let mut warmer = on.clone();
+        warmer.film.exposure = 0.5;
+        let again = stages::stages(&warmer, &Purpose::Viewport, &input.facts(0), None);
+        let developed = again
+            .steps
+            .iter()
+            .position(|s| matches!(s, Step::Keep(Keep::Developed)))
+            .unwrap();
+        let aplan = plan(&again, &Purpose::Viewport, true);
+        assert!(kept.picture(Keep::Developed).is_some());
+        assert!(kept.starts_past(&again, &aplan, developed - 1));
     }
 
     /// The effects run on a device: in an export, before the sharpen

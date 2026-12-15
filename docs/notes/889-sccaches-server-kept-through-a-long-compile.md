@@ -1,4 +1,4 @@
-# sccache's server kept through a long compile
+# §889. sccache's server kept through a long compile
 
 Issue 359, after §866.
 

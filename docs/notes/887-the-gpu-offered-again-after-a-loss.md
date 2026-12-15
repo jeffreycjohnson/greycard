@@ -1,4 +1,4 @@
-# The GPU offered again after a loss (2026-12-10)
+# §887. The GPU offered again after a loss
 
 **What was wrong.** When the window's GPU device is lost, greycard saves,
 quits, and starts again with `--cpu-ops` (`gpu_lost`). That run developed

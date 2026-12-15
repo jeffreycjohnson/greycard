@@ -56,6 +56,8 @@ pub(crate) enum Kind {
     Match,
     Archive,
     Models,
+    /// The film data's download (`panel::film_data`).
+    Film,
 }
 
 /// What a job is of: an export's set, which its row's Stop reaches
@@ -120,6 +122,7 @@ impl Job {
             Of::Work(Kind::Match) => tr!("Fitting look"),
             Of::Work(Kind::Archive) => tr!("Archiving"),
             Of::Work(Kind::Models) => tr!("Downloading model"),
+            Of::Work(Kind::Film) => tr!("Downloading film data"),
         }
     }
 

@@ -107,6 +107,19 @@ impl Lut3 {
         }
     }
 
+    /// The table laid out for a twin elsewhere.
+    pub(crate) fn baked(&self) -> crate::baked::Table3 {
+        crate::baked::Table3 {
+            n: self.n,
+            min: self.min,
+            max: self.max,
+            values: self.values.clone(),
+            slopes: self.slope.clone(),
+            cell_min: self.cell_min.clone(),
+            cell_max: self.cell_max.clone(),
+        }
+    }
+
     pub(crate) fn size(&self) -> usize {
         self.n
     }

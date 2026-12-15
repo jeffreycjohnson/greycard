@@ -119,7 +119,8 @@ export component Toggle inherits Rectangle {
     accessible-description: root.tip;
     // A label wrapped on a column makes the row as tall as its lines.
     height: root.on-column ? max(Theme.control-height, lbl.preferred-height) : Theme.control-height;
-    property <bool> active: enabled && (ta.has-hover || ta.pressed || fs.has-focus);
+    property <bool> active: enabled && (ta.has-hover || ta.pressed || fs.has-focus
+        || switch-ta.has-hover || switch-ta.pressed);
     /// The switch at the row's right edge, the label up against it on
     /// its left, rather than the switch beside the label at the left.
     /// With no label the switch keeps the right edge either way.
@@ -131,6 +132,14 @@ export component Toggle inherits Rectangle {
     /// at 0, and none with `switch-at-end` or without a label.
     in property <length> column: 0px;
     property <bool> on-column: root.column > 0 && !root.switch-at-end && root.label != "";
+    /// Room kept clear between the label and an end switch, for
+    /// controls the owner lays over the row there (`room-x` says where
+    /// it starts): the label goes to the row's left, and the label and
+    /// the switch each take their own clicks, never the room's. None at
+    /// 0, and none without `switch-at-end`.
+    in property <length> end-room: 0px;
+    property <bool> split: root.switch-at-end && root.end-room > 0 && root.label != "";
+    out property <length> room-x: knob-track.x - root.gap - root.end-room;
     // Where the parts landed, for the tests to read.
     out property <length> label-x: lbl.x;
     out property <length> label-width: lbl.width;
@@ -139,6 +148,9 @@ export component Toggle inherits Rectangle {
     // the column such a row sets from it.
     out property <length> label-preferred: measure.preferred-width;
     out property <length> switch-x: knob-track.x;
+    out property <length> switch-width: knob-track.width;
+    // Whether the switch shows the pointer or the keys on it.
+    out property <bool> lit: root.active;
     out property <length> target-x: ta.x;
     out property <length> target-width: ta.width;
     property <length> gap: root.label == "" ? 0 : Theme.space-2;
@@ -147,11 +159,11 @@ export component Toggle inherits Rectangle {
     // on a column, the column less the gap, as a slider's label has.
     property <length> room: max(0, (root.on-column
         ? min(root.column, root.width - knob-track.width)
-        : root.width - knob-track.width) - root.gap);
+        : root.width - knob-track.width - (root.split ? root.end-room + root.gap : 0)) - root.gap);
 
     lbl := Text {
         accessible-role: none;
-        x: root.switch-at-end || root.label == "" ? max(0, knob-track.x - root.gap - self.width) : 0;
+        x: !root.split && (root.switch-at-end || root.label == "") ? max(0, knob-track.x - root.gap - self.width) : 0;
         width: root.label == "" ? 0 : min(self.preferred-width, root.room);
         visible: self.width > 0;
         text: root.label;
@@ -219,22 +231,34 @@ export component Toggle inherits Rectangle {
     // the row cuts it short.
     property <string> words: root.tip != "" ? root.tip
         : lbl.preferred-width > lbl.width ? root.label : "";
+    function flip() {
+        if (!root.enabled) { return; }
+        fs.focus();
+        if (!root.follows) {
+            root.checked = !root.checked;
+        }
+        root.toggled();
+    }
     // The click's target, and the pointer's: the label, the gap, and
-    // the switch, never the empty run of the row past them. A greyed
+    // the switch, never the empty run of the row past them; split, the
+    // label and its gap alone, the switch its own below. A greyed
     // switch with words still hears the pointer, for them alone.
     ta := TipArea {
         x: min(lbl.x, knob-track.x);
-        width: knob-track.x + knob-track.width - self.x;
+        width: (root.split ? lbl.x + lbl.width + root.gap : knob-track.x + knob-track.width) - self.x;
         words: root.words;
         enabled: root.enabled || root.words != "";
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => {
-            if (!root.enabled) { return; }
-            fs.focus();
-            if (!root.follows) {
-                root.checked = !root.checked;
-            }
-            root.toggled();
-        }
+        clicked => { root.flip(); }
+    }
+    // Split, the switch's own target; none otherwise, where `ta` runs
+    // over the switch. Made either way, so `active` can read it.
+    switch-ta := TipArea {
+        x: knob-track.x;
+        width: root.split ? knob-track.width : 0;
+        words: root.words;
+        enabled: root.split && (root.enabled || root.words != "");
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.flip(); }
     }
 }

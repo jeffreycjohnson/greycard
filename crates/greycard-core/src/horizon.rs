@@ -514,6 +514,34 @@ mod tests {
         assert!((got - 0.8).abs() < 0.1, "{got}");
     }
 
+    /// Pictures no camera gives, and what a GPU read can hold: none
+    /// panics, and a sliver under 8 pixels across once shrunk, empty
+    /// or not, has no line.
+    #[test]
+    fn degenerate_pictures_read_without_panic() {
+        // 10000x9 and 9x2049 shrink to 1000x0 and 3x683.
+        for (w, h) in [
+            (0, 0),
+            (0, 5000),
+            (1, 3000),
+            (3000, 1),
+            (10_000, 9),
+            (9, 2049),
+        ] {
+            let got = horizon(&edge(3.0, w, h), w, h);
+            assert_eq!(got, None, "{w}x{h}");
+        }
+        // The least picture read at all.
+        let _ = horizon(&edge(3.0, 8, 8), 8, 8);
+        let mut odd = edge(3.0, 600, 400);
+        for (i, v) in odd.iter_mut().enumerate().step_by(37) {
+            *v = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0][i % 4];
+        }
+        let _ = horizon(&odd, 600, 400);
+        let _ = horizon(&vec![f32::NAN; 600 * 400], 600, 400);
+        let _ = horizon(&vec![f32::INFINITY; 600 * 400], 600, 400);
+    }
+
     #[test]
     fn noise_has_no_line() {
         assert_eq!(horizon(&noise(600, 400), 600, 400), None);

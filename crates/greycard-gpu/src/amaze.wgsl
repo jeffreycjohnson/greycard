@@ -16,7 +16,8 @@
 // recursions in the reference's raster order and run as such: the
 // third (a thread walks a row for the horizontal difference and a
 // column for the vertical), the sixth and the ninth (a workgroup a
-// tile, a thread a column, the rows in order behind a barrier).
+// tile, a thread a column, the rows in order behind a barrier, a row
+// passed between threads in workgroup memory).
 
 struct Params {
     // The mosaic's size.
@@ -717,6 +718,25 @@ fn nyquist_area(@builtin(global_invocation_id) id: vec3<u32>) {
     st(HVWT, i, hv_weight(hcdvar, vcdvar));
 }
 
+// The two recursions' weights in the last rows, a thread's column
+// each, a ring of four rows: at row r the row above as the pass has
+// rewritten it and the row below as the pass before left it. A weight
+// crosses between threads only here, in workgroup memory behind
+// `workgroupBarrier`; in the planes a thread touches its own column
+// alone. Between two barriers a thread reads rows r - 2 and r and
+// writes rows r - 1 and r + 1, four slots apart, so one barrier a row
+// is enough. (Read across threads from a plane behind
+// `storageBarrier`, as they were, the rows were not the same twice on
+// one Vulkan driver. We take this for the reason: WGSL orders those
+// accesses, but naga's SPIR-V for them is the GLSL450 memory model
+// with no buffer `Coherent`, which does not promise one invocation
+// another's write.)
+var<workgroup> held: array<f32, 4 * TS>;
+
+fn held_at(r: i32, c: i32) -> i32 {
+    return (r & 3) * TS + c;
+}
+
 // Pass 6: green at red and blue sites. The weight at a cell reads its
 // four diagonal neighbors, the row above already rewritten: a
 // workgroup a tile, a thread a column, the rows in order.
@@ -728,11 +748,17 @@ fn green_at_chroma(
     set_tile(wid.x);
     let rows = geometry(wid.x).z;
     let c = i32(lid.x);
+    set_cell(7, c);
+    held[held_at(7, c)] = b(HVWT, 0);
     for (var r = 8; r < rows - 8; r++) {
         set_cell(r, c);
+        held[held_at(r + 1, c)] = b(HVWT, V1);
+        workgroupBarrier();
+        var hvwt = b(HVWT, 0);
         if c >= 8 && c < cc1 - 8 && !is_green() {
-            let alt = 0.25 * (b(HVWT, -M1) + b(HVWT, P1) + b(HVWT, -P1) + b(HVWT, M1));
-            var hvwt = b(HVWT, 0);
+            // -M1, P1, -P1, M1: the reference's order.
+            let alt = 0.25 * (held[held_at(r - 1, c - 1)] + held[held_at(r - 1, c + 1)]
+                + held[held_at(r + 1, c - 1)] + held[held_at(r + 1, c + 1)]);
             if abs(0.5 - hvwt) < abs(0.5 - alt) {
                 hvwt = alt;
             }
@@ -741,7 +767,7 @@ fn green_at_chroma(
             st(DGRB0, i, dgrb0);
             st(GREEN, i, ld(CFA, i) + dgrb0);
         }
-        storageBarrier();
+        held[held_at(r, c)] = hvwt;
     }
 }
 
@@ -896,18 +922,23 @@ fn diagonal_weight(
     set_tile(wid.x);
     let rows = geometry(wid.x).z;
     let c = i32(lid.x);
+    set_cell(9, c);
+    held[held_at(9, c)] = b(PMWT, 0);
     for (var r = 10; r < rows - 10; r++) {
         set_cell(r, c);
+        held[held_at(r + 1, c)] = b(PMWT, V1);
+        workgroupBarrier();
+        var pmwt = b(PMWT, 0);
         if c >= 10 && c < cc1 - 10 && !is_green() {
-            let alt = 0.25 * (b(PMWT, -M1) + b(PMWT, P1) + b(PMWT, -P1) + b(PMWT, M1));
-            var pmwt = b(PMWT, 0);
+            let alt = 0.25 * (held[held_at(r - 1, c - 1)] + held[held_at(r - 1, c + 1)]
+                + held[held_at(r + 1, c - 1)] + held[held_at(r + 1, c + 1)]);
             if abs(0.5 - pmwt) < abs(0.5 - alt) {
                 pmwt = alt;
                 st(PMWT, i, pmwt);
             }
             st(RBINT, i, 0.5 * (ld(CFA, i) + ld(RBM, i) * (1.0 - pmwt) + ld(RBP, i) * pmwt));
         }
-        storageBarrier();
+        held[held_at(r, c)] = pmwt;
     }
 }
 

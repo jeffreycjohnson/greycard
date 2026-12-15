@@ -426,8 +426,8 @@ fn a_kind_is_answered_from_the_path_typed_or_chipped() {
     let frames = view(&folder);
     assert!(chips.shows_in_hand(frames[3], Some(Facet::Kind)));
     assert!(!chips.shows_in_hand(frames[3], Some(Facet::Keyword)));
-    assert_eq!(chips.describe(), "kind Raw or JPEG");
-    assert_eq!(facet_caption(Facet::Kind), "Kind");
+    assert_eq!(chips.describe(), "file type Raw or JPEG");
+    assert_eq!(facet_caption(Facet::Kind), "File type");
     let said: Vec<String> = greycard_library::filter::kinds()
         .into_iter()
         .map(|v| facet_chip_text(Facet::Kind, v))
@@ -723,4 +723,67 @@ fn the_filter_kept_comes_back_as_it_was_left() {
     assert_eq!(read.chosen(Facet::Keyword), ["dusk".to_string()]);
     assert!(read.chosen(Facet::Kind).is_empty());
     assert_eq!(Saved::of(&read), before);
+}
+
+/// A part of the filter taken off alone: its chips on and held out,
+/// the others kept.
+#[test]
+fn a_part_comes_off_alone() {
+    let mut f = Filter {
+        stars: Stars::AtLeast(3),
+        flags: vec![Flag::Pick],
+        not_labels: vec![Label::Red],
+        ..Filter::default()
+    };
+    let camera = facet_slot(Facet::Camera);
+    f.facets[camera] = vec!["NIKON Z6_3".into(), "D850".into()];
+    clear_part(&mut f, "flag", 0);
+    assert!(f.flags.is_empty());
+    assert_eq!(f.stars, Stars::AtLeast(3), "the others kept");
+    clear_part(&mut f, "facet", camera);
+    assert!(f.chosen(Facet::Camera).is_empty());
+    clear_part(&mut f, "label", 0);
+    clear_part(&mut f, "stars", 0);
+    assert!(f.is_empty());
+}
+
+/// The Type menu sets the File type chips the Metadata column
+/// shows, and reads its choice back from them: a chip pressed there
+/// is the menu's choice where the menu has a name for it, and Mixed
+/// where it has none.
+#[test]
+fn the_type_menu_and_the_file_type_chips_are_one_state() {
+    let folder: Vec<(PathBuf, Meta)> = ["a.CR3", "b.jpg", "c.NEF", "d.tif"]
+        .iter()
+        .map(|n| (PathBuf::from("/shoot").join(n), Meta::default()))
+        .collect();
+    let mut f = Filter::default();
+    assert_eq!(f.kind_choice(), "");
+    f.choose_kind("raw");
+    assert_eq!(f.chosen(Facet::Kind), ["raw".to_string()]);
+    assert_eq!(f.apply(&view(&folder)), vec![0, 2]);
+    f.choose_kind("!raw");
+    assert!(f.chosen(Facet::Kind).is_empty());
+    assert_eq!(f.held_out(Facet::Kind), ["raw".to_string()]);
+    assert_eq!(f.kind_choice(), "!raw");
+    assert_eq!(f.apply(&view(&folder)), vec![1, 3]);
+    f.choose_kind("tiff");
+    assert_eq!(f.kind_choice(), "tiff");
+    assert_eq!(f.apply(&view(&folder)), vec![3]);
+    // From the Metadata column's chips: one more format is a set the
+    // menu has no name for; that one off again, its name again.
+    f.toggle_facet(Facet::Kind, "jpeg");
+    assert_eq!(f.kind_choice(), "mixed");
+    f.toggle_facet(Facet::Kind, "tiff");
+    assert_eq!(f.kind_choice(), "jpeg");
+    f.exclude_facet(Facet::Kind, "raw");
+    assert_eq!(f.kind_choice(), "mixed");
+    // All clears both.
+    f.choose_kind("");
+    assert!(f.chosen(Facet::Kind).is_empty() && f.held_out(Facet::Kind).is_empty());
+    assert_eq!(f.apply(&view(&folder)), vec![0, 1, 2, 3]);
+    // A key the menu does not offer changes nothing.
+    f.choose_kind("raw");
+    f.choose_kind("mixed");
+    assert_eq!(f.kind_choice(), "raw");
 }

@@ -48,6 +48,11 @@ thread_local! {
     /// run in place, while this is set.
     pub(super) static HOLD_CHECKS: RefCell<bool> = const { RefCell::new(false) };
     pub(super) static CHECKS_SENT: RefCell<Vec<(PathBuf, Check)>> = const { RefCell::new(Vec::new()) };
+    /// Looks of the test's own for a list's read's folders, with their
+    /// wait and budget, in place of the looks in place
+    /// (`checks::paths_answer`): the real batching, on mounts the test
+    /// makes up.
+    pub(crate) static PATH_CHECKS: RefCell<Option<(&'static Checks, Duration, Duration)>> = const { RefCell::new(None) };
     /// No thread can be had for a watcher's build while this is set.
     pub(super) static NO_BUILD_THREAD: RefCell<bool> = const { RefCell::new(false) };
 }
@@ -113,7 +118,7 @@ fn seen_now(st: &State, db: Option<&Path>) -> OnScreen {
             let path = st.path_at(c)?.clone();
             let id = st.views.index_ids.get(st.file_at(c)?).copied().flatten();
             let lib = db.and_then(|db| greycard_library::Library::open_read_only(db).ok());
-            Some(OnScreen::look(path, id, lib.as_ref()))
+            Some(super::look::on_screen_of(path, id, lib.as_ref()))
         })
         .unwrap_or_default()
 }

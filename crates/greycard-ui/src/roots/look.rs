@@ -32,6 +32,8 @@ impl Look {
         let mut unreadable = Vec::new();
         let mut canonical: Vec<(PathBuf, PathBuf)> = Vec::new();
         let mut looked = 0;
+        // The folders that did not answer this read in time: away for it.
+        let mut quiet: HashSet<PathBuf> = HashSet::new();
         let mut said = None;
         let mut rows: Option<HashMap<PathBuf, RowMeta>> = None;
         let lib = self.index.as_deref().and_then(|p| {
@@ -182,27 +184,45 @@ impl Look {
                 let is_away = |f: &Path| away.iter().any(|r| f.starts_with(r));
                 // A folder under a root that is offline is not looked
                 // at (nothing there would answer), and its frames are
-                // kept, to be shown dimmed.
-                let mut can_read = |f: &Path| {
+                // kept, to be shown dimmed. The others not known yet
+                // are looked at together, each with the roots' wait,
+                // the local rows' folders with one budget and the
+                // archives' with another (issue 615): one that does not
+                // answer in time is taken as away for this read, its
+                // frames kept from their rows, and looked at again by
+                // the next.
+                let known = &self.known;
+                let mut look_at =
+                    |files: &mut dyn Iterator<Item = &Path>, seen: &mut HashMap<PathBuf, bool>| {
+                        let mut asked: HashSet<&Path> = HashSet::new();
+                        let mut dirs: Vec<PathBuf> = Vec::new();
+                        for f in files {
+                            if let Some(dir) = f.parent()
+                                && !is_away(f)
+                                && !known.contains(dir)
+                                && !seen.contains_key(dir)
+                                && asked.insert(dir)
+                            {
+                                dirs.push(dir.to_path_buf());
+                            }
+                        }
+                        looked += dirs.len();
+                        for (dir, answer) in super::checks::paths_answer(&dirs, ROOT_WAIT) {
+                            match answer {
+                                Some(true) => readable.push(dir.clone()),
+                                Some(false) => unreadable.push(dir.clone()),
+                                None => {
+                                    quiet.insert(dir.clone());
+                                }
+                            }
+                            seen.insert(dir, answer != Some(false));
+                        }
+                    };
+                let can_read = |f: &Path, seen: &HashMap<PathBuf, bool>| {
                     let Some(dir) = f.parent() else {
                         return false;
                     };
-                    is_away(f)
-                        || self.known.contains(dir)
-                        || match seen.get(dir) {
-                            Some(&can) => can,
-                            None => {
-                                looked += 1;
-                                let can = std::fs::read_dir(dir).is_ok();
-                                seen.insert(dir.to_path_buf(), can);
-                                if can {
-                                    readable.push(dir.to_path_buf());
-                                } else {
-                                    unreadable.push(dir.to_path_buf());
-                                }
-                                can
-                            }
-                        }
+                    is_away(f) || known.contains(dir) || seen.get(dir).copied().unwrap_or(true)
                 };
                 // The local rows first, then the archives' with the
                 // copies of local frames that are there left out, so a
@@ -218,8 +238,9 @@ impl Look {
                 let on_archive = |f: &Path| hide.iter().any(|a| f.starts_with(a));
                 let (archived, local): (Vec<_>, Vec<_>) =
                     listed.into_iter().partition(|(f, _)| on_archive(f));
+                look_at(&mut local.iter().map(|(f, _)| f.as_path()), &mut seen);
                 for (f, row) in local {
-                    if can_read(&f) {
+                    if can_read(&f, &seen) {
                         kept.push(f.clone());
                         map.insert(f, row);
                     }
@@ -237,8 +258,18 @@ impl Look {
                     |f| there.contains(f),
                 );
                 let mut from_archive: HashSet<String> = HashSet::new();
+                look_at(
+                    &mut shown
+                        .iter()
+                        .map(|(f, _)| f.as_path())
+                        .filter(|f| on_archive(f)),
+                    &mut seen,
+                );
+                // What the looks keep of folders no longer asked of
+                // goes: it stays the size of this view's.
+                super::checks::forget_paths_but(&seen.keys().cloned().collect());
                 for (f, row) in shown {
-                    if on_archive(&f) && can_read(&f) {
+                    if on_archive(&f) && can_read(&f, &seen) {
                         from_archive.insert(row.hash.clone());
                         kept.push(f.clone());
                         map.insert(f, row);
@@ -367,13 +398,23 @@ impl Look {
             }
             _ => 0,
         };
-        // The frame on screen under a root this read found offline is not
-        // looked at: a stat under a share that does not answer does not
-        // come back. It is taken as there, and stays listed.
+        if !quiet.is_empty() {
+            tracing::info!(
+                "library: {} folder(s) did not answer the list's read in time; their frames kept \
+                 from the index, and looked at again by the next read",
+                quiet.len()
+            );
+        }
+        // The frame on screen under a root this read found offline, or in
+        // a folder that did not answer it, is not looked at: a stat under
+        // a share that does not answer does not come back. Nor is one
+        // whose own look does not answer in time. It is taken as there,
+        // and stays listed.
         let on_screen = self
             .on_screen
             .filter(|(path, _)| !away.iter().any(|r| path.starts_with(r)))
-            .map(|(path, id)| OnScreen::look(path, id, lib.as_ref()))
+            .filter(|(path, _)| path.parent().is_none_or(|d| !quiet.contains(d)))
+            .map(|(path, id)| on_screen_of(path, id, lib.as_ref()))
             .unwrap_or_default();
         let seconds = started.elapsed().as_secs_f64();
         tracing::debug!(
@@ -409,6 +450,48 @@ impl Look {
             queue,
             companions,
             order: self.order,
+        }
+    }
+}
+
+/// The frame on screen at `path` looked at: one stat, and the index
+/// asked where its row went only when the file is not there. Each stat
+/// has the roots' wait ([`super::checks::paths_answer`]): a frame whose
+/// look does not answer in time is taken as there, and a place the index
+/// says it moved to that does not answer is no place.
+pub(super) fn on_screen_of(
+    path: PathBuf,
+    id: Option<i64>,
+    index: Option<&greycard_library::Library>,
+) -> OnScreen {
+    let answer = |p: &Path| {
+        super::checks::paths_answer(&[p.to_path_buf()], ROOT_WAIT)
+            .remove(p)
+            .flatten()
+    };
+    match answer(&path) {
+        None => {
+            tracing::info!(
+                "library: the frame on screen did not answer in time; taken as there, {}",
+                path.display()
+            );
+            OnScreen::default()
+        }
+        Some(true) => OnScreen {
+            path: Some(path),
+            there: true,
+            moved_to: None,
+        },
+        Some(false) => {
+            let moved_to = id
+                .zip(index)
+                .and_then(|(id, lib)| lib.found_at(&[id]).ok()?.remove(&id))
+                .filter(|p| answer(p) == Some(true) && p.is_file());
+            OnScreen {
+                path: Some(path),
+                there: false,
+                moved_to,
+            }
         }
     }
 }

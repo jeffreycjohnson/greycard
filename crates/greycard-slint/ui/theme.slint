@@ -98,20 +98,21 @@ export global LabelColumn {
         clamp(least + panel-width - 320px, least, most));
 }
 
-// How many of a list's names a menu shows. Slint's menus (1.19)
-// neither scroll nor stop at the window's edge, and femtovg draws a
-// menu's shadow into a texture the whole menu's size: a menu of
+// How many of a list's names a menu shows. femtovg draws a menu's
+// (`PopMenu`) shadow into a texture the whole menu's size: a menu of
 // hundreds of names asked the device for a texture taller than its
 // limit, and the window ended. A menu fed from a list shows as many
 // as the window's height holds beside the menu's own rows, so its
 // shadow's texture is no taller than the window, whose own surface the
 // device already holds under that limit. The window sets
-// `window-height` as it changes.
+// `window-height` and `window-width` as they change.
 export global MenuFit {
     in-out property <length> window-height: 800px;
-    /// A row of the style's menus, fluent's; a separator (9 px) is
+    /// For a submenu to open to the left when it does not fit.
+    in-out property <length> window-width: 1280px;
+    /// A row of the window's menus (`PopItem`). A separator (9 px) is
     /// counted as one.
-    out property <length> row: 32px;
+    out property <length> row: 24px;
     /// The names a menu shows beside `others` rows of its own: two
     /// rows' room kept for the frame's margins and its shadow, and one
     /// name at the least.
@@ -303,10 +304,17 @@ export global Theme {
     // under white (7.3:1), where the dark ink was 2.6:1.
     out property <color> warn-fill: root.light ? now.warn-red : root.label-red;
     out property <color> on-warn: root.light ? #ffffff : root.on-accent;
+    // Excluded-item background tint and resting reject-icon tint derived from
+    // `warn-red` so contrast adapts to both dark and Light themes.
+    out property <color> danger-surface: now.warn-red.with-alpha(0.16);
+    out property <color> danger-muted: now.warn-red.with-alpha(0.73);
     out property <color> warn-yellow: now.warn-yellow;
     out property <color> ok-green: now.ok-green;
     out property <color> label-blue: #5b9ce6;
     out property <color> label-purple: #a179dd;
+
+    // The shadow under a floating menu.
+    out property <color> shadow-md: #00000060;
 
     // How far a labeled grid cell's plate tints toward its color
     // label: a quarter of the way, so five labels are tellable apart
@@ -368,6 +376,7 @@ export global Theme {
     /// each side of them.
     out property <length> input-font: 14px;
     out property <length> input-side: 12px;
+    out property <length> control-height-sm: 22px;
     out property <length> icon: 16px;
     out property <duration> quick: 80ms;
     // The scroll bar's band over a list's right edge, whether or not

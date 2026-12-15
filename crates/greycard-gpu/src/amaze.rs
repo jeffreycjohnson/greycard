@@ -140,7 +140,7 @@ impl Pipelines {
 const WALK_BLOCK: usize = 8;
 
 /// Returns the AMaZE WGSL source with the unrolled `walk` block injected.
-fn source() -> String {
+pub(crate) fn source() -> String {
     let (head, tail) = include_str!("amaze.wgsl")
         .split_once("//#walk_blocks")
         .expect("amaze.wgsl missing //#walk_blocks placeholder");

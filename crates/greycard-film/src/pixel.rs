@@ -423,8 +423,15 @@ impl Model {
     /// is taken in by [`scene_entry`] first: a NaN anywhere as a black
     /// pixel, an infinity as [`SCENE_LIMIT`].
     pub fn expose(&self, rgb: [f64; 3]) -> [f64; 3] {
+        log_exposure(self.expose_raw(rgb))
+    }
+
+    /// The film's linear exposure to a scene color, before the log:
+    /// where upstream's halation and scatter act. [`log_exposure`] of
+    /// it is [`Model::expose`].
+    pub fn expose_raw(&self, rgb: [f64; 3]) -> [f64; 3] {
         upsample::rgb_to_raw(&self.exposing.tc, &self.input, scene_entry(rgb))
-            .map(|v| log10_floor(v * self.gain))
+            .map(|v| v * self.gain)
     }
 
     /// Developing the film: its density above the base, CMY. The
@@ -547,6 +554,38 @@ impl Model {
         self.taps(rgb, path).rgb_out
     }
 
+    /// What [`Model::render`] reads on [`Path::Folded`], laid out for a
+    /// twin elsewhere (the GPU's); None when the model was built without
+    /// the fold ([`Params::fold_output`]).
+    pub fn baked(&self) -> Option<crate::baked::Baked> {
+        let folded = self.folded.as_ref()?;
+        Some(crate::baked::Baked {
+            tc_side: self.exposing.tc.side,
+            tc: self.exposing.tc.data.clone(),
+            input: self.input,
+            gain: self.gain,
+            develop: self.develop.baked(),
+            print: self.print.as_ref().map(|p| crate::baked::Print {
+                enlarger: p.enlarger.table.baked(),
+                log_factor: p.log_factor,
+                print_exposure: p.print_exposure,
+                curves: p.curves.clone(),
+            }),
+            scan: folded.table.baked(),
+            scan_shaped: folded.shaped,
+        })
+    }
+
+    /// Whether the output's transfer function is applied.
+    pub fn encodes(&self) -> bool {
+        self.encode.is_some()
+    }
+
+    /// Whether the folded scanner is built, for [`Path::Folded`].
+    pub fn is_folded(&self) -> bool {
+        self.folded.is_some()
+    }
+
     /// Whether the film is printed (or scanned itself).
     pub fn is_printed(&self) -> bool {
         self.print.is_some()
@@ -556,6 +595,24 @@ impl Model {
     pub fn print_factor(&self) -> Option<f64> {
         self.print.as_ref().map(|p| p.factor)
     }
+
+    /// This model with the print exposure times `k` (a printed film)
+    /// or the film's exposure times `k` (a film scanned), nothing
+    /// rebuilt: what [`crate::exposure::match_grey`] searches over.
+    pub(crate) fn scaled_by(&self, k: f64) -> Model {
+        let mut m = self.clone();
+        match &mut m.print {
+            Some(p) => p.print_exposure *= k,
+            None => m.gain *= k,
+        }
+        m
+    }
+}
+
+/// A film's log10 exposure from its linear exposure: upstream's
+/// `np.log10(np.fmax(raw, 0) + 1e-10)`.
+pub fn log_exposure(raw: [f64; 3]) -> [f64; 3] {
+    raw.map(log10_floor)
 }
 
 /// The stages over pixel buffers: f32, three values a pixel, rows as
@@ -695,66 +752,10 @@ fn print_factor(exposing: &Exposing, film: &Profile, enlarger: &Enlarger, params
 pub(crate) mod tests {
     use super::*;
     use crate::pack::Pack;
-    use crate::pack::{CurvesModel, NEUTRAL_DEFAULT, NeutralFilters, SpectraTable};
-    use crate::spectra::{BANDS, Illuminant};
-    use std::collections::BTreeMap;
+    use crate::pack::{NEUTRAL_DEFAULT, NeutralFilters};
+    use crate::spectra::Illuminant;
 
-    /// A pack small enough to reason about: a flat spectral table of
-    /// 8 by 8 cells (every chromaticity's spectrum is flat, so the film
-    /// sees every color as grey), a film with three band sensitivities
-    /// and dyes, and a paper with the same.
-    pub(crate) fn synthetic_pack() -> Pack {
-        let film = crate::pack::tests::synthetic_profile("test_film", true);
-        let paper = crate::pack::tests::synthetic_profile("test_paper", false);
-        let mut film = Profile::from_json(film.to_string().as_bytes(), "test_film").unwrap();
-        let mut paper = Profile::from_json(paper.to_string().as_bytes(), "test_paper").unwrap();
-        // Three bands of sensitivity and of dye: blue, green, red, as
-        // red, green, blue layers and cyan, magenta, yellow dyes.
-        let band = |l: usize, c: usize| {
-            let centre = [61usize, 36, 14][c];
-            (-(((l as f64 - centre as f64) / 6.0).powi(2))).exp()
-        };
-        for p in [&mut film, &mut paper] {
-            for l in 0..BANDS {
-                for c in 0..3 {
-                    // Scaled so mid grey exposes the film near log 0,
-                    // on its straight line.
-                    p.log_sensitivity[l][c] = (band(l, c) + 1e-6).log10() - 0.75;
-                    p.channel_density[l][c] = band(l, c);
-                }
-                p.base_density[l] = 0.05;
-            }
-            p.log_exposure = (0..64).map(|i| -3.0 + 7.0 * i as f64 / 63.0).collect();
-            p.density_curves = p
-                .log_exposure
-                .iter()
-                .map(|&x| std::array::from_fn(|_| 0.1 + 2.5 * curves::norm_cdf(x / 1.5)))
-                .collect();
-            p.density_curves_layers = None;
-            p.curves_model = CurvesModel {
-                centers: vec![vec![0.0]; 3],
-                amplitudes: vec![vec![2.4]; 3],
-                sigmas: vec![vec![0.7]; 3],
-            };
-            p.window = None;
-            p.reference_illuminant = Illuminant::Daylight(5500);
-            p.viewing_illuminant = Illuminant::Daylight(5000);
-        }
-        let side = 8;
-        let values = vec![1.0f32; side * side * BANDS];
-        let spectra =
-            SpectraTable::from_npy(&crate::npy::write_f16(&[side, side, BANDS], &values)).unwrap();
-        let mut profiles = BTreeMap::new();
-        profiles.insert(film.id.clone(), film);
-        profiles.insert(paper.id.clone(), paper);
-        Pack {
-            profiles,
-            neutral_filters: NeutralFilters::default(),
-            kg3: [1.0; BANDS],
-            spectra,
-            hashes: BTreeMap::new(),
-        }
-    }
+    pub(crate) use crate::testing::synthetic_pack;
 
     fn model(params: &Params) -> Model {
         Model::new(&synthetic_pack(), "test_film", "test_paper", params).unwrap()
@@ -981,7 +982,7 @@ pub(crate) mod tests {
     /// The synthetic pack with three slides beside its film: two that
     /// upstream gives their own coupler gammas, and one that takes the
     /// positives' own.
-    fn pack_with_slides() -> Pack {
+    pub(crate) fn pack_with_slides() -> Pack {
         let mut pack = synthetic_pack();
         let base = pack.profiles["test_film"].clone();
         for id in ["fujifilm_velvia_100", "fujifilm_provia_100f", "test_slide"] {

@@ -454,7 +454,7 @@ struct Cli {
     #[arg(long, value_name = "KEYS")]
     keys: Option<String>,
     /// Put this Crop-tab tool in hand once the picture is up, for a
-    /// snapshot: crop, level or guide; or retouch, the Retouch tab
+    /// snapshot: crop, level, or guide; or retouch or effects, that tab
     /// with no tool in hand
     #[arg(long, value_name = "NAME", value_parser = capture::Shown::tool)]
     tool: Option<capture::Shown>,
@@ -674,7 +674,7 @@ struct Cli {
     backup: Option<PathBuf>,
     /// The names --import gives, a pattern of {date}, {yyyy}, {mm},
     /// {dd}, {hours}, {mins}, {secs}, {ms}, {name}, {num}, {camera},
-    /// {seq} and {folder} with any text
+    /// {seq}, {total}, {date-seq}, and {folder} with any text
     /// between; {name} without it
     #[arg(long, value_name = "PATTERN")]
     name: Option<String>,
@@ -881,6 +881,7 @@ impl State {
                 lenses_wanted: false,
                 lenses_retry: slint::Timer::default(),
                 models: Default::default(),
+                film: Default::default(),
                 preset_checks: carry::Checks::new(Vec::new(), |_| false).for_presets(),
                 preset_rows: carry::Shown::default(),
                 sync_checks: carry::Checks::new(Vec::new(), |_| false),
@@ -950,6 +951,18 @@ impl State {
                 drawn: None,
                 owed: None,
                 laid: None,
+                // The scopes come back as the previews do.
+                scope: {
+                    let app_weak = app.as_weak();
+                    cull::scope::Binner::new(move |key, bins, asked| {
+                        let app_weak = app_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(app) = app_weak.upgrade() {
+                                crate::panel::cull::scope_landed(&app, key, bins, asked);
+                            }
+                        });
+                    })
+                },
             },
             views: owners::Views {
                 companions: HashMap::new(),
@@ -969,6 +982,9 @@ impl State {
                 shown: (0..count).collect(),
                 pictured: [(0, 0); 2],
                 filter: filter::Filter::default(),
+                filter_columns: panel::filter_columns::FIRST.to_vec(),
+                date_open: Default::default(),
+                filter_saved: Default::default(),
                 index: None,
                 index_reader: None,
                 index_ids: vec![None; count],
@@ -981,8 +997,7 @@ impl State {
                 index_failed: None,
                 index_tries: 0,
                 index_pass_ready: false,
-                facets_last: RefCell::new(Vec::new()),
-                ranges_last: RefCell::new(None),
+                narrowed: RefCell::default(),
                 library: roots::Library::default(),
                 collections: collections::Store::default(),
                 collections_held: Default::default(),
@@ -1038,6 +1053,7 @@ impl State {
                 white_cache: None,
                 shown_white: None,
                 debounce: slint::Timer::default(),
+                live: None,
                 save_timer: slint::Timer::default(),
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),
@@ -1048,7 +1064,14 @@ impl State {
                 settle_for: None,
                 laid: None,
                 zoom_back: None,
+                zoom_glide: None,
                 stood_view: None,
+                arriving: None,
+                places: HashMap::new(),
+                placed: None,
+                centered_in: (0, 0),
+                scrolled: None,
+                carried_stand_in: None,
                 zoom_free: false,
                 renderer: None,
                 gpu: None,
@@ -1070,6 +1093,7 @@ impl State {
                 turn_pressed: None,
                 crop_drag: None,
                 crop_draw: None,
+                crop_turn: None,
                 crop_start: Default::default(),
                 crop_last: "Free".into(),
                 crop_start_due: false,
@@ -1212,6 +1236,8 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     window_fit::full_screen::install(app);
     window_fit::install_quit(app);
     panel::cull::install(app, &state, &worker);
+    panel::filter_columns::install(app, &state);
+    panel::filter_presets::install(app, &state);
     panel::delete::install(app, &state, &worker);
     panel::look_remove::install(app, &state);
     panel::look_rename::install(app, &state);
@@ -1247,6 +1273,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::prefs::install(app, &state, &worker);
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
+    panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     panel::edit_in::install(app, &state, &worker);
     panel::versions::install(app, &state, &worker);

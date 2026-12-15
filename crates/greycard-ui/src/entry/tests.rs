@@ -805,11 +805,12 @@ fn wheel_to_foot(app: &App) {
 /// Period from the exposure through every Develop slider, every
 /// section open, in a window short enough that the panel scrolls
 /// many times: each step keeps the keys on a slider, a new one,
-/// and the walk passes the vignette's Amount. Slint animates its
-/// own scroll to a slider that took the focus, and that scroll is
-/// not the user's, so it never lets the slider go.
+/// and the walk reaches the output sharpen's Threshold, the tab's
+/// last slider since the vignette went to the Effects tab. Slint
+/// animates its own scroll to a slider that took the focus, and that
+/// scroll is not the user's, so it never lets the slider go.
 #[test]
-fn period_keeps_the_keys_down_to_the_vignettes_amount() {
+fn period_keeps_the_keys_down_to_the_output_sharpens_threshold() {
     use crate::testing::{click, press};
     use i_slint_backend_testing::ElementHandle;
     let frames = |n: usize| {
@@ -858,10 +859,10 @@ fn period_keeps_the_keys_down_to_the_vignettes_amount() {
     let keys = app.global::<crate::SliderKeys>();
     let mut holder = keys.get_holder();
     assert_ne!(holder, 0, "the exposure took the keys");
-    // The vignette's Amount, if built, and whether the arrow moves
-    // it: put back at once.
+    // The output sharpen's Threshold, if built, and whether the arrow
+    // moves it: put back at once.
     let at_amount = || {
-        let amount = find("VignetteSection::amount")?;
+        let amount = find("OutputSharpenSection::threshold-slider")?;
         let before = amount.accessible_value();
         press(&app, slint::platform::Key::UpArrow);
         let after = amount.accessible_value();
@@ -887,8 +888,99 @@ fn period_keeps_the_keys_down_to_the_vignettes_amount() {
         assert_ne!(now, holder, "step {step}: Period moved nothing");
         holder = now;
     }
-    assert!(reached, "the walk never reached the vignette's Amount");
+    assert!(
+        reached,
+        "the walk never reached the output sharpen's Threshold"
+    );
     assert!(scrolls >= 3, "the panel scrolled only {scrolls} times");
+}
+
+/// Period and comma on the Effects tab walk its sliders in the tab's
+/// order, section by section: from the vignette's Amount down to the
+/// lens blur's Boost, and back up; no Develop slider is on the way.
+#[test]
+fn period_walks_the_effects_tab_in_its_order() {
+    use crate::testing::press;
+    let app = crate::testing::window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    app.invoke_select(0);
+    for (_, _, set) in crate::panel::edit::FOLDS {
+        set(&app, false);
+    }
+    // The lens blur's sliders take the keys only with it on.
+    app.set_lens_blur_enabled(true);
+    app.set_panel_tab("Effects".into());
+    crate::testing::settle(&app);
+    let order = [
+        "VignetteSection::amount",
+        "VignetteSection::midpoint-slider",
+        "VignetteSection::feather-slider",
+        "VignetteSection::roundness-slider",
+        "GrainSection::amount-slider",
+        "GrainSection::size-slider",
+        "GrainSection::roughness-slider",
+        "BloomSection::bloom-amount-slider",
+        "BloomSection::bloom-radius-slider",
+        "BloomSection::bloom-threshold-slider",
+        "HalationSection::halation-amount-slider",
+        "HalationSection::halation-radius-slider",
+        "HalationSection::halation-threshold-slider",
+        "HalationSection::halation-hue-slider",
+        "DiffusionSection::diffusion-amount-slider",
+        "DiffusionSection::diffusion-radius-slider",
+        "LensBlurSection::lens-blur-amount-slider",
+        "LensBlurSection::lens-blur-focus-slider",
+        "LensBlurSection::lens-blur-range-slider",
+        "LensBlurSection::lens-blur-boost-slider",
+    ];
+    focus_slider(&app, order[0]);
+    let mut walked = vec![focused_slider(&app).0];
+    for _ in 1..order.len() {
+        press(&app, ".");
+        walked.push(focused_slider(&app).0);
+    }
+    assert_eq!(walked, order);
+    for want in order.iter().rev().skip(1) {
+        press(&app, ",");
+        assert_eq!(focused_slider(&app).0, *want);
+    }
+}
+
+/// On the Film tab, with greycard-film's made pack handed to the
+/// window so its section draws: the film's Exposure takes the keys,
+/// the arrows move it, and Period and comma find no other slider, the
+/// Develop tab's least of all.
+#[test]
+fn the_keys_walk_the_film_tab() {
+    use crate::testing::press;
+    use slint::platform::Key;
+    let app = crate::testing::window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    app.invoke_select(0);
+    crate::panel::film::offer(&app, greycard_engine::film::made_pack());
+    app.set_raw_input(true);
+    for (_, _, set) in crate::panel::edit::FOLDS {
+        set(&app, false);
+    }
+    // Its sliders take the keys only with it on.
+    app.set_film_enabled(true);
+    app.set_panel_tab("Film".into());
+    crate::testing::settle(&app);
+    let exposure = "FilmSection::film-exposure-slider";
+    focus_slider(&app, exposure);
+    assert_eq!(focused_slider(&app).0, exposure);
+    let before = app.get_film_exposure();
+    press(&app, Key::UpArrow);
+    assert!(app.get_film_exposure() > before, "the arrow moved it");
+    press(&app, Key::DownArrow);
+    for key in [".", ","] {
+        press(&app, key);
+        assert_eq!(focused_slider(&app).0, exposure, "{key} left the tab");
+    }
 }
 
 /// The other way: the user's wheel over the panel, a slider

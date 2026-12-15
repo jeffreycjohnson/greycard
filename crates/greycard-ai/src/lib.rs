@@ -30,6 +30,7 @@ pub mod sky;
 pub mod store;
 pub mod subject;
 mod unpack;
+pub mod whole;
 
 pub use cache::Cache as DenoiseCache;
 pub use denoise::Denoiser;

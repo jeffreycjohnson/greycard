@@ -188,7 +188,7 @@ fn a_copy_that_does_not_read_back_the_same_is_removed_and_named() {
     // The temporary of a.tif turned bad between the write and the
     // read-back, as a failing disk or a cable pulled would.
     let tamper = |tmp: &Path| {
-        if tmp.to_string_lossy().contains(".a.tif.") {
+        if tmp.to_string_lossy().contains(".~a.tif.") {
             let mut b = std::fs::read(tmp).unwrap();
             b[100] ^= 0xff;
             std::fs::write(tmp, b).unwrap();
@@ -235,6 +235,9 @@ fn a_temporary_left_by_a_crash_is_removed_by_the_next_run_and_said() {
     };
     let stale = there.join(format!(".a.tif.{dead}-0{TEMPORARY}"));
     aged(&stale);
+    // This build's shape, `.~`, as stale.
+    let stale_now = there.join(format!(".~d.tif.{dead}-3{TEMPORARY}"));
+    aged(&stale_now);
     // Written to a moment ago: a copy under way on another machine.
     let fresh = there.join(format!(".b.tif.{dead}-1{TEMPORARY}"));
     std::fs::write(&fresh, b"being written").unwrap();
@@ -248,8 +251,10 @@ fn a_temporary_left_by_a_crash_is_removed_by_the_next_run_and_said() {
     assert_eq!(plan.copies().0, 3);
     let (cancel, bytes) = (AtomicBool::new(false), AtomicU64::new(0));
     let report = run(&plan, &quiet_hooks(&cancel, &bytes));
-    assert_eq!(report.stale, std::slice::from_ref(&stale));
-    assert!(!stale.exists());
+    let mut swept = report.stale.clone();
+    swept.sort();
+    assert_eq!(swept, [stale.clone(), stale_now.clone()]);
+    assert!(!stale.exists() && !stale_now.exists());
     assert!(fresh.exists() && own.exists(), "a live writer's are kept");
     greycard_render::testing::remove_dir_retry(&dir);
 }
@@ -1093,7 +1098,7 @@ fn a_newer_build_s_sidecar_on_either_side_holds_the_pair() {
     let mut ours = Sidecar::default();
     ours.meta.rating = 2;
     ours.save(&mine).unwrap();
-    let newer = r#"{"floors": {"read": 10, "write": 21}, "meta": {"rating": 4}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 22}, "meta": {"rating": 4}}"#;
     std::fs::write(Sidecar::path_for(&theirs), newer).unwrap();
     for (a, b) in [(&mine, &theirs), (&theirs, &mine)] {
         let (sends, held, join) = compare_sidecars(a, b);
@@ -1364,6 +1369,23 @@ fn a_walk_leaves_the_archive_out() {
     write_frame(&nas.join("z.tif"), &R6, 2);
     let (frames, _) = walk(&top, false, std::slice::from_ref(&nas), &|| {}, &|| false);
     assert_eq!(frames, [top.join("a.tif")]);
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
+/// Another program's package below the folder (Lightroom's previews)
+/// is not gone into; a folder that is one is walked.
+#[test]
+fn a_walk_leaves_packages_out() {
+    let dir = scratch("walk-package");
+    let top = dir.join("top");
+    let previews = top.join("Catalog Smart Previews.lrdata");
+    std::fs::create_dir_all(&previews).unwrap();
+    write_frame(&top.join("a.tif"), &R5, 1);
+    write_frame(&previews.join("p.tif"), &R6, 2);
+    let (frames, _) = walk(&top, false, &[], &|| {}, &|| false);
+    assert_eq!(frames, [top.join("a.tif")]);
+    let (frames, _) = walk(&previews, false, &[], &|| {}, &|| false);
+    assert_eq!(frames, [previews.join("p.tif")]);
     greycard_render::testing::remove_dir_retry(&dir);
 }
 

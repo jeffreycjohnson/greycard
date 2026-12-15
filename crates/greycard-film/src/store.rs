@@ -1,7 +1,8 @@
 //! Where a pack lives and what it must hold: the registry entry that
-//! pins every file by size and SHA-256, and the store directory the
-//! files are kept in. Nothing here downloads; the fetch comes with the
-//! editor's film section, after its license has been shown.
+//! pins every file by size and SHA-256, where each file is fetched
+//! from, and the store directory the files are kept in. Nothing here
+//! downloads: the engine fetches a pack when the user asks, through
+//! the models' downloader.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,10 +30,26 @@ pub struct License {
 pub enum FileLicense {
     /// A license its author states for it.
     Known(License),
+    /// No statement of the file's own: it sits in the source
+    /// repository with no terms of its own, so it is under the
+    /// repository's license. Kept apart from [`FileLicense::Known`] so
+    /// whatever shows a license can say whose statement it is.
+    Repository(License),
     /// Upstream states none for the file, and we have asked its author.
     /// Not a guess at one: a pack with such a file is not offered
     /// ([`PackEntry::offerable`]).
     Unstated,
+}
+
+impl FileLicense {
+    /// The license, stated for the file or the repository's; none
+    /// while unstated.
+    pub fn license(&self) -> Option<License> {
+        match *self {
+            FileLicense::Known(l) | FileLicense::Repository(l) => Some(l),
+            FileLicense::Unstated => None,
+        }
+    }
 }
 
 /// The profiles' license, as upstream's SPEKTRAFILM_LICENSE.txt states
@@ -42,18 +59,45 @@ pub const CC_BY_SA_4: FileLicense = FileLicense::Known(License {
     url: "https://creativecommons.org/licenses/by-sa/4.0/",
 });
 
+/// spektrafilm's repository's license, for the files in it that state
+/// none of their own: the spectral upsampling table, the lamp's heat
+/// filter curve, and the neutral print filters (the owner's reading,
+/// 2026-12-13: they sit in that repository with no separate terms).
+pub const SPEKTRAFILM_REPOSITORY: FileLicense = FileLicense::Repository(License {
+    name: "GPL-3.0-or-later",
+    url: "https://github.com/andreavolpato/spektrafilm/blob/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc/LICENSE",
+});
+
 /// A file upstream states no license for, asked of the author.
 pub const UNSTATED: FileLicense = FileLicense::Unstated;
+
+/// Where a pack's files are published: a repository at one commit, the
+/// files at their paths under `dir` in it, fetched raw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Upstream {
+    /// The base of the repository's raw files, before the commit.
+    pub raw: &'static str,
+    /// A whole commit hash, never a branch, so what a release fetches
+    /// cannot move under it.
+    pub commit: &'static str,
+    /// The data directory in the repository.
+    pub dir: &'static str,
+}
 
 /// A pack this build knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackEntry {
     /// Stable, also the store directory: changes when the files do.
     pub id: &'static str,
+    /// The data's name and author, for a listing.
+    pub name: &'static str,
     /// Who made the data and where it was published.
     pub source: &'static str,
-    /// Where the files are fetched from, by their paths below it; None
-    /// until the mirror is up, and nothing fetches before then.
+    /// Where the files are published, by their paths below its data
+    /// directory; none for a pack that is not fetched.
+    pub upstream: Option<Upstream>,
+    /// A mirror of ours to fetch from instead, by the files' paths
+    /// below it; none, and the files come from upstream.
     pub mirror: Option<&'static str>,
     pub files: &'static [PackFile],
 }
@@ -71,9 +115,64 @@ impl PackEntry {
     }
 
     /// Whether every file's license is known, so a fetch may offer the
-    /// pack. Not while any file is unstated.
+    /// pack. Not while any file is unstated, nor with nowhere to fetch
+    /// it from.
     pub fn offerable(&self) -> bool {
-        self.unstated().next().is_none()
+        self.unstated().next().is_none() && (self.upstream.is_some() || self.mirror.is_some())
+    }
+
+    /// Where `file` is fetched from: the mirror's, or upstream's raw
+    /// file at the pinned commit.
+    pub fn url(&self, file: &PackFile) -> Option<String> {
+        if let Some(mirror) = self.mirror {
+            return Some(format!("{}/{}", mirror.trim_end_matches('/'), file.path));
+        }
+        self.upstream
+            .map(|u| format!("{}/{}/{}/{}", u.raw, u.commit, u.dir, file.path))
+    }
+
+    /// The license of the profiles, and the one the other files are
+    /// under, for a listing: each with whether it is the repository's
+    /// rather than stated for the files. None for either while any of
+    /// its files is unstated or they disagree.
+    pub fn licenses(&self) -> (Option<FileLicense>, Option<FileLicense>) {
+        let one = |profiles: bool| {
+            let mut of = self.files.iter().filter(|f| {
+                f.path.starts_with("profiles/") == profiles && f.path != pack::layout::LICENSE
+            });
+            let first = of.next()?.license;
+            (first != FileLicense::Unstated && of.all(|f| f.license == first)).then_some(first)
+        };
+        (one(true), one(false))
+    }
+
+    /// The note kept beside the files: what they are, where they came
+    /// from, and each one's license, saying which is the repository's.
+    pub fn license_note(&self) -> String {
+        let mut out = format!("{}\n\nSource: {}\n\nFiles:\n", self.name, self.source);
+        for f in self.files {
+            let lic = match f.license {
+                FileLicense::Known(l) => format!("{} <{}>", l.name, l.url),
+                FileLicense::Repository(l) => {
+                    format!(
+                        "no license of its own; the repository's, {} <{}>",
+                        l.name, l.url
+                    )
+                }
+                FileLicense::Unstated => "unstated".into(),
+            };
+            out.push_str(&format!(
+                "  {} ({} bytes, sha256 {})\n    {lic}\n",
+                f.path, f.bytes, f.sha256
+            ));
+            if let Some(url) = self.url(f) {
+                out.push_str(&format!("    from {url}\n"));
+            }
+        }
+        out.push_str(
+            "\nDownloaded by greycard when asked, unmodified. greycard does not redistribute these files.\n",
+        );
+        out
     }
 
     /// The pack id [`Pack::id`] gives for exactly these files.
@@ -102,7 +201,13 @@ impl PackEntry {
 /// CC), so a mirror of the v0.3.3 tag would change this list.
 pub const SPEKTRAFILM: PackEntry = PackEntry {
     id: "spektrafilm-3bb2c2d",
+    name: "spektrafilm (Andrea Volpato)",
     source: "spektrafilm by Andrea Volpato, https://github.com/andreavolpato/spektrafilm (src/spektrafilm/data at 3bb2c2d)",
+    upstream: Some(Upstream {
+        raw: "https://raw.githubusercontent.com/andreavolpato/spektrafilm",
+        commit: "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+        dir: "src/spektrafilm/data",
+    }),
     mirror: None,
     files: &[
         PackFile {
@@ -115,19 +220,19 @@ pub const SPEKTRAFILM: PackEntry = PackEntry {
             path: "filters/neutral_print_filters.json",
             bytes: 22_195,
             sha256: "8bbf8d8db76aecdc9e94bc0b1e31f3329553eeda56d210ab36294fa5e4bf3b13",
-            license: UNSTATED,
+            license: SPEKTRAFILM_REPOSITORY,
         },
         PackFile {
             path: "filters/heat_absorbing/schott/KG3.csv",
             bytes: 5_609,
             sha256: "7654aa57fa8e42ae280e8d679ae9ebf8cef48ed5cbe6c2ab43eba1c6608f3d1f",
-            license: UNSTATED,
+            license: SPEKTRAFILM_REPOSITORY,
         },
         PackFile {
             path: "luts/spectral_upsampling/irradiance_xy_tc.npy",
             bytes: 5_972_096,
             sha256: "52f90c724811f5fab80769f8548bf24d08a521eb09e65ab6e016893258d2a783",
-            license: UNSTATED,
+            license: SPEKTRAFILM_REPOSITORY,
         },
         PackFile {
             path: "profiles/fujifilm_c200.json",
@@ -303,6 +408,10 @@ pub const SPEKTRAFILM: PackEntry = PackEntry {
 /// The packs this build knows, newest first.
 pub const PACKS: &[PackEntry] = &[SPEKTRAFILM];
 
+/// The store tests hand in for the user's ([`Store::user`]).
+#[cfg(any(test, feature = "testing"))]
+static TEST_STORE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
 /// The packs' places on this machine.
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -312,8 +421,33 @@ pub struct Store {
 impl Store {
     /// The user's cache: `$XDG_CACHE_HOME/greycard/film` when that is
     /// set, else `greycard/film` under the platform's cache directory,
-    /// as the lens database keeps its own.
+    /// as the lens database keeps its own. In a test build (this crate's
+    /// tests, or the `testing` feature other crates' tests turn on) never
+    /// the user's: the store a test handed in ([`Store::use_for_tests`]),
+    /// else none, whatever `XDG_CACHE_HOME` says.
     pub fn user() -> Result<Self, Error> {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            TEST_STORE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+                .map(Self::at)
+                .ok_or(Error::NoCacheDir)
+        }
+        #[cfg(not(any(test, feature = "testing")))]
+        Self::users()
+    }
+
+    /// The test build's stand-in for the user's store: `root`, or none.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn use_for_tests(root: Option<PathBuf>) {
+        *TEST_STORE.lock().unwrap_or_else(|e| e.into_inner()) = root;
+    }
+
+    /// The user's own store, as a build that is not a test's has it.
+    #[cfg_attr(any(test, feature = "testing"), allow(dead_code))]
+    fn users() -> Result<Self, Error> {
         let base = std::env::var_os("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
@@ -437,7 +571,9 @@ mod tests {
         }
         PackEntry {
             id: "test-pack",
+            name: "made up",
             source: "made up",
+            upstream: None,
             mirror: None,
             files: Box::leak(pinned.into_boxed_slice()),
         }
@@ -607,10 +743,7 @@ mod tests {
     #[test]
     fn the_registry_entry_is_whole() {
         let e = SPEKTRAFILM;
-        assert!(
-            e.mirror.is_none(),
-            "nothing fetches before the mirror is up"
-        );
+        assert!(e.mirror.is_none(), "fetched from upstream, not a mirror");
         let profiles = e
             .files
             .iter()
@@ -639,21 +772,86 @@ mod tests {
             assert!(!f.path.contains("..") && !f.path.starts_with('/'));
         }
         assert!((11_000_000..13_000_000).contains(&e.bytes()));
-        // The profiles and the license file are CC BY-SA 4.0; the rest
-        // states none, so the pack is not offered until the author says.
+        // The profiles and the license file are CC BY-SA 4.0, as the
+        // license file says; the rest state none of their own and are
+        // under the repository's GPL-3.0-or-later.
         for f in e.files {
             let want = if f.path.starts_with("profiles/") || f.path == layout::LICENSE {
                 CC_BY_SA_4
             } else {
-                UNSTATED
+                SPEKTRAFILM_REPOSITORY
             };
             assert_eq!(f.license, want, "{}", f.path);
         }
-        let mut unstated: Vec<&str> = e.unstated().map(|f| f.path).collect();
-        unstated.sort();
-        let mut want = [layout::NEUTRAL_FILTERS, layout::KG3, layout::SPECTRA];
-        want.sort();
-        assert_eq!(unstated, want);
-        assert!(!e.offerable());
+        assert!(matches!(
+            SPEKTRAFILM_REPOSITORY,
+            FileLicense::Repository(l) if l.name == "GPL-3.0-or-later"
+        ));
+        assert_eq!(e.unstated().count(), 0);
+        assert!(e.offerable());
+        assert_eq!(
+            e.licenses(),
+            (Some(CC_BY_SA_4), Some(SPEKTRAFILM_REPOSITORY))
+        );
+        // Each file from upstream's raw file at the whole commit.
+        let up = e.upstream.unwrap();
+        assert_eq!(up.commit.len(), 40);
+        assert!(up.commit.starts_with("3bb2c2d"));
+        assert!(e.id.ends_with(&up.commit[..7]));
+        assert_eq!(
+            e.url(&e.files[3]).unwrap(),
+            "https://raw.githubusercontent.com/andreavolpato/spektrafilm/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc/src/spektrafilm/data/luts/spectral_upsampling/irradiance_xy_tc.npy"
+        );
+        let note = e.license_note();
+        assert!(note.contains("the repository's, GPL-3.0-or-later"));
+        assert_eq!(note.matches("the repository's").count(), 3);
+        assert_eq!(note.matches("CC BY-SA 4.0").count(), 29);
+    }
+
+    /// A file whose license is unstated keeps the pack from being
+    /// offered, as does a pack with nowhere to fetch it from.
+    #[test]
+    fn an_unstated_license_or_no_source_blocks_the_offer() {
+        let files: &'static [PackFile] = Box::leak(
+            SPEKTRAFILM
+                .files
+                .iter()
+                .map(|f| PackFile {
+                    license: if f.path == layout::KG3 {
+                        UNSTATED
+                    } else {
+                        f.license
+                    },
+                    ..*f
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        );
+        let held = PackEntry {
+            files,
+            ..SPEKTRAFILM
+        };
+        assert_eq!(
+            held.unstated().map(|f| f.path).collect::<Vec<_>>(),
+            [layout::KG3]
+        );
+        assert!(!held.offerable());
+        assert_eq!(held.licenses(), (Some(CC_BY_SA_4), None));
+        assert!(held.license_note().contains("unstated"));
+        let nowhere = PackEntry {
+            upstream: None,
+            ..SPEKTRAFILM
+        };
+        assert!(!nowhere.offerable());
+        assert_eq!(nowhere.url(&SPEKTRAFILM.files[0]), None);
+        // A mirror stands in for upstream when there is one.
+        let mirrored = PackEntry {
+            mirror: Some("https://example.org/pack/"),
+            ..SPEKTRAFILM
+        };
+        assert_eq!(
+            mirrored.url(&SPEKTRAFILM.files[0]).unwrap(),
+            "https://example.org/pack/license/SPEKTRAFILM_LICENSE.txt"
+        );
     }
 }

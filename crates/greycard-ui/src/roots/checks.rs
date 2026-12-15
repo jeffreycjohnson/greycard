@@ -8,7 +8,7 @@ use std::time::Duration;
 
 #[cfg(test)]
 use super::tests;
-use super::{Checks, ROOT_WAIT, online};
+use super::{Checks, Ladder, ROOT_WAIT, online};
 
 /// The editor's looks at the roots.
 static CHECKS: LazyLock<Checks> = LazyLock::new(|| Checks::new(online));
@@ -84,6 +84,176 @@ pub(crate) fn answers_of(paths: &[PathBuf], wait: Duration) -> HashMap<PathBuf, 
 
 /// How many paths [`answers_of`] looks at together.
 const LOOKS_AT_ONCE: usize = 16;
+
+/// The looks a list's read makes at the folders under the roots and at
+/// the frame on screen (issue 615): apart from the roots' own, so a
+/// root's turn never waits on its folders, and one look a path at most,
+/// so a folder on a share that does not answer holds one thread however
+/// many reads ask of it ([`Checks`]).
+static PATHS: LazyLock<Checks> = LazyLock::new(|| Checks::new(there));
+
+/// Whether `path` can be read: a folder listed, a file found.
+pub(super) fn there(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_dir() => std::fs::read_dir(path).is_ok(),
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// How long one look of a list's read at a set of folders may take in
+/// all (`look_at` in [`super::Look::run`], made twice: for the local
+/// rows' folders, then for the archives'): past it, the folders not
+/// looked at yet are taken for no answer, and their frames kept from the
+/// index for this read. On a share that answers each folder in two
+/// seconds, a thousand folders would hold the list for minutes.
+pub(super) const FOLDERS_WAIT: Duration = Duration::from_secs(6);
+
+/// Each of `paths` (folders under the roots, the frame on screen) looked
+/// at for a list's read: whether it can be read ([`there`]), or `None`
+/// when it has not answered within `wait`, or its last look is still
+/// out, by [`answers_in`] with [`FOLDERS_WAIT`]. In a test a path the
+/// test names does not answer, without a look, and the rest are looked
+/// at in place, unless the test hands over looks of its own
+/// (`tests::PATH_CHECKS`).
+pub(super) fn paths_answer(paths: &[PathBuf], wait: Duration) -> HashMap<PathBuf, Option<bool>> {
+    #[cfg(test)]
+    return match tests::PATH_CHECKS.with(|c| *c.borrow()) {
+        Some((checks, wait, budget)) => answers_in(checks, paths, wait, budget),
+        None => {
+            let _ = wait;
+            paths
+                .iter()
+                .map(|p| (p.clone(), (!tests::not_answering(p)).then(|| there(p))))
+                .collect()
+        }
+    };
+    #[cfg_attr(test, allow(unreachable_code))]
+    answers_in(&PATHS, paths, wait, FOLDERS_WAIT)
+}
+
+/// The looks of a list's read that have answered forgotten, and the
+/// mounts of paths not in `keep` with no look out: what is kept for its
+/// folders stays the size of the view's.
+pub(super) fn forget_paths_but(keep: &HashSet<PathBuf>) {
+    #[cfg(test)]
+    if let Some((checks, _, _)) = tests::PATH_CHECKS.with(|c| *c.borrow()) {
+        checks.forget_answered(keep);
+        return;
+    }
+    PATHS.forget_answered(keep);
+}
+
+/// `paths` looked at by `checks` in their order, [`LOOKS_AT_ONCE`]
+/// together with the wait shared. Once a path has not answered, the
+/// paths after it on the same mount (its ladder) are not looked at and
+/// are taken for no answer; those on other mounts still are, so a share
+/// that hangs never holds back a local disk's folders. Once `budget` has
+/// gone by, nothing more is looked at. So the whole holds its caller for
+/// `budget` and one `wait` at most, and asks for no more than a batch of
+/// threads a mount beyond the looks already out.
+pub(super) fn answers_in(
+    checks: &Checks,
+    paths: &[PathBuf],
+    wait: Duration,
+    budget: Duration,
+) -> HashMap<PathBuf, Option<bool>> {
+    let until = std::time::Instant::now() + budget;
+    checks.resolve_ladders(paths);
+    let ladders: Vec<Ladder> = {
+        let of = checks.ladder_of.lock().unwrap_or_else(|e| e.into_inner());
+        paths
+            .iter()
+            .map(|p| {
+                of.get(p)
+                    .cloned()
+                    .unwrap_or_else(|| Ladder::Mount(p.clone()))
+            })
+            .collect()
+    };
+    let mut answers = HashMap::with_capacity(paths.len());
+    let mut quiet: HashSet<&Ladder> = HashSet::new();
+    let mut next = 0;
+    while next < paths.len() {
+        if std::time::Instant::now() >= until {
+            answers.extend(paths[next..].iter().map(|p| (p.clone(), None)));
+            break;
+        }
+        let mut batch: Vec<PathBuf> = Vec::new();
+        let mut of: Vec<&Ladder> = Vec::new();
+        while next < paths.len() && batch.len() < LOOKS_AT_ONCE {
+            if quiet.contains(&ladders[next]) {
+                answers.insert(paths[next].clone(), None);
+            } else {
+                batch.push(paths[next].clone());
+                of.push(&ladders[next]);
+            }
+            next += 1;
+        }
+        if batch.is_empty() {
+            continue;
+        }
+        let got = checks.answers(&batch, wait);
+        for (p, ladder) in batch.iter().zip(of) {
+            if got.get(p).copied().flatten().is_none() {
+                quiet.insert(ladder);
+            }
+        }
+        answers.extend(got);
+    }
+    answers
+}
+
+impl Checks {
+    /// The looks that have answered forgotten (one that found its path
+    /// there, granted by its ladder, starting the ladder over first, as
+    /// the next look at it would), and the ladders resolved for paths
+    /// neither in `keep` nor with a look out.
+    pub(super) fn forget_answered(&self, keep: &HashSet<PathBuf>) {
+        let out_now: HashSet<PathBuf> = {
+            let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ladders = self.ladders.lock().unwrap_or_else(|e| e.into_inner());
+            let ladder_of = self.ladder_of.lock().unwrap_or_else(|e| e.into_inner());
+            out.retain(|path, look| {
+                let answered = *look.answer.0.lock().unwrap_or_else(|e| e.into_inner());
+                match answered {
+                    None => true,
+                    Some(there) => {
+                        if there
+                            && look.granted
+                            && let Some(ladder) = ladder_of.get(path)
+                        {
+                            ladders.remove(ladder);
+                        }
+                        false
+                    }
+                }
+            });
+            out.keys().cloned().collect()
+        };
+        self.ladder_of
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p, _| keep.contains(p) || out_now.contains(p));
+        self.said
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| out_now.contains(p));
+    }
+
+    /// How many paths a look is kept for, and how many have a ladder
+    /// resolved.
+    #[cfg(test)]
+    pub(super) fn kept(&self) -> (usize, usize) {
+        (
+            self.out.lock().unwrap_or_else(|e| e.into_inner()).len(),
+            self.ladder_of
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .len(),
+        )
+    }
+}
 
 /// Whether `root` answers the roots' look: up to 3 s, then a second
 /// try on the same look up to [`PASS_PATIENCE`] from when it was asked,

@@ -26,7 +26,9 @@
 //! ([`Context::demosaic_amaze`]), RCD, VNG4, and their duals
 //! ([`Context::demosaic_rcd`], [`Context::demosaic_vng4`],
 //! [`Context::demosaic_rcd_dual`]), and Markesteijn's on X-Trans
-//! ([`Context::demosaic_markesteijn`]).
+//! ([`Context::demosaic_markesteijn`]); and the film simulation's
+//! per-pixel model, greycard-film's rather than greycard-core's
+//! ([`Context::film`]).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +56,11 @@ mod dehaze;
 mod demosaic;
 mod denoise;
 mod effects;
+mod film;
+/// What FXC will not compile, found without Windows: for the tests of
+/// every crate with shaders.
+#[cfg(any(test, feature = "testing"))]
+pub mod fxc;
 mod lens;
 mod lens_blur;
 mod local_contrast;
@@ -64,6 +71,7 @@ mod transfer;
 mod xtrans;
 
 pub use denoise::DenoiseTerms;
+pub use film::FilmTables;
 pub use lens_blur::{Depth as LensBlurDepth, Planes as LensBlurPlanes};
 pub use local_contrast::KernelBuild;
 pub use memory::{Shortage, declined_for_room};
@@ -377,6 +385,9 @@ pub struct Context {
     /// use as the X-Trans CA's are.
     xtrans: OnceLock<std::result::Result<xtrans::Pipelines, String>>,
     denoise: OnceLock<std::result::Result<denoise::Pipelines, String>>,
+    /// The film's pipeline, built on its first use as the defringe's
+    /// is.
+    film: OnceLock<std::result::Result<film::Pipelines, String>>,
     /// At most this many rows a demosaic band, where not zero: for the
     /// tests ([`Context::limit_demosaic_bands`]).
     demosaic_rows: std::sync::atomic::AtomicUsize,
@@ -504,6 +515,7 @@ impl Context {
             amaze: OnceLock::new(),
             xtrans: OnceLock::new(),
             denoise: OnceLock::new(),
+            film: OnceLock::new(),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),
             demosaic_frame_rows: std::sync::atomic::AtomicUsize::new(0),
             amaze_dual_tile_rows: std::sync::atomic::AtomicUsize::new(0),

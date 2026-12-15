@@ -99,6 +99,12 @@ pub fn effective(asked: f32, cell: (u32, u32), image: (u32, u32)) -> f32 {
     (cw / iw).min(ch / ih).min(1.0)
 }
 
+pub fn fill(cell: (u32, u32), image: (u32, u32)) -> f32 {
+    let (cw, ch) = (cell.0 as f32, cell.1 as f32);
+    let (iw, ih) = (image.0.max(1) as f32, image.1.max(1) as f32);
+    (cw / iw).max(ch / ih)
+}
+
 /// One axis of a touchpad's pan: the view's center along a `frame`
 /// of image pixels, `shown` of them in view, moved `by` image pixels
 /// the way the content goes (so the center goes the other).
@@ -143,9 +149,65 @@ pub fn in_view(view: (u32, u32), zoom: f32, center: (f32, f32), image: (u32, u32
     shows(view.0, center.0, image.0) && shows(view.1, center.1, image.1)
 }
 
+pub const GLIDE: std::time::Duration = std::time::Duration::from_millis(180);
+
+pub fn eased(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t) * (1.0 - t)
+}
+
+/// Interpolates `(drawn_zoom, center)` on a log zoom scale with quadratic ease-out,
+/// keeping the fixed point shared by `from` and `to` pinned on screen.
+pub fn between(from: (f32, (f32, f32)), to: (f32, (f32, f32)), t: f32) -> (f32, (f32, f32)) {
+    let (z0, c0) = from;
+    let (z1, c1) = to;
+    if z0 <= 0.0 || z1 <= 0.0 {
+        return to;
+    }
+    let eased = eased(t);
+    let z = z0 * (z1 / z0).powf(eased);
+    if (z1 - z0).abs() <= z1 * 1e-4 {
+        let lerp = |a: f32, b: f32| a + (b - a) * eased;
+        return (z, (lerp(c0.0, c1.0), lerp(c0.1, c1.1)));
+    }
+    // The point held: (p - c0) z0 = (p - c1) z1 on each axis.
+    let held = |a: f32, b: f32| (z1 * b - z0 * a) / (z1 - z0);
+    let (px, py) = (held(c0.0, c1.0), held(c0.1, c1.1));
+    (z, (px - (px - c0.0) * z0 / z, py - (py - c0.1) * z0 / z))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_covers_the_cell_on_both_axes() {
+        assert_eq!(fill((1000, 1000), (6000, 4000)), 0.25);
+        assert_eq!(fill((2000, 500), (6000, 4000)), 1.0 / 3.0);
+        assert_eq!(fill((1200, 800), (600, 400)), 2.0);
+        let z = fill((1500, 900), (6000, 4000));
+        assert!(6000.0 * z >= 1500.0 && 4000.0 * z >= 900.0);
+    }
+
+    #[test]
+    fn a_glide_holds_the_point_both_views_put_in_one_place() {
+        let from = (0.25, (3000.0, 2000.0));
+        let to = (1.0, (3000.0 + 400.0 / 0.25 - 400.0, 2000.0));
+        assert_eq!(between(from, to, 0.0), from);
+        let end = between(from, to, 1.0);
+        assert!((end.0 - 1.0).abs() < 1e-5);
+        assert!((end.1.0 - to.1.0).abs() < 1e-2 && (end.1.1 - to.1.1).abs() < 1e-2);
+        let (z, _) = between(from, to, 0.5);
+        assert!((z - 0.25 * 4f32.powf(0.75)).abs() < 1e-5, "{z}");
+        let clicked = 3000.0 + 400.0 / 0.25;
+        for k in 0..=10 {
+            let (z, c) = between(from, to, k as f32 / 10.0);
+            assert!(((clicked - c.0) * z - 400.0).abs() < 1e-2, "step {k}");
+            assert!((c.1 - 2000.0).abs() < 1e-3);
+        }
+        let slid = between((1.0, (0.0, 0.0)), (1.0, (100.0, 50.0)), 0.5);
+        assert_eq!(slid, (1.0, (75.0, 37.5)));
+    }
 
     #[test]
     fn a_wheel_pan_stops_at_the_edge_and_is_still_when_the_frame_fits() {

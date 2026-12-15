@@ -87,13 +87,26 @@ Off by default: past 100% the picture is magnified smoothly. On, each
 pixel shows as a crisp block at whole zooms (200%, 300%, 400%), as an
 export writes it. See [Develop](develop.md).
 
+#### Keep the zoom between frames
+
+Off by default: in Develop each frame you move to opens fitted, and
+Cull's loupe on the camera's JPEGs keeps the zoom, centering a frame of
+another size. On, moving to another frame keeps the zoom in Develop and
+in Cull, on either picture: fit stays fit, and 1:1 stays 1:1. The view
+lands on the same spot of the next frame, say 30% across and 60% down,
+so a burst shows the same detail, and a frame where you zoomed or
+panned yourself earlier in the session comes back where you left it.
+Cull's compare of 2 or 4 frames is not affected. See
+[Develop](develop.md) and [Culling](culling.md).
+
 #### One section open at a time
 
 Off by default. On, opening a section of the develop panel folds every
 other section of its tab, so the one you are working in has the room.
-The Develop, Crop, Masks, Retouch, and Cull tabs each fold their own,
-but a section on both Develop and Masks (Light, Color, Curves, Mixer,
-Grading, Tint, and Detail) is folded or open on both at once. The left
+The Develop, Crop, Masks, Retouch, Effects, and Cull tabs each fold
+their own, but a section on both Develop and Masks (Light, Color,
+Curves, Mixer, Grading, Tint, and Detail), or on both Effects and Masks
+(Grain), is folded or open on both at once. The left
 pane's sections are not touched. Turning it on folds nothing until the
 next section opens. A section you open by its title is scrolled into
 view as the others fold: all of it if it fits, else from its title.
@@ -205,7 +218,9 @@ Off by default. Turn it on to share ratings, labels and keywords with
 Lightroom or darktable: greycard then also writes a standard `.xmp`
 beside each raw. An `.xmp` that is already there is read either way.
 
-Picks and rejects have no XMP field, so they stay in the `.gcd`.
+Picks and rejects have no standard XMP field. greycard writes them
+in a field of its own, which other programs do not read, and a reject
+with no stars also as a rating of -1.
 
 ### RAW+JPEG
 

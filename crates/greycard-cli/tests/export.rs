@@ -232,6 +232,25 @@ fn an_export_s_exit_code_says_how_it_went() {
     assert!(said.contains("names a set"), "{said}");
     assert!(!home.0.join("again.jpg").exists());
 
+    // A version asked with no sidecars read: refused, nothing written.
+    let ran = export(
+        &home.0,
+        &[
+            source.as_os_str(),
+            "--no-sidecars".as_ref(),
+            "--version-name".as_ref(),
+            "Warm".as_ref(),
+            home.0.join("version.jpg").as_os_str(),
+        ],
+    );
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("--version-name reads each frame's sidecar"),
+        "{said}"
+    );
+    assert!(!home.0.join("version.jpg").exists());
+
     // Both into a folder: each under its own edit, the Subject frame
     // without its shape, so exit 2.
     let mut folder = home.0.join("set").into_os_string();

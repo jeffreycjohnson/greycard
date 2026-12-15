@@ -1,4 +1,4 @@
-# Camera Match applies a frame's capture lift
+# §890. Camera Match applies a frame's capture lift
 
 When a Fujifilm frame carries a capture lift (`Shot::exposure_lift`:
 +1 stop for DR200 / D-Range Priority Weak, +2 stops for DR400 / D-Range
@@ -26,3 +26,8 @@ highlight shoulder than the editor uses when the frame opens.
   `line.baseline` through `developed.source().lifted(&edit)`.
 - Frames without a capture lift (`lift == None`: DR100 and all other
   makers) remain bit-for-bit identical.
+
+**The fit version is 4.** A table fitted before this from lifted
+frames was fitted against the unlifted render. Raising the fit
+version lets a new fit replace such a table even from fewer frames;
+no table is flagged for a refit, since only lifted frames changed.

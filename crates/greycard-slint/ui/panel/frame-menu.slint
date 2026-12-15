@@ -1,12 +1,12 @@
+import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
 import { CollectionChoice, CollectionHeld } from "../structs.slint";
 import { MenuFit } from "../theme.slint";
 
 // The frame menu: what a right-click over a frame in the strip, the
-// grid or the viewport offers, on the whole selection. Slint's own
-// context menu, native where the platform has one (macOS, Windows)
-// and drawn by Slint in the window's style elsewhere. It is one menu
-// for the window, not one per cell: the surfaces say where the click
-// was, in the window's coordinates, and `open` puts it there. Every
+// grid or the viewport offers, on the whole selection, drawn in the
+// window (`PopMenu`). It is one menu for the window, not one per cell:
+// the surfaces say where the click was, in the window's coordinates,
+// and `open` puts it there. Every
 // item goes through the code its key does; this file only names them.
 // A submenu fed from a list shows as many of it as the window holds
 // (`MenuFit`), and past that a last row that opens the whole list as a
@@ -176,285 +176,281 @@ export component FrameMenu inherits Rectangle {
 
     /// Open the menu at (x, y), the window's logical pixels.
     public function open(x: length, y: length) {
-        area.show({ x: x - self.absolute-position.x, y: y - self.absolute-position.y });
+        area.open(x - self.absolute-position.x, y - self.absolute-position.y);
     }
 
-    area := ContextMenuArea {
-        // The surfaces open it; a right-click on this zero-sized
-        // corner is never one.
-        enabled: false;
-        Menu {
-            MenuItem {
-                title: root.file == "" ? @tr("Copy settings") : @tr("Copy settings of {}", root.file);
-                activated => { root.copy(); }
-            }
-            // Named for what they do to the selection: a paste onto
-            // how many, a sync of how many to which, as the sync
-            // sheet's words and the develop panel's button say it.
-            MenuItem {
-                title: root.paste-from == "" ? @tr("Paste settings")
-                    : root.paste-count < 1 ? @tr("Paste settings from {}", root.paste-from)
-                    : @tr("Paste settings from {} onto {n} frame..." | "Paste settings from {} onto {n} frames..." % root.paste-count, root.paste-from);
-                enabled: root.paste-from != "" && !root.queue;
-                activated => { root.paste(); }
-            }
-            if root.count > 1: MenuItem {
-                enabled: !root.queue;
-                title: @tr("Sync {n} frame to {}..." | "Sync {n} frames to {}..." % (root.count - 1),
-                    // Fills {} in 'Sync N frames to {}...' for an unnamed open frame
-                    root.current == "" ? @tr("this one") : root.current);
-                activated => { root.sync(); }
-            }
-            if !root.queue: MenuItem {
-                title: @tr("Reset to Original");
-                activated => { root.reset(); }
-            }
-            if !root.queue: MenuItem {
-                title: @tr("Clear history");
-                enabled: root.can-clear-history;
-                activated => { root.clear-history(); }
-            }
-            MenuSeparator { }
-            MenuItem {
-                title: @tr("New version");
-                enabled: root.can-version;
-                activated => { root.new-version(); }
-            }
-            MenuItem {
-                title: @tr("New version from the original");
-                enabled: root.can-version;
-                activated => { root.new-version-from-original(); }
-            }
-            if root.version != "": MenuItem {
-                title: @tr("Rename version...");
-                enabled: !root.queue;
-                activated => { root.rename-version(); }
-            }
-            if root.version != "": MenuItem {
-                title: @tr("Swap with the original");
-                enabled: !root.queue;
-                activated => { root.swap-version(); }
-            }
-            if root.version != "" && !root.queue: MenuItem {
-                title: @tr("Delete version...");
-                activated => { root.delete-version(); }
-            }
-            if root.can-compare: MenuItem {
-                title: @tr("Compare versions");
-                activated => { root.compare-versions(); }
-            }
-            MenuSeparator { }
-            // The stack's items, on Lightroom's keys where it has them
-            // (Ctrl+G, S, Shift+S, Ctrl+Shift+G).
-            if root.can-stack: MenuItem {
-                title: @tr("Stack {n} frame" | "Stack {n} frames" % root.stack-holds);
-                activated => { root.stack-make(); }
-            }
-            if root.stack > 0: MenuItem {
-                title: root.stack-open ? @tr("Collapse stack") : @tr("Expand stack");
-                activated => { root.stack-toggle(); }
-            }
-            if root.stack > 0 && !root.stack-top: MenuItem {
-                title: @tr("Set as top of stack");
-                activated => { root.stack-top-asked(); }
-            }
-            if root.stack > 0: MenuItem {
-                title: @tr("Remove from stack");
-                activated => { root.stack-remove(); }
-            }
-            if root.stack > 0: MenuItem {
-                title: @tr("Compare stack");
-                activated => { root.stack-compare(); }
-            }
-            if root.stack > 0: MenuItem {
-                title: @tr("Unstack");
-                activated => { root.stack-unmake(); }
-            }
-            if !root.queue: MenuItem {
-                title: @tr("Stack bursts");
-                activated => { root.stack-bursts(); }
-            }
-            if !root.queue && root.count > 1: MenuItem {
-                title: @tr("Merge to HDR");
-                activated => { root.merge-hdr(); }
-            }
-            if !root.queue && root.count > 1: MenuItem {
-                title: @tr("Merge to Panorama");
-                activated => { root.merge-pano(); }
-            }
-            if !root.queue && root.count > 1: MenuItem {
-                title: @tr("Merge to Focus stack");
-                activated => { root.merge-focus(); }
-            }
-            if root.can-stack || root.stack > 0 || !root.queue: MenuSeparator { }
-            MenuItem {
-                title: root.lightbox ? @tr("Leave lightbox") : @tr("Lightbox");
-                activated => { root.lightbox-toggled(); }
-            }
-            MenuSeparator { }
-            Menu {
-                title: @tr("Rating");
-                enabled: root.can-meta;
-                for n in 6: MenuItem {
-                    title: n == 0 ? @tr("No stars") : @tr("{n} star" | "{n} stars" % n);
-                    checkable: true;
-                    checked: root.rating == n;
-                    enabled: root.can-meta;
-                    activated => { root.meta("rating", n); }
-                }
-            }
-            MenuItem {
-                title: @tr("Pick");
+    area := PopMenu {
+        // The surfaces open it. It takes no click of its own.
+        PopItem {
+            text: root.file == "" ? @tr("Copy settings") : @tr("Copy settings of {}", root.file);
+            activated => { root.copy(); }
+        }
+        // Named for what they do to the selection: a paste onto
+        // how many, a sync of how many to which, as the sync
+        // sheet's words and the develop panel's button say it.
+        PopItem {
+            text: root.paste-from == "" ? @tr("Paste settings")
+                : root.paste-count < 1 ? @tr("Paste settings from {}", root.paste-from)
+                : @tr("Paste settings from {} onto {n} frame..." | "Paste settings from {} onto {n} frames..." % root.paste-count, root.paste-from);
+            enabled: root.paste-from != "" && !root.queue;
+            activated => { root.paste(); }
+        }
+        if root.count > 1: PopItem {
+            enabled: !root.queue;
+            text: @tr("Sync {n} frame to {}..." | "Sync {n} frames to {}..." % (root.count - 1),
+                // Fills {} in 'Sync N frames to {}...' for an unnamed open frame
+                root.current == "" ? @tr("this one") : root.current);
+            activated => { root.sync(); }
+        }
+        if !root.queue: PopItem {
+            text: @tr("Reset to Original");
+            activated => { root.reset(); }
+        }
+        if !root.queue: PopItem {
+            text: @tr("Clear history");
+            enabled: root.can-clear-history;
+            activated => { root.clear-history(); }
+        }
+        PopLine { }
+        PopItem {
+            text: @tr("New version");
+            enabled: root.can-version;
+            activated => { root.new-version(); }
+        }
+        PopItem {
+            text: @tr("New version from the original");
+            enabled: root.can-version;
+            activated => { root.new-version-from-original(); }
+        }
+        if root.version != "": PopItem {
+            text: @tr("Rename version...");
+            enabled: !root.queue;
+            activated => { root.rename-version(); }
+        }
+        if root.version != "": PopItem {
+            text: @tr("Swap with the original");
+            enabled: !root.queue;
+            activated => { root.swap-version(); }
+        }
+        if root.version != "" && !root.queue: PopItem {
+            text: @tr("Delete version...");
+            activated => { root.delete-version(); }
+        }
+        if root.can-compare: PopItem {
+            text: @tr("Compare versions");
+            activated => { root.compare-versions(); }
+        }
+        PopLine { }
+        // The stack's items, on Lightroom's keys where it has them
+        // (Ctrl+G, S, Shift+S, Ctrl+Shift+G).
+        if root.can-stack: PopItem {
+            text: @tr("Stack {n} frame" | "Stack {n} frames" % root.stack-holds);
+            activated => { root.stack-make(); }
+        }
+        if root.stack > 0: PopItem {
+            text: root.stack-open ? @tr("Collapse stack") : @tr("Expand stack");
+            activated => { root.stack-toggle(); }
+        }
+        if root.stack > 0 && !root.stack-top: PopItem {
+            text: @tr("Set as top of stack");
+            activated => { root.stack-top-asked(); }
+        }
+        if root.stack > 0: PopItem {
+            text: @tr("Remove from stack");
+            activated => { root.stack-remove(); }
+        }
+        if root.stack > 0: PopItem {
+            text: @tr("Compare stack");
+            activated => { root.stack-compare(); }
+        }
+        if root.stack > 0: PopItem {
+            text: @tr("Unstack");
+            activated => { root.stack-unmake(); }
+        }
+        if !root.queue: PopItem {
+            text: @tr("Stack bursts");
+            activated => { root.stack-bursts(); }
+        }
+        if !root.queue && root.count > 1: PopItem {
+            text: @tr("Merge to HDR");
+            activated => { root.merge-hdr(); }
+        }
+        if !root.queue && root.count > 1: PopItem {
+            text: @tr("Merge to Panorama");
+            activated => { root.merge-pano(); }
+        }
+        if !root.queue && root.count > 1: PopItem {
+            text: @tr("Merge to Focus stack");
+            activated => { root.merge-focus(); }
+        }
+        if root.can-stack || root.stack > 0 || !root.queue: PopLine { }
+        PopItem {
+            text: root.lightbox ? @tr("Leave lightbox") : @tr("Lightbox");
+            activated => { root.lightbox-toggled(); }
+        }
+        PopLine { }
+        PopSub {
+            text: @tr("Rating");
+            enabled: root.can-meta;
+            for n in 6: PopItem {
+                text: n == 0 ? @tr("No stars") : @tr("{n} star" | "{n} stars" % n);
                 checkable: true;
-                checked: root.flag == 1;
+                checked: root.rating == n;
                 enabled: root.can-meta;
-                activated => { root.meta("flag", 1); }
+                activated => { root.meta("rating", n); }
             }
-            MenuItem {
-                title: @tr("Reject");
-                checkable: true;
-                checked: root.flag == 2;
-                enabled: root.can-meta;
-                activated => { root.meta("flag", 2); }
+        }
+        PopItem {
+            text: @tr("Pick");
+            checkable: true;
+            checked: root.flag == 1;
+            enabled: root.can-meta;
+            activated => { root.meta("flag", 1); }
+        }
+        PopItem {
+            text: @tr("Reject");
+            checkable: true;
+            checked: root.flag == 2;
+            enabled: root.can-meta;
+            activated => { root.meta("flag", 2); }
+        }
+        PopItem {
+            text: @tr("Unflag");
+            enabled: root.can-meta && root.flag != 0;
+            activated => { root.meta("flag", 0); }
+        }
+        PopSub {
+            text: @tr("Label");
+            enabled: root.can-meta;
+            // Label menu: the fifth label; the four others are in Color
+            for name[n] in [@tr("None"), @tr("Red"), @tr("Yellow"), @tr("Green"), @tr("Blue"), @tr("Purple")]: PopItem {
+                text: name;
+                checkable: n > 0;
+                checked: n > 0 && root.label == n;
+                enabled: root.can-meta && (n > 0 || root.label != 0);
+                activated => { root.meta("label", n); }
             }
-            MenuItem {
-                title: @tr("Unflag");
-                enabled: root.can-meta && root.flag != 0;
-                activated => { root.meta("flag", 0); }
+        }
+        PopItem {
+            text: root.count > 1 ? @tr("Shift capture time of {n} frame..." | "Shift capture time of {n} frames..." % root.count)
+                : @tr("Shift capture time...");
+            enabled: root.can-meta;
+            activated => { root.time-shift(); }
+        }
+        // The frame's own turn, with what else is the file's and
+        // not the edit's: the stars, the flag, the label, the time.
+        PopItem {
+            text: @tr("Turn left");
+            enabled: root.can-meta && !root.queue;
+            activated => { root.turn(-1); }
+        }
+        PopItem {
+            text: @tr("Turn right");
+            enabled: root.can-meta && !root.queue;
+            activated => { root.turn(1); }
+        }
+        PopLine { }
+        PopSub {
+            text: @tr("Add to collection");
+            // Beside the separator, All collections... and New
+            // collection...: a window too short for the few cuts
+            // them, and All collections... reaches the rest.
+            for i in min(root.collection-quick.length, MenuFit.rows(3)): PopItem {
+                text: root.collection-quick[i].name;
+                activated => { root.collection-add(root.collection-quick[i]); }
             }
-            Menu {
-                title: @tr("Label");
-                enabled: root.can-meta;
-                // Label menu: the fifth label; the four others are in Color
-                for name[n] in [@tr("None"), @tr("Red"), @tr("Yellow"), @tr("Green"), @tr("Blue"), @tr("Purple")]: MenuItem {
-                    title: name;
-                    checkable: n > 0;
-                    checked: n > 0 && root.label == n;
-                    enabled: root.can-meta && (n > 0 || root.label != 0);
-                    activated => { root.meta("label", n); }
-                }
+            if root.collection-quick.length > 0: PopLine { }
+            if root.collection-has-more || root.collection-quick.length > MenuFit.rows(3): PopItem {
+                text: @tr("All collections...");
+                activated => { root.collection-browse(); }
             }
-            MenuItem {
-                title: root.count > 1 ? @tr("Shift capture time of {n} frame..." | "Shift capture time of {n} frames..." % root.count)
-                    : @tr("Shift capture time...");
-                enabled: root.can-meta;
-                activated => { root.time-shift(); }
+            PopItem {
+                text: @tr("New collection...");
+                activated => { root.collection-new(); }
             }
-            // The frame's own turn, with what else is the file's and
-            // not the edit's: the stars, the flag, the label, the time.
-            MenuItem {
-                title: @tr("Turn left");
-                enabled: root.can-meta && !root.queue;
-                activated => { root.turn(-1); }
+        }
+        // Each says how many of the frames it holds, which for a
+        // collection not open may be fewer than the menu acts on.
+        for i in min(root.collection-held.length, MenuFit.rows(3)): PopItem {
+            text: root.count > 1
+                ? @tr("Remove {n} frame from {}" | "Remove {n} frames from {}" % root.collection-held[i].count, root.collection-held[i].name)
+                : @tr("Remove from {}", root.collection-held[i].name);
+            activated => { root.collection-remove(root.collection-held[i].id); }
+        }
+        if root.queue: PopItem {
+            text: @tr("Remove from queue...");
+            activated => { root.queue-remove(); }
+        }
+        PopLine { }
+        if root.go-to-folder-offered: PopItem {
+            text: @tr("Go to folder");
+            activated => { root.go-to-folder(); }
+        }
+        PopItem {
+            text: @tr("Reveal in file manager");
+            activated => { root.reveal(); }
+        }
+        PopItem {
+            text: root.count > 1 ? @tr("Export {n} frame..." | "Export {n} frames..." % root.count) : @tr("Export...");
+            enabled: root.can-export;
+            activated => { root.export(); }
+        }
+        if root.edit-in-apps.length == 1: PopItem {
+            text: @tr("Edit in...");
+            enabled: root.edit-in-enabled[0] && (root.edit-in-sends[0] ? root.can-send : root.can-export);
+            activated => { root.edit-in(0); }
+        }
+        if root.edit-in-apps.length > 1: PopSub {
+            text: @tr("Edit in");
+            // Past what the window holds, the last row is All
+            // apps..., which opens the whole list as a sheet.
+            for i in root.edit-in-cut ? MenuFit.rows(1) : root.edit-in-apps.length: PopItem {
+                text: root.edit-in-apps[i];
+                enabled: root.edit-in-enabled[i] && (root.edit-in-sends[i] ? root.can-send : root.can-export);
+                activated => { root.edit-in(i); }
             }
-            MenuItem {
-                title: @tr("Turn right");
-                enabled: root.can-meta && !root.queue;
-                activated => { root.turn(1); }
+            if root.edit-in-cut: PopItem {
+                text: @tr("All apps...");
+                enabled: root.can-export || (root.can-send && root.edit-in-any-sends);
+                activated => { root.edit-in-all(); }
             }
-            MenuSeparator { }
-            Menu {
-                title: @tr("Add to collection");
-                // Beside the separator, All collections... and New
-                // collection...: a window too short for the few cuts
-                // them, and All collections... reaches the rest.
-                for i in min(root.collection-quick.length, MenuFit.rows(3)): MenuItem {
-                    title: root.collection-quick[i].name;
-                    activated => { root.collection-add(root.collection-quick[i]); }
-                }
-                if root.collection-quick.length > 0: MenuSeparator { }
-                if root.collection-has-more || root.collection-quick.length > MenuFit.rows(3): MenuItem {
-                    title: @tr("All collections...");
-                    activated => { root.collection-browse(); }
-                }
-                MenuItem {
-                    title: @tr("New collection...");
-                    activated => { root.collection-new(); }
-                }
+        }
+        if root.back-count > 0: PopItem {
+            text: root.back-count > 1
+                ? @tr("Move {n} frame back to {}" | "Move {n} frames back to {}" % root.back-count, root.back-to)
+                : @tr("Move back to {}", root.back-to);
+            activated => { root.move-back(); }
+        }
+        if !root.queue: PopItem {
+            text: root.count > 1
+                ? @tr("Move {n} frame to folder..." | "Move {n} frames to folder..." % root.count)
+                : @tr("Move to folder...");
+            activated => { root.move-to-folder(); }
+        }
+        if root.archive-verb != "" && root.archive-choices.length == 1: PopItem {
+            // Frame menu: {} is Back up or Bring back, then an archive's name
+            text: @tr("{} to {}...", root.archive-verb, root.archive-choices[0]);
+            activated => { root.archive(0); }
+        }
+        if root.archive-verb != "" && root.archive-choices.length > 1: PopSub {
+            // Frame menu: {} is Back up or Bring back, over a list of archives
+            text: @tr("{} to", root.archive-verb);
+            // Past what the window holds, the last row is All
+            // archives..., as Edit in's is All apps....
+            for i in root.archive-cut ? MenuFit.rows(1) : root.archive-choices.length: PopItem {
+                text: root.archive-choices[i] + "...";
+                activated => { root.archive(i); }
             }
-            // Each says how many of the frames it holds, which for a
-            // collection not open may be fewer than the menu acts on.
-            for i in min(root.collection-held.length, MenuFit.rows(3)): MenuItem {
-                title: root.count > 1
-                    ? @tr("Remove {n} frame from {}" | "Remove {n} frames from {}" % root.collection-held[i].count, root.collection-held[i].name)
-                    : @tr("Remove from {}", root.collection-held[i].name);
-                activated => { root.collection-remove(root.collection-held[i].id); }
+            if root.archive-cut: PopItem {
+                text: @tr("All archives...");
+                activated => { root.archive-all(); }
             }
-            if root.queue: MenuItem {
-                title: @tr("Remove from queue...");
-                activated => { root.queue-remove(); }
-            }
-            MenuSeparator { }
-            if root.go-to-folder-offered: MenuItem {
-                title: @tr("Go to folder");
-                activated => { root.go-to-folder(); }
-            }
-            MenuItem {
-                title: @tr("Reveal in file manager");
-                activated => { root.reveal(); }
-            }
-            MenuItem {
-                title: root.count > 1 ? @tr("Export {n} frame..." | "Export {n} frames..." % root.count) : @tr("Export...");
-                enabled: root.can-export;
-                activated => { root.export(); }
-            }
-            if root.edit-in-apps.length == 1: MenuItem {
-                title: @tr("Edit in...");
-                enabled: root.edit-in-enabled[0] && (root.edit-in-sends[0] ? root.can-send : root.can-export);
-                activated => { root.edit-in(0); }
-            }
-            if root.edit-in-apps.length > 1: Menu {
-                title: @tr("Edit in");
-                // Past what the window holds, the last row is All
-                // apps..., which opens the whole list as a sheet.
-                for i in root.edit-in-cut ? MenuFit.rows(1) : root.edit-in-apps.length: MenuItem {
-                    title: root.edit-in-apps[i];
-                    enabled: root.edit-in-enabled[i] && (root.edit-in-sends[i] ? root.can-send : root.can-export);
-                    activated => { root.edit-in(i); }
-                }
-                if root.edit-in-cut: MenuItem {
-                    title: @tr("All apps...");
-                    enabled: root.can-export || (root.can-send && root.edit-in-any-sends);
-                    activated => { root.edit-in-all(); }
-                }
-            }
-            if root.back-count > 0: MenuItem {
-                title: root.back-count > 1
-                    ? @tr("Move {n} frame back to {}" | "Move {n} frames back to {}" % root.back-count, root.back-to)
-                    : @tr("Move back to {}", root.back-to);
-                activated => { root.move-back(); }
-            }
-            if !root.queue: MenuItem {
-                title: root.count > 1
-                    ? @tr("Move {n} frame to folder..." | "Move {n} frames to folder..." % root.count)
-                    : @tr("Move to folder...");
-                activated => { root.move-to-folder(); }
-            }
-            if root.archive-verb != "" && root.archive-choices.length == 1: MenuItem {
-                // Frame menu: {} is Back up or Bring back, then an archive's name
-                title: @tr("{} to {}...", root.archive-verb, root.archive-choices[0]);
-                activated => { root.archive(0); }
-            }
-            if root.archive-verb != "" && root.archive-choices.length > 1: Menu {
-                // Frame menu: {} is Back up or Bring back, over a list of archives
-                title: @tr("{} to", root.archive-verb);
-                // Past what the window holds, the last row is All
-                // archives..., as Edit in's is All apps....
-                for i in root.archive-cut ? MenuFit.rows(1) : root.archive-choices.length: MenuItem {
-                    title: root.archive-choices[i] + "...";
-                    activated => { root.archive(i); }
-                }
-                if root.archive-cut: MenuItem {
-                    title: @tr("All archives...");
-                    activated => { root.archive-all(); }
-                }
-            }
-            // Last, after a separator, as a destructive entry goes.
-            if !root.queue: MenuSeparator { }
-            if !root.queue: MenuItem {
-                title: @tr("Delete...");
-                activated => { root.delete(); }
-            }
+        }
+        // Last, after a separator, as a destructive entry goes.
+        if !root.queue: PopLine { }
+        if !root.queue: PopItem {
+            text: @tr("Delete...");
+            activated => { root.delete(); }
         }
     }
 }

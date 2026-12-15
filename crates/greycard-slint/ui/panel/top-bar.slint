@@ -4,6 +4,7 @@
 // have got), a newer release while there is one, and the Help menu.
 // The jobs' list opens under the bar on a click.
 
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
 import { JobRow } from "../structs.slint";
 import { PanelButton } from "../kit/button.slint";
@@ -115,18 +116,7 @@ export component TopBar inherits Rectangle {
     changed help-asked => {
         if (self.help-asked) {
             root.help-taken();
-            self.help-due = true;
-        }
-    }
-    // Defer opening the native menu to a timer so its modal event loop
-    // does not start inside a property-change handler.
-    property <bool> help-due;
-    Timer {
-        interval: 1ms;
-        running: root.help-due;
-        triggered => {
-            root.help-due = false;
-            help-menu.show({ x: 0, y: 0 });
+            help-menu.open(0, 0);
         }
     }
     /// Version string of a newer release, or "" when none is available.
@@ -205,7 +195,7 @@ export component TopBar inherits Rectangle {
             card-below: true;
             chosen => {
                 root.help-opened();
-                help-menu.show({ x: 0, y: 0 });
+                help-menu.open(0, 0);
             }
         }
     }
@@ -359,27 +349,24 @@ export component TopBar inherits Rectangle {
             }
         }
     }
-    help-menu := ContextMenuArea {
+    help-menu := PopMenu {
         x: help.x;
         y: root.height;
         width: 0px;
         height: 0px;
-        enabled: false;
-        Menu {
-            MenuItem {
-                // Help menu: opens the keyboard shortcuts sheet
-                title: @tr("Keys (?)");
-                activated => { root.help-picked("keys"); }
-            }
-            MenuItem {
-                title: @tr("User guide");
-                activated => { root.help-picked("guide"); }
-            }
-            MenuSeparator { }
-            MenuItem {
-                title: @tr("Report a problem...");
-                activated => { root.help-picked("report"); }
-            }
+        PopItem {
+            // Help menu: opens the keyboard shortcuts sheet
+            text: @tr("Keys (?)");
+            activated => { root.help-picked("keys"); }
+        }
+        PopItem {
+            text: @tr("User guide");
+            activated => { root.help-picked("guide"); }
+        }
+        PopLine { }
+        PopItem {
+            text: @tr("Report a problem...");
+            activated => { root.help-picked("report"); }
         }
     }
 }

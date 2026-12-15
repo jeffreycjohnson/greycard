@@ -48,6 +48,8 @@ struct Params {
     consts: vec4<f32>,
     // The bins, far to near.
     bins: array<vec4<f32>, 3>,
+    // The bilinear's unit, the reference's `up_unit` of the step.
+    grid: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -522,14 +524,12 @@ fn weight_clean(v: f32) -> f32 {
     return 0.0;
 }
 
+// Built whole with `select`, no component written by index: FXC writes
+// one only by unrolling every loop around it, and `pp_frame`'s are
+// around this (issue 600).
 fn premultiply(v: vec4<f32>, a: f32) -> vec4<f32> {
-    var o = vec4<f32>(0.0);
-    for (var c = 0; c < 4; c += 1) {
-        if is_finite(v[c]) {
-            o[c] = v[c] * a;
-        }
-    }
-    return o;
+    let finite = (bitcast<vec4<u32>>(v) & vec4<u32>(0x7fffffffu)) < vec4<u32>(0x7f800000u);
+    return select(vec4<f32>(0.0), v * a, finite);
 }
 
 // The background's value and weight at a pixel of the frame, then what
@@ -607,13 +607,20 @@ fn pp_frame(@builtin(global_invocation_id) id: vec3<u32>) {
     var sua = 0.0;
     let y0 = 2 * i32(id.y);
     let x0 = 2 * i32(id.x);
-    for (var yy = y0; yy < min(y0 + 2, h); yy += 1) {
-        for (var xx = x0; xx < min(x0 + 2, w); xx += 1) {
-            let f = fill_at(xx, yy);
-            sb += f.bg;
-            sba += f.bg_weight;
-            su += f.under;
-            sua += f.under_weight;
+    // Counted from a constant to a constant, the frame's edge a test
+    // inside, so FXC can unroll these should a component write be
+    // reached from them again (X3511, issue 600).
+    for (var dy = 0; dy < 2; dy += 1) {
+        let yy = y0 + dy;
+        for (var dx = 0; dx < 2; dx += 1) {
+            let xx = x0 + dx;
+            if yy < h && xx < w {
+                let f = fill_at(xx, yy);
+                sb += f.bg;
+                sba += f.bg_weight;
+                su += f.under;
+                sua += f.under_weight;
+            }
         }
     }
     store_level(vec2<i32>(id.xy), held(sb, sba), min(sba, 1.0), held(su, sua), min(sua, 1.0));
@@ -663,15 +670,16 @@ fn pp_top() {
 
 // The coarser level's filled value at (x, y) of the finer, bilinearly:
 // both pyramids' four channels, the background's then what the front
-// hides.
+// hides. Halved by a product, exact as the reference's division by 2
+// is, where WGSL lets a division be off by 2.5 ULP.
 fn pull(x: i32, y: i32) -> array<vec4<f32>, 2> {
     let fw = i32(p.other.x);
     let fh = i32(p.other.y);
-    let v = clamp((f32(y) + 0.5) / 2.0 - 0.5, 0.0, f32(fh - 1));
+    let v = clamp((f32(y) + 0.5) * 0.5 - 0.5, 0.0, f32(fh - 1));
     let y0 = i32(v);
     let ty = v - f32(y0);
     let y1 = min(y0 + 1, fh - 1);
-    let u = clamp((f32(x) + 0.5) / 2.0 - 0.5, 0.0, f32(fw - 1));
+    let u = clamp((f32(x) + 0.5) * 0.5 - 0.5, 0.0, f32(fw - 1));
     let x0 = i32(u);
     let tx = u - f32(x0);
     let x1 = min(x0 + 1, fw - 1);
@@ -919,19 +927,40 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(blurred_out, vec2<i32>(id.xy), sum * p.blur.z);
 }
 
+struct Tap {
+    at: i32,
+    weight: f32,
+}
+
+// The reference's `up_tap`: the texel the bilinear reads for pixel t on
+// a grid of n, found in integers, and the next one's weight in units of
+// `p.grid.x`. Never the device's division, which may land just under a
+// whole number and read the texel before, outside a strip's window.
+fn up_tap(t: i32, n: i32) -> Tap {
+    let s = p.ints.z;
+    let k = 2 * t + 1 - s;
+    if k < 0 {
+        return Tap(0, 0.0);
+    }
+    let i = k / (2 * s);
+    if i + 1 >= n {
+        return Tap(max(n - 1, 0), 0.0);
+    }
+    return Tap(i, f32(k - i * 2 * s) * p.grid.x);
+}
+
 // The blurred grid brought up bilinearly at (x, y) of the frame.
 fn up(x: i32, y: i32) -> vec4<f32> {
-    let s = f32(p.ints.z);
     let lw = i32(p.other.x);
     let lh = i32(p.other.y);
     let by0 = p.ints2.y;
-    let v = clamp((f32(y) + 0.5) / s - 0.5, 0.0, f32(lh - 1));
-    let y0 = i32(v);
-    let ty = v - f32(y0);
+    let ry = up_tap(y, lh);
+    let y0 = ry.at;
+    let ty = ry.weight;
     let y1 = min(y0 + 1, lh - 1);
-    let u = clamp((f32(x) + 0.5) / s - 0.5, 0.0, f32(lw - 1));
-    let x0 = i32(u);
-    let tx = u - f32(x0);
+    let rx = up_tap(x, lw);
+    let x0 = rx.at;
+    let tx = rx.weight;
     let x1 = min(x0 + 1, lw - 1);
     let a = textureLoad(blurred_in, vec2<i32>(x0, y0 - by0), 0);
     let b = textureLoad(blurred_in, vec2<i32>(x1, y0 - by0), 0);

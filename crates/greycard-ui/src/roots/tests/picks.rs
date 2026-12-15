@@ -274,19 +274,17 @@ fn a_failed_read_keeps_the_stand_in() {
     crate::rows::land_pending(&state, &app, &worker);
     assert_eq!(std::fs::read(&gcd).unwrap(), b"{ not a sidecar");
     assert!(!state.borrow().from_row[1].read);
-    // Not there at all, though the row says there is a develop:
-    // the same.
+    // Not there, though the row says there is a develop, while a write
+    // of it is on its way: the same. (Surely deleted, it opens as new:
+    // `versions::tests::a_deleted_sidecar_opens_as_a_new_frame`.)
     std::fs::remove_file(&gcd).unwrap();
+    std::fs::write(gcd.with_file_name(".y.tif.gcd.4242-0.tmp"), b"").unwrap();
     {
         let mut st = state.borrow_mut();
         st.from_row[1].unread = None;
         assert!(!crate::rows::load_frame(&mut st, &app, 1));
         assert!(!st.from_row[1].read);
-        assert!(
-            app.get_status().contains("was not found"),
-            "{}",
-            app.get_status()
-        );
+        assert_eq!(app.get_status(), "y.tif: sidecar missing, left alone");
     }
     assert!(!gcd.exists(), "nothing written in its place");
     // A frame the row says has no develop and no sidecar is read as
@@ -300,6 +298,339 @@ fn a_failed_read_keeps_the_stand_in() {
     drop(state);
     drop(writer);
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// A root of four frames in the index: `a` and `b` with marks alone in
+/// their `.gcd`s, `c` rated in an XMP beside it and no `.gcd`, `d` with
+/// nothing; the all-roots view of it landed, every frame standing in.
+struct Marked {
+    dir: PathBuf,
+    root: PathBuf,
+    files: Vec<PathBuf>,
+    writer: greycard_library::Library,
+    app: App,
+    state: Rc<Shared>,
+    worker: Rc<Worker>,
+}
+
+fn marked_under_a_root(what: &str) -> Marked {
+    let dir = scratch(what);
+    let root = dir.join("a");
+    std::fs::create_dir_all(&root).unwrap();
+    let files = frames(&root, &["a.tif", "b.tif", "c.tif", "d.tif"]);
+    for (f, rating) in [(&files[0], 3), (&files[1], 2)] {
+        let mut s = Sidecar {
+            line: greycard_edit::Line::of(greycard_edit::Edit::for_picture(), 0).unwrap(),
+            ..Sidecar::default()
+        };
+        s.meta.rating = rating;
+        s.meta.flag = meta::Flag::Pick;
+        s.save(f).unwrap();
+    }
+    std::fs::write(
+        greycard_edit_io::xmp::short_path(&files[2]),
+        br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>"#,
+    )
+    .unwrap();
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_tree(&dir, &mut |_| {}).unwrap();
+    let app = window(0);
+    let (state, worker) = state_for(&app, Vec::new());
+    {
+        let mut st = state.borrow_mut();
+        st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+        st.views.sort = crate::sort::Kept::by_name();
+        st.views.index_path = Some(db);
+        st.window.write_sidecars = true;
+        st.views.library.roots.add(&root).unwrap();
+    }
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    {
+        let st = state.borrow();
+        assert_eq!(st.files, files);
+        let r = &st.from_row;
+        assert!(r[0].gcd && r[1].gcd, "marks alone in a .gcd");
+        assert!(!r[0].edited && !r[0].exported && r[0].versions.is_empty());
+        assert!(!r[2].gcd && !r[3].gcd, "an XMP alone, and nothing");
+        assert!(r.iter().all(|r| !r.read), "every frame standing in");
+    }
+    Marked {
+        dir,
+        root,
+        files,
+        writer,
+        app,
+        state,
+        worker,
+    }
+}
+
+impl Marked {
+    fn done(self) {
+        self.state.borrow_mut().views.index_reader = None;
+        drop(self.state);
+        drop(self.writer);
+        crate::testing::remove_dir_retry(&self.dir);
+    }
+}
+
+/// Whatever `.gcd` file `raw` has on disk, in either place.
+fn gcd_on_disk(raw: &Path) -> Vec<Vec<u8>> {
+    [
+        greycard_edit::Placement::Beside,
+        greycard_edit::Placement::Folder,
+    ]
+    .into_iter()
+    .filter_map(|p| std::fs::read(Sidecar::path_in(raw, p)).ok())
+    .collect()
+}
+
+/// A folder a test puts on a share ([`crate::rows::ON_A_SHARE`]), taken
+/// off it when the guard goes, a failed assert included.
+struct OnAShare(PathBuf);
+
+impl OnAShare {
+    fn put(folder: &Path) -> OnAShare {
+        let share = dunce::canonicalize(folder).unwrap();
+        crate::rows::ON_A_SHARE.lock().unwrap().push(share.clone());
+        OnAShare(share)
+    }
+}
+
+impl Drop for OnAShare {
+    fn drop(&mut self) {
+        crate::rows::ON_A_SHARE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|d| *d != self.0);
+    }
+}
+
+/// A path given a mode for a test, put back to its own when the guard
+/// goes, a failed assert included, so the scratch folder can always be
+/// removed.
+#[cfg(unix)]
+struct Mode(PathBuf, u32);
+
+#[cfg(unix)]
+impl Mode {
+    fn set(path: &Path, mode: u32) -> Mode {
+        use std::os::unix::fs::PermissionsExt;
+        let was = std::fs::metadata(path).unwrap().permissions().mode();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        Mode(path.to_path_buf(), was)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Mode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(self.1));
+    }
+}
+
+/// Frames whose `.gcd` holds marks alone, out of reach (on a share, not
+/// found there): each is left alone as an edited frame's is. Its open,
+/// a slider, a rating key, a paste, a sync, and a preset are refused, the status
+/// line saying so by its name or, for more than one, by their number,
+/// and nothing is written in its place. A frame rated in an XMP alone,
+/// with no `.gcd` ever, is not refused.
+#[test]
+fn a_marks_only_frame_whose_sidecar_is_out_of_reach_is_left_alone() {
+    use greycard_edit::preset::{Choice, Preset, Section};
+    let m = marked_under_a_root("rows-marks-out-of-reach");
+    let (app, state, worker, files) = (&m.app, &m.state, &m.worker, &m.files);
+    // Out of reach: on a share, where a "not found" is not believed,
+    // and not found there.
+    let aside: Vec<(PathBuf, PathBuf)> = files[..2]
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let gcd = Sidecar::find(f).unwrap();
+            let to = m.dir.join(format!("aside-{i}.gcd"));
+            greycard_core::testing::rename_retry(&gcd, &to);
+            (gcd, to)
+        })
+        .collect();
+    let share = OnAShare::put(&m.root);
+    let one = "a.tif: sidecar missing, left alone";
+    let two = "2 photos: sidecars missing, left alone";
+    // Opened: it stands in, said.
+    crate::panel::browser::open_row(&mut state.borrow_mut(), app, worker, 0, false);
+    crate::rows::land_pending(state, app, worker);
+    {
+        let mut st = state.borrow_mut();
+        assert_eq!(st.current, Some(0));
+        assert!(!st.from_row[0].read, "stands in still");
+        assert_eq!(app.get_status(), one);
+        assert_eq!(st.sidecars[0].meta.rating, 3, "the row's marks");
+        // A slider.
+        let mut moved = st.sidecars[0].current().clone();
+        moved.light.exposure += 1.0;
+        crate::panel::edit::save_edit(&mut st, moved);
+        assert_eq!(crate::rows::not_kept(&st, 0).as_deref(), Some(one));
+    }
+    // A rating key over the one, then over both.
+    app.set_status("".into());
+    crate::panel::browser::meta_on_selection(state, app, worker, meta::Change::Rating(5));
+    crate::rows::land_pending(state, app, worker);
+    assert_eq!(app.get_status(), one);
+    state.borrow_mut().views.picked = vec![0, 1];
+    app.set_status("".into());
+    crate::panel::browser::meta_on_selection(state, app, worker, meta::Change::Rating(5));
+    crate::rows::land_pending(state, app, worker);
+    assert_eq!(app.get_status(), two);
+    // A paste onto the one, then onto both, of `d`'s settings.
+    {
+        let mut st = state.borrow_mut();
+        assert!(crate::rows::load_frame(&mut st, app, 3));
+        crate::panel::sync::copy_settings_of(&mut st, app, 3);
+        assert!(st.sheets.clipboard.is_some());
+        for (chosen, said) in [(&[0][..], one), (&[0, 1][..], two)] {
+            app.set_status("".into());
+            let synced = crate::panel::sync::paste_onto(
+                &mut st,
+                app,
+                worker,
+                chosen,
+                &Choice::whole(&[Section::Light]),
+                &[],
+                |_, _| None,
+            );
+            assert!(synced.moved.is_empty());
+            assert_eq!(app.get_status(), said);
+        }
+    }
+    // A sync from `d` onto the one, then onto both.
+    for (targets, said) in [(&[0][..], one), (&[0, 1][..], two)] {
+        app.set_status("".into());
+        crate::panel::sync::sync_now(
+            state,
+            app,
+            worker,
+            3,
+            targets,
+            &Choice::whole(&[Section::Light]),
+            Default::default(),
+        );
+        assert_eq!(app.get_status(), said);
+    }
+    // A preset over the one, then over both.
+    let mut e = greycard_edit::Edit::for_picture();
+    e.light.exposure = 1.5;
+    let preset = Preset::from_edit("bright", &e, Section::ALL);
+    for (picked, said) in [(vec![], one), (vec![0, 1], two)] {
+        state.borrow_mut().views.picked = picked;
+        app.set_status("".into());
+        crate::panel::sync::preset_pressed(state, app, worker, preset.clone());
+        crate::rows::land_pending(state, app, worker);
+        assert_eq!(app.get_status(), said);
+    }
+    {
+        let st = state.borrow();
+        assert!(!st.from_row[0].read && !st.from_row[1].read);
+        assert!(st.sidecars[0].history.is_empty() && st.sidecars[1].history.is_empty());
+    }
+    crate::panel::saves::finish(&mut state.borrow_mut(), None);
+    for (i, f) in files[..2].iter().enumerate() {
+        assert!(gcd_on_disk(f).is_empty(), "frame {i}: nothing written");
+    }
+    // A frame rated in an XMP alone, no `.gcd` ever: read, and its
+    // rating the XMP's.
+    {
+        let mut st = state.borrow_mut();
+        assert!(crate::rows::load_frame(&mut st, app, 2), "not refused");
+        assert!(st.from_row[2].read);
+        assert_eq!(st.sidecars[2].meta.rating, 4);
+    }
+    drop(share);
+    for (gcd, to) in aside {
+        greycard_core::testing::rename_retry(&to, &gcd);
+    }
+    m.done();
+}
+
+/// A frame whose `.gcd` held marks alone, the `.gcd` surely deleted on a
+/// local disk: the row is stale, and the frame opens as new (issue 603),
+/// its next key writing a fresh sidecar.
+#[test]
+fn a_marks_only_frame_whose_sidecar_was_deleted_opens_as_new() {
+    let m = marked_under_a_root("rows-marks-deleted");
+    let (app, state, worker, files) = (&m.app, &m.state, &m.worker, &m.files);
+    std::fs::remove_file(Sidecar::find(&files[0]).unwrap()).unwrap();
+    {
+        let mut st = state.borrow_mut();
+        assert!(crate::rows::load_frame(&mut st, app, 0), "taken");
+        assert!(st.from_row[0].read && st.from_row[0].unread.is_none());
+        assert_eq!(st.sidecars[0].meta.rating, 0, "a new frame's");
+    }
+    crate::panel::browser::open_row(&mut state.borrow_mut(), app, worker, 0, false);
+    crate::rows::land_pending(state, app, worker);
+    crate::panel::browser::meta_on_selection(state, app, worker, meta::Change::Rating(4));
+    crate::rows::land_pending(state, app, worker);
+    crate::panel::saves::finish(&mut state.borrow_mut(), None);
+    let on_disk = Sidecar::load_as_file(&files[0])
+        .unwrap()
+        .expect("a fresh sidecar");
+    assert_eq!(on_disk.meta.rating, 4);
+    assert_eq!(on_disk.meta.flag, meta::Flag::None, "the old flag gone");
+    m.done();
+}
+
+/// A pass over the folder while a frame's `.gcd` cannot be looked at
+/// (its hidden folder locked) keeps the row's word that the frame has
+/// one: a view opened after it still leaves the frame alone, said as a
+/// sidecar that could not be read, not one missing.
+#[cfg(unix)]
+#[test]
+fn a_pass_while_a_sidecar_cannot_be_looked_at_keeps_the_guard() {
+    let mut m = marked_under_a_root("rows-marks-pass-out-of-reach");
+    let raw = m.files[0].clone();
+    // Into the hidden folder, the frame's only `.gcd`.
+    let gcd = Sidecar::find(&raw).unwrap();
+    let hidden = Sidecar::path_in(&raw, greycard_edit::Placement::Folder);
+    if gcd != hidden {
+        std::fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        greycard_core::testing::rename_retry(&gcd, &hidden);
+    }
+    m.writer.index_tree(&m.dir, &mut |_| {}).unwrap();
+    let folder = hidden.parent().unwrap().to_path_buf();
+    let locked = Mode::set(&folder, 0o000);
+    let as_root = std::fs::metadata(&hidden).is_ok();
+    let passed = m.writer.index_tree(&m.dir, &mut |_| {});
+    let reopened = {
+        open_view(&m.state, &m.app, &m.worker, View::Roots(None));
+        land_all(&m.state, &m.app, &m.worker);
+        let mut st = m.state.borrow_mut();
+        let row = (st.from_row[0].gcd, st.sidecars[0].meta.rating);
+        let took = crate::rows::load_frame(&mut st, &m.app, 0);
+        let kept = crate::rows::not_kept(&st, 0);
+        (row, took, kept)
+    };
+    drop(locked);
+    if as_root {
+        // Run as root, which looks anyway.
+        m.done();
+        return;
+    }
+    passed.unwrap();
+    let (row, took, kept) = reopened;
+    assert_eq!(row, (true, 3), "the row's word and marks");
+    assert!(!took, "left alone");
+    let status = m.app.get_status();
+    assert!(
+        status.starts_with("a.tif's sidecar could not be read ("),
+        "{status}"
+    );
+    assert_eq!(
+        kept.as_deref(),
+        Some("a.tif's sidecar could not be read: the change is not kept")
+    );
+    assert!(hidden.exists(), "nothing written over it");
+    m.done();
 }
 
 /// A pick whose read was started under a list a view's read has

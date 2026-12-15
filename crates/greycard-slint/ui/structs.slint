@@ -304,8 +304,9 @@ export struct MaskPick {
 }
 
 /// One frame of the culling loupe's compare view: its box on the
-/// view, logical pixels, its name, whether it is the selection, and
-/// its stars, flag and label as `Thumb` has them, for its badge.
+/// view, logical pixels, its name, whether it is the selection,
+/// whether it is the one kept on the left while the arrows go by, and
+/// its stars, flag, and label as `Thumb` has them, for its badge.
 export struct CompareTile {
     x: float,
     y: float,
@@ -313,6 +314,7 @@ export struct CompareTile {
     h: float,
     name: string,
     on: bool,
+    kept: bool,
     rating: int,
     flag: int,
     label: int,
@@ -385,6 +387,11 @@ export struct FacetChip {
     on: bool,
     /// Held out: the frames it names are hidden.
     out: bool,
+    /// Its level in a column of nested rows (the Date's year, month,
+    /// day: 0, 1, 2), and whether it has rows under it and shows them.
+    depth: int,
+    expandable: bool,
+    expanded: bool,
 }
 
 /// The filter bar's Sort menu, as the view's choice has it: Rust owns
@@ -504,24 +511,10 @@ export struct FacetRow {
     name: string,
     code: int,
     chips: [FacetChip],
+    /// Its values nest (the Date's): each row leaves room for the
+    /// triangle that opens it.
+    tree: bool,
     inert: bool,
-}
-
-/// A number facet as the CULLING section's range (ISO, the focal
-/// length): its caption and code as a `FacetRow`'s, the folder's
-/// values in order as shown ("24 mm") and as a term writes them
-/// ("24"), the longest of them as shown, for the width its numbers
-/// keep, the ends shown by their place among them, and whether a term
-/// on the field is typed. No values, no row.
-export struct FacetRange {
-    name: string,
-    code: int,
-    values: [string],
-    keys: [string],
-    widest: string,
-    low: int,
-    high: int,
-    on: bool,
 }
 
 /// One row of the history, newest first: a state, named for what it
@@ -546,6 +539,7 @@ export struct SectionResets {
     white-balance: bool,
     camera: bool,
     light: bool,
+    film: bool,
     color: bool,
     curves: bool,
     mixer: bool,
@@ -559,7 +553,9 @@ export struct SectionResets {
     output-sharpen: bool,
     vignette: bool,
     grain: bool,
-    effects: bool,
+    bloom: bool,
+    halation: bool,
+    diffusion: bool,
     lens-blur: bool,
     demosaic: bool,
     crop: bool,
