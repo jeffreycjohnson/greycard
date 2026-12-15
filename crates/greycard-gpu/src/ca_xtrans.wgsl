@@ -27,6 +27,10 @@ struct Params {
     // The width of the edge band whose sites have reads of their own.
     reach: u32,
     pad0: u32,
+    // The guards' floor under green's change, squared: `a * level + b`
+    // (the reference's `Floor`).
+    floor: vec2<f32>,
+    pad1: vec2<u32>,
     // The color (0 red, 1 green, 2 blue) at each site of the 6x6
     // period, row-major, four to a vector.
     colors: array<vec4<u32>, 9>,
@@ -314,7 +318,10 @@ fn correct(@builtin(global_invocation_id) gid: vec3<u32>) {
             change += pw * abs(g0 - tg[i]);
             weight += pw;
         }
-        change = change / max(weight, 1e-12);
+        // Less what noise alone reads there: on flat green the guards
+        // are the reference's, however noisy it is.
+        let quiet = sqrt(max(p.floor.x * max(g0, 0.0) + p.floor.y, 0.0));
+        change = max(change / max(weight, 1e-12) - quiet, 0.0);
         let rbint = g0 - intv;
         if abs(rbint - here) < 0.25 * (rbint + here) {
             if take(old, intv, change) {

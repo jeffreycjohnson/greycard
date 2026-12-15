@@ -3,11 +3,11 @@
 The roadmap carried the X-Trans CA correction's shortfall against
 Bayer's (86% and 98% of the error left on the bench, where Bayer
 leaves 80% and 90%, §343), and blamed the green the resample reads.
-On a real frame the shortfall looked otherwise: XT506703, a tree line
-against a grey sky, keeps a purple fringe on the left flank of each
-tree and a green one on the right in the top-right corner, corrected
-or not. This section is what that came from and the three changes
-that take most of it out. All three are in `develop/ca_xtrans.rs` and
+On a real frame the shortfall looked otherwise: a tree line against a
+grey sky keeps a purple fringe on the left flank of each tree and a
+green one on the right in the top-right corner, corrected or not.
+This section is what that came from and the three changes that take
+most of it out. All three are in `develop/ca_xtrans.rs` and
 `ca_xtrans.wgsl`; the Bayer correction is not touched.
 
 ## What the bench measures
@@ -34,7 +34,7 @@ Two experiments located the rest:
   1 px. With the guards on, 28% and 29%. The two guards, the one that
   takes a correction only where it lessens the color difference and
   the one that desaturates an overshoot, each cost about half the gap.
-- On XT506703 the tiles' votes swing between -3 and +3 px from one
+- On the tree line the tiles' votes swing between -3 and +3 px from one
   tile to the next in the corners, where the trees and the sky make
   them, and the polynomial of order four follows them. A model with
   only the freedom a lens has removed the fringes in a render of the
@@ -54,6 +54,22 @@ shifted points the read takes, their mean by the read's positive
 weights. On flat green (a defocused light's colored rim) `change` is
 near zero and the guard refuses as the reference does: that color
 does not follow green, and moving it would be wrong.
+
+`change` is a mean of absolute differences, so noise alone makes it
+more than zero, and at high ISO the widened guard would take nearly
+everything on flat green. It is taken less a floor (`Floor`): 1.25
+standard deviations of the mosaic's green at the site's level, from
+the noise model measured on the frame (`noise::estimate_noise`), the
+same line in level the denoisers read. On a flat, noisy mosaic with
+a shift of half a pixel to two forced on it, the widened guards
+depart from the reference's at 11% to 23% of the sites with no floor,
+1% at half a sigma, 0.01% at one and none from 1.25. At the edges of
+the tests' texture, in a little noise, more than half the sites the
+widened guards act at without the floor keep it; in heavy noise,
+where green's edges are near the noise, the guards come back to the
+reference's. The floor is measured once on the fit's frame and kept
+in the fit, so a fit applied to another frame (a bracket) resamples
+it alike, and the GPU takes it in its uniform.
 
 ## The overshoot allowance
 
@@ -89,7 +105,19 @@ tiles nearer the center, would otherwise run on to the limit in
 corners no tile voted for. The reference's gate still decides whether
 there is a shift to correct; where the model cannot be fitted (fewer
 than eight tiles with a plausible vote, or no solution) the polynomial
-is read as before. `Fit` carries the model, and `shift_at` reads it,
+is read as before.
+
+The solve refuses only an exact zero pivot, so a nearly singular fit
+comes back. Tiles that span little of the frame's radii (a ring, a
+strip) leave the magnification's two terms nearly one, and the fit
+agrees with the votes where the tiles are by large, opposite
+coefficients that run away between them: a ring of 40 tiles voting
+0.8 px give or take 1.5 came out at `a` 29.6 and `b` -75.6, 8.2 px of
+shift inside it, which the clamp would have held at almost 4. A fit is
+kept only if its coefficients are finite and no tile's shift is more
+than half again the largest vote it kept, and a quarter of a pixel;
+otherwise the polynomial is read. A NaN, which passes the clamp, fails
+there. `Fit` carries the model, and `shift_at` reads it,
 so the GPU's resample, which takes its shifts from the CPU's fit,
 follows without change; the GPU's pass calls `ca_xtrans::fit_votes`
 in place of the Bayer one.
@@ -104,20 +132,26 @@ small pictures giving the fit too few tiles for a fifth.
 On the frames, the mean edge offset, red and blue, in pixels, and the
 flat areas' change (RMS, times 10^4):
 
-| | November, 239 edges | flat | August, ~342 edges | flat |
+| | Forest and sky, 239 edges | flat | Defocused lights, ~342 edges | flat |
 |---|---|---|---|---|
 | Polynomial, green guard | 0.260 / 0.371 | 212.6 | 0.247 / 0.397 | 193.3 |
 | Lens, green guard | 0.255 / 0.357 | 211.0 | 0.231 / 0.392 | 165.0 |
 | Lens, overshoot allowance | 0.249 / 0.347 | 206.7 | 0.205 / 0.400 | 162.6 |
 
-November is 2026-11-09, a forest and sky; August 2026-08-01, with
-defocused lights and highlights. Frame by frame the lens's shift helps
-most where the polynomial was worst (XT505643's red 0.340 to 0.167 px,
-XT505598's red 0.206 to 0.064). A few frames' blue is worse, XT505598's
-0.402 to 0.616 among them; those frames have few edges to measure.
-On XT506703's corner the largest fitted shift went from 2.0 and 2.8
-px, red and blue, to 1.1 and 1.5, and the fringes on both flanks of
-the trees are mostly gone.
+The first set is a forest against the sky; the second has defocused
+lights and clipped highlights. Frame by frame the lens's shift helps
+most where the polynomial was worst (one forest frame's red 0.340 to
+0.167 px, another's 0.206 to 0.064). A few frames' blue is worse, that
+second frame's 0.402 to 0.616 among them; those frames have few edges
+to measure. In the tree line's corner the largest fitted shift went
+from 2.0 and 2.8 px, red and blue, to 1.1 and 1.5, and the fringes on
+both flanks of the trees are mostly gone.
+
+These were measured before the hold past the farthest tile, the noise
+floor, and the check on the fit. On these frames the kept tiles reach
+almost to the corners and the fits were plausible, so the first two
+should change little and the third nothing. The floor takes back some
+of the widening wherever the frames are noisy.
 
 ## Tried and dropped
 
@@ -132,18 +166,31 @@ on Kodak or on the frames, so it is not carried.
 - Bayer. Its votes are cast on its own samples, not a stand-in, so
   its corners should bias the polynomial less; the lens's fit may still
   help there, but it has not been measured, and it would move Bayer
-  off RawTherapee's bits. The March 2022 frames are where to measure
-  it. The overshoot allowance needs `change`, which Bayer's resample
-  does not make.
+  off RawTherapee's bits. A set of Bayer frames with lateral CA
+  toward the corners is where to measure it. The overshoot allowance
+  needs `change`, which Bayer's resample does not make.
 - The bench's figure for the three together was not taken; the bench
   is mostly its floor, as above. The roadmap's line asked for a
   sharper green; that remains open, and the line's figures and
   diagnosis want rewriting from this section.
 
-The tests, in `ca_xtrans.rs`: the take guard and the overshoot
-allowance on their own; the lens's shift fitted past a tenth of a
-6000x4000 frame's tiles voting junk out to 3 px, every tile within
-0.05 px; no lens fit from too few plausible votes; and the frame's
-correction made by the lens's shift on every pass. The GPU's tests
-against the reference (`greycard-gpu/tests/ca_xtrans.rs`) pass
-unchanged.
+The corrected red and blue of every X-Trans frame with CA correction
+on move, so `DEVELOP_RECIPE` goes to 9 and no kept picture shows the
+old correction. The render gate's X-Trans pictures stay within its
+tolerance, so the process is not raised.
+
+The tests, in `ca_xtrans.rs`:
+
+- the take guard and the overshoot allowance on their own;
+- noise alone not widening the guards, on a flat, noisy mosaic at two
+  noise levels and two shifts, and the guards still widening at a
+  noisy texture's edges;
+- the lens's shift fitted past a tenth of a 6000x4000 frame's tiles
+  voting junk out to 3 px, every tile within 0.05 px;
+- the lens held past the tiles that voted;
+- a fit on a thin ring of tiles refused, and a fit that is not finite;
+- no lens fit from too few plausible votes;
+- the frame's correction made by the lens's shift on every pass.
+
+The GPU's tests against the reference (`greycard-gpu/tests/ca_xtrans.rs`)
+pass, the floor in its uniform.

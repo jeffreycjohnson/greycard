@@ -157,6 +157,10 @@ pub struct CaFit {
     /// cells on Bayer, 3x3 on X-Trans), blurred; none when the
     /// avoidance did not run.
     pub(super) factors: Option<[Vec<f32>; 2]>,
+    /// On X-Trans, how much green changes from noise alone, measured on
+    /// the fit's frame, which the resample's guards discount; none on
+    /// Bayer.
+    pub(super) floor: super::ca_xtrans::Floor,
     /// What the fit's frame measured.
     pub stats: CaStats,
 }
@@ -169,6 +173,7 @@ impl CaFit {
             pattern: pattern.clone(),
             passes: Vec::new(),
             factors: None,
+            floor: super::ca_xtrans::Floor::default(),
             stats: CaStats::default(),
         }
     }

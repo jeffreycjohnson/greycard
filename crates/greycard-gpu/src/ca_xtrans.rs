@@ -51,10 +51,14 @@ struct Params {
     cells: [u32; 2],
     reach: u32,
     _pad: u32,
+    /// The guards' floor under green's change, squared: `a * level +
+    /// b` (`ca_xtrans::Floor`).
+    floor: [f32; 2],
+    _pad2: [u32; 2],
     colors: [[u32; 4]; 9],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 176);
+const _: () = assert!(std::mem::size_of::<Params>() == 192);
 
 /// A weighted read of the mosaic, as the shader reads it.
 #[repr(C)]
@@ -337,7 +341,7 @@ impl Work {
     }
 
     /// The shader's uniform.
-    fn params(&self, pattern: &CfaPattern) -> Params {
+    fn params(&self, pattern: &CfaPattern, floor: &xtrans::Floor) -> Params {
         let mut colors = [[0u32; 4]; 9];
         for k in 0..36 {
             colors[k / 4][k % 4] = pattern
@@ -351,6 +355,8 @@ impl Work {
             cells: self.cells,
             reach: READ_REACH as u32,
             _pad: 0,
+            floor: [floor.a, floor.b],
+            _pad2: [0; 2],
             colors,
         }
     }
@@ -440,7 +446,10 @@ impl Context {
             let work = Work::new(self, w, h, pattern);
             self.upload_mosaic(&work.original, samples, w, h)?;
             let uniforms = Uniforms::new(&self.device, "ca x-trans params", 2);
-            let slot = uniforms.push(&self.queue, &work.params(pattern));
+            let slot = uniforms.push(
+                &self.queue,
+                &work.params(pattern, &xtrans::Floor::default()),
+            );
             let bind = self.xtrans_group(p, &work, &uniforms, &work.original, &work.planes[0]);
             self.xtrans_votes(p, &work, &bind, &uniforms, slot, 0)
         })
@@ -582,7 +591,10 @@ impl Context {
         // The shader's uniform once, the measure's a pass, the blur's
         // two.
         let uniforms = Uniforms::new(&self.device, "ca x-trans params", 3 + iterations as u64);
-        let slot = uniforms.push(&self.queue, &work.params(pattern));
+        // The guards' floor, measured on the mosaic as the reference
+        // measures it.
+        let floor = xtrans::Floor::measure(samples, w as usize, h as usize, pattern);
+        let slot = uniforms.push(&self.queue, &work.params(pattern, &floor));
         let reads = Reads::new(pattern);
 
         let mut stats = CaStats::default();
@@ -692,7 +704,8 @@ mod tests {
         assert_eq!(offset_of!(Params, tiles), 8);
         assert_eq!(offset_of!(Params, cells), 16);
         assert_eq!(offset_of!(Params, reach), 24);
-        assert_eq!(offset_of!(Params, colors), 32);
+        assert_eq!(offset_of!(Params, floor), 32);
+        assert_eq!(offset_of!(Params, colors), 48);
         assert_eq!(offset_of!(Estimate, taps), 4);
         assert_eq!(offset_of!(ReadTaps, taps), 4);
         assert_eq!(std::mem::size_of::<Tap>(), 12);

@@ -60,7 +60,12 @@ use crate::mask::{LandscapeGroup, Shape};
 /// 8: a Panasonic's or an Olympus's lens read from its maker note,
 /// which a Lens section at its default ("From the file") now matches
 /// and corrects, 2026-12-03.
-pub const DEVELOP_RECIPE: u32 = 8;
+/// 9: an X-Trans frame's lateral CA shift fitted as a lens, and the
+/// resample's guards widened by green's change above its noise, which
+/// moves the corrected red and blue of every X-Trans frame with CA
+/// correction on, 2026-12-14. The render gate's X-Trans pictures stay
+/// within its tolerance, so the process is not raised.
+pub const DEVELOP_RECIPE: u32 = 9;
 
 /// The [`crate::PROCESS`] the key was last raised for. A state's
 /// process is not in the key while one exists; a new one renders
