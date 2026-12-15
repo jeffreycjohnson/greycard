@@ -24,12 +24,18 @@ thread_local! {
 /// event loop's queue takes what the listener's thread sends it.
 pub(crate) fn serve(app: &App, instance: instance::Instance) {
     let app = app.as_weak();
-    // Answered only once the window's queue has the paths: a launch
-    // not answered opens a window of its own rather than lose them.
-    let served = instance.serve(move |launch| {
+    // Answered only once the event loop runs what is sent, not when it
+    // is queued: a loop stuck (a start hung on a share that does not
+    // answer) would take the paths and never open them. A launch not
+    // answered opens a window of its own rather than lose them, and
+    // the loop, if it comes back, skips what it was let go of.
+    let served = instance.serve(move |launch, ack| {
         let app = app.clone();
         let paths = launch.paths;
         let sent = slint::invoke_from_event_loop(move || {
+            if !ack.taken() {
+                return;
+            }
             if let Some(app) = app.upgrade() {
                 raise(&app);
             }

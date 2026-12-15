@@ -7,12 +7,13 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use super::{
-    ANSWER_WAIT, Address, Claim, Claimed, Instance, Launch, READ_WAIT, Served, hand, serve_one,
+    ANSWER_WAIT, Ack, Address, Claim, Claimed, Instance, Launch, READ_WAIT, Served, Take,
+    accepting, hand, serve_one,
 };
 
 pub(super) fn user(key: &str) -> Option<Address> {
@@ -206,50 +207,74 @@ pub(super) fn claim(address: &Address, launch: &Launch) -> Claimed {
         Ok((listener, identity(socket)?))
     });
     match made {
-        Ok((listener, made)) => Claimed {
-            claim: Claim::Instance(Instance {
-                listener,
-                address: address.clone(),
-                removal: Served {
-                    left: Arc::default(),
-                    socket: Some((socket.clone(), made)),
-                },
-            }),
-            stale_removed,
-        },
+        Ok((listener, made)) => {
+            let left = Arc::<AtomicBool>::default();
+            Claimed {
+                claim: Claim::Instance(Instance {
+                    launches: listen(listener, left.clone()),
+                    address: address.clone(),
+                    removal: Served {
+                        left,
+                        socket: Some((socket.clone(), made)),
+                    },
+                }),
+                stale_removed,
+            }
+        }
         Err(e) => alone(e, stale_removed),
     }
 }
 
-pub(super) fn serve(listener: UnixListener, left: &AtomicBool, take: impl Fn(Launch) -> bool) {
-    for stream in listener.incoming() {
-        if left.load(Ordering::SeqCst) {
-            // Closing: the launches still waiting are let go, each to
-            // a window of its own.
-            return;
-        }
-        let mut stream = match stream {
-            Ok(stream) => stream,
-            Err(e) => {
-                // Out of descriptors, say: not a reason to spin.
-                tracing::warn!("a launch could not be accepted: {e}");
-                std::thread::sleep(Duration::from_millis(100));
-                continue;
+/// A launch as accepted.
+pub(super) type Stream = UnixStream;
+
+/// Accept on a thread of its own from now on, each launch sent on with
+/// the moment it was accepted; until the editor closes, or nothing is
+/// left to send to.
+fn listen(listener: UnixListener, left: Arc<AtomicBool>) -> mpsc::Receiver<(Stream, Instant)> {
+    let (send, launches) = mpsc::channel();
+    accepting(move || {
+        for stream in listener.incoming() {
+            let since = Instant::now();
+            if left.load(Ordering::SeqCst) {
+                return;
             }
-        };
-        if let Err(e) = same_user(&stream) {
-            tracing::warn!("a connection to the instance socket refused: {e}");
-            continue;
+            match stream {
+                Ok(stream) => {
+                    if send.send((stream, since)).is_err() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    // Out of descriptors, say: not a reason to spin.
+                    tracing::warn!("a launch could not be accepted: {e}");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
         }
-        if let Err(e) = stream
-            .set_read_timeout(Some(READ_WAIT))
-            .and_then(|()| stream.set_write_timeout(Some(READ_WAIT)))
-        {
-            tracing::warn!("a launch could not be read: {e}");
-            continue;
-        }
-        serve_one(&mut stream, left, &take);
+    });
+    launches
+}
+
+/// One launch served, on a thread of its own, its wait from `since`.
+pub(super) fn serve_launch(
+    mut stream: Stream,
+    since: Instant,
+    left: &Arc<AtomicBool>,
+    take: &Take<impl Fn(Launch, Ack) -> bool>,
+) {
+    if let Err(e) = same_user(&stream) {
+        tracing::warn!("a connection to the instance socket refused: {e}");
+        return;
     }
+    if let Err(e) = stream
+        .set_read_timeout(Some(READ_WAIT))
+        .and_then(|()| stream.set_write_timeout(Some(READ_WAIT)))
+    {
+        tracing::warn!("a launch could not be read: {e}");
+        return;
+    }
+    serve_one(&mut stream, since, left, take, |_| {});
 }
 
 /// A bare connection to the editor, for a test to send on in its own

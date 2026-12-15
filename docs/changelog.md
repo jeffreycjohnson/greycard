@@ -7,6 +7,7 @@ design note behind it.
 
 ### Interface
 
+- Opening a file while the running editor is hung or still starting opens it in a new window after a wait, where the launch was swallowed.
 - Dropdowns and right-click menus are drawn inside the window in greycard's own style, the same on Linux, macOS, and Windows
   ([§907](https://github.com/jessolmstead/greycard/blob/master/docs/notes/907-menus-drawn-in-the-window.md)).
 - The zoom controls sit in the Navigator as Fit, Fill, and a level, zoom changes glide, and the Navigator shows its preview in Cull
