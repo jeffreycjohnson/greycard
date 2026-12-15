@@ -2054,9 +2054,26 @@ msgstr "Geen map gekozen"
 msgid "From"
 msgstr "Van"
 
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "All files"
+msgstr "Alle personen"
+
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "Raws only"
+msgstr "alleen raw"
+
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "No card found"
 msgstr "Geen geheugenkaart gevonden"
+
+#. Import sheet: the row of the card's days, each a box
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+msgid "Days"
+msgstr ""
 
 #. Import sheet: the heading over where the frames go
 #: crates/greycard-slint/ui/panel/import-sheet.slint
@@ -4265,6 +4282,13 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/import.rs
+#, fuzzy
+msgid ", {n} frame left out by its day"
+msgid_plural ", {n} frames left out by their days"
+msgstr[0] "{n} foto uit {stacks} gehaald"
+msgstr[1] "{n} foto's uit {stacks} gehaald"
+
+#: crates/greycard-ui/src/import.rs
 msgid ", {} renamed with -1 (the name was another file's)"
 msgstr ", {} hernoemd met -1 (de naam was van een ander bestand)"
 
@@ -4299,6 +4323,10 @@ msgstr "{} van {total} importeren: {name}"
 #, fuzzy
 msgid "checking the destination for existing frames"
 msgstr "de back-up is de bestemming, of zit erin"
+
+#: crates/greycard-ui/src/import.rs
+msgid "reading {}..."
+msgstr "{} lezen..."
 
 #: crates/greycard-ui/src/import.rs
 #, fuzzy
@@ -7675,6 +7703,17 @@ msgstr "Controleren met de geheugenkaart"
 msgid "no frames here the editor opens"
 msgstr "hier geen foto's die de editor opent"
 
+#. Import sheet: Raws only chosen on a card with none
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "no raws here"
+msgstr "{n} al aanwezig"
+
+#. Import sheet: while the frames' capture days are read, which can move a frame to another day
+#: crates/greycard-ui/src/panel/import.rs
+msgid "reading the capture days; the counts are checked when import starts"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/import.rs
 #, fuzzy
 msgctxt "count"
@@ -7689,6 +7728,14 @@ msgid "{n} folder could not be read"
 msgid_plural "{n} folders could not be read"
 msgstr[0] "; {n} map kon niet worden gelezen"
 msgstr[1] "; {n} mappen konden niet worden gelezen"
+
+#. Import sheet: a day the card's frames were taken on, and how many
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "{day}, {n} frame"
+msgid_plural "{day}, {n} frames"
+msgstr[0] "{name}: {n} foto"
+msgstr[1] "{name}: {n} foto's"
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "{} becomes {}"
@@ -7713,10 +7760,6 @@ msgstr "Back-up ontbreekt; is de schijf aangesloten?"
 #: crates/greycard-ui/src/panel/import.rs
 msgid "Backup is on the same drive."
 msgstr "Back-up staat op dezelfde schijf."
-
-#: crates/greycard-ui/src/panel/import.rs
-msgid "reading {}..."
-msgstr "{} lezen..."
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "looking for a card..."

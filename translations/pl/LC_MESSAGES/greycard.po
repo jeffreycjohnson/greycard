@@ -2063,9 +2063,26 @@ msgstr "Nie wybrano folderu"
 msgid "From"
 msgstr "Z"
 
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "All files"
+msgstr "Wszystkie osoby"
+
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "Raws only"
+msgstr "tylko raw"
+
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "No card found"
 msgstr "Nie znaleziono karty"
+
+#. Import sheet: the row of the card's days, each a box
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+msgid "Days"
+msgstr ""
 
 #. Import sheet: the heading over where the frames go
 #: crates/greycard-slint/ui/panel/import-sheet.slint
@@ -4298,6 +4315,14 @@ msgstr[1] ""
 msgstr[2] ""
 
 #: crates/greycard-ui/src/import.rs
+#, fuzzy
+msgid ", {n} frame left out by its day"
+msgid_plural ", {n} frames left out by their days"
+msgstr[0] "wyjęto {n} zdjęcie z {stacks}"
+msgstr[1] "wyjęto {n} zdjęcia z {stacks}"
+msgstr[2] "wyjęto {n} zdjęć z {stacks}"
+
+#: crates/greycard-ui/src/import.rs
 msgid ", {} renamed with -1 (the name was another file's)"
 msgstr ", ze zmienioną nazwą -1 (nazwa była zajęta): {}"
 
@@ -4335,6 +4360,10 @@ msgstr "importowanie {} z {total}: {name}"
 #, fuzzy
 msgid "checking the destination for existing frames"
 msgstr "kopia zapasowa jest miejscem docelowym lub leży w nim"
+
+#: crates/greycard-ui/src/import.rs
+msgid "reading {}..."
+msgstr "odczyt {}..."
 
 #: crates/greycard-ui/src/import.rs
 #, fuzzy
@@ -7808,6 +7837,17 @@ msgstr "Weryfikuj z kartą"
 msgid "no frames here the editor opens"
 msgstr "brak zdjęć, które edytor otwiera"
 
+#. Import sheet: Raws only chosen on a card with none
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "no raws here"
+msgstr "{n} już tam było"
+
+#. Import sheet: while the frames' capture days are read, which can move a frame to another day
+#: crates/greycard-ui/src/panel/import.rs
+msgid "reading the capture days; the counts are checked when import starts"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/import.rs
 #, fuzzy
 msgctxt "count"
@@ -7824,6 +7864,15 @@ msgid_plural "{n} folders could not be read"
 msgstr[0] "; nie można odczytać {n} folderu"
 msgstr[1] "; nie można odczytać {n} folderów"
 msgstr[2] "; nie można odczytać {n} folderów"
+
+#. Import sheet: a day the card's frames were taken on, and how many
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "{day}, {n} frame"
+msgid_plural "{day}, {n} frames"
+msgstr[0] "{name}: {n} zdjęcie"
+msgstr[1] "{name}: {n} zdjęcia"
+msgstr[2] "{name}: {n} zdjęć"
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "{} becomes {}"
@@ -7848,10 +7897,6 @@ msgstr "Brak miejsca kopii zapasowej; czy dysk jest podłączony?"
 #: crates/greycard-ui/src/panel/import.rs
 msgid "Backup is on the same drive."
 msgstr "Kopia zapasowa jest na tym samym dysku."
-
-#: crates/greycard-ui/src/panel/import.rs
-msgid "reading {}..."
-msgstr "odczyt {}..."
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "looking for a card..."

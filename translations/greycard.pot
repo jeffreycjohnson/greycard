@@ -2003,8 +2003,23 @@ msgstr ""
 msgid "From"
 msgstr ""
 
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+msgid "All files"
+msgstr ""
+
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+msgid "Raws only"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "No card found"
+msgstr ""
+
+#. Import sheet: the row of the card's days, each a box
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+msgid "Days"
 msgstr ""
 
 #. Import sheet: the heading over where the frames go
@@ -4137,6 +4152,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/import.rs
+msgid ", {n} frame left out by its day"
+msgid_plural ", {n} frames left out by their days"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/import.rs
 msgid ", {} renamed with -1 (the name was another file's)"
 msgstr ""
 
@@ -4164,6 +4185,10 @@ msgstr ""
 
 #: crates/greycard-ui/src/import.rs
 msgid "checking the destination for existing frames"
+msgstr ""
+
+#: crates/greycard-ui/src/import.rs
+msgid "reading {}..."
 msgstr ""
 
 #: crates/greycard-ui/src/import.rs
@@ -7305,6 +7330,16 @@ msgstr ""
 msgid "no frames here the editor opens"
 msgstr ""
 
+#. Import sheet: Raws only chosen on a card with none
+#: crates/greycard-ui/src/panel/import.rs
+msgid "no raws here"
+msgstr ""
+
+#. Import sheet: while the frames' capture days are read, which can move a frame to another day
+#: crates/greycard-ui/src/panel/import.rs
+msgid "reading the capture days; the counts are checked when import starts"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/import.rs
 msgctxt "count"
 msgid "Subfolder"
@@ -7315,6 +7350,13 @@ msgstr[1] ""
 #: crates/greycard-ui/src/panel/import.rs
 msgid "{n} folder could not be read"
 msgid_plural "{n} folders could not be read"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Import sheet: a day the card's frames were taken on, and how many
+#: crates/greycard-ui/src/panel/import.rs
+msgid "{day}, {n} frame"
+msgid_plural "{day}, {n} frames"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -7340,10 +7382,6 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "Backup is on the same drive."
-msgstr ""
-
-#: crates/greycard-ui/src/panel/import.rs
-msgid "reading {}..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/import.rs

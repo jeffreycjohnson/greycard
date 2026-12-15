@@ -541,8 +541,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the same click to clear, and beside them pick and reject as
       buttons, for whoever does not use the keys; in the grid too
       (issue 123, 2026-11-12)
-- [ ] A choice of file types in the Import sheet, such as raws only, so
-      JPEGs or other kinds can be left out of a copy (discussion 59)
 - [ ] A record of the frames ever imported, so a frame deleted from
       disk is not copied again from the same card, behind a switch on
       the Import sheet (issues 539 and 645)
@@ -555,8 +553,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Local previews and thumbnails of a whole folder made ahead of
       time, with an estimate first and a job with Stop, for culling a
       NAS shoot offline (issue 639; a PR was offered)
-- [ ] Choosing which frames an import takes, by hand or by day, not
-      everything on the card (issue 645)
+- [ ] Choosing single frames for an import by hand, from thumbnails
+      on the Import sheet (§923; issue 645)
+- [ ] `--import` flags for the kinds and days an import takes (§923)
 - [ ] A collection that holds other collections as well as frames of
       its own, a tree as folders are (discussion 598)
 - [ ] The window opened before the startup folder is read, and a

@@ -6,7 +6,8 @@
 // Over everything until a choice is made.
 
 import { Theme } from "../theme.slint";
-import { Fact, Renamed } from "../structs.slint";
+import { Fact, Renamed, MatchGroup } from "../structs.slint";
+import { Check } from "carry-list.slint";
 import { PanelButton, Toggle, Segmented, ScrollPane, Heading, Rule, PathText, Tally, NamePreview, IconChoice, TextField } from "../controls.slint";
 
 // The width the rows' labels share, so what follows them lines up.
@@ -85,6 +86,12 @@ export component ImportSheet inherits Rectangle {
     in property <string> import-place;
     in property <string> import-place-note;
     in property <[Fact]> import-place-facts;
+    /// Which files Copy takes: "All" or "Raws".
+    in-out property <string> import-kinds;
+    /// The card's days, each with its count, checked unless left out;
+    /// listed when there are two or more.
+    in property <[MatchGroup]> import-days;
+    callback import-day-toggled(int);
     /// Which folder to ask the desktop for: source, destination,
     /// backup, or place (Add in place's).
     callback import-choose(string);
@@ -181,8 +188,22 @@ export component ImportSheet inherits Rectangle {
                         }
                         if root.import-mode == "Copy": VerticalLayout {
                             spacing: Theme.space-2;
-                            // Import sheet: the heading over where the frames come from
-                            Heading { text: @tr("From"); }
+                            // Beside its heading, which has the room, so the
+                            // sheet is no taller for it.
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+                                // Import sheet: the heading over where the frames come from
+                                Heading { text: @tr("From"); horizontal-stretch: 1; alignment: center; }
+                                kinds := Segmented {
+                                    // Import sheet: the choice of which files a copy takes
+                                    name: @tr("Take");
+                                    width: 220px;
+                                    options: ["All", "Raws"];
+                                    // Import sheet: every frame with its JPEG, or the raws alone
+                                    labels: [@tr("All files"), @tr("Raws only")];
+                                    current <=> root.import-kinds;
+                                }
+                            }
                             VerticalLayout {
                                 // Under its heading, in from it as a settings section's rows.
                                 padding-left: Theme.space-4;
@@ -204,6 +225,39 @@ export component ImportSheet inherits Rectangle {
                                         height: self.preferred-height;
                                         font-size: Theme.font-xs;
                                         color: Theme.text-secondary;
+                                    }
+                                }
+                                if root.import-days.length > 1: HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    // Import sheet: the row of the card's days, each a box
+                                    Text { accessible-role: none; text: @tr("Days"); width: Rows.label; color: Theme.text; font-size: Theme.font-sm; }
+                                    day-list := VerticalLayout {
+                                        spacing: Theme.space-1;
+                                        for day[i] in root.import-days: HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            // The carry list's check, so Tab stops on
+                                            // it and Space turns it over.
+                                            Rectangle {
+                                                width: 20px;
+                                                day-check := Check {
+                                                    // Its key, for automation: the date.
+                                                    accessible-id: day.name;
+                                                    x: 0;
+                                                    y: 0;
+                                                    width: 20px;
+                                                    height: 18px;
+                                                    a11y: day.text;
+                                                    state: day.checked ? 2 : 0;
+                                                    toggled => { root.import-day-toggled(i); }
+                                                }
+                                            }
+                                            Text {
+                                                text: day.text;
+                                                font-size: Theme.font-xs;
+                                                color: day.checked ? Theme.text : Theme.text-muted;
+                                                vertical-alignment: center;
+                                            }
+                                        }
                                     }
                                 }
                             }

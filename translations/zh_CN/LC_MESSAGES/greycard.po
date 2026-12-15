@@ -2020,9 +2020,26 @@ msgstr "未选择文件夹"
 msgid "From"
 msgstr "来源"
 
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "All files"
+msgstr "所有人物"
+
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "Raws only"
+msgstr "仅限 RAW"
+
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "No card found"
 msgstr "未找到存储卡"
+
+#. Import sheet: the row of the card's days, each a box
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+msgid "Days"
+msgstr ""
 
 #. Import sheet: the heading over where the frames go
 #: crates/greycard-slint/ui/panel/import-sheet.slint
@@ -4178,6 +4195,12 @@ msgid_plural ", {n} crops reach past the picture's edge"
 msgstr[0] ""
 
 #: crates/greycard-ui/src/import.rs
+#, fuzzy
+msgid ", {n} frame left out by its day"
+msgid_plural ", {n} frames left out by their days"
+msgstr[0] "已从{stacks}中移去 {n} 张照片"
+
+#: crates/greycard-ui/src/import.rs
 msgid ", {} renamed with -1 (the name was another file's)"
 msgstr "，{} 以 -1 重命名（该名称已被其他文件占用）"
 
@@ -4205,6 +4228,10 @@ msgstr "正在导入第 {} 张，共 {total} 张：{name}"
 #, fuzzy
 msgid "checking the destination for existing frames"
 msgstr "备份就是目标，或位于目标之中"
+
+#: crates/greycard-ui/src/import.rs
+msgid "reading {}..."
+msgstr "正在读取 {}..."
 
 #: crates/greycard-ui/src/import.rs
 #, fuzzy
@@ -7339,6 +7366,17 @@ msgstr "对照存储卡校验"
 msgid "no frames here the editor opens"
 msgstr "此处没有编辑器能打开的照片"
 
+#. Import sheet: Raws only chosen on a card with none
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "no raws here"
+msgstr "{n} 张已在那里"
+
+#. Import sheet: while the frames' capture days are read, which can move a frame to another day
+#: crates/greycard-ui/src/panel/import.rs
+msgid "reading the capture days; the counts are checked when import starts"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/import.rs
 #, fuzzy
 msgctxt "count"
@@ -7351,6 +7389,13 @@ msgstr[0] "子文件夹"
 msgid "{n} folder could not be read"
 msgid_plural "{n} folders could not be read"
 msgstr[0] "；{n} 个文件夹无法读取"
+
+#. Import sheet: a day the card's frames were taken on, and how many
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "{day}, {n} frame"
+msgid_plural "{day}, {n} frames"
+msgstr[0] "{name}：{n} 张照片"
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "{} becomes {}"
@@ -7375,10 +7420,6 @@ msgstr "备份位置缺失；驱动器是否已连接？"
 #: crates/greycard-ui/src/panel/import.rs
 msgid "Backup is on the same drive."
 msgstr "备份位于同一驱动器上。"
-
-#: crates/greycard-ui/src/panel/import.rs
-msgid "reading {}..."
-msgstr "正在读取 {}..."
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "looking for a card..."

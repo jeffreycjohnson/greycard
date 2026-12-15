@@ -85,6 +85,8 @@ design note behind it.
 
 ### Library
 
+- The Import sheet can take raws only, and lists the card's capture days with a box each, so one day's shoot can be copied alone (issue 645)
+  ([§923](https://github.com/jessolmstead/greycard/blob/master/docs/notes/923-an-import-takes-the-kinds-and-days-chosen.md)).
 - Grid, Loupe, Compare, and the lightbox share one toolbar; Compare shows developed pictures and the selected frames, and **C** opens it with the open frame pinned.
   Thanks to @alanqchen (PR 638, [§921](https://github.com/jessolmstead/greycard/blob/master/docs/notes/921-one-toolbar-for-the-library-views.md))!
 - Stack bursts groups an Olympus or OM System focus bracket by the camera's shot number, whatever the time between its frames (issue 585)

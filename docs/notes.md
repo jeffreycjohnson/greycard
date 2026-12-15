@@ -934,3 +934,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§920. Another program's package is not walked](notes/920-another-programs-package-is-not-walked.md) (2026-12-14)
 - [§921. One toolbar for the Library views](notes/921-one-toolbar-for-the-library-views.md) (2026-12-15)
 - [§922. GPU work paced by one rule](notes/922-gpu-work-paced-by-one-rule.md) (2026-12-15)
+- [§923. An import takes the kinds and days chosen](notes/923-an-import-takes-the-kinds-and-days-chosen.md) (2026-12-15)

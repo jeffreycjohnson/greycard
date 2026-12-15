@@ -2026,9 +2026,26 @@ msgstr "フォルダーが選択されていません"
 msgid "From"
 msgstr "読み込み元"
 
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "All files"
+msgstr "すべての人物"
+
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "Raws only"
+msgstr "RAWのみ"
+
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "No card found"
 msgstr "カードが見つかりません"
+
+#. Import sheet: the row of the card's days, each a box
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+msgid "Days"
+msgstr ""
 
 #. Import sheet: the heading over where the frames go
 #: crates/greycard-slint/ui/panel/import-sheet.slint
@@ -4205,6 +4222,12 @@ msgid_plural ", {n} crops reach past the picture's edge"
 msgstr[0] ""
 
 #: crates/greycard-ui/src/import.rs
+#, fuzzy
+msgid ", {n} frame left out by its day"
+msgid_plural ", {n} frames left out by their days"
+msgstr[0] "{n}枚を{stacks}から外しました"
+
+#: crates/greycard-ui/src/import.rs
 msgid ", {} renamed with -1 (the name was another file's)"
 msgstr "、{}枚は名前に-1を付加（同じ名前の別ファイルがあったため）"
 
@@ -4233,6 +4256,10 @@ msgstr "{total}枚中{}枚目を読み込み中：{name}"
 #, fuzzy
 msgid "checking the destination for existing frames"
 msgstr "バックアップ先が読み込み先と同じか、その中にあります"
+
+#: crates/greycard-ui/src/import.rs
+msgid "reading {}..."
+msgstr "{}を読み取り中..."
 
 #: crates/greycard-ui/src/import.rs
 #, fuzzy
@@ -7438,6 +7465,17 @@ msgstr "カードと照合"
 msgid "no frames here the editor opens"
 msgstr "ここには開ける写真がありません"
 
+#. Import sheet: Raws only chosen on a card with none
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "no raws here"
+msgstr "{n}枚は既に存在"
+
+#. Import sheet: while the frames' capture days are read, which can move a frame to another day
+#: crates/greycard-ui/src/panel/import.rs
+msgid "reading the capture days; the counts are checked when import starts"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/import.rs
 #, fuzzy
 msgctxt "count"
@@ -7450,6 +7488,13 @@ msgstr[0] "サブフォルダー"
 msgid "{n} folder could not be read"
 msgid_plural "{n} folders could not be read"
 msgstr[0] "。{n}個のフォルダーを読み取れませんでした"
+
+#. Import sheet: a day the card's frames were taken on, and how many
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "{day}, {n} frame"
+msgid_plural "{day}, {n} frames"
+msgstr[0] "{name}：{n}枚"
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "{} becomes {}"
@@ -7474,10 +7519,6 @@ msgstr "バックアップ先が見つかりません。ドライブは接続さ
 #: crates/greycard-ui/src/panel/import.rs
 msgid "Backup is on the same drive."
 msgstr "バックアップ先が同じドライブにあります。"
-
-#: crates/greycard-ui/src/panel/import.rs
-msgid "reading {}..."
-msgstr "{}を読み取り中..."
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "looking for a card..."

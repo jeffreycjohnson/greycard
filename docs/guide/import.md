@@ -67,6 +67,14 @@ The sheet remembers **To**, **Folders**, **Name**, **Preset** and
   edit".
 - Videos and other files greycard can't open stay on the card. The
   note under **From** counts them.
+- **All files** or **Raws only**, beside **From**: with Raws only, a
+  raw's camera JPEG stays on the card, and so does a JPEG with no
+  raw.
+- **Days** lists the capture days on the card when there are two or
+  more, each with a box. Untick a day to leave its frames on the
+  card. The day is the one the frame's `{date}` folder gets; the
+  list is filled in as the card is read, and the counts are final
+  when the import starts.
 
 ### Patterns
 

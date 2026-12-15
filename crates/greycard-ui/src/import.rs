@@ -80,6 +80,34 @@ pub struct Scan {
     /// Folders under the source that could not be read, and so were
     /// passed over with whatever is in them.
     pub unreadable: usize,
+    /// Each frame's day: at first its file's modification time, read
+    /// from the walk's own listing, and once the frame is read
+    /// ([`Scan::take_read`]) the day its date folder gets. The two
+    /// differ on a frame shot across a time zone or a change of clocks,
+    /// or a folder copied with new times, so the second is the one an
+    /// import decides by.
+    pub days: HashMap<PathBuf, chrono::NaiveDate>,
+    /// The frames whose day in `days` is their date folder's.
+    pub dated: HashSet<PathBuf>,
+    /// What [`read_frame`] read of each frame read so far, which the
+    /// import names it by rather than read it again. Shared, since the
+    /// sheet takes a narrowed copy of the scan at every keystroke.
+    pub reads: std::sync::Arc<HashMap<PathBuf, FrameRead>>,
+}
+
+/// A frame's tokens, its `{seq}` aside, and its probe when it reads:
+/// what [`probe_file`] makes of it.
+pub type FrameRead = (Fields, Option<greycard_core::decode::Probe>);
+
+/// Read `frame` as the import names it: [`probe_file`].
+pub fn read_frame(frame: &Path) -> FrameRead {
+    probe_file(frame, 1)
+}
+
+/// The date of a [`Day`].
+fn date_of(d: &Day) -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(d.year, d.month, d.day)
+        .unwrap_or_else(|| chrono::Local::now().date_naive())
 }
 
 impl Scan {
@@ -87,6 +115,159 @@ impl Scan {
     pub fn files(&self) -> usize {
         self.items.iter().map(|i| 1 + i.companions.len()).sum()
     }
+
+    /// What [`read_frame`] read of `frame`: its day is its date
+    /// folder's, and the import names it from this.
+    pub fn take_read(&mut self, frame: &Path, read: FrameRead) {
+        self.days.insert(frame.to_path_buf(), date_of(&read.0.day));
+        self.dated.insert(frame.to_path_buf());
+        std::sync::Arc::make_mut(&mut self.reads).insert(frame.to_path_buf(), read);
+    }
+
+    /// The frames whose day is not yet their date folder's, in order.
+    pub fn undated(&self) -> Vec<PathBuf> {
+        self.items
+            .iter()
+            .filter(|i| !self.dated.contains(&i.file))
+            .map(|i| i.file.clone())
+            .collect()
+    }
+
+    /// Read the day of every frame not yet dated, `each` hearing each
+    /// as it goes; false when `stop` ended it first.
+    pub fn date_all(
+        &mut self,
+        stop: &dyn Fn() -> bool,
+        mut each: impl FnMut(usize, usize, &Path),
+    ) -> bool {
+        let undated = self.undated();
+        for (i, file) in undated.iter().enumerate() {
+            if stop() {
+                return false;
+            }
+            each(i, undated.len(), file);
+            self.take_read(file, read_frame(file));
+        }
+        true
+    }
+
+    /// The day `item` is listed under: its file's, today for one whose
+    /// time could not be read, as [`modified_day`] takes it.
+    pub fn day_of(&self, item: &Item) -> chrono::NaiveDate {
+        self.days
+            .get(&item.file)
+            .copied()
+            .unwrap_or_else(|| chrono::Local::now().date_naive())
+    }
+
+    /// The days the frames of `kinds` were taken on, each with its
+    /// count of frames, the earliest first.
+    pub fn days(&self, kinds: Kinds) -> Vec<(chrono::NaiveDate, usize)> {
+        let mut days: BTreeMap<chrono::NaiveDate, usize> = BTreeMap::new();
+        for item in self.items.iter().filter(|i| kinds.takes(&i.file)) {
+            *days.entry(self.day_of(item)).or_default() += 1;
+        }
+        days.into_iter().collect()
+    }
+
+    /// What `choice` takes of the scan: the frames of its kinds and
+    /// days, with only their companions of its kinds. What it leaves
+    /// joins [`Scan::left`], so the counts, the duplicate check, the
+    /// total and the copy all see the one list. A raw and its JPEG are
+    /// one frame on one day (the raw's), never split by the day.
+    pub fn chosen(&self, choice: &Choice) -> Scan {
+        let mut out = Scan {
+            items: Vec::with_capacity(self.items.len()),
+            left: self.left.clone(),
+            unreadable: self.unreadable,
+            days: self.days.clone(),
+            dated: self.dated.clone(),
+            reads: self.reads.clone(),
+        };
+        for item in &self.items {
+            if !choice.kinds.takes(&item.file) || choice.days_out.contains(&self.day_of(item)) {
+                out.left.push(item.file.clone());
+                out.left.extend(item.companions.iter().cloned());
+                continue;
+            }
+            let (taken, left): (Vec<PathBuf>, Vec<PathBuf>) = item
+                .companions
+                .iter()
+                .cloned()
+                .partition(|c| choice.kinds.takes_companion(c));
+            out.left.extend(left);
+            out.items.push(Item {
+                file: item.file.clone(),
+                companions: taken,
+            });
+        }
+        out.left.sort();
+        out
+    }
+}
+
+/// Which files of the card an import takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Kinds {
+    /// Every frame, a raw's JPEG with it.
+    #[default]
+    All,
+    /// The raws, with their XMPs; the camera's JPEGs and a JPEG-only
+    /// frame stay on the card.
+    Raws,
+}
+
+impl Kinds {
+    /// The sheet's and the settings' keys for them.
+    pub const ALL: &str = "All";
+    pub const RAWS: &str = "Raws";
+
+    /// The kinds a key names; All for any other.
+    pub fn from_key(key: &str) -> Self {
+        if key == Self::RAWS {
+            Self::Raws
+        } else {
+            Self::All
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => Self::ALL,
+            Self::Raws => Self::RAWS,
+        }
+    }
+
+    /// Whether a frame of this file is taken.
+    pub fn takes(self, frame: &Path) -> bool {
+        match self {
+            Self::All => true,
+            Self::Raws => greycard_core::decode::is_raw_path(frame),
+        }
+    }
+
+    /// Whether a companion of a taken frame goes with it: with Raws,
+    /// not the camera's JPEG, nor the XMP written for that JPEG
+    /// (`IMG.JPG.xmp`), which would land with no picture beside it.
+    pub fn takes_companion(self, companion: &Path) -> bool {
+        match self {
+            Self::All => true,
+            Self::Raws => {
+                let of_picture = |p: &Path| greycard_core::picture::is_picture_path(p);
+                !of_picture(companion)
+                    && !(extension_is(companion, "xmp")
+                        && of_picture(&companion.with_extension("")))
+            }
+        }
+    }
+}
+
+/// What the sheet asks an import to take of a card: its kinds, and the
+/// days left out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Choice {
+    pub kinds: Kinds,
+    pub days_out: std::collections::BTreeSet<chrono::NaiveDate>,
 }
 
 fn extension_is(p: &Path, want: &str) -> bool {
@@ -116,9 +297,10 @@ fn stem_of(p: &Path) -> String {
 /// bind mount, a Windows junction) is walked once, by its canonical
 /// path. A folder under `dir` that cannot be read is passed over and
 /// counted, the count returned; `dir` itself not read is the error.
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<usize> {
+/// Each file goes to `file` with its listing's entry.
+fn walk(dir: &Path, file: &mut dyn FnMut(PathBuf, &std::fs::DirEntry)) -> std::io::Result<usize> {
     let mut w = Walker::new(&|| false);
-    w.walk(dir, &mut |path, _| out.push(path))?;
+    w.walk(dir, file)?;
     Ok(w.unreadable)
 }
 
@@ -285,8 +467,17 @@ pub fn subfolders(dir: &Path) -> usize {
 pub fn scan(source: &Path) -> Result<Scan> {
     anyhow::ensure!(source.is_dir(), tr!("{} is not a folder", source.display()));
     let mut files = Vec::new();
-    let unreadable =
-        walk(source, &mut files).with_context(|| tr!("reading {}", source.display()))?;
+    // Each file's time from its listing as the walk goes: a stat of an
+    // entry already listed (on Windows, the listing's own), no read of
+    // the file and no second walk.
+    let mut modified: HashMap<PathBuf, std::time::SystemTime> = HashMap::new();
+    let unreadable = walk(source, &mut |path, entry| {
+        if let Ok(t) = entry.metadata().and_then(|m| m.modified()) {
+            modified.insert(path.clone(), t);
+        }
+        files.push(path);
+    })
+    .with_context(|| tr!("reading {}", source.display()))?;
     files.sort();
     let key = |p: &Path| (p.parent().map(Path::to_path_buf), stem_of(p).to_lowercase());
     let whole = |p: &Path| (p.parent().map(Path::to_path_buf), name_of(p).to_lowercase());
@@ -368,10 +559,20 @@ pub fn scan(source: &Path) -> Result<Scan> {
     // Lone pictures joined the list after the raws; the camera's order
     // is the path's.
     items.sort_by(|a, b| a.file.cmp(&b.file));
+    let days = items
+        .iter()
+        .filter_map(|i| {
+            let when: chrono::DateTime<chrono::Local> = (*modified.get(&i.file)?).into();
+            Some((i.file.clone(), when.date_naive()))
+        })
+        .collect();
     Ok(Scan {
         items,
         left,
         unreadable,
+        days,
+        dated: HashSet::new(),
+        reads: Default::default(),
     })
 }
 
@@ -384,14 +585,36 @@ pub fn fields_of(file: &Path, seq: usize) -> Fields {
     probe_file(file, seq).0
 }
 
+/// The files [`probe_file`] read, for a test that counts its own.
+#[cfg(test)]
+static PROBED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// How many files under `dir` [`probe_file`] has read.
+#[cfg(test)]
+fn probed_under(dir: &Path) -> usize {
+    PROBED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| p.starts_with(dir))
+        .count()
+}
+
 /// [`fields_of`], and the probe when the file reads, for the preset's
 /// camera-profile check.
 pub fn probe_file(file: &Path, seq: usize) -> (Fields, Option<greycard_core::decode::Probe>) {
+    #[cfg(test)]
+    PROBED.lock().unwrap().push(file.to_path_buf());
     let probed = std::panic::catch_unwind(|| {
         if greycard_core::picture::is_picture_path(file) {
             greycard_core::picture::probe_path(file)
         } else {
-            greycard_core::decode::probe_path(file)
+            // From the pieces of the file its metadata is in, as the
+            // library's index reads them, the same answers as the whole
+            // file's: under 300 KB a raw of the samples (an ORF's 1.2
+            // MB), where the whole was 17 to 107 MB; so the sheet can
+            // read a card's days without reading the card.
+            greycard_core::decode::probe_pieces_counted(file).map(|(p, _)| p)
         }
     });
     let (taken, milliseconds, camera, body) = match probed {
@@ -677,6 +900,10 @@ pub struct Report {
     /// were not reached, so the import is not whole however the rest
     /// went (`Scan::unreadable`).
     pub unreadable: usize,
+    /// The frames the days left out, said when the days read as the
+    /// import began moved a frame into a day left out or out of one, so
+    /// the count pressed was not the count taken.
+    pub left_by_day: Option<usize>,
 }
 
 impl Report {
@@ -742,6 +969,11 @@ impl Report {
         if self.past_edge > 0 {
             s.push_str(&tr!(", {n} crop reaches past the picture's edge"
                 | ", {n} crops reach past the picture's edge" % self.past_edge));
+        }
+        if let Some(n) = self.left_by_day {
+            s.push_str(&tr!(
+                ", {n} frame left out by its day" | ", {n} frames left out by their days" % n
+            ));
         }
         if self.renamed > 0 {
             s.push_str(&tr!(
@@ -853,6 +1085,9 @@ pub fn progress_line(index: usize, total: usize, name: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress<'a> {
     Indexing,
+    /// A frame's day read before the choice is taken (the sheet's
+    /// reading had not reached it).
+    Reading(usize, usize, &'a str),
     Checking(usize, usize, &'a str),
     Importing(usize, usize, &'a str),
 }
@@ -862,7 +1097,9 @@ impl Progress<'_> {
     pub fn name(&self) -> &str {
         match self {
             Self::Indexing => "",
-            Self::Checking(_, _, name) | Self::Importing(_, _, name) => name,
+            Self::Reading(_, _, name)
+            | Self::Checking(_, _, name)
+            | Self::Importing(_, _, name) => name,
         }
     }
 
@@ -870,6 +1107,7 @@ impl Progress<'_> {
     pub fn line(&self) -> String {
         match self {
             Self::Indexing => tr!("checking the destination for existing frames"),
+            Self::Reading(_, _, name) => tr!("reading {}...", name),
             Self::Checking(index, total, name) => tr!(
                 "checking {} of {total}: {name}",
                 index + 1,
@@ -2020,6 +2258,9 @@ struct Run<'a> {
     given: HashSet<String>,
     /// The folders this run has swept of stale temporaries.
     swept: HashSet<PathBuf>,
+    /// The frames read already, named from what was read
+    /// ([`Scan::reads`]) and not read again.
+    reads: &'a HashMap<PathBuf, FrameRead>,
 }
 
 fn key(p: &Path) -> String {
@@ -2232,6 +2473,59 @@ pub fn run(opts: &Options, scan: &Scan, job: &Job, progress: impl FnMut(Progress
     run_with_sequence_path(opts, scan, job, progress, None)
 }
 
+/// Import what `choice` takes of `card`, as the sheet does: the frames
+/// whose day was not read yet read first, so the choice goes by the
+/// days their date folders get and never by the files' times. When
+/// that moves a frame into a day left out or out of one, the count the
+/// sheet showed was not the count taken, and the report says how many
+/// frames the days left out. The scan imported comes back with it.
+pub fn run_chosen(
+    opts: &Options,
+    mut card: Scan,
+    choice: &Choice,
+    job: &Job,
+    mut progress: impl FnMut(Progress<'_>),
+) -> (Scan, Report) {
+    let files = |s: &Scan| -> HashSet<PathBuf> { s.items.iter().map(|i| i.file.clone()).collect() };
+    let shown = files(&card.chosen(choice));
+    let started = Instant::now();
+    let undated = card.undated().len();
+    let read = card.date_all(&|| job.is_canceled(), |i, n, file| {
+        progress(Progress::Reading(i, n, &name_of(file)))
+    });
+    if undated > 0 {
+        tracing::info!(
+            "import: {undated} frames' days read in {:.2} s",
+            started.elapsed().as_secs_f64()
+        );
+    }
+    if !read {
+        let report = Report {
+            total: shown.len(),
+            canceled: true,
+            unreadable: card.unreadable,
+            ..Report::default()
+        };
+        return (Scan::default(), report);
+    }
+    let scan = card.chosen(choice);
+    let mut report = run(opts, &scan, job, &mut progress);
+    if files(&scan) != shown {
+        let by_day = card
+            .items
+            .iter()
+            .filter(|i| choice.kinds.takes(&i.file) && choice.days_out.contains(&card.day_of(i)))
+            .count();
+        tracing::info!(
+            "import: the days read moved frames: {} counted, {} taken, {by_day} left out by day",
+            shown.len(),
+            scan.items.len()
+        );
+        report.left_by_day = Some(by_day);
+    }
+    (scan, report)
+}
+
 fn run_with_sequence_path(
     opts: &Options,
     scan: &Scan,
@@ -2322,6 +2616,7 @@ fn run_with_sequence_path(
         date_sequence_path,
         given: HashSet::new(),
         swept: HashSet::new(),
+        reads: &scan.reads,
     };
     let planned = if needs_total {
         match plan(&mut run, scan, job, &mut progress) {
@@ -2389,8 +2684,8 @@ fn import_one(
 
     // Imported before: the same bytes under the destination, under any
     // name, or a copy the library knows of elsewhere. Asked before the
-    // probe, which for most raws reads the whole file: a frame already
-    // there costs its head and tail off the card, not every byte.
+    // probe, which reads the metadata's pieces: a frame already there
+    // costs its head and tail off the card and nothing more.
     let checking = total.map(|_| job);
     let there = match run.existing.holds(&mut card, checking) {
         Ok(Some(p)) => Ok(Some(p)),
@@ -2432,7 +2727,16 @@ fn import_one(
             (there, card.whole.clone(), None)
         }
         None => {
-            let (mut fields, body) = probe_file(&item.file, seq);
+            let (mut fields, body) = match run.reads.get(&item.file) {
+                Some((fields, body)) => (
+                    Fields {
+                        seq,
+                        ..fields.clone()
+                    },
+                    body.clone(),
+                ),
+                None => probe_file(&item.file, seq),
+            };
             fields.total = total.unwrap_or(0);
             fields.folder = folder_under(&opts.source, &item.file);
             if uses_date_sequence(opts) {
