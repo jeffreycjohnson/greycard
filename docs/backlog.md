@@ -435,8 +435,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       position given to a frame by hand, and a position copied from a
       frame that has one to frames that do not. Low priority; asked
       again 2026-10-19 (issue 30)
-- [ ] Compare on Developed: develop never-edited tiles on their
-      default edit, as the one-frame view does (§921)
 - [ ] A slideshow of the grid's frames with a plain cross-fade (a
       tester, email)
 - [ ] A click that zooms to 1:1 in Cull's loupe and compare, as it
@@ -1404,6 +1402,13 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       listing still holds the start; the launch's listing off the
       main thread, as a folder opened later is (issue 641)
 - [ ] A root that is another program's package, or lies in one, is absorbed by a parent root added later: its rows are forgotten or go stale by the order of things, and no walk reaches it again; refuse the absorbing (needs words), and the same staleness holds for a frame opened by hand in a package (§920)
+
+- [ ] Compare on Developed, never-edited tiles (§921): a raw with a
+      Lightroom XMP not yet taken shows our default, not Lightroom's
+      edit; a change of the lens default leaves the tiles on the
+      camera JPEG until the next step; and stepping through
+      thousands of them can push edited frames' kept pictures out of
+      the cache
 
 ### Merge: HDR, panorama, and focus stacks
 

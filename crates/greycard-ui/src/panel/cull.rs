@@ -1333,8 +1333,9 @@ pub(crate) fn developed_tiles(st: &State) -> Vec<usize> {
 /// reduced develop makes the pictures of an edit not kept, as it does
 /// for the grid's, with its memory, its hold, its network roots, and
 /// the fills kept. A tile shows the camera's JPEG meanwhile, and the
-/// edit's when it is kept (`edited::kept`); a frame never edited keeps
-/// the camera's, as its thumbnail does.
+/// edit's when it is kept (`edited::kept`); a frame never edited is made
+/// at the edit the one-frame view opens it with (`Edited::shows_tile`),
+/// its thumbnail the camera's all the same.
 fn ask_tile_edits(st: &mut State) {
     let tiles = developed_tiles(st);
     let Some(cull) = st.culling.cull.as_mut() else {

@@ -944,7 +944,15 @@ impl Reducer {
     /// back-off is held.
     fn wanted_at(&self, edited: &Edited, frame: &Key, now: Instant) -> crate::thumbpool::Wanted {
         let (picture, key) = edited.picture(frame);
-        let Some(key) = key.filter(|_| picture == Picture::Behind) else {
+        // A tile of Compare on Developed with no edit wants the pictures
+        // of its default made, its thumbnail the camera's all the same.
+        let tile = picture == Picture::Camera;
+        let behind = match key.filter(|_| picture == Picture::Behind) {
+            Some(key) => Some(key),
+            None if tile => edited.tile_behind(frame),
+            None => None,
+        };
+        let Some(key) = behind else {
             return crate::thumbpool::Wanted {
                 develop: false,
                 picture,
@@ -965,7 +973,7 @@ impl Reducer {
             Some(_) => {
                 return crate::thumbpool::Wanted {
                     develop: false,
-                    picture: Picture::Unmade,
+                    picture: if tile { picture } else { Picture::Unmade },
                 };
             }
             None => {}
@@ -1130,8 +1138,9 @@ impl Reducer {
     /// pictures are kept, or its edit was reset), so its cell asks
     /// again. The frame's edit is read from its sidecar as the window
     /// reads it, the line of the frame's version; the open frame, a
-    /// frame with no edit and one whose pictures are kept already are
-    /// left alone.
+    /// frame with no edit (but a tile of Compare on Developed, made at
+    /// the edit the one-frame view opens it with) and one whose pictures
+    /// are kept already are left alone.
     pub fn make(&self, edited: &Edited, frame: &Key) -> Result<bool, Why> {
         let mut key = None;
         let mut made = self.make_under(edited, frame, &mut key);
@@ -1233,19 +1242,25 @@ impl Reducer {
         if !edited.cache_on() {
             return Err(Why::NoCache);
         }
-        let Shows::Edit(held) = edited.shows(frame) else {
+        let Shows::Edit(held) = edited.shows_tile(frame) else {
             return Err(Why::NotWanted);
         };
         *tried = Some(held);
         let path = frame.path.as_path();
         let name = frame.said();
         let hash = greycard_library::hash_file(path).map_err(|e| Why::Unread(e.to_string()))?;
-        let (mut sidecar, trouble) = greycard_edit_io::on_disk::read_sidecar_said(
-            path,
-            greycard_edit_io::on_disk::Lift::Read,
-        );
-        if let Some(t) = trouble {
-            return Err(Why::Unread(format!("its sidecar: {t:?}")));
+        // A tile of Compare on Developed the window holds as no edit: its
+        // sidecar read as the one-frame view opens it, and made at that
+        // view's edit. A held tile is any held frame.
+        let tile = edited.tile_fresh(frame).filter(|_| !edited.holds(frame));
+        let (mut sidecar, trouble) =
+            crate::edited_pictures::read_line(frame, tile.unwrap_or_default());
+        // A tile's default starts from no sidecar at all, as its open
+        // would; an edited frame's sidecar missing is a read that failed.
+        match trouble {
+            Some(greycard_edit_io::on_disk::Trouble::Missing) if tile.is_some() => {}
+            Some(t) => return Err(Why::Unread(format!("its sidecar: {t:?}"))),
+            None => {}
         }
         // The frame's own line: a version gone from the sidecar since
         // the frame was listed (deleted, or taken out by a join) has no
@@ -1268,8 +1283,13 @@ impl Reducer {
         // that is what is made.
         let iso = edited.iso_of(frame);
         let key = edited.key_of(path, line.current());
-        if key != held {
-            if !crate::edited_pictures::is_edited(path, line.current(), iso) {
+        let edited_line = crate::edited_pictures::is_edited(path, line.current(), iso);
+        if key != held && !edited_line && tile.is_some() {
+            // A tile with no edit, its default's key moved since it was
+            // asked (a lens database read meanwhile): made under the new.
+            *tried = Some(key);
+        } else if key != held {
+            if !edited_line {
                 tracing::info!("the edit's pictures of {name}: its edit was reset; the camera's");
                 edited.reset(frame, Some(&hash));
                 return Ok(true);
@@ -1343,7 +1363,7 @@ impl Reducer {
         // meanwhile keeps this picture all the same, its key read from
         // its sidecar: the open frame's develop makes its own in its
         // place when it lands.
-        if edited.shows(frame) != Shows::Edit(key) {
+        if edited.shows_tile(frame) != Shows::Edit(key) {
             return Err(Why::Stale);
         }
         let finish = crate::edited_pictures::Finish {
@@ -1836,6 +1856,161 @@ mod tests {
             Err(Why::NotWanted) | Err(Why::Failed(_))
         ));
         assert_eq!(edited.shows(&version), Shows::Camera);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame with no edit, shown as a tile of Compare on Developed, is
+    /// made at the edit the one-frame view opens it with and kept under
+    /// that edit's key, the key the one-frame view's own pictures are
+    /// kept under; its thumbnail stays the camera's, nothing is written
+    /// beside it, and once it is a tile no longer nothing is wanted. An
+    /// edited tile shows its own edit as before.
+    #[test]
+    fn a_tile_with_no_edit_is_made_at_the_edit_it_opens_with() {
+        let dir = scratch("tile");
+        let (edited_frame, edited) = frame(&dir, "edited.png", &Edit::for_picture(), None);
+        let path = dir.join("plain.png");
+        std::fs::copy(&edited_frame.path, &path).unwrap();
+        let plain = Key::file(&path);
+        edited.note_all([(plain.clone(), false, None, None)]);
+        let reducer = Reducer::new();
+        assert!(!reducer.wanted(&edited, &plain).develop, "not a tile");
+        let fresh = greycard_edit_io::on_disk::Fresh::default();
+        edited.set_tiles([(plain.clone(), fresh)]);
+        // What the window's open reads for it.
+        let opens = greycard_library::held::from_nothing(
+            &path,
+            fresh,
+            greycard_edit_io::on_disk::Lift::Read,
+        )
+        .sidecar
+        .line
+        .current()
+        .clone();
+        let key = edited.key_of(&path, &opens);
+        assert_eq!(edited.shows(&plain), Shows::Camera);
+        assert_eq!(edited.shows_tile(&plain), Shows::Edit(key));
+        let wanted = reducer.wanted(&edited, &plain);
+        assert!(wanted.develop);
+        assert_eq!(wanted.picture, Picture::Camera, "its thumbnail's");
+        assert!(matches!(reducer.make(&edited, &plain), Ok(true)));
+        let hash = greycard_library::hash_file(&path).unwrap();
+        assert!(edited.all_kept(&hash, key), "made under the open's key");
+        assert!(
+            edited
+                .lookup(&hash, crate::edited_pictures::BIG, Shows::Edit(key))
+                .is_some(),
+            "found by the tile"
+        );
+        assert!(!reducer.wanted(&edited, &plain).develop, "kept");
+        assert_eq!(edited.picture(&plain), (Picture::Camera, None));
+        assert!(!edited.holds(&plain), "not held as edited");
+        let beside: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("plain"))
+            .collect();
+        assert_eq!(beside, ["plain.png"], "nothing written beside it");
+        // An edited tile: its own edit's key, as before.
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 1.0;
+        greycard_edit::Sidecar {
+            line: greycard_edit::Line::of(bright.clone(), 0).unwrap(),
+            ..Default::default()
+        }
+        .save(&edited_frame.path)
+        .unwrap();
+        edited.note(&edited_frame, true, None, None);
+        edited.set_tiles([(plain.clone(), fresh), (edited_frame.clone(), fresh)]);
+        let own = edited.key_of(&edited_frame.path, &bright);
+        assert_eq!(edited.shows_tile(&edited_frame), Shows::Edit(own));
+        assert_eq!(edited.shows(&edited_frame), Shows::Edit(own));
+        // No longer a tile.
+        edited.set_tiles([]);
+        assert_eq!(edited.shows_tile(&plain), Shows::Camera);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A held tile whose sidecar was reset to the default, or deleted,
+    /// before the window read it again: as any held frame, reset to the
+    /// camera's, or failed as unread; never made at its default here.
+    #[test]
+    fn a_held_tile_reset_or_deleted_on_disk_is_as_any_held_frame() {
+        let dir = scratch("held-tile");
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 1.0;
+        let (frame, edited) = frame(&dir, "held.png", &bright, None);
+        let fresh = greycard_edit_io::on_disk::Fresh::default();
+        edited.set_tiles([(frame.clone(), fresh)]);
+        let key = edited.key_of(&frame.path, &bright);
+        assert_eq!(edited.shows_tile(&frame), Shows::Edit(key));
+        // Reset on disk under the window.
+        greycard_edit::Sidecar {
+            line: greycard_edit::Line::of(Edit::for_picture(), 0).unwrap(),
+            ..Default::default()
+        }
+        .save(&frame.path)
+        .unwrap();
+        edited.settle_key(&frame, "stale", key, None);
+        let reducer = Reducer::new();
+        assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
+        assert!(!edited.holds(&frame), "reset to the camera's");
+        // Deleted on disk under the window.
+        edited.note(&frame, true, None, Some(key));
+        edited.settle_key(&frame, "stale", key, None);
+        for p in std::fs::read_dir(&dir).unwrap() {
+            let p = p.unwrap().path();
+            if p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("held.png.")
+            {
+                std::fs::remove_file(p).unwrap();
+            }
+        }
+        assert!(matches!(reducer.make(&edited, &frame), Err(Why::Unread(_))));
+        assert!(edited.holds(&frame), "still held");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A raw tile with no edit is keyed at the edit its open starts with
+    /// by the window's settings: the lens section as `Fresh` says.
+    #[test]
+    fn a_raw_tile_with_no_edit_takes_the_window_s_fresh() {
+        let dir = scratch("raw-tile");
+        let path = dir.join("raw.dng");
+        crate::testing::linear_dng(&path, 64, 48, "Test", "Cam");
+        let cache: crate::worker::ThumbCache =
+            Arc::new(Mutex::new(Some(greycard_library::thumbs::Thumbs::at(
+                dir.join("thumbs"),
+                greycard_library::thumbs::DEFAULT_CAP,
+            ))));
+        let edited = Edited::new(cache);
+        let raw = Key::file(&path);
+        let opens = |fresh| {
+            greycard_library::held::from_nothing(
+                &path,
+                fresh,
+                greycard_edit_io::on_disk::Lift::Read,
+            )
+            .sidecar
+            .line
+            .current()
+            .clone()
+        };
+        for lens in [true, false] {
+            let fresh = greycard_edit_io::on_disk::Fresh { lens };
+            edited.set_tiles([(raw.clone(), fresh)]);
+            let key = edited.key_of(&path, &opens(fresh));
+            assert_eq!(edited.shows_tile(&raw), Shows::Edit(key), "lens {lens}");
+        }
+        let on = greycard_edit_io::on_disk::Fresh { lens: true };
+        let off = greycard_edit_io::on_disk::Fresh { lens: false };
+        assert_ne!(
+            edited.key_of(&path, &opens(on)),
+            edited.key_of(&path, &opens(off)),
+            "the two starts key apart"
+        );
         crate::testing::remove_dir_retry(&dir);
     }
 

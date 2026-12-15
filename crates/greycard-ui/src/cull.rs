@@ -1060,11 +1060,13 @@ pub fn fetch(
         return;
     }
     // A frame with an edit stands in for its develop, or is compared
-    // with its versions, on the picture of its edit at the view's size;
-    // 1:1 is the camera's JPEG all the same, for focus.
+    // with its versions, on the picture of its edit at the view's size,
+    // and a tile of Compare on Developed with none on that of the edit
+    // the one-frame view opens it with; 1:1 is the camera's JPEG all
+    // the same, for focus.
     if want.size > 0
         && let Some(edited) = edited
-        && let shows @ crate::edited_pictures::Shows::Edit(_) = edited.shows(&want.frame())
+        && let shows @ crate::edited_pictures::Shows::Edit(_) = edited.shows_tile(&want.frame())
         && let Ok(hash) = greycard_library::hash_file(&want.path)
         && let Some(thumb) = edited.lookup(&hash, crate::edited_pictures::BIG, shows)
     {

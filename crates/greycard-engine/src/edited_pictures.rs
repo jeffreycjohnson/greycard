@@ -323,6 +323,12 @@ pub struct Edited {
     /// not known here counts as not kept, and the reduced develop notes
     /// it again without a decode where its map is still not made.
     undepthed: Mutex<HashMap<(String, u64), DepthWait>>,
+    /// The frames a view shows developed whether or not they hold an
+    /// edit (Compare on Developed's tiles), each with what a raw with no
+    /// sidecar starts with by the window's settings: one with no edit
+    /// shows the pictures of the edit the one-frame view opens it with
+    /// ([`Edited::shows_tile`]), its thumbnail the camera's all the same.
+    tiles: Mutex<HashMap<Key, greycard_edit_io::on_disk::Fresh>>,
 }
 
 /// What the reduced develop's pictures wait on when they are made
@@ -568,6 +574,7 @@ impl Edited {
             dirs: Mutex::new(None),
             made_under: Mutex::new(String::new()),
             undepthed: Mutex::new(HashMap::new()),
+            tiles: Mutex::new(HashMap::new()),
         };
         *this.made_under.lock().expect("made under") = this.under_now();
         // The index makes its keys with the same name.
@@ -1064,6 +1071,59 @@ impl Edited {
         }
     }
 
+    /// The frames a view shows developed, with or without an edit, in
+    /// place of those it showed: Compare on Developed's tiles, or none.
+    pub fn set_tiles(
+        &self,
+        tiles: impl IntoIterator<Item = (Key, greycard_edit_io::on_disk::Fresh)>,
+    ) {
+        *self.tiles.lock().expect("developed tiles") = tiles.into_iter().collect();
+    }
+
+    /// What a raw with no sidecar starts with, for a frame shown
+    /// developed with or without an edit ([`Edited::set_tiles`]); none
+    /// for any other.
+    pub fn tile_fresh(&self, frame: &Key) -> Option<greycard_edit_io::on_disk::Fresh> {
+        self.tiles
+            .lock()
+            .expect("developed tiles")
+            .get(frame)
+            .copied()
+    }
+
+    /// What `frame` shows where it is shown developed whether or not it
+    /// holds an edit (a tile of Compare on Developed): what it
+    /// [`shows`](Edited::shows), and for a frame with no edit the
+    /// pictures of the edit the one-frame view opens it with
+    /// ([`opening_edit`]), under that edit's key, the camera's until they
+    /// are kept. Its sidecar read here, so off the window's thread; a
+    /// frame not shown so is [`Edited::shows`]'s.
+    pub fn shows_tile(&self, frame: &Key) -> Shows {
+        let shows = self.shows(frame);
+        match (shows, self.tile_fresh(frame)) {
+            (Shows::Camera, Some(fresh)) => opening_edit(frame, fresh)
+                .map_or(Shows::Camera, |(edit, _)| {
+                    Shows::Edit(self.key_of(&frame.path, &edit))
+                }),
+            _ => shows,
+        }
+    }
+
+    /// The key of the pictures a tile with no edit wants made, when they
+    /// are not all kept: a frame shown developed with or without an edit
+    /// ([`Edited::shows_tile`]) that holds none, with a cache to keep
+    /// them in. None for any other frame, whose thumbnail says.
+    pub fn tile_behind(&self, frame: &Key) -> Option<u64> {
+        if !self.cache_on() || self.holds(frame) || self.tile_fresh(frame).is_none() {
+            return None;
+        }
+        let Shows::Edit(key) = self.shows_tile(frame) else {
+            return None;
+        };
+        let hash = greycard_library::hash_file(&frame.path).ok()?;
+        (!self.all_kept(&hash, key)).then_some(key)
+    }
+
     /// What a frame whose file and sidecar are out of reach shows: the
     /// pictures of the key found when one was, else of the key its row
     /// gave, else the edit's picture kept last for its content, when the
@@ -1543,6 +1603,38 @@ fn read_key(frame: &Key, iso: Iso, key_of: impl Fn(&Edit) -> u64) -> Read {
         return Read::Default;
     }
     Read::Key(key_of(line.current()))
+}
+
+/// The edit the one-frame view opens `frame` with, and its turn: its
+/// line as the window reads its sidecar (`greycard_edit_io::on_disk`'s
+/// load, the XMP beside it included and its lift taken), a raw with no
+/// sidecar starting as `fresh` says, the window's settings. Nothing is
+/// written: a frame only shown keeps no sidecar. None when there is a
+/// sidecar and it cannot be read, or it holds no such version.
+pub fn opening_edit(frame: &Key, fresh: greycard_edit_io::on_disk::Fresh) -> Option<(Edit, u8)> {
+    let (sidecar, trouble) = read_line(frame, fresh);
+    if let Some(greycard_edit_io::on_disk::Trouble::Unreadable(_)) = trouble {
+        return None;
+    }
+    let line = sidecar.line(frame.version())?;
+    Some((line.current().clone(), sidecar.turn))
+}
+
+/// `frame`'s sidecar as the window reads it, a raw with none starting as
+/// `fresh` says: what the reduced develop and [`opening_edit`] read.
+pub fn read_line(
+    frame: &Key,
+    fresh: greycard_edit_io::on_disk::Fresh,
+) -> (
+    greycard_edit::Sidecar,
+    Option<greycard_edit_io::on_disk::Trouble>,
+) {
+    greycard_edit_io::on_disk::read_edit_fresh(
+        &frame.path,
+        fresh,
+        greycard_edit_io::on_disk::frame_shape,
+        greycard_edit_io::on_disk::Lift::Read,
+    )
 }
 
 /// Whether `edit` is an edit of the frame at `path`, by the rule the

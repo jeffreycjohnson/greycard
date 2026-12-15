@@ -1902,6 +1902,14 @@ pub(crate) fn near_shown(st: &mut State, worker: &Worker, first: usize, last: us
 /// the strip or the grid has said what it shows: until then the worker
 /// makes every thumbnail, the frames shown first, rather than none.
 pub(crate) fn send_near(st: &State, worker: &Worker) {
+    // Compare on Developed's tiles, with what a frame with no edit
+    // opens with: the reducer makes those at the one-frame view's edit.
+    let fresh = st.window.fresh();
+    worker.edited().set_tiles(
+        crate::panel::cull::developed_tiles(st)
+            .into_iter()
+            .filter_map(|c| Some((st.key_of(c)?, fresh))),
+    );
     if let Some(cells) = near_cells(st) {
         worker.near_thumbnails(cells);
     }

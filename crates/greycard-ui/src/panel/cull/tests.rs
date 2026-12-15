@@ -1197,6 +1197,113 @@ fn a_tile_s_edit_kept_anew_is_asked_for_again() {
     );
 }
 
+/// Compare on Developed's tile of a frame never edited: the reducer
+/// makes its picture at the edit the one-frame view opens it with, under
+/// that edit's key, so the two share what is kept; nothing is written
+/// beside it, and its thumbnail stays the camera's. An edited tile shows
+/// its own edit as before, and once Compare is left no tile is told.
+#[test]
+fn a_never_edited_tile_is_made_at_the_one_frame_view_s_edit() {
+    use crate::edited_pictures::{BIG, Picture, Shows};
+    use std::time::{Duration, Instant};
+    let dir = crate::testing::scratch_dir("never-edited-tile");
+    let files: Vec<PathBuf> = ["a.png", "b.png", "c.png"]
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            image::RgbImage::from_fn(300, 200, |x, y| {
+                image::Rgb([(30 + x / 6) as u8, (40 + y / 5) as u8, 50])
+            })
+            .save(&path)
+            .unwrap();
+            path
+        })
+        .collect();
+    let app = window(3);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let worker = Rc::new(Worker::new(move |o| {
+        let _ = tx.lock().unwrap().send(o);
+    }));
+    worker.set_thumb_cache(Some(
+        greycard_library::thumbs::Thumbs::at(
+            dir.join("thumbs"),
+            greycard_library::thumbs::DEFAULT_CAP,
+        )
+        .with_previews(BIG, greycard_library::thumbs::DEFAULT_PREVIEW_CAP),
+    ));
+    let state = crate::testing::state_with(&app, files.clone(), worker.clone());
+    crate::WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+    let edited = worker.edited();
+    let (tile, frame, pinned, opens) = {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        // Each held as the one-frame view's read holds it, never edited.
+        for i in 0..files.len() {
+            st.sidecars[i] = crate::rows::from_disk_knowing(
+                &files[i],
+                st.window.sidecars(),
+                st.window.fresh(),
+                crate::rows::Ask::NOTHING,
+            )
+            .sidecar;
+        }
+        // Open in the editor as its own read holds it: the panel's edit
+        // is its line's, so leaving the editor saves nothing of it.
+        let open = st.sidecars[0].current().clone();
+        show_edit(&st, &open, &app, None);
+        st.develop.edit = open;
+        st.current = Some(0);
+        st.culling.show_developed = true;
+        crate::panel::browser::rebuild_browser(&mut st, &app);
+        crate::edited::note_list(&st, &worker);
+        enter_cull(&mut st, &app, 2);
+        let tile = *developed_tiles(&st)
+            .iter()
+            .find(|&&t| t != 0)
+            .expect("a tile beside");
+        let opens = st.line(tile).unwrap().current().clone();
+        (tile, st.key_of(tile).unwrap(), st.key_of(0).unwrap(), opens)
+    };
+    assert!(!crate::edited::held_edited(&state.borrow(), tile));
+    let hash = greycard_library::hash_file(&frame.path).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let key = loop {
+        if let Shows::Edit(key) = edited.shows_tile(&frame)
+            && edited.lookup(&hash, BIG, Shows::Edit(key)).is_some()
+        {
+            break key;
+        }
+        assert!(Instant::now() < deadline, "waiting for the tile's picture");
+        let _ = rx.recv_timeout(Duration::from_millis(100));
+    };
+    assert_eq!(
+        key,
+        edited.key_of(&frame.path, &opens),
+        "the one-frame view's"
+    );
+    assert_eq!(edited.picture(&frame).0, Picture::Camera, "its thumbnail's");
+    let mut beside: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "thumbs")
+        .collect();
+    beside.sort();
+    assert_eq!(beside, ["a.png", "b.png", "c.png"], "nothing written");
+    // An edited tile: its own edit's pictures.
+    assert!(edited.note(&pinned, true, None, None));
+    edited.settle_key(&pinned, "ab", 5, None);
+    assert_eq!(edited.shows_tile(&pinned), Shows::Edit(5));
+    // Out of Compare: no tile told.
+    {
+        let mut st = state.borrow_mut();
+        leave_cull(&mut st, &app, &worker, None);
+    }
+    assert_eq!(edited.shows_tile(&frame), Shows::Camera);
+    crate::WORKER.with(|w| *w.borrow_mut() = None);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// The loupe's want of the frame on screen is marked so, and so never
 /// waits at the gate on the buffers a file's length, and so are its two
 /// neighbors', the next an arrow shows; farther reads ahead are not.
