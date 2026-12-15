@@ -738,6 +738,11 @@ menu lists only the methods made for it:
 - **markesteijn-3**, the default, makes three passes and keeps the
   most detail.
 - **markesteijn-1** makes one pass and takes about half the time.
+- **mimizan** separates brightness and color as signals instead of
+  filling in missing colors, using a model it fits to each frame. It
+  runs on the processor only and takes much longer than the others,
+  so opening an X-Trans frame with it chosen is slow. Earlier
+  versions of greycard open a frame that uses it read-only.
 - **bilinear** is the softest.
 
 A method made for the other kind of sensor, carried by a preset, a

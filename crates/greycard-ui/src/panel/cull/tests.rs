@@ -983,7 +983,10 @@ fn leaving_culling_onto_an_x_trans_frame_shows_its_own_menu() {
     assert_eq!(st.open_mosaic(), OpenMosaic::Known(Mosaic::XTrans));
     assert_eq!(app.get_demosaic(), "markesteijn-3");
     let names: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
-    assert_eq!(names, ["markesteijn-3", "markesteijn-1", "bilinear"]);
+    assert_eq!(
+        names,
+        ["markesteijn-3", "markesteijn-1", "mimizan", "bilinear"]
+    );
     assert_eq!(app.get_demosaic_hint(), "");
     // A frame nothing is known of yet: the menu rests.
     st.develop.mosaics.remove(&xtrans);

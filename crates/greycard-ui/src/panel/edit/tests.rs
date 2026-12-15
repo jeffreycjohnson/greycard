@@ -928,7 +928,10 @@ fn the_demosaic_menu_follows_the_open_raw_s_mosaic() {
     let names =
         |app: &App| -> Vec<String> { app.get_demosaics().iter().map(|s| s.to_string()).collect() };
     show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::Amaze, &app);
-    assert_eq!(names(&app), ["markesteijn-3", "markesteijn-1", "bilinear"]);
+    assert_eq!(
+        names(&app),
+        ["markesteijn-3", "markesteijn-1", "mimizan", "bilinear"]
+    );
     assert_eq!(app.get_demosaic(), "markesteijn-3");
     assert_eq!(app.get_demosaic_hint(), "");
     // Opening, or another slider: the stored choice stays.

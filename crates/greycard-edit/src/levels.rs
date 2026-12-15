@@ -127,6 +127,15 @@ pub const LEVELS: &[Level] = &[
         name: "film",
         holds: |e| !e.film.is_default(),
     },
+    // 2026-12-14: the Mimizan demosaic chosen. A build at 21 reads the
+    // name as its default (`newer_loose`), develops the frame with
+    // Markesteijn on X-Trans or AMaZE+VNG4 on Bayer, and would write
+    // the default over it.
+    Level {
+        level: 22,
+        name: "Demosaic::Mimizan",
+        holds: |e| e.demosaic == crate::Demosaic::Mimizan,
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -300,6 +309,26 @@ mod tests {
         assert_eq!(write_floor([&edit]), 21);
         edit.film = Default::default();
         assert_eq!(write_floor([&edit]), VERSION);
+    }
+
+    /// The Mimizan demosaic holds level 22; every other choice holds
+    /// none, and a film beside it still 22.
+    #[test]
+    fn the_mimizan_demosaic_holds_level_22() {
+        let mut edit = Edit::default();
+        for d in crate::Demosaic::ALL {
+            edit.demosaic = *d;
+            let want = if *d == crate::Demosaic::Mimizan {
+                22
+            } else {
+                VERSION
+            };
+            assert_eq!(write_floor([&edit]), want, "{d:?}");
+        }
+        edit.demosaic = crate::Demosaic::Mimizan;
+        edit.film.enabled = true;
+        assert_eq!(write_floor([&edit]), 22);
+        assert_eq!(KNOWN, 22);
     }
 
     /// An edit with a Depth shape, switched off or not, holds level 12,

@@ -22,6 +22,8 @@ half.workspace = true
 thiserror.workspace = true
 # erf for the learned highlight fill's exact GELU; std has none.
 libm.workspace = true
+# The transforms of the Mimizan demosaic's windows.
+rustfft.workspace = true
 # rawler's table of cameras, for the names a body is sold under.
 toml.workspace = true
 # LZW for the 8-bit TIFF's strips, as rawler compresses the 16-bit one's.

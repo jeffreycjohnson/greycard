@@ -66,8 +66,8 @@ pub(crate) struct DevelopArgs {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     exposure: f64,
     /// Demosaic algorithm: amaze-vng4, rcd-vng4, amaze, rcd, vng4 or
-    /// bilinear for a Bayer raw; markesteijn-3, markesteijn-1 or bilinear
-    /// for X-Trans. Left out, the raw's mosaic's default (amaze-vng4,
+    /// bilinear for a Bayer raw; markesteijn-3, markesteijn-1, mimizan or
+    /// bilinear for X-Trans. Left out, the raw's mosaic's default (amaze-vng4,
     /// markesteijn-3); one the mosaic does not take is refused
     #[arg(long)]
     demosaic: Option<DemosaicMethod>,
@@ -1725,7 +1725,7 @@ mod tests {
         assert_eq!(
             refused,
             "--demosaic amaze is not a demosaic for this raw's 6x6 (X-Trans) mosaic; \
-             it takes markesteijn-3, markesteijn-1, bilinear"
+             it takes markesteijn-3, markesteijn-1, mimizan, bilinear"
         );
         assert!(demosaic_for(&bayer, Some(DemosaicMethod::Markesteijn3)).is_err());
     }
