@@ -1528,13 +1528,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       correction's were, with captured models re-read per pixel; the
       lens gain (§165) says they are the next place to look
 
-- [ ] Local contrast, the dehaze, and the film paced as the lens blur
-      and the effects are (§922): each still runs a whole frame in
-      one submission; a band offset in each kernel, and the local
-      contrast's box kernels banded in whole tile rows
-- [ ] The first paced run of a session probes every kernel, about
-      0.3 s on a fast card (§922): seed a kernel's first cap from
-      the rates already measured, or keep rates for a device
+- [ ] The lens blur's longest submission on an integrated card is a
+      third of a second against the quarter aimed at (§922): its
+      strips mix kernels whose cost varies with the picture; a rate
+      by kernel and size did not help
 - [ ] A log of GPU submissions that names the ones over half a
       second and the unfinished ones at a loss, to say which pass a
       lost device was in (issue 434)

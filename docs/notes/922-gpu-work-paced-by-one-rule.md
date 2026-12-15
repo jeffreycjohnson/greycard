@@ -24,7 +24,16 @@ op to that with bands of one row.
 **What it costs.** Nothing once the rates are known: on an RTX 5070 Ti
 a 24 MP lens blur takes 0.17 s paced or whole, and on the integrated
 card four seconds either way, in submissions of a third of a second
-at most. The first run in a session pays for its probes, about 0.3 s
-on the fast card.
+at most.
 
-Local contrast, the dehaze, and the film still run whole.
+**The rest, and the first run.** Local contrast, the dehaze, and the
+film are paced the same way, the band a field of each op's one
+uniform; local contrast bands in whole workgroup rows. The first run
+of a session probed every kernel with its smallest piece, 0.5 s for a
+lens blur on the fast card. A kernel not yet timed now starts from
+the slowest rate the context has measured, sized to a sixteenth of
+the budget, so it passes the budget only if it costs sixteen times
+that rate a unit; the first lens blur takes 0.2 s. On the integrated
+card the lens blur's longest submission is still a third of a second
+against the quarter aimed at: its strips mix kernels whose cost
+varies with the picture.

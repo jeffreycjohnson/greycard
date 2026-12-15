@@ -50,6 +50,72 @@ pub(crate) fn rate_of(took: Duration, queued: f64) -> f64 {
     took.as_secs_f64() / queued.max(1.0)
 }
 
+/// The share of the budget a kernel's first submission is sized to
+/// when its rate is seeded ([`Seed`]) rather than measured: it runs
+/// past the budget only if the kernel's work costs over this many
+/// times the seed's a unit (a heavy pixel, the film's or the dehaze's
+/// apply, against a light one's seed), and past a 2 s watchdog only at
+/// 128 times.
+const SEED_SHARE: f64 = 16.0;
+
+/// The fewest units of a kernel's work whose rate seeds another
+/// kernel's: about a row of workgroups across a frame of 6000. A
+/// submission of less (a coarse level of a pyramid) says more of the
+/// fixed costs of a submission than of its work, and would seed every
+/// kernel after it slow.
+const SEED_FROM: f64 = 65_536.0;
+
+/// The slowest rate (seconds a unit of work) the context has measured
+/// for any paced kernel over at least [`SEED_FROM`] units: a kernel it
+/// has not timed yet starts from it instead of a probe of one row. A
+/// rate read on a submission with its fixed costs in it is slower than
+/// the work's own, so the seed errs long, toward smaller bands.
+#[derive(Default)]
+pub(crate) struct Seed(Mutex<Option<f64>>);
+
+impl Seed {
+    fn get(&self) -> Option<f64> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn saw(&self, rate: f64) {
+        let mut slowest = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *slowest = Some(slowest.map_or(rate, |s| s.max(rate)));
+    }
+}
+
+/// An untimed kernel's rate and last from the context's `seed`: the
+/// seed's rate, and a last whose double (its cap) is
+/// [`SEED_SHARE`]th of what `budget` holds at it.
+fn seeded(seed: f64, budget: Duration) -> (f64, f64) {
+    (seed, cap_for(seed, budget) / SEED_SHARE / 2.0)
+}
+
+/// A kernel's rate and last after a submission that held `units` of
+/// its work and took `took`, `scale` times what the rates said: with
+/// none `known` (a probe or a seed, each alone), its own; else scaled,
+/// where its share was at least half its cap, its last the most units
+/// it has had timed.
+fn learned(
+    known: Option<(f64, f64)>,
+    took: Duration,
+    units: f64,
+    scale: f64,
+    budget: Duration,
+) -> (f64, f64) {
+    match known {
+        None => (rate_of(took, units), units),
+        Some((rate, last)) => {
+            let cap = cap_of(Some(rate), Some(last), 0.0, budget);
+            if 2.0 * units >= cap {
+                (rate * scale, units.max(last))
+            } else {
+                (rate, last)
+            }
+        }
+    }
+}
+
 /// How a paced op's last runs were split, for the tests: its
 /// submissions, those it waited for, and the longest of them.
 #[doc(hidden)]
@@ -99,6 +165,8 @@ pub(crate) struct Paced<'a> {
     uniforms: Uniforms,
     encoder: wgpu::CommandEncoder,
     queued: Vec<f64>,
+    /// The kernels whose rate is the [`Seed`]'s, until timed.
+    seeded: Vec<bool>,
     run: PacedRun,
 }
 
@@ -128,6 +196,7 @@ impl<'a> Paced<'a> {
             uniforms: Uniforms::new(&ctx.device, label, slots.max(1)),
             encoder: ctx.encoder(label),
             queued: vec![0.0; kernels],
+            seeded: vec![false; kernels],
             run: PacedRun::default(),
         }
     }
@@ -135,6 +204,43 @@ impl<'a> Paced<'a> {
     /// The open submission's encoder, for a copy or a clear.
     pub(crate) fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
         &mut self.encoder
+    }
+
+    /// The uniform slots' binding, for a bind group whose binding 0
+    /// [`Paced::dispatch`] gives a slot of at a dynamic offset.
+    pub(crate) fn binding(&self) -> wgpu::BindingResource<'_> {
+        self.uniforms.binding()
+    }
+
+    /// A dispatch of `x` by `y` workgroups of `kernel`, `per_group`
+    /// units each, through `pipeline` and `group` (binding 0 the
+    /// [`Paced::binding`]), banded by workgroup rows: `params(first)` is
+    /// the uniform of the band from workgroup row `first`.
+    pub(crate) fn dispatch<T: bytemuck::Pod>(
+        &mut self,
+        kernel: usize,
+        (pipeline, group): (&wgpu::ComputePipeline, &wgpu::BindGroup),
+        (x, y): (u32, u32),
+        per_group: f64,
+        params: &dyn Fn(u32) -> T,
+    ) -> Result<()> {
+        if x == 0 || y == 0 {
+            return Ok(());
+        }
+        let ctx: &Context = self.ctx;
+        let queue = &ctx.queue;
+        self.rows(
+            kernel,
+            y,
+            f64::from(x) * per_group,
+            &mut |encoder, uniforms, first, count| {
+                let offset = uniforms.push(queue, &params(first));
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, group, &[offset]);
+                pass.dispatch_workgroups(x, count, 1);
+            },
+        )
     }
 
     /// The seconds the open submission is expected to take.
@@ -174,7 +280,9 @@ impl<'a> Paced<'a> {
     /// `record(encoder, uniforms, first, count)` records rows `first..
     /// first + count`. The open submission is sent and waited for
     /// before a band that would not fit it, and around a kernel's first
-    /// band on the context, one row alone, timed for the rest.
+    /// band on the context, alone and timed for the rest: as much as
+    /// [`SEED_SHARE`]th of the budget holds at the [`Seed`]'s rate, or
+    /// with no seed yet one row.
     pub(crate) fn rows(
         &mut self,
         kernel: usize,
@@ -189,8 +297,21 @@ impl<'a> Paced<'a> {
             if self.uniforms.is_full() {
                 self.flush()?;
             }
+            if self.forced == 0
+                && self.rates[kernel].is_none()
+                && let Some(seed) = self.ctx.pace_seed.get()
+            {
+                self.rates[kernel] = Some(seeded(seed, self.budget));
+                self.seeded[kernel] = true;
+            }
             let (count, alone) = if self.forced > 0 {
                 (self.forced.min(left), true)
+            } else if self.seeded[kernel] {
+                if !self.is_empty() {
+                    self.flush()?;
+                }
+                let rate = self.rates[kernel].expect("seeded");
+                (self.fit(kernel, rate, per_row, left).unwrap_or(1), true)
             } else if let Some(rate) = self.rates[kernel] {
                 match self.fit(kernel, rate, per_row, left) {
                     Some(n) => (n, false),
@@ -216,10 +337,13 @@ impl<'a> Paced<'a> {
     }
 
     /// Send the open submission, wait for it, and learn from its time:
-    /// a probe's kernel its rate, and the others' rates scaled by how
-    /// far the submission ran from what they said. A kernel's share
-    /// under half what its cap allowed says more of the fixed costs
-    /// than of its units and moves no rate (as the defringe's).
+    /// a probe's or a seeded kernel's (each alone) its rate, and the
+    /// others' rates scaled by how far the submission ran from what
+    /// they said. A kernel's share under half what its cap allowed says
+    /// more of the fixed costs than of its units and moves no rate (as
+    /// the defringe's). A kernel's last is the most units it has had
+    /// timed. A kernel's rate over [`SEED_FROM`] units or more is told
+    /// to the context's [`Seed`].
     pub(crate) fn flush(&mut self) -> Result<()> {
         if self.run.submits == 0 {
             // What was sent before the run (an earlier run's last
@@ -247,17 +371,14 @@ impl<'a> Paced<'a> {
                 if units == 0.0 {
                     continue;
                 }
-                self.rates[k] = match self.rates[k] {
-                    None => Some((rate_of(took, units), units)),
-                    Some((rate, last)) => {
-                        let cap = cap_of(Some(rate), Some(last), 0.0, self.budget);
-                        if 2.0 * units >= cap {
-                            Some((rate * scale, units))
-                        } else {
-                            Some((rate, last))
-                        }
-                    }
-                };
+                let seeded = std::mem::take(&mut self.seeded[k]);
+                let known = self.rates[k].filter(|_| !seeded);
+                self.rates[k] = Some(learned(known, took, units, scale, self.budget));
+                if units >= SEED_FROM
+                    && let Some((rate, _)) = self.rates[k]
+                {
+                    self.ctx.pace_seed.saw(rate);
+                }
             }
         }
         self.queued.fill(0.0);
@@ -291,8 +412,52 @@ impl<'a> Paced<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cap_for, cap_of, rate_of};
+    use super::{SEED_SHARE, cap_for, cap_of, learned, rate_of, seeded};
     use std::time::Duration;
+
+    /// An untimed kernel with no seed is a probe (its cap the probe's);
+    /// with a seed its first cap is the seed's share of the budget.
+    #[test]
+    fn an_untimed_kernel_starts_from_the_probe_or_the_seed() {
+        let b = Duration::from_millis(250);
+        assert_eq!(cap_of(None, None, 7.0, b), 7.0);
+        let seed = 1e-9;
+        let (rate, last) = seeded(seed, b);
+        let cap = cap_of(Some(rate), Some(last), 0.0, b);
+        assert!((cap - cap_for(seed, b) / SEED_SHARE).abs() < 1.0, "{cap}");
+        // At the seed's rate that is the share of the budget.
+        assert!((cap * seed - 0.25 / SEED_SHARE).abs() < 1e-9);
+    }
+
+    /// A small submission after a large one does not shrink the cap:
+    /// the last is the most units timed, and a share under half the
+    /// cap moves nothing.
+    #[test]
+    fn a_small_run_after_a_large_one_keeps_the_cap() {
+        let b = Duration::from_millis(250);
+        // A slow rate holds a quarter second to 2.5e7 units, under
+        // twice the last large run.
+        let (rate, big) = (1e-8, 1e8);
+        let before = cap_of(Some(rate), Some(big), 0.0, b);
+        // Under half the cap: nothing moves.
+        let after = learned(Some((rate, big)), Duration::from_millis(1), 1e3, 1.0, b);
+        assert_eq!(after, (rate, big));
+        // Over half the cap but under the last: the rate is learned,
+        // the last stays the largest.
+        let after = learned(Some((rate, big)), Duration::from_millis(200), 2e7, 1.0, b);
+        assert_eq!(after.1, big);
+        assert_eq!(cap_of(Some(after.0), Some(after.1), 0.0, b), before);
+        // And a faster rate learned later is not held to the small run.
+        let faster = learned(Some((rate, big)), Duration::from_millis(50), 2e7, 0.25, b);
+        assert_eq!(faster.1, big);
+        assert!(cap_of(Some(faster.0), Some(faster.1), 0.0, b) > 2.0 * 2e7);
+        // A probe's own rate and units.
+        let probe = learned(None, Duration::from_millis(2), 1e6, 1.0, b);
+        assert!(
+            (probe.0 - 2e-9).abs() < 1e-18 && probe.1 == 1e6,
+            "{probe:?}"
+        );
+    }
 
     /// The rate of a submission is its time over its units, and the
     /// cap is the budget at that rate, no more than twice the last.

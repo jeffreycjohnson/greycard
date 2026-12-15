@@ -10,6 +10,12 @@
 struct Params {
     size: vec2<u32>,
     grid: vec2<u32>,
+    factor: u32,
+    strength: f32,
+    min_transmission: f32,
+    // A band of the dispatch's rows (pace.rs): its first row of
+    // workgroups.
+    band: u32,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -41,7 +47,8 @@ fn taken(x: u32, y: u32) -> vec3<f32> {
 }
 
 @compute @workgroup_size(16, 16, 1)
-fn block_sums(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn block_sums(@builtin(global_invocation_id) at: vec3<u32>) {
+    let gid = vec3<u32>(at.x, at.y + 16u * p.band, at.z);
     if gid.x >= p.grid.x || gid.y >= p.grid.y {
         return;
     }
