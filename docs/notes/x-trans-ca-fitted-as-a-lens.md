@@ -181,9 +181,11 @@ on Kodak or on the frames, so it is not carried.
   diagnosis want rewriting from this section.
 
 The corrected red and blue of every X-Trans frame with CA correction
-on move, so `DEVELOP_RECIPE` goes to 9 and no kept picture shows the
-old correction. The render gate's X-Trans pictures stay within its
-tolerance, so the process is not raised.
+on move, so this is process 9, and the edited pictures' recipes go
+to 0x8011 and 0x8012 with it, as at 7: the CA is before the masks'
+tap, so a learned mask's raster of an X-Trans frame keeps its key,
+and `DEVELOP_RECIPE` is not raised. The render gate's pictures stay
+within its tolerance; the set is blessed under 9 unchanged.
 
 The tests, in `ca_xtrans.rs`:
 
