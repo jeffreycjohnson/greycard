@@ -84,7 +84,9 @@
 //!   overshoot (the difference crossing zero) does so only where it
 //!   crosses by at least that much: a real shift carries it across by
 //!   about as much as green changes, and halving those left a fringe on
-//!   each flank of an edge.
+//!   each flank of an edge. Both fade over a ramp from that change to
+//!   twice it rather than switch, so a last-bit difference in their
+//!   inputs moves a sample by about as much, not by the change.
 //! - **The color-shift avoidance** gathers its factors on a grid of 3x3
 //!   cells, the X-Trans counterpart of the reference's 2x2 (every 3x3
 //!   holds red and blue), each cell's factor the mean of its sites',
@@ -988,7 +990,6 @@ impl Site<'_> {
         let i = self.y * width + self.x;
         let g0 = green[i];
         let cur = samples[i];
-        let old = g0 - cur;
         // Near an edge some of the tile's read's sites are past it: the
         // sites inside are read anew, exact on a plane where they span
         // one; where they do not, the tile's read's sites inside, their
@@ -1030,12 +1031,7 @@ impl Site<'_> {
         // are the reference's, however noisy it is.
         let change = (change / weight.max(1e-12) - floor.at(g0)).max(0.0);
         let rbint = g0 - int;
-        let mut value = cur;
-        if (rbint - cur).abs() < 0.25 * (rbint + cur) {
-            if takes(old, int, change) {
-                value = rbint;
-            }
-        } else {
+        if (rbint - cur).abs() >= 0.25 * (rbint + cur) {
             // Weight by how far green at the shifted points is from
             // green here.
             let (mut num, mut den) = (0.0f32, 0.0f32);
@@ -1045,33 +1041,64 @@ impl Site<'_> {
                 den += p;
             }
             int = num / den;
-            if takes(old, int, change) {
-                value = g0 - int;
-            }
         }
-        if overshoots(old, int, change) {
-            value = g0 - 0.5 * (old + int);
-        }
-        value
+        guarded(g0, cur, int, change)
     }
 }
 
-/// Whether the resample takes a correction from the color difference
-/// `old` to `int`: where it lessens the difference, as the reference
-/// does, or grows it by less than `change`, how much green changes
-/// between the site and the shifted points.
-fn takes(old: f32, int: f32, change: f32) -> bool {
-    old.abs() > int.abs() || int.abs() - old.abs() < change
+/// The value at a site of green `g0` and value `cur` after a
+/// correction to the color difference `int`, through the guards:
+/// [`taken`] of the way to it, then [`desaturated`] of the way to the
+/// mean of the two differences.
+fn guarded(g0: f32, cur: f32, int: f32, change: f32) -> f32 {
+    let old = g0 - cur;
+    let value = toward(cur, g0 - int, taken(old, int, change));
+    toward(value, g0 - 0.5 * (old + int), desaturated(old, int, change))
 }
 
-/// Whether the correction from `old` to `int` overshot, and the
-/// resample desaturates instead (the mean of the two): where the
-/// difference changes sign, as the reference has it, by at least
-/// `change`. A real shift moves the difference across zero by as much
-/// as green moves there; the reference's guard halves those, and left
-/// a fringe on each flank of an edge.
-fn overshoots(old: f32, int: f32, change: f32) -> bool {
-    old * int < 0.0 && int.abs() >= change
+/// How much of a correction from the color difference `old` to `int`
+/// the resample takes: all where it lessens the difference, as the
+/// reference does, or grows it by less than `change`, how much green
+/// changes between the site and the shifted points; none where it grows
+/// it by `2 change` or more; in between, a ramp. A hard switch at
+/// `change` jumped by `change` as the decision flipped on the last bit
+/// of its operands (on one GPU against the reference) or between
+/// neighbors alike; the ramp is continuous. At `change` zero it is the
+/// reference's switch, which jumps by nothing there.
+fn taken(old: f32, int: f32, change: f32) -> f32 {
+    let grows = int.abs() - old.abs();
+    if grows < change {
+        1.0
+    } else {
+        ((2.0 * change - grows) / change.max(1e-12)).clamp(0.0, 1.0)
+    }
+}
+
+/// How far the resample desaturates (the mean of `old` and `int` in
+/// the correction's place) where the correction overshot: none where
+/// the difference does not change sign, as the reference has it, or
+/// crosses zero by no more than `change` (a real shift moves the
+/// difference across zero by as much as green moves there; the
+/// reference halves those, and left a fringe on each flank of an
+/// edge); all from `2 change`, a ramp between, as [`taken`]'s.
+fn desaturated(old: f32, int: f32, change: f32) -> f32 {
+    if old * int >= 0.0 {
+        0.0
+    } else {
+        ((int.abs() - change) / change.max(1e-12)).clamp(0.0, 1.0)
+    }
+}
+
+/// `from` moved `share` of the way to `to`: each of them exactly at the
+/// ends, so where a ramp is not on the value is the switch's.
+fn toward(from: f32, to: f32, share: f32) -> f32 {
+    if share >= 1.0 {
+        to
+    } else if share <= 0.0 {
+        from
+    } else {
+        from + share * (to - from)
+    }
 }
 
 /// Keep the local average of each of red and blue what it was: the
@@ -1224,13 +1251,15 @@ mod tests {
     /// refuses it.
     #[test]
     fn a_correction_is_taken_where_green_changes_as_much() {
-        assert!(takes(0.10, 0.04, 0.0));
-        assert!(takes(-0.10, 0.04, 0.0));
-        assert!(!takes(0.04, 0.10, 0.0));
-        assert!(!takes(0.04, 0.10, 0.05));
-        assert!(takes(0.04, 0.10, 0.07));
-        assert!(takes(0.04, -0.10, 0.07));
-        assert!(!takes(0.04, 0.04, 0.0));
+        assert_eq!(taken(0.10, 0.04, 0.0), 1.0);
+        assert_eq!(taken(-0.10, 0.04, 0.0), 1.0);
+        assert_eq!(taken(0.04, 0.10, 0.0), 0.0);
+        assert_eq!(taken(0.04, 0.10, 0.02), 0.0);
+        assert_eq!(taken(0.04, 0.10, 0.07), 1.0);
+        assert_eq!(taken(0.04, -0.10, 0.07), 1.0);
+        assert_eq!(taken(0.04, 0.04, 0.0), 0.0);
+        // Grown by 0.06 against a change of 0.05: on the ramp.
+        assert!((taken(0.04, 0.10, 0.05) - 0.8).abs() < 1e-5);
     }
 
     /// An overshoot is desaturated where the difference crosses zero by
@@ -1238,11 +1267,56 @@ mod tests {
     /// on flat green; one that crosses by less is the shift's, kept.
     #[test]
     fn an_overshoot_smaller_than_green_s_change_is_kept() {
-        assert!(overshoots(0.10, -0.04, 0.0));
-        assert!(overshoots(-0.10, 0.04, 0.04));
-        assert!(!overshoots(0.10, -0.04, 0.05));
-        assert!(!overshoots(0.10, 0.04, 0.0));
-        assert!(!overshoots(0.0, -0.04, 0.0));
+        assert_eq!(desaturated(0.10, -0.04, 0.0), 1.0);
+        assert_eq!(desaturated(-0.10, 0.04, 0.02), 1.0);
+        assert_eq!(desaturated(0.10, -0.04, 0.05), 0.0);
+        assert_eq!(desaturated(0.10, -0.04, 0.04), 0.0);
+        assert_eq!(desaturated(0.10, 0.04, 0.0), 0.0);
+        assert_eq!(desaturated(0.0, -0.04, 0.0), 0.0);
+        // Crossed by 0.04 against a change of 0.03: on the ramp.
+        assert!((desaturated(-0.10, 0.04, 0.03) - 1.0 / 3.0).abs() < 1e-5);
+    }
+
+    /// The guards are continuous in green's change: a nudge of 1e-6 to
+    /// it moves no value by more than a few times that, at their
+    /// thresholds (a correction growing the difference by exactly the
+    /// change, one crossing zero by exactly it) and off them. A switch
+    /// there jumped by the change, at least 5e-3 here, as one GPU's
+    /// last bits flipped it against the reference's. The ramp's slope
+    /// grows with the old difference over the change, so the bound is
+    /// taken with that.
+    #[test]
+    fn a_last_bit_of_green_s_change_moves_no_value_by_a_step() {
+        let g0 = 0.5f32;
+        let mut cases = Vec::new();
+        for i in 0..=20 {
+            let old = -0.2 + 0.02 * i as f32;
+            for c in [0.005f32, 0.01, 0.03, 0.1] {
+                // On the take's threshold, both ways round.
+                cases.push((old, old.signum() * (old.abs() + c), c));
+                // On the desaturation's, and at twice it.
+                cases.push((old, -old.signum() * c, c));
+                cases.push((old, -old.signum() * 2.0 * c, c));
+                // And a spread off them.
+                for j in 0..=20 {
+                    cases.push((old, -0.2 + 0.02 * j as f32, c));
+                }
+            }
+        }
+        let nudge = 1e-6f32;
+        let mut worst = 0f32;
+        for (old, int, c) in cases {
+            let cur = g0 - old;
+            let a = guarded(g0, cur, int, c);
+            let b = guarded(g0, cur, int, c + nudge);
+            let bound = nudge * (4.0 + old.abs() / c) + 1e-6;
+            assert!(
+                (a - b).abs() <= bound,
+                "old {old} int {int} change {c}: {a} to {b}"
+            );
+            worst = worst.max((a - b).abs());
+        }
+        assert!(worst < 5e-5, "{worst}");
     }
 
     /// Votes on a 6000x4000 frame's tiles from a lens's shift, a

@@ -87,6 +87,15 @@ each flank of an edge. The overshoot is now desaturated only where it
 crosses by at least `change` (`overshoots`). On flat green that is
 every crossing, as before.
 
+Both guards fade over a ramp from `change` to twice it rather than
+switch at `change`: a switch there jumps by `change`, so a last-bit
+difference in `change` flipped it, on one GPU at 177 of 301,056
+samples of a test mosaic against the CPU's, and between neighbors
+alike on a frame. A correction that grows the difference by `change`
+to twice it is taken in part, and an overshoot that crosses zero by
+that much desaturated in part; at `change` zero both are the
+reference's switches.
+
 ## The lens's shift
 
 The reference fits each color and direction on its own: a polynomial
