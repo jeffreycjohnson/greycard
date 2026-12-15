@@ -1294,6 +1294,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       share at once (issue 615)
 - [ ] "isn't reachable" is said of a root whose pass was only set
       aside as slow; it wants words of its own (issue 615)
+- [ ] After a pick on a share (issues 615, 648): a picture file
+      (TIFF, JPEG, HEIF) still keeps the picture before, as its local
+      preview is not asked; an offline frame's open starts no
+      stand-in; the Navigator keeps its last image while the view is
+      empty; the strip's thumbnail is not used as a stand-in; a
+      hidden row waits empty though its picture is held
 - [ ] A sidecar deleted by hand on a share, of a frame the index
       has one on record for, is refused until a pass clears the
       row, a marks-only frame now among them; a pass takes a
