@@ -142,6 +142,21 @@ impl Floor {
         }
     }
 
+    /// The floor for `samples`, an X-Trans mosaic: from its `noise` where
+    /// that is known, else measured ([`Floor::measure`]).
+    pub fn of(
+        noise: Option<&NoiseModel>,
+        samples: &[f32],
+        width: usize,
+        height: usize,
+        pattern: &CfaPattern,
+    ) -> Self {
+        noise.map_or_else(
+            || Self::measure(samples, width, height, pattern),
+            Self::of_noise,
+        )
+    }
+
     /// The floor for `samples`, an X-Trans mosaic, from the noise
     /// measured on it ([`estimate_noise`]); zero where it measures none.
     pub fn measure(samples: &[f32], width: usize, height: usize, pattern: &CfaPattern) -> Self {
@@ -170,13 +185,28 @@ pub fn correct_ca(
 }
 
 /// [`correct_ca`], with the fit that made the correction, as
-/// [`super::ca::fit_ca`] has it for Bayer.
+/// [`super::ca::fit_ca`] has it for Bayer. The guards' floor is
+/// measured on `samples`.
 pub fn fit_ca(
     samples: &[f32],
     width: usize,
     height: usize,
     pattern: &CfaPattern,
     options: &CaOptions,
+) -> Result<(Vec<f32>, CaFit)> {
+    fit_ca_knowing(samples, width, height, pattern, options, None)
+}
+
+/// [`fit_ca`] on a mosaic whose `noise` is known, in its own units
+/// (the prepare's, `Prepared::noise_model`): the guards' floor is
+/// taken from it rather than measured again. With none, measured.
+pub fn fit_ca_knowing(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    options: &CaOptions,
+    noise: Option<&NoiseModel>,
 ) -> Result<(Vec<f32>, CaFit)> {
     check(samples, width, height, pattern)?;
     let mut current = samples.to_vec();
@@ -187,7 +217,7 @@ pub fn fit_ca(
     let table = interpolation(pattern);
     let reads = Reads::new(pattern);
     let bayer = CfaPattern::rggb();
-    fit.floor = Floor::measure(samples, width, height, pattern);
+    fit.floor = Floor::of(noise, samples, width, height, pattern);
     for it in 0..options.iterations.max(1) {
         let (green, standin) = planes(&current, width, height, pattern, &table);
         let votes = measure_votes(&standin, width, height, &bayer)?;
@@ -1806,6 +1836,33 @@ mod tests {
             2 * floored > bare,
             "{floored} sites widen with the floor, {bare} without"
         );
+    }
+
+    /// A fit told the frame's noise takes its floor from it, and the
+    /// noise it would have measured gives the fit that measures it, to
+    /// the bit: what the develop hands it is that noise, measured once.
+    #[test]
+    fn a_known_noise_is_the_floor_and_measuring_it_agrees() {
+        let (w, h) = (400, 320);
+        let p = CfaPattern::xtrans();
+        let (_, shifted) = aberrated(w, h, &p, 0.005, -0.004);
+        let mosaic = noisy(&shifted, 0.004, 5);
+        let options = CaOptions::default();
+        let (measuring, fit) = fit_ca(&mosaic, w, h, &p, &options).unwrap();
+        assert!(fit.stats.corrected && fit.floor.at(0.4) > 0.0);
+
+        let measured = estimate_noise(&mosaic, w, h, &p).unwrap().model;
+        let (told, same) = fit_ca_knowing(&mosaic, w, h, &p, &options, Some(&measured)).unwrap();
+        assert_eq!(same.floor, fit.floor);
+        assert_eq!(told, measuring);
+
+        let louder = NoiseModel {
+            a: measured.a.map(|a| 4.0 * a),
+            b: measured.b.map(|b| 4.0 * b),
+        };
+        let (_, loud) = fit_ca_knowing(&mosaic, w, h, &p, &options, Some(&louder)).unwrap();
+        assert_eq!(loud.floor, Floor::of_noise(&louder));
+        assert_ne!(loud.floor, fit.floor);
     }
 
     /// Votes only from a thin ring of tiles, 0.8 px give or take 1.5:

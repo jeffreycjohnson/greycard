@@ -67,9 +67,15 @@ depart from the reference's at 11% to 23% of the sites with no floor,
 the tests' texture, in a little noise, more than half the sites the
 widened guards act at without the floor keep it; in heavy noise,
 where green's edges are near the noise, the guards come back to the
-reference's. The floor is measured once on the fit's frame and kept
-in the fit, so a fit applied to another frame (a bracket) resamples
-it alike, and the GPU takes it in its uniform.
+reference's. The floor is taken once for the fit's frame and kept in
+the fit, so a fit applied to another frame (a bracket) resamples it
+alike, and the GPU takes it in its uniform. The develop hands the
+correction the noise model its prepare already measured, for the hot
+pixels or the denoisers (`fit_ca_knowing`); only a develop that
+measured none has the correction measure it. Measuring it again
+cost about 115 ms a 40 MP frame, on either path. On a test frame
+the two give floors within 1% of each other, and taking one for the
+other moves 55 of its 40 million sites by more than 0.01.
 
 ## The overshoot allowance
 
@@ -185,6 +191,8 @@ The tests, in `ca_xtrans.rs`:
 - noise alone not widening the guards, on a flat, noisy mosaic at two
   noise levels and two shifts, and the guards still widening at a
   noisy texture's edges;
+- a known noise taken as the floor, and the noise the fit would
+  measure giving the fit that measures it;
 - the lens's shift fitted past a tenth of a 6000x4000 frame's tiles
   voting junk out to 3 px, every tile within 0.05 px;
 - the lens held past the tiles that voted;

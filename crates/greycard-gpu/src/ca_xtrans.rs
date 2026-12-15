@@ -32,6 +32,7 @@
 use bytemuck::Zeroable;
 use greycard_core::develop::ca::{self as reference, BlockVote, CaOptions, CaStats, Fit};
 use greycard_core::develop::ca_xtrans::{self as xtrans, MAX_TAPS, READ_REACH, Read, Reads};
+use greycard_core::develop::noise::NoiseModel;
 use greycard_core::develop::sites::interpolation;
 use greycard_core::raw::CfaPattern;
 use rayon::prelude::*;
@@ -396,6 +397,7 @@ impl Context {
         (width, height): (usize, usize),
         pattern: &CfaPattern,
         options: &CaOptions,
+        noise: Option<&NoiseModel>,
     ) -> Result<(Vec<f32>, CaStats)> {
         let n = width * height;
         if samples.len() != n || follow.is_some_and(|f| f.len() != n) {
@@ -410,7 +412,7 @@ impl Context {
         let (w, h) = self.ca_fits(width, height)?;
         let p = self.ca_xtrans_pipelines()?;
         self.scoped("correcting chromatic aberration", || {
-            self.correct_ca_xtrans_unscoped(p, samples, follow, (w, h), pattern, options)
+            self.correct_ca_xtrans_unscoped(p, samples, follow, (w, h), pattern, options, noise)
         })
     }
 
@@ -569,6 +571,7 @@ impl Context {
     /// The passes on `samples`, and when `follow` is given, each
     /// pass's fit resampled onto it too and the factors multiplying
     /// it: the result is then `follow` corrected.
+    #[allow(clippy::too_many_arguments)]
     fn correct_ca_xtrans_unscoped(
         &self,
         p: &Pipelines,
@@ -577,6 +580,7 @@ impl Context {
         (w, h): (u32, u32),
         pattern: &CfaPattern,
         options: &CaOptions,
+        noise: Option<&NoiseModel>,
     ) -> Result<(Vec<f32>, CaStats)> {
         let work = &Work::new(self, w, h, pattern);
         self.upload_mosaic(&work.original, samples, w, h)?;
@@ -591,9 +595,9 @@ impl Context {
         // The shader's uniform once, the measure's a pass, the blur's
         // two.
         let uniforms = Uniforms::new(&self.device, "ca x-trans params", 3 + iterations as u64);
-        // The guards' floor, measured on the mosaic as the reference
-        // measures it.
-        let floor = xtrans::Floor::measure(samples, w as usize, h as usize, pattern);
+        // The guards' floor, from the noise where it is known, else
+        // measured on the mosaic, as the reference takes it.
+        let floor = xtrans::Floor::of(noise, samples, w as usize, h as usize, pattern);
         let slot = uniforms.push(&self.queue, &work.params(pattern, &floor));
         let reads = Reads::new(pattern);
 

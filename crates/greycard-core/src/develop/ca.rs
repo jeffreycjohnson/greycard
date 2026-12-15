@@ -179,6 +179,24 @@ impl CaFit {
     }
 }
 
+/// [`fit_ca`] on a mosaic whose `noise` is known, in its own units
+/// (`Prepared::noise_model`): an X-Trans correction takes its guards'
+/// floor from it rather than measure the noise again
+/// ([`super::ca_xtrans::fit_ca_knowing`]). Bayer's reads none.
+pub fn fit_ca_knowing(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    options: &CaOptions,
+    noise: Option<&super::noise::NoiseModel>,
+) -> Result<(Vec<f32>, CaFit)> {
+    if pattern.is_xtrans() {
+        return super::ca_xtrans::fit_ca_knowing(samples, width, height, pattern, options, noise);
+    }
+    fit_ca(samples, width, height, pattern, options)
+}
+
 /// [`correct_ca`], with the fit that made the correction:
 /// [`apply_ca`] with it on the same mosaic gives the same mosaic, to
 /// the bit.
