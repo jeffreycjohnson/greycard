@@ -3346,10 +3346,20 @@ fn gamut_unclamped(g: Gamut, c0: vec3<f32>) -> vec3<f32> {
         return o;
     }
     var lab = gamut_lab(c);
+    // A color of no lightness with a hue, where one with a hair of it
+    // goes (`Op::solve`): a reach without end, the bound's share none,
+    // black with no bound.
+    let dark = !(lab.x > 0.0) && length(lab.yz) > 1e-7;
+    if (dark && g.bound.x < 0.5) {
+        return vec3<f32>(0.0);
+    }
     var ray = gamut_ray(g, lab);
     var rho = gamut_reach(g, ray, lab);
-    if (g.bound.x > 0.5 && rho > g.bound.y) {
-        let q = (gamut_bound_at(rho, g.bound.y, g.bound.z) - 1.0) / (rho - 1.0);
+    if (g.bound.x > 0.5 && (dark || rho > g.bound.y)) {
+        var q = 0.0;
+        if (!dark) {
+            q = (gamut_bound_at(rho, g.bound.y, g.bound.z) - 1.0) / (rho - 1.0);
+        }
         var b = o;
         if (g.soft > 0.0) {
             let w = g.soft * max(hi, 1e-6);
@@ -3411,14 +3421,17 @@ fn gamut_into_working(c: vec3<f32>) -> vec3<f32> {
     let g = gamut_cube(id, rows3(p.ok_out0, p.ok_out1, p.ok_out2));
     return max(gamut_unclamped(g, c), vec3<f32>(0.0));
 }
-// The floor before the display curve per channel (`gamut::floor`).
+// The floor before the display curve per channel (`gamut::floor`):
+// its mean on the channels over the largest, so a shaped scene near
+// 1e19 does not overflow the cubes.
 fn gamut_floor(s: vec3<f32>, white: f32) -> vec3<f32> {
     let sq = max(s, vec3<f32>(0.0));
-    let den = dot(sq, sq);
-    if (den <= 0.0) {
+    let top = max(sq.x, max(sq.y, sq.z));
+    if (top <= 0.0) {
         return s;
     }
-    let n = dot(sq * sq, sq) / den;
+    let q = sq / top;
+    let n = top * (dot(q * q, q) / dot(q, q));
     let kappa = GAMUT_FLOOR * smoothstep(-1.0, 2.0, log2(n / white));
     if (kappa <= 0.0) {
         return s;

@@ -158,6 +158,24 @@ mod tests {
         assert!(ENTRY.offerable());
     }
 
+    /// Every pack this build knows can stand in one directory with its
+    /// note on every OS: no name twice, none another's but for case (as
+    /// Windows and macOS see them), none a file where another needs a
+    /// folder. A pack that fails here would never land on some OS.
+    #[test]
+    fn every_packs_names_stand_together_with_the_note() {
+        assert!(!greycard_film::PACKS.is_empty());
+        for entry in greycard_film::PACKS {
+            let files: Vec<File> = entry.files.iter().map(|f| file(f, "")).collect();
+            assert_eq!(
+                greycard_ai::whole::names_fit(&files, Some(NOTE)),
+                Ok(()),
+                "{}",
+                entry.id
+            );
+        }
+    }
+
     /// A made-up entry served from the loopback lands whole in the
     /// store, with its note, and is had; one with an unstated license
     /// is refused before anything is asked.

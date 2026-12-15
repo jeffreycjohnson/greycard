@@ -6,15 +6,17 @@
 //!
 //! The 1 s choices timer asks [`tick`]. The wait runs from the moment
 //! the window says a develop is on its way (`busy`) with a frame open
-//! in the editor, and ends when it is not. Each develop asked for, by
-//! its generation, starts a wait of its own: where one lands and the
-//! next is sent at once (a held slider's, a timing run's) the timer
-//! never finds the window at rest between them, and they are not one
-//! slow develop. A frame opened asks under a new generation too, so a
-//! line never names a frame asked for less than [`SAY`] ago. One line
-//! a wait.
+//! in the editor, and ends when it is not. A develop landing starts it
+//! again, by the generation landed: where one lands and the next is
+//! sent at once (a held slider's, a timing run's) the timer never finds
+//! the window at rest between them, and they are not one slow develop.
+//! Asks alone do not: a slider stepped by key or wheel asks again at
+//! every step, and a worker stuck under those asks is still said. Another
+//! frame opened starts its own wait, so a line never names a frame asked
+//! for less than [`SAY`] ago. One line a wait.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::{App, State};
@@ -23,34 +25,34 @@ use crate::{App, State};
 /// log says so.
 pub(crate) const SAY: Duration = Duration::from_secs(10);
 
-/// A wait for a develop: its generation, since when, and whether it
-/// has been said.
+/// A wait for a develop: what it is keyed by (the frame and the
+/// generation landed last), since when, and whether it has been said.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Waited {
-    generation: u64,
+pub(crate) struct Waited<K> {
+    key: K,
     since: Instant,
     said: bool,
 }
 
 thread_local! {
-    static WAIT: RefCell<Option<Waited>> = const { RefCell::new(None) };
+    static WAIT: RefCell<Option<Waited<(PathBuf, u64)>>> = const { RefCell::new(None) };
 }
 
-/// The wait after a look at `now`, `waiting` the generation of the
-/// develop on its way, if one is: begun, kept, begun again for another
-/// develop, or ended; and whether this is the look that says it.
-pub(crate) fn step(
-    was: Option<Waited>,
-    waiting: Option<u64>,
+/// The wait after a look at `now`, `waiting` its key while a develop
+/// is on its way: begun, kept, begun again for another key, or ended;
+/// and whether this is the look that says it.
+pub(crate) fn step<K: PartialEq>(
+    was: Option<Waited<K>>,
+    waiting: Option<K>,
     now: Instant,
-) -> (Option<Waited>, bool) {
-    let Some(generation) = waiting else {
+) -> (Option<Waited<K>>, bool) {
+    let Some(key) = waiting else {
         return (None, false);
     };
     let w = match was {
-        Some(w) if w.generation == generation => w,
+        Some(w) if w.key == key => w,
         _ => Waited {
-            generation,
+            key,
             since: now,
             said: false,
         },
@@ -61,6 +63,15 @@ pub(crate) fn step(
     (Some(w), false)
 }
 
+/// The generation of the develop landed last: the one waiting to go
+/// up on the next frame, else the one on the GPU.
+fn landed(st: &State) -> u64 {
+    st.develop
+        .pending
+        .as_ref()
+        .map_or(st.develop.drawn_generation, |l| l.generation)
+}
+
 /// One look, from the timer: a frame open in the editor (not Cull)
 /// with a develop on its way, waited for past [`SAY`], is said once.
 /// Whether this look said it.
@@ -68,7 +79,7 @@ pub(crate) fn tick(st: &State, app: &App, now: Instant) -> bool {
     let waiting = st
         .current
         .filter(|_| app.get_busy() && st.culling.cull.is_none())
-        .map(|_| st.develop.generation);
+        .map(|c| (st.path_of(c).clone(), landed(st)));
     let was = WAIT.with(|w| w.borrow_mut().take());
     let (next, say) = step(was, waiting, now);
     WAIT.with(|w| *w.borrow_mut() = next);
@@ -100,7 +111,7 @@ pub(crate) fn tick(st: &State, app: &App, now: Instant) -> bool {
         None => "nothing waiting in its slot".to_string(),
     };
     tracing::warn!(
-        "develop: {name} ({size}) not on screen {} s after it was asked, generation {} \
+        "develop: {name} ({size}) had nothing land for {} s, asked last as generation {} \
          (on screen {}); the worker is {doing}, {slot}",
         SAY.as_secs(),
         st.develop.generation,
@@ -135,16 +146,16 @@ mod tests {
         assert!(!say, "a new wait timed from its start");
         let (_, say) = step(w, Some(1), at(50));
         assert!(say);
-        let (w, say) = step(None, None, at(100));
+        let (w, say) = step::<u64>(None, None, at(100));
         assert!(!say && w.is_none(), "nothing waited for");
     }
 
-    /// Another develop asked for while one is still on its way (another
-    /// frame opened, a slider moved on) starts a wait of its own: no
-    /// line names it before it has waited ten seconds itself, and a
-    /// slow second one gets its own line.
+    /// A develop landing while another is on its way, or another frame
+    /// opened, starts a wait of its own: no line names it before it has
+    /// waited ten seconds itself, and a slow second one gets its own
+    /// line.
     #[test]
-    fn another_develop_waits_from_its_own_ask() {
+    fn a_landing_starts_the_wait_again() {
         let t0 = Instant::now();
         let at = |s: u64| t0 + Duration::from_secs(s);
         let (w, _) = step(None, Some(1), at(0));

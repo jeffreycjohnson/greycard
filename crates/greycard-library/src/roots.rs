@@ -727,7 +727,9 @@ impl Change {
 /// What a path the watcher named means for the index, under these
 /// roots: nothing when it is outside them, under a hidden folder
 /// (the sidecars' own `.greycard`, whose writes the editor indexes
-/// itself), a hidden file (a copier's temporary, `.DS_Store`), or a
+/// itself), in another program's package below the root (Apple
+/// Photos' library, Lightroom's previews), which the walks pass over,
+/// a hidden file (a copier's temporary, `.DS_Store`), or a
 /// file the index does not hold (a sidecar beside its frame, an XMP,
 /// a half-copied `.part`). A raw or a picture is its folder's pass;
 /// a folder, one there or one gone, is a pass over its tree.
@@ -738,7 +740,7 @@ pub fn change_for(roots: &[PathBuf], path: &Path) -> Option<Change> {
         Component::Normal(name) => name.to_string_lossy().starts_with('.'),
         _ => false,
     });
-    if hidden {
+    if hidden || greycard_core::decode::is_in_package(rel) {
         return None;
     }
     // A root that is not there (a drive unplugged, its mount point
@@ -823,9 +825,9 @@ pub const QUIET: Duration = Duration::from_millis(400);
 pub const LONGEST: Duration = Duration::from_secs(5);
 
 /// The folders under `dir` a watch can take, `dir` among them: not
-/// hidden, not a link, readable, and not at or under one of `except`,
-/// which is not gone into at all. Those that cannot be read come back
-/// beside, with the reason.
+/// hidden, not another program's package, not a link, readable, and
+/// not at or under one of `except`, which is not gone into at all.
+/// Those that cannot be read come back beside, with the reason.
 #[allow(clippy::type_complexity)]
 fn folders_under(dir: &Path, except: &[PathBuf]) -> (Vec<PathBuf>, Vec<(PathBuf, String)>) {
     let mut found = Vec::new();
@@ -839,8 +841,9 @@ fn folders_under(dir: &Path, except: &[PathBuf]) -> (Vec<PathBuf>, Vec<(PathBuf,
         match std::fs::read_dir(&d) {
             Ok(entries) => {
                 for entry in entries.flatten() {
-                    let hidden = entry.file_name().to_string_lossy().starts_with('.');
-                    if !hidden
+                    let passed =
+                        greycard_core::decode::is_passed_over(Path::new(&entry.file_name()));
+                    if !passed
                         && entry.file_type().is_ok_and(|t| t.is_dir())
                         && !left_out(&entry.path())
                     {
@@ -1315,6 +1318,36 @@ mod tests {
                 nothing.display()
             );
         }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Another program's package below a root says nothing to the
+    /// watcher and is no folder a watch takes; a root that is one is
+    /// watched and heard like any other.
+    #[test]
+    fn a_package_below_a_root_is_not_watched() {
+        let dir = scratch("roots-package");
+        let root = dir.join("root");
+        let photos = root.join("Photos Library.photoslibrary");
+        let deep = photos.join("resources").join("derivatives");
+        std::fs::create_dir_all(&deep).unwrap();
+        let day = root.join("day");
+        std::fs::create_dir_all(&day).unwrap();
+        let roots = vec![root.clone()];
+        for nothing in [photos.clone(), deep.clone(), deep.join("d.jpg")] {
+            assert_eq!(change_for(&roots, &nothing), None, "{}", nothing.display());
+        }
+        let (mut found, unreadable) = folders_under(&root, &[]);
+        found.sort();
+        assert!(unreadable.is_empty());
+        assert_eq!(found, [root.clone(), day]);
+        // The package itself named as a root.
+        let as_root = vec![photos.clone()];
+        assert_eq!(
+            change_for(&as_root, &deep.join("d.jpg")),
+            Some(Change::Folder(deep.clone()))
+        );
+        assert_eq!(folders_under(&photos, &[]).0.len(), 3);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

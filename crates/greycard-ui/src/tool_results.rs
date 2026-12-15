@@ -426,7 +426,9 @@ impl Listing {
         for (name, kind) in names {
             let Some(text) = name.to_str() else { continue };
             match kind {
-                Kind::Folder if !text.starts_with('.') => out.subs.push(dir.join(&name)),
+                Kind::Folder if !greycard_core::decode::is_passed_over(Path::new(text)) => {
+                    out.subs.push(dir.join(&name))
+                }
                 Kind::File if result_name(text) => out.files.push(dir.join(&name)),
                 Kind::File => {
                     let path = Path::new(text);

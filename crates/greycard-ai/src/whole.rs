@@ -60,15 +60,8 @@ pub fn fetch(
     stop: &Arc<AtomicBool>,
     mut progress: impl FnMut(Progress),
 ) -> Result<()> {
-    if let Some(bad) = files
-        .iter()
-        .map(|f| f.name)
-        .chain(note.map(|(n, _)| n))
-        .find(|n| !inside(n))
-    {
-        return Err(Error::Io(std::io::Error::other(format!(
-            "{bad}: not a path inside the set's directory"
-        ))));
+    if let Err(why) = names_fit(files, note.map(|(n, _)| n)) {
+        return Err(Error::Io(std::io::Error::other(why)));
     }
     if whole(dir, files) {
         log::info!("{}: here already", dir.display());
@@ -119,6 +112,43 @@ fn inside(name: &str) -> bool {
         && name
             .split('/')
             .all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// Whether the names of `files` and the `note` can all stand in one
+/// directory on every OS, and why not: each a path that stays inside it
+/// ([`inside`]), none twice, none another's but for case, and none a
+/// file where another needs a folder (`a` beside `a/b`). Windows and
+/// macOS do not tell case apart in a name by default, so there a note
+/// `LICENSE.txt` is written over a file `license.txt` and the set never
+/// reads as whole; a file in a folder's place fails on every OS, and on
+/// every retry. Refused before anything is asked, everywhere, so a set
+/// that would fail on one OS fails on all.
+pub fn names_fit(files: &[File], note: Option<&str>) -> std::result::Result<(), String> {
+    let names: Vec<&str> = files.iter().map(|f| f.name).chain(note).collect();
+    if let Some(bad) = names.iter().find(|n| !inside(n)) {
+        return Err(format!("{bad}: not a path inside the set's directory"));
+    }
+    let mut seen = std::collections::HashMap::new();
+    for name in &names {
+        let lower = name.to_lowercase();
+        if let Some(was) = seen.get(&lower) {
+            return Err(if was == name {
+                format!("{name}: named twice in the set")
+            } else {
+                format!("{name}: the set's {was} but for case")
+            });
+        }
+        seen.insert(lower, *name);
+    }
+    for name in &names {
+        let lower = name.to_lowercase();
+        for (at, _) in lower.match_indices('/') {
+            if let Some(file) = seen.get(&lower[..at]) {
+                return Err(format!("{file}: a file of the set, and a folder of {name}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// How often a fetch waiting on another's hold looks again, and at its
@@ -446,7 +476,7 @@ mod tests {
     /// as `answer` says; and the set's entries for them.
     fn set(answer: impl Fn(&str, usize) -> Answer + Send + 'static) -> (Served, Vec<File>) {
         let files = vec![
-            ("license.txt".to_string(), b"made up\n".to_vec()),
+            ("readme.txt".to_string(), b"made up\n".to_vec()),
             ("profiles/a.json".to_string(), bytes(1, 300_000)),
             ("luts/table.npy".to_string(), bytes(2, 1_500_000)),
         ];
@@ -487,7 +517,14 @@ mod tests {
                 if p.is_dir() {
                     walk(root, &p, out);
                 } else {
-                    out.push(p.strip_prefix(root).unwrap().display().to_string());
+                    // Joined with `/` on every OS, Windows included.
+                    let parts: Vec<_> = p
+                        .strip_prefix(root)
+                        .unwrap()
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect();
+                    out.push(parts.join("/"));
                 }
             }
         }
@@ -510,9 +547,9 @@ mod tests {
             left(&root),
             [
                 "pack-1/LICENSE.txt",
-                "pack-1/license.txt",
                 "pack-1/luts/table.npy",
-                "pack-1/profiles/a.json"
+                "pack-1/profiles/a.json",
+                "pack-1/readme.txt"
             ]
         );
         assert_eq!(
@@ -624,15 +661,15 @@ mod tests {
             "profiles/a.json" if fails.load(Ordering::Relaxed) => Answer::Status(503),
             _ => Answer::Whole,
         });
-        // The order: the license comes, then a.json fails for good.
+        // The order: the readme comes, then a.json fails for good.
         let err = fetch(&dir, &files, NOTE, &go(), |_| {}).unwrap_err();
         assert!(matches!(err, Error::Http { .. }), "{err}");
         assert!(!dir.exists(), "no set from part of it");
-        assert_eq!(left(&root), ["pack-1.part/license.txt"]);
+        assert_eq!(left(&root), ["pack-1.part/readme.txt"]);
         failing.store(false, Ordering::Relaxed);
         fetch(&dir, &files, NOTE, &go(), |_| {}).unwrap();
         assert!(have(&dir, &files));
-        assert_eq!(served.asked_for("license.txt"), 1, "not asked again");
+        assert_eq!(served.asked_for("readme.txt"), 1, "not asked again");
         assert!(!root.join("pack-1.part").exists());
         greycard_core::testing::remove_dir_retry(&root);
     }
@@ -711,6 +748,77 @@ mod tests {
             );
         }
         assert!(!root.join("other").exists());
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// Two names of a set that differ only in case are refused before
+    /// anything is asked: where case is not told apart (Windows, macOS)
+    /// one would be written over the other, a note over a file of the
+    /// set as easily as two files. So are a name twice and a file where
+    /// another needs a folder.
+    #[test]
+    fn names_that_cannot_stand_together_are_refused() {
+        let root = scratch("case");
+        let (served, files) = set(|_, _| Answer::Whole);
+        let readme = File {
+            name: "README.txt",
+            ..files[0]
+        };
+        let profile = File {
+            name: "Profiles/A.json",
+            ..files[1]
+        };
+        let folder = File {
+            name: "PROFILES",
+            ..files[0]
+        };
+        for (entries, note) in [
+            (vec![files[0], files[1]], Some(("Readme.TXT", "the note\n"))),
+            (vec![files[0], readme], None),
+            (vec![files[1], profile], None),
+            (vec![files[1], folder], None),
+        ] {
+            let err = fetch(&root.join("pack-1"), &entries, note, &go(), |_| {}).unwrap_err();
+            assert!(matches!(err, Error::Io(_)), "{err}");
+        }
+        assert!(served.asked.lock().unwrap().is_empty());
+        assert_eq!(left(&root), Vec::<String>::new());
+        let named = |names: &[&'static str], note| {
+            let set: Vec<File> = names
+                .iter()
+                .map(|n| File {
+                    name: n,
+                    ..files[0]
+                })
+                .collect();
+            names_fit(&set, note)
+        };
+        assert_eq!(
+            named(&["a/b.txt", "a/B.txt"], None),
+            Err("a/B.txt: the set's a/b.txt but for case".into())
+        );
+        assert_eq!(
+            named(&["a.txt", "a.txt"], None),
+            Err("a.txt: named twice in the set".into())
+        );
+        assert_eq!(
+            named(&["a/b.txt"], Some("a/b.txt")),
+            Err("a/b.txt: named twice in the set".into())
+        );
+        // A file where another needs a folder, in any case.
+        assert_eq!(
+            named(&["luts/x.npy", "luts"], None),
+            Err("luts: a file of the set, and a folder of luts/x.npy".into())
+        );
+        assert_eq!(
+            named(&["A/b/c.json", "a/B"], None),
+            Err("a/B: a file of the set, and a folder of A/b/c.json".into())
+        );
+        // A folder's name as a prefix of a file's is no clash.
+        assert_eq!(
+            named(&["a.txt", "a/b.txt", "ab/c.txt"], Some("LICENSE.txt")),
+            Ok(())
+        );
         greycard_core::testing::remove_dir_retry(&root);
     }
 

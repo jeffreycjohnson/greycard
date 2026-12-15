@@ -5406,6 +5406,198 @@ fn choosing_a_format_moves_no_other_option_of_the_row() {
     }
 }
 
+/// The Lightroom import sheet's dry run showing `facts` (a value and
+/// its name each) in a window 1500 wide, so the sheet is at its full
+/// width: the row's bounds, then each fact's figure and name, in the
+/// facts' order.
+fn tally_of(
+    app: &App,
+    facts: &[(&str, &str)],
+) -> (
+    crate::testing::Bounds,
+    Vec<(crate::testing::Bounds, crate::testing::Bounds)>,
+) {
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+    app.set_lr_step(1);
+    app.set_lr_facts(crate::panel::tally(
+        facts
+            .iter()
+            .map(|(value, name)| crate::panel::fact(value, name.to_string(), false))
+            .collect(),
+    ));
+    app.set_lr_open(true);
+    crate::testing::settle(app);
+    let row = crate::testing::all_by_id(app, "Tally::root");
+    assert_eq!(row.len(), 1, "one row of figures");
+    let figures = crate::testing::all_by_id(app, "Tally::figure");
+    let names = crate::testing::all_by_id(app, "Tally::figure-name");
+    assert_eq!(figures.len(), facts.len(), "a figure a fact");
+    assert_eq!(names.len(), facts.len(), "a name a fact");
+    let of = |all: &[i_slint_backend_testing::ElementHandle], words: &str| {
+        let found: Vec<_> = all
+            .iter()
+            .filter(|e| e.accessible_label().as_deref() == Some(words))
+            .collect();
+        assert_eq!(found.len(), 1, "{words:?} shown once");
+        crate::testing::bounds_of(found[0])
+    };
+    let each = facts
+        .iter()
+        .map(|(value, name)| (of(&figures, value), of(&names, name)))
+        .collect();
+    (crate::testing::bounds_of(&row[0]), each)
+}
+
+/// How wide `name` is set alone in the row, where nothing cuts it.
+fn whole_width(app: &App, value: &str, name: &str) -> (f32, f32) {
+    let (_, each) = tally_of(app, &[(value, name)]);
+    let (figure, words) = each[0];
+    // The name's own width, and the figure and the name together, from
+    // the figure's left to the name's right.
+    (words.1.width, words.0.x + words.1.width - figure.0.x)
+}
+
+/// A catalog import's six figures at the sheet's width set on two
+/// rows, three each, the fourth under the first: on one, an equal
+/// share is too narrow for "With edits" and "Virtual copies". Every
+/// name is whole.
+#[test]
+fn six_figures_of_a_catalog_import_are_set_on_two_rows() {
+    let app = crate::testing::window(1);
+    let facts = [
+        ("1,204", "Frames"),
+        ("0", "Missing"),
+        ("37", "With edits"),
+        ("12", "Collections"),
+        ("4", "Stacks"),
+        ("9", "Virtual copies"),
+    ];
+    let whole: Vec<_> = facts
+        .iter()
+        .map(|(v, n)| whole_width(&app, v, n).0)
+        .collect();
+    let (_, each) = tally_of(&app, &facts);
+    let (first, fourth) = (each[0].0, each[3].0);
+    assert!(
+        fourth.0.y >= first.0.y + first.1.height,
+        "the fourth at {fourth:?} under the first at {first:?}"
+    );
+    for i in 0..3 {
+        let (above, below) = (each[i].0, each[i + 3].0);
+        assert_eq!(
+            above.0.x,
+            below.0.x,
+            "{:?} in {:?}'s column",
+            facts[i + 3],
+            facts[i]
+        );
+        assert_eq!(above.0.y, first.0.y, "{:?} on the first row", facts[i]);
+        assert_eq!(
+            below.0.y,
+            fourth.0.y,
+            "{:?} on the second row",
+            facts[i + 3]
+        );
+    }
+    for ((fact, (_, name)), whole) in facts.iter().zip(&each).zip(&whole) {
+        assert!(
+            name.1.width + 0.5 >= *whole,
+            "{fact:?} cut to {} of {whole}",
+            name.1.width
+        );
+    }
+}
+
+/// Three figures, and five on rows of three and two, as a sheet with
+/// fewer to say sets them: three on one row, five with the fourth and
+/// the fifth under the first and the second.
+#[test]
+fn three_figures_stay_on_one_row_and_five_go_three_over_two() {
+    let app = crate::testing::window(1);
+    let three = [("1,204", "Frames"), ("0", "Missing"), ("37", "With edits")];
+    let (_, each) = tally_of(&app, &three);
+    for (fact, (figure, _)) in three.iter().zip(&each) {
+        assert_eq!(figure.0.y, each[0].0.0.y, "{fact:?} on the one row");
+    }
+    let five = [
+        ("1,204", "Frames"),
+        ("0", "Missing"),
+        ("37", "With edits"),
+        ("12", "Collections"),
+        ("1,209", "Virtual copies"),
+    ];
+    let (_, each) = tally_of(&app, &five);
+    let at = |i: usize| each[i].0.0;
+    assert_eq!(at(1).y, at(0).y);
+    assert_eq!(at(2).y, at(0).y);
+    assert!(at(3).y > at(0).y, "the fourth under the first");
+    assert_eq!(at(4).y, at(3).y);
+    assert_eq!(
+        (at(3).x, at(4).x),
+        (at(0).x, at(1).x),
+        "in the first two columns"
+    );
+}
+
+/// Four figures whose last name grows a letter at a time: on one row
+/// while the widest, figure and name with the cell's padding, fits an
+/// equal share less the rule before it, and on two from the first
+/// letter that does not; no name cut either side of that letter. A
+/// few letters past it, while half a row still holds the name.
+#[test]
+fn figures_go_to_two_rows_at_the_first_letter_one_would_cut() {
+    let app = crate::testing::window(1);
+    let mut was_one_row = false;
+    let mut wrapped_at = None;
+    for more in 0..60 {
+        if wrapped_at.is_some_and(|k| more > k + 4) {
+            break;
+        }
+        let grown = format!("Virtual copies{}", "s".repeat(more));
+        let facts = [
+            ("1,204", "Frames"),
+            ("0", "Missing"),
+            ("37", "With edits"),
+            ("9", grown.as_str()),
+        ];
+        let whole: Vec<_> = facts.iter().map(|(v, n)| whole_width(&app, v, n)).collect();
+        let (row, each) = tally_of(&app, &facts);
+        // The cell's padding on each side, as the first figure sits
+        // inside the row's left edge.
+        let padding = each[0].0.0.x - row.0.x;
+        let share = row.1.width / facts.len() as f32;
+        let widest = whole
+            .iter()
+            .map(|(_, both)| both + 2.0 * padding)
+            .fold(0.0, f32::max);
+        let one_row = each.iter().all(|(figure, _)| figure.0.y == each[0].0.0.y);
+        assert_eq!(
+            one_row,
+            widest <= share - 1.0,
+            "{grown:?}: the widest {widest} in a share of {share}"
+        );
+        for (fact, ((_, name), (words, _))) in facts.iter().zip(each.iter().zip(&whole)) {
+            assert!(
+                name.1.width + 0.5 >= *words,
+                "{grown:?}: {fact:?} cut to {} of {words}",
+                name.1.width
+            );
+        }
+        if one_row {
+            assert!(wrapped_at.is_none(), "{grown:?} back on one row");
+            was_one_row = true;
+        } else if wrapped_at.is_none() {
+            wrapped_at = Some(more);
+        }
+    }
+    assert!(was_one_row, "the shortest on one row");
+    assert!(
+        wrapped_at.is_some_and(|k| k > 0),
+        "two rows from {wrapped_at:?}"
+    );
+}
+
 /// An XMP another program wrote beside `frame`: two keywords, a title,
 /// and four stars.
 fn their_xmp(frame: &Path) {

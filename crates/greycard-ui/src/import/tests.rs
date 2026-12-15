@@ -332,6 +332,49 @@ fn a_hasselblad_raw_is_a_frame_and_imports_with_its_companions() {
     greycard_render::testing::remove_dir_retry(&root);
 }
 
+/// An older Canon card: each `.CRW` is a frame that takes its JPEG and
+/// its XMP, and the import copies all three.
+#[test]
+fn a_canon_crw_is_a_frame_and_imports_with_its_companions() {
+    let root = dir("scan-crw");
+    let card = root.join("card/DCIM/100CANON");
+    let names = [
+        "CRW_0001.CRW",
+        "CRW_0001.JPG",
+        "CRW_0001.xmp",
+        "crw_0002.crw",
+    ];
+    for name in names {
+        write(&card.join(name), name.as_bytes());
+    }
+    let o = options(&root.join("card/DCIM"), &root.join("photos"));
+    let s = scan(&o.source).unwrap();
+    let at = |name: &str| card.join(name);
+    assert_eq!(
+        s.items,
+        vec![
+            Item {
+                file: at("CRW_0001.CRW"),
+                companions: vec![at("CRW_0001.JPG"), at("CRW_0001.xmp")],
+            },
+            Item {
+                file: at("crw_0002.crw"),
+                companions: vec![],
+            },
+        ]
+    );
+    assert!(s.left.is_empty(), "{:?}", s.left);
+    let r = go(&o);
+    assert_eq!(r.error, None);
+    assert_eq!((r.frames, r.files), (2, 4));
+    for name in names {
+        let got = std::fs::read(root.join("photos").join(name)).unwrap();
+        assert_eq!(got, name.as_bytes(), "{name}");
+    }
+    no_temporaries(&root);
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
 /// Every way an XMP is named finds its frame: the stem's raw for
 /// `X.xmp`, the raw it names whole in any case, the raw of a
 /// camera JPEG for darktable's `IMG.JPG.xmp`, a lone JPEG for its
@@ -733,11 +776,49 @@ fn date_sequence_preview_does_not_reserve_and_bad_counters_are_not_replaced() {
     assert_eq!(date_sequence_at(&path, day, true).unwrap(), 1);
     assert_eq!(date_sequence_at(&path, day, false).unwrap(), 2);
     assert_eq!(date_sequence_at(&path, day, true).unwrap(), 2);
+    // Replaced whole, through no temporary file left beside it.
+    let mut names: Vec<String> = all(&root).iter().map(|p| name_of(p)).collect();
+    names.sort();
+    assert_eq!(names, ["counters.json", "counters.json.lock"]);
     std::fs::write(&path, b"not JSON").unwrap();
     assert!(date_sequence_at(&path, day, false).is_err());
     assert!(date_sequence_at(&path, day, true).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"not JSON");
     greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// A counter file that will not read stops the import with a line in
+/// the user's words, the file and the parser's complaint left to the
+/// log.
+#[test]
+fn a_bad_counter_file_stops_the_import_in_plain_words() {
+    let root = dir("date-seq-bad");
+    let card = root.join("card/DCIM");
+    write(&card.join("IMG_0001.CR3"), b"frame");
+    let sequence_file = root.join("counters.json");
+    std::fs::write(&sequence_file, b"not JSON").unwrap();
+    let dest = root.join("photos");
+    let mut o = options(&card, &dest);
+    o.name = "{date}-{date-seq}".into();
+    let report = go_with_sequence_path(&o, &sequence_file);
+    let (_, why) = report.error.as_ref().expect("the import stopped");
+    assert_eq!(why, "the date sequence counter could not be read or saved");
+    assert_eq!(report.frames, 0);
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// The counters are kept in greycard's data folder as the library
+/// finds its own, `XDG_DATA_HOME` and all.
+#[test]
+fn the_counters_are_beside_the_library() {
+    let library = greycard_library::Library::user_path().expect("a data folder");
+    let counters = date_sequence_path().unwrap();
+    assert_eq!(
+        counters.parent().and_then(Path::parent),
+        library.parent(),
+        "{}",
+        counters.display()
+    );
 }
 
 #[test]
@@ -1251,6 +1332,25 @@ fn links_are_not_followed_in_either_walk() {
     std::os::unix::fs::symlink(&root, dest.join("loop")).unwrap();
     let r = go(&options(&card, &dest));
     assert_eq!((r.frames, r.already), (1, 0), "{r:?}");
+}
+
+/// Another program's package on the source (an Apple Photos library
+/// on a disk from a Mac) is not gone into, by the walk or the count; a
+/// source that is one is walked.
+#[test]
+fn a_package_on_the_source_is_not_walked() {
+    let root = dir("package");
+    let source = root.join("disk");
+    write(&source.join("2024/IMG_0001.CR3"), b"a raw");
+    let photos = source.join("Photos Library.photoslibrary");
+    write(&photos.join("originals/0/IMG_0002.CR3"), b"a raw");
+    let mut out = Vec::new();
+    walk(&source, &mut out).unwrap();
+    assert_eq!(out, [source.join("2024/IMG_0001.CR3")]);
+    assert_eq!(subfolders(&source), 1);
+    let mut out = Vec::new();
+    walk(&photos, &mut out).unwrap();
+    assert_eq!(out, [photos.join("originals/0/IMG_0002.CR3")]);
 }
 
 /// The preset is one named step in the sidecar where the Settings

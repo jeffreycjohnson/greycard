@@ -307,9 +307,10 @@ pub(crate) fn merge(
 }
 
 /// Whether a pass's report changed which files are where: rows added,
-/// moved, back, or missing, which move a root's count and its tree.
+/// moved, back, missing, or forgotten, which move a root's count and
+/// its tree.
 pub(crate) fn placed(report: &greycard_library::Report) -> bool {
-    report.added + report.moved + report.missing + report.returned > 0
+    report.added + report.moved + report.missing + report.returned + report.forgotten > 0
 }
 
 /// What the indexer said of a pass in the background, on the UI
@@ -331,6 +332,7 @@ pub(crate) fn background_done(
         + report.changed
         + report.missing
         + report.returned
+        + report.forgotten
         + report.meta_refreshed
         > 0;
     let launch_done = {

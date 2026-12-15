@@ -214,6 +214,10 @@ fn ask(app: &App, pack: &Arc<Pack>, negative: &str, paper: &str) {
         let found = std::panic::catch_unwind(|| film::base_for(&pack, &n, &p))
             .unwrap_or_else(|_| Err("the match panicked".into()));
         let _ = tx.send(found);
+        #[cfg(test)]
+        SENT.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((pack.id(), n, p));
     });
     ASKED.with(|a| a.borrow_mut().insert(pair, rx));
     let app = app.as_weak();
@@ -227,6 +231,11 @@ fn ask(app: &App, pack: &Arc<Pack>, negative: &str, paper: &str) {
         }
     });
 }
+
+/// Each match whose answer [`ask`]'s thread has sent, by the pack's id
+/// and the pairing: what a test waits on before it runs the timers.
+#[cfg(test)]
+static SENT: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// The answers come back so far, each [`landed`]; the timer stopped
 /// once none is out.
@@ -260,6 +269,14 @@ fn look(app: &App) {
 /// save waits on it, [`waits`]); else left for the next change of the
 /// film to take ([`read`]). Either way the panel says whether the pair
 /// prints.
+///
+/// The step is still to be recorded while the save timer runs, or
+/// while the frame's current state is not the panel's film: a save
+/// whose time came in the same pass of the timers as this look is no
+/// longer running, though its callback is still to come (Slint marks
+/// every timer due in a pass stopped before it calls any), and asked
+/// only of the timer, the base was let go and the step recorded
+/// without it.
 fn landed(app: &App, (negative, paper): &Pair, found: Result<f32, String>) {
     let Some(state) = STATE.with(|s| s.borrow().clone()) else {
         return;
@@ -267,12 +284,17 @@ fn landed(app: &App, (negative, paper): &Pair, found: Result<f32, String>) {
     let Ok(mut st) = state.try_borrow_mut() else {
         return;
     };
+    let unrecorded = st.develop.save_timer.running()
+        || st
+            .current
+            .and_then(|c| st.line(c))
+            .is_some_and(|l| l.current().film != st.develop.edit.film);
     let film = &mut st.develop.edit.film;
     if let Ok(b) = found
         && film.negative == *negative
         && film.paper == *paper
         && film.base.is_none()
-        && st.develop.save_timer.running()
+        && unrecorded
     {
         st.develop.edit.film.base = Some(b);
     }

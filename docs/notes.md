@@ -929,3 +929,6 @@ in its section; the roadmap and the changelog only point at it.
 - [§915. The film data, downloaded on request](notes/915-the-film-data-downloaded-on-request.md) (2026-12-14)
 - [§916. The remove for a window of any size](notes/916-the-remove-for-a-window-of-any-size.md) (2026-12-14)
 - [§917. The Film tab, and the first cut's leftovers](notes/917-the-film-tab-and-the-first-cuts-leftovers.md) (2026-12-14)
+- [§918. The develop follows a held slider](notes/918-the-develop-follows-a-held-slider.md) (2026-12-14)
+- [§919. Persistent per-date sequences for import names](notes/919-persistent-date-sequences-for-import-names.md) (2026-12-14)
+- [§920. Another program's package is not walked](notes/920-another-programs-package-is-not-walked.md) (2026-12-14)

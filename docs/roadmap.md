@@ -37,7 +37,7 @@ and Diffusion, and a Lens blur by the picture's depth.
 - [ ] "Keep the zoom between frames", the setting's name, signed
       off (§902)
 - [ ] The Film tab's words and key signed off (§911, §917): "FILM",
-      "Negative", "Paper", "Film" on the tool strip and in a
+      "Film stock" (chosen 2026-12-14, in place of "Negative"), "Paper", "Film" on the tool strip and in a
       preset's and the history's lines, Shift+F, and the Keys
       line "Film: the negative and the paper it is printed on, and
       back"
@@ -59,6 +59,9 @@ and Diffusion, and a Lens blur by the picture's depth.
 - [ ] The filter's reasons for a bad value signed off: "iso wants a
       number, not "high" (value 2 of 3)" and "a rating is 0 to 5
       stars, not "9"", which the status bar shows after "filter:"
+- [ ] Hierarchical keywords from the slash paths: a tree view of
+      keywords, a place to rename and move them, and a filter on a
+      parent keyword that finds its children (issue 505)
 
 ## Planned
 
@@ -891,11 +894,10 @@ What we mean to build, in no order within a theme.
 - [ ] Split symbols kept for each release, so a stripped build's
       backtrace can be named (review, 2026-11-11; the read-only tokens
       and SHA256SUMS are §657)
-- [ ] The ARM64 Linux leg's first run: by hand from master before
-      a tag; then a tester's word on a Raspberry Pi 5 (Vulkan on
-      v3dv, its largest texture, the runtime's processor floor);
-      a time limit on tentative legs once the expression is linted
-      (issue 236)
+- [ ] ARM64 Linux, shipped since 0.14.0 and no longer tentative: a
+      tester's word on a Raspberry Pi 5 (Vulkan on v3dv, its largest
+      texture, the runtime's processor floor); a time limit on
+      tentative legs once the expression is linted (issue 236)
 - [ ] SignPath's padded version check changed for a version that is
       not six characters long (1.0.0), in `packaging/signpath` and in
       SignPath's copies (§732)

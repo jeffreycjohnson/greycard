@@ -136,4 +136,4 @@ still falls where defects are dense rather than standing still.
 1.2 times their brightest neighbor and two sigmas out, aggressive takes
 6: 17 are under the floor, 22 fail the ratio of three, 6 are spared by
 the others test. A per-camera defect map, built from the positions that
-recur across a shoot (§13s), is the cure for those.
+recur across a shoot (§13), is the cure for those.

@@ -82,9 +82,9 @@ Hasselblad X2D 100C, and GoPro HERO9 Black raws.
   first time you use one, and I haven't run it on an ARM laptop
   myself yet.
 - There is an ARM64 Linux tarball and AppImage, built on a hosted
-  runner, and a release can go out without them too. Its AI features
-  run on the CPU alone, and I haven't run it on an ARM machine, so
-  how its GPU drawing fares on their drivers is unknown.
+  runner. Its AI features run on the CPU alone, and I haven't run it
+  on an ARM machine myself, so how its GPU drawing fares on every
+  driver is unknown.
 
 ## Install
 
@@ -140,10 +140,15 @@ the top bar, or
 A raw that renders wrong, with the camera model, is the most useful
 thing you can send.
 
+For questions and chat there is a
+[Discord](https://discord.gg/ug3eJ5a9Jx). Bugs and requests are best
+as GitHub issues, so they don't get lost.
+
 ## Support
 
 greycard is free and stays free. Donations are helpful but never
-expected: [ko-fi.com/jessolmstead](https://ko-fi.com/jessolmstead).
+expected: [GitHub Sponsors](https://github.com/sponsors/jessolmstead)
+or [ko-fi.com/jessolmstead](https://ko-fi.com/jessolmstead).
 
 ## More
 

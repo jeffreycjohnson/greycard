@@ -2355,6 +2355,45 @@ fn a_long_drag_is_not_a_develop_slow_to_land() {
     assert!(!said(60), "once");
 }
 
+/// Clarity stepped once a second (a key, the wheel) with nothing
+/// landing: each step asks a develop of its own, and the worker stuck
+/// under them is still said, ten seconds after the first ask; a
+/// landing then starts the wait again.
+#[test]
+fn steady_steps_with_nothing_landing_are_said() {
+    let (app, state, _worker, _) = held_setup(1);
+    let t0 = std::time::Instant::now();
+    let said = |s: u64| {
+        let now = t0 + std::time::Duration::from_secs(s);
+        crate::panel::develop_wait::tick(&state.borrow(), &app, now)
+    };
+    let step = |s: u64| {
+        let before = state.borrow().develop.generation;
+        app.set_detail_clarity(0.01 * (s + 1) as f32);
+        app.invoke_develop_changed();
+        wait(DEBOUNCE_MS + 50);
+        assert!(
+            state.borrow().develop.generation > before,
+            "{s} s: a develop asked"
+        );
+        assert!(app.get_busy());
+    };
+    for s in 0..10 {
+        step(s);
+        assert!(!said(s), "{s} s of asks");
+    }
+    step(10);
+    assert!(said(10), "ten seconds after the first ask, nothing landed");
+    assert!(!said(11), "once");
+    // A landing, the next ask already on its way: a wait of its own.
+    let asked = state.borrow().develop.generation;
+    answer(&app, asked, false);
+    step(12);
+    assert!(!said(12));
+    assert!(!said(21), "9 s after the landing");
+    assert!(said(22), "10 s after it");
+}
+
 /// What still waits for the rest: Temperature, which the viewport draws
 /// as it moves, held or not, and a step of Clarity's with no hold (a
 /// key, the wheel, a typed number).

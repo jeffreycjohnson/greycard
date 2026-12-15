@@ -118,7 +118,7 @@ impl Drag {
     pub(crate) fn over(&self, now: Instant) -> bool {
         let rest = now.saturating_duration_since(self.last_move);
         let developing = (self.waiting.iter()).any(|(shown, _)| matches!(shown, Shown::After(_)));
-        rest >= REST && (!developing && self.times_in() >= self.asked || rest >= REST + GIVE_UP)
+        rest >= REST && ((!developing && self.times_in() >= self.asked) || rest >= REST + GIVE_UP)
     }
 
     fn times_in(&self) -> usize {

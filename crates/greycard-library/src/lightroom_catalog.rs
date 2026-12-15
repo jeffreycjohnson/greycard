@@ -1377,6 +1377,22 @@ fn import_looked(
         })?;
         written.roots = added;
     }
+    // The frames found in another program's package below the root that
+    // holds them (a catalog's root inside an Apple Photos library, or a
+    // library root above one): the walks do not go in, so they are never
+    // rows. Said in the log only, for now.
+    let packaged = in_packages(
+        catalog.images.iter().map(|i| (i.id, i.root)),
+        at,
+        local_roots,
+        &written.roots,
+    );
+    if packaged > 0 {
+        log::info!(
+            "the catalog: {packaged} frames found inside another program's package below \
+             a root, which the library's walks do not go into; not indexed"
+        );
+    }
     log::info!(
         "the catalog written: {} sidecars ({} written over), {} left alone, {} failed; \
          {} collections, {} joined, {} smart, {} stacks",
@@ -1391,6 +1407,41 @@ fn import_looked(
     );
     report.written = Some(written);
     Ok((report, look))
+}
+
+/// How many of the images found (`at`), each its id and its catalog
+/// root's, lie in another program's package below the root that holds
+/// them: below their catalog root's local folder, or with that folder
+/// itself in a package below the library root it was found under
+/// (`rooted`).
+fn in_packages(
+    images: impl Iterator<Item = (i64, i64)>,
+    at: &HashMap<i64, PathBuf>,
+    local_roots: &HashMap<i64, PathBuf>,
+    rooted: &[(PathBuf, Rooted)],
+) -> usize {
+    use greycard_core::decode::is_in_package;
+    let covered_in_package = |local: &Path| {
+        let canonical = crate::canonical(local).unwrap_or_else(|_| local.to_path_buf());
+        rooted.iter().any(|(dir, said)| {
+            *dir == canonical
+                && matches!(said, Rooted::Under(by)
+                    if canonical.strip_prefix(by).is_ok_and(is_in_package))
+        })
+    };
+    let whole: HashMap<i64, bool> = local_roots
+        .iter()
+        .map(|(id, local)| (*id, covered_in_package(local)))
+        .collect();
+    images
+        .filter(|(id, root)| {
+            let (Some(path), Some(local)) = (at.get(id), local_roots.get(root)) else {
+                return false;
+            };
+            whole.get(root).copied().unwrap_or(false)
+                || path.strip_prefix(local).is_ok_and(is_in_package)
+        })
+        .count()
 }
 
 /// Whether a sidecar holds anything an import would write over: one
@@ -2379,8 +2430,8 @@ impl Near {
 
     /// Every folder under the library's roots, each with its root:
     /// the root itself, then its folders a level at a time, three deep,
-    /// in name order within a folder; those of a name starting with a
-    /// dot left out. `stop` ends the walk.
+    /// in name order within a folder; hidden ones and other programs'
+    /// packages left out. `stop` ends the walk.
     fn walk(&self, stop: &AtomicBool) -> (Vec<(PathBuf, PathBuf)>, Walk) {
         let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
         for root in &self.roots {
@@ -2401,10 +2452,7 @@ impl Near {
                         .flatten()
                         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
                         .map(|e| e.path())
-                        .filter(|p| {
-                            !p.file_name()
-                                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-                        })
+                        .filter(|p| !greycard_core::decode::is_passed_over(p))
                         .collect();
                     subs.sort();
                     next.extend(subs);
@@ -4380,6 +4428,34 @@ pub(crate) mod tests {
     use super::*;
     use crate::index::tests::scratch;
     use std::io::Write;
+
+    /// The frames found inside another program's package below their
+    /// root are counted, whether the package is below the catalog root's
+    /// folder or holds that folder below a library root.
+    #[test]
+    fn frames_in_packages_are_counted() {
+        let (lib_root, local, inner) = (
+            PathBuf::from("/nas/archive"),
+            PathBuf::from("/nas/archive/2020"),
+            PathBuf::from("/nas/archive/Old.photoslibrary/Masters"),
+        );
+        let at: HashMap<i64, PathBuf> = [
+            (1, local.join("day/a.cr3")),
+            (2, local.join("Previews.lrdata/b.dng")),
+            (3, inner.join("c.cr3")),
+        ]
+        .into();
+        let local_roots: HashMap<i64, PathBuf> = [(10, local.clone()), (11, inner.clone())].into();
+        let rooted = vec![
+            (local.clone(), Rooted::Under(lib_root.clone())),
+            (inner.clone(), Rooted::Under(lib_root.clone())),
+        ];
+        let images = [(1, 10), (2, 10), (3, 11), (4, 10)];
+        assert_eq!(
+            in_packages(images.into_iter(), &at, &local_roots, &rooted),
+            2
+        );
+    }
 
     /// A catalog's develop table as Lightroom writes one, cut down.
     const DEVELOP: &str = "s = { AutoLateralCA = 1,\n\

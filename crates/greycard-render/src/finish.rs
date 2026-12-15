@@ -5352,11 +5352,14 @@ mod tests {
     fn a_profile_curves_white_holds_the_whites_pole_off_too() {
         // Under a camera profile's curve the white the Whites aim at is
         // where that curve reaches one (`White::under`), which for a
-        // curve that gets there early is under the slider's top. The
-        // pole then comes inside the range: at a white of 2.15 stops a
-        // blended plus two has an exponent of 14, and a pixel ten stops
-        // over grey overflowed to an infinity and, through the matrix
-        // into ProPhoto, a NaN (#640).
+        // curve that gets there early is near the slider's top, or
+        // under it. The pivot here is grey, so the reach is the white:
+        // at the earliest curve below, 2.11 stops once placed, a
+        // blended plus two had an exponent of 2.11 / 0.11, about 20,
+        // and a pixel ten stops over grey overflowed to an infinity
+        // and, through the matrix into ProPhoto, a NaN (#640). Held
+        // 0.47 short of the pole, it is 2.11 / 0.47 there, about 4.5,
+        // and never over 2.47 / 0.47, about 5.3, whatever the white.
         // The shader holds the gap as a number of its own.
         assert!((WHITES_POLE_GAP - 0.47).abs() < 1e-6, "{WHITES_POLE_GAP}");
         let m = crate::export::Space::Srgb.matrix();
@@ -5374,8 +5377,11 @@ mod tests {
                 ..Look::default()
             })
         };
-        // Curves that reach one from 0.6 of their input to the end,
-        // a white 1.74 to 2.47 stops over grey.
+        // Curves that reach one from 0.6 of their input to the end: a
+        // white 1.74 to 2.47 stops over grey as the curve reads, 2.11
+        // to 2.84 once placed for this source (`with_profile_tone`),
+        // which reads the picture 0.37 stops lower and so puts the
+        // white 0.37 stops higher.
         for at in [0.6f32, 0.7, 0.72, 0.75, 0.8, 0.85, 0.9, 1.0] {
             let points: &[[f32; 2]] = if at < 1.0 {
                 &[[0.0, 0.0], [at, 1.0], [1.0, 1.0]]

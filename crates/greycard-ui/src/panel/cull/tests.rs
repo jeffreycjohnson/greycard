@@ -545,7 +545,8 @@ impl Kept {
     /// keep, still a file, its folder listed and matched to it as the
     /// launch does; none when there is none to restore.
     fn next_run(&self) -> Option<String> {
-        let last = crate::panel::startup::last_file(&crate::settings::Settings::load())?;
+        let kept = crate::settings::Settings::load().shared.last_file;
+        let last = crate::panel::startup::launch_paths("", &kept).1?;
         let files = crate::files::list_files(last.parent().unwrap(), false).unwrap();
         start_on(files, Some(last))
     }

@@ -1602,11 +1602,23 @@ impl Library {
     /// than cache, since a rebuild of a large library is hours and
     /// cache cleaners wipe `~/.cache` (§72).
     pub fn user_path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_DATA_HOME")
+        Some(Self::path_under(&Self::data_base()?))
+    }
+
+    /// greycard's own folder of this machine's data, where the library
+    /// is ([`Library::user_path`]), resolved as it is: for what else
+    /// belongs to this machine rather than to a folder of pictures.
+    pub fn data_dir() -> Option<PathBuf> {
+        Some(Self::data_base()?.join("greycard"))
+    }
+
+    /// The data directory the library's folder is under: `$XDG_DATA_HOME`
+    /// when that is set and absolute, else the platform's local one.
+    fn data_base() -> Option<PathBuf> {
+        std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .or_else(dirs::data_local_dir)?;
-        Some(Self::path_under(&base))
+            .or_else(dirs::data_local_dir)
     }
 
     /// The library's path under a data directory.

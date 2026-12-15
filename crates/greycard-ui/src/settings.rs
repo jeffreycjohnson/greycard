@@ -760,15 +760,15 @@ pub fn start_listing<T>(
     }
 }
 
-/// Whether `dir` holds a folder that is not hidden (no dot to its
-/// name). The listing stops at the first; one that cannot be read
-/// holds none.
+/// Whether `dir` holds a folder a walk goes into: not hidden (no dot
+/// to its name) and not another program's package. The listing stops
+/// at the first; one that cannot be read holds none.
 fn holds_folders(dir: &std::path::Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
     entries.flatten().any(|e| {
-        !e.file_name().to_string_lossy().starts_with('.')
+        !greycard_core::decode::is_passed_over(std::path::Path::new(&e.file_name()))
             && e.file_type()
                 .is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir()))
     })

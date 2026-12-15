@@ -1,4 +1,4 @@
-# The develop follows a held slider (2026-12-14)
+# §918. The develop follows a held slider
 
 A slider the engine develops (Clarity, Texture, Structure, Dehaze, and
 the rest of what goes through `develop-changed`) started its 300 ms

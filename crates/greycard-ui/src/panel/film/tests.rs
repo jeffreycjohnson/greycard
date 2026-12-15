@@ -130,6 +130,54 @@ fn the_first_change_records_the_stocks_and_the_base() {
     assert!(!film::matched_on(std::thread::current().id()));
 }
 
+/// A match back by the time the save's rest is up, taken in the same
+/// pass of the timers as the save: the look comes first (its time is
+/// the earlier) and finds the save timer stopped though its callback is
+/// still to come. The base still lands in the change's step. A loaded
+/// runner met this by chance; one jump of the clock past the rest
+/// meets it every time. On a pack of its own, so no other test in the
+/// process has matched its pair before it (the matches are kept by the
+/// pack's id).
+#[test]
+fn a_match_back_in_the_saves_own_pass_lands_in_its_step() {
+    let mut own = (*film::made_pack()).clone();
+    own.hashes
+        .insert("a_match_back_in_the_saves_own_pass".into(), "0".into());
+    let pack = std::sync::Arc::new(own);
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, pack.clone());
+    let plain = state.borrow().develop.edit.clone();
+    show_edit(&state.borrow(), &plain, &app, None);
+    let before = state.borrow().sidecars[0].states();
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    let (negative, paper) = {
+        let f = &state.borrow().develop.edit.film;
+        assert!(f.base.is_none(), "the match was known already: no race");
+        (f.negative.clone(), f.paper.clone())
+    };
+    // The match's answer sent, with no timer run meanwhile.
+    let key = (pack.id(), negative.clone(), paper.clone());
+    let sent = || SENT.lock().unwrap().contains(&key);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !sent() {
+        assert!(std::time::Instant::now() < deadline, "the match never came");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // The look's time and the save's both up in the one pass this runs.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::SAVE_MS + 100,
+    ));
+    let matched = film::base_known(&pack, &negative, &paper)
+        .expect("matched")
+        .unwrap();
+    let st = state.borrow();
+    assert_eq!(st.sidecars[0].states(), before + 1, "one step");
+    assert_eq!(st.sidecars[0].current().film.base, Some(matched));
+}
+
 /// A pair whose match failed does not print: the panel says so
 /// (`film-known` off, so the Look and the display curve are not shown
 /// superseded), and the match is not asked for again.

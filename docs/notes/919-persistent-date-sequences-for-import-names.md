@@ -1,4 +1,4 @@
-# Persistent per-date sequences for import names
+# §919. Persistent per-date sequences for import names
 
 `{date-seq}` is an import-only naming token. Its primary purpose is
 to create unique filenames across a photo portfolio when combined

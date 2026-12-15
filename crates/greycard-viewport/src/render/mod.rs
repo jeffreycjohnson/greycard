@@ -48,6 +48,8 @@ pub use variants::VariantBuild;
 mod variants_tests;
 #[cfg(test)]
 mod vignette_tests;
+#[cfg(test)]
+mod whites_pole_tests;
 mod wide_mean;
 
 use self::locals::{Brushes, LocalsGpu, locals_gpu, range_reads};

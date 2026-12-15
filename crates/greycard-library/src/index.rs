@@ -153,6 +153,12 @@ pub struct Report {
     pub returned: usize,
     /// Rows whose file, or whose whole folder, is gone.
     pub missing: usize,
+    /// Rows a tree pass forgot because their folder lies in another
+    /// program's package below the root, which the walk does not go
+    /// into ([`greycard_core::decode::is_package`]): indexed before the
+    /// walk passed over packages, and forgotten once a root. Only the
+    /// rows; nothing on the disk, and no archive write owed.
+    pub forgotten: usize,
     /// Folders found empty on disk with rows in the index under
     /// them: a drive not mounted, its mount point left behind, as
     /// likely as a shoot deleted, so left as they were.
@@ -236,6 +242,7 @@ impl Report {
         self.scored += other.scored;
         self.returned += other.returned;
         self.missing += other.missing;
+        self.forgotten += other.forgotten;
         self.unavailable.extend(other.unavailable);
         self.errors.extend(other.errors);
         self.unreadable.extend(other.unreadable);
@@ -531,16 +538,17 @@ fn is_empty_dir(dir: &Path) -> std::io::Result<bool> {
     Ok(std::fs::read_dir(dir)?.next().is_none())
 }
 
-/// The folders in `dir` a tree pass goes into, not hidden, each with
-/// whether it is a link to a folder (named in the report, not gone
-/// into).
+/// The folders in `dir` a tree pass goes into, not hidden and not
+/// another program's package ([`greycard_core::decode::is_passed_over`]),
+/// each with whether it is a link to a folder (named in the report, not
+/// gone into).
 fn subfolders(dir: &Path) -> std::io::Result<Vec<(PathBuf, bool)>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir)?.filter_map(|e| e.ok()) {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if entry.file_name().to_string_lossy().starts_with('.') {
+        if greycard_core::decode::is_passed_over(Path::new(&entry.file_name())) {
             continue;
         }
         if kind.is_symlink() && entry.path().is_dir() {
@@ -613,6 +621,17 @@ pub(crate) fn under_prefix(folder: &[u8]) -> Vec<u8> {
         prefix.extend_from_slice(&path_bytes(Path::new(std::path::MAIN_SEPARATOR_STR)));
     }
     prefix
+}
+
+/// The `meta` name that says a root's rows in packages were forgotten
+/// ([`Library::forget_in_packages`]): the root's bytes in hex, so any
+/// path keys it exactly.
+fn packages_mark(root: &Path) -> String {
+    let mut mark = String::from("packages_forgotten ");
+    for b in path_bytes(root) {
+        mark.push_str(&format!("{b:02x}"));
+    }
+    mark
 }
 
 /// What one pass, a folder's or a walk's call, has learned of the
@@ -1607,6 +1626,11 @@ impl Library {
                 walk.report.disk_dropped = true;
             }
         }
+        // Rows in a package below the root, which the walk never goes
+        // into: indexed before it passed over packages. Forgotten once a
+        // root, not marked missing, since the files are there and no
+        // pass will find them again; nothing on the disk is touched.
+        walk.report.forgotten += self.forget_in_packages(&root)?;
         // Folders the index holds under the root that the walk did
         // not reach and that are not there: gone, with their files.
         let prefix = under_prefix(&path_bytes(&root));
@@ -1672,6 +1696,67 @@ impl Library {
         follow_missing(self.conn_mut(), &pairs)?;
         walk.report.moved_folders.extend(pairs);
         Ok(walk.report.clone())
+    }
+
+    /// Forget the rows of every folder below `root` that lies in
+    /// another program's package ([`greycard_core::decode::is_in_package`]),
+    /// missing or not; how many rows went. Once a root: the rows an index
+    /// made before the walks passed over packages. After that a row there
+    /// is one the user opened or saved by hand, and stays; the walks just
+    /// do not go in. The mark is kept in the library's `meta`, by the
+    /// root, so each root is cleaned at its first finished walk, an
+    /// offline one included: the forget asks nothing of the disk. A root
+    /// that is itself a package keeps its rows: only what is below it is
+    /// asked.
+    /// The keywords and the rest keyed by a row go with it, as
+    /// [`Library::forget`]'s do; the archive writes owed (`pending`) are
+    /// kept, since the frame is still there and still edited, and the
+    /// table is keyed by the frame's path, not its row.
+    fn forget_in_packages(&mut self, root: &Path) -> Result<usize> {
+        let mark = packages_mark(root);
+        let done = self
+            .conn_mut()
+            .prepare_cached("SELECT 1 FROM meta WHERE name = ?")?
+            .exists(params![mark])?;
+        if done {
+            return Ok(0);
+        }
+        let prefix = under_prefix(&path_bytes(root));
+        let folders: Vec<Vec<u8>> = {
+            let mut stmt = self.conn_mut().prepare_cached(
+                "SELECT DISTINCT folder FROM files WHERE substr(folder, 1, ?) = ?",
+            )?;
+            let rows = stmt.query_map(params![prefix.len() as i64, prefix], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let packaged: Vec<Vec<u8>> = folders
+            .into_iter()
+            .filter(|f| {
+                path_from_bytes(f)
+                    .strip_prefix(root)
+                    .is_ok_and(greycard_core::decode::is_in_package)
+            })
+            .collect();
+        not_abandoned()?;
+        let tx = self.conn_mut().transaction()?;
+        let mut gone = 0;
+        {
+            let mut rows = tx.prepare_cached("DELETE FROM files WHERE folder = ?")?;
+            for folder in &packaged {
+                let went = rows.execute(params![folder])?;
+                log::info!(
+                    "{}: in another program's package, {went} rows forgotten",
+                    path_from_bytes(folder).display()
+                );
+                gone += went;
+            }
+            tx.prepare_cached("INSERT OR REPLACE INTO meta (name, value) VALUES (?, '1')")?
+                .execute(params![mark])?;
+        }
+        tx.commit()?;
+        Ok(gone)
     }
 
     /// Bring one file's row up to date, under the same rules as its
@@ -7805,6 +7890,31 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A Canon `.CRW` is indexed as a raw, with a JPEG of its stem as
+    /// its companion; the camera's `.THM` beside it is no row at all.
+    #[test]
+    fn a_crw_is_indexed_as_a_raw_with_its_jpeg() {
+        let dir = scratch("crw");
+        let (raw, jpg) = (dir.join("CRW_0099.CRW"), dir.join("CRW_0099.JPG"));
+        // Not a raw the decoder reads, and a row all the same.
+        std::fs::write(&raw, b"a canon raw").unwrap();
+        std::fs::write(dir.join("CRW_0099.THM"), b"a camera thumbnail").unwrap();
+        image::RgbImage::from_pixel(4, 3, image::Rgb([90, 120, 150]))
+            .save(&jpg)
+            .unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert_eq!(report.seen(), 2, "{report:?}");
+        assert_eq!(names(&lib, "kind:raw"), ["CRW_0099.CRW"]);
+        assert_eq!(names(&lib, ""), ["CRW_0099.CRW"]);
+        assert_eq!(
+            lib.companions_in(std::slice::from_ref(&dir)).unwrap(),
+            [(raw.clone(), vec![jpg.clone()])]
+        );
+        assert!(lib.by_path(&raw).unwrap().is_some());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// The index keeps each file's kind of mosaic, read on the same
     /// decoder as its EXIF: a Bayer DNG, an X-Trans DNG, a picture;
     /// and a row from before the column (schema 10) gets it on the next
@@ -11143,6 +11253,112 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// Another program's package below a root (Apple Photos' library,
+    /// Lightroom's previews), in any case, is not gone into: none of its
+    /// files is a row and it is no folder of the library.
+    #[test]
+    fn a_package_below_a_root_is_not_walked() {
+        let dir = scratch("package-below");
+        let day = dir.join("day");
+        std::fs::create_dir(&day).unwrap();
+        write_frame(&day.join("x.tif"), &A7, 7);
+        let photos = dir
+            .join("Photos Library.photoslibrary")
+            .join("resources")
+            .join("derivatives");
+        std::fs::create_dir_all(&photos).unwrap();
+        write_frame(&photos.join("d.tif"), &A7, 8);
+        let previews = day.join("Catalog Smart Previews.LRDATA").join("0");
+        std::fs::create_dir_all(&previews).unwrap();
+        write_frame(&previews.join("p.tif"), &A7, 9);
+        let mut lib = Library::open_in_memory().unwrap();
+        let report = lib.index_tree(&dir, &mut quiet()).unwrap();
+        assert_eq!(report.added, 1, "{report:?}");
+        assert_eq!(names(&lib, "camera:sony"), ["x.tif"]);
+        assert_eq!(lib.folders().unwrap(), [canonical(&day).unwrap()]);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A root that is itself a package, named on purpose, is walked; a
+    /// package below it is not.
+    #[test]
+    fn a_root_that_is_a_package_is_walked() {
+        let dir = scratch("package-root");
+        let root = dir.join("Photos Library.photoslibrary");
+        let originals = root.join("originals").join("0");
+        std::fs::create_dir_all(&originals).unwrap();
+        write_frame(&originals.join("o.tif"), &A7, 7);
+        let inner = root.join("Previews.lrdata");
+        std::fs::create_dir_all(&inner).unwrap();
+        write_frame(&inner.join("p.tif"), &A7, 8);
+        let mut lib = Library::open_in_memory().unwrap();
+        let report = lib.index_tree(&root, &mut quiet()).unwrap();
+        assert_eq!(report.added, 1, "{report:?}");
+        assert_eq!(names(&lib, "camera:sony"), ["o.tif"]);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Rows an index made under a package before the walks passed over
+    /// packages go on the next pass over the root, missing or not; the
+    /// files and the sidecars beside them stay on the disk.
+    #[test]
+    fn old_rows_under_a_package_go_on_the_next_pass() {
+        let dir = scratch("package-rows");
+        write_frame(&dir.join("x.tif"), &A7, 7);
+        let inside = dir.join("Old.aplibrary").join("Masters");
+        std::fs::create_dir_all(&inside).unwrap();
+        write_frame(&inside.join("m.tif"), &A7, 8);
+        write_frame(&inside.join("n.tif"), &A7, 9);
+        let sidecars = inside.join(greycard_edit::SIDECAR_FOLDER);
+        std::fs::create_dir_all(&sidecars).unwrap();
+        let sidecar = sidecars.join("m.tif.gcd");
+        std::fs::write(&sidecar, b"{}").unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        // As an older build left them: the package's folder indexed.
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        lib.index_folder(&inside, &mut quiet()).unwrap();
+        assert_eq!(lib.len().unwrap(), 3);
+        // One of them already marked missing, and the other with an
+        // archive write owed.
+        lib.conn_mut()
+            .execute(
+                "UPDATE files SET missing_since = 1 WHERE name = 'n.tif'",
+                [],
+            )
+            .unwrap();
+        let owed = path_bytes(&canonical(&inside).unwrap().join("m.tif"));
+        lib.conn_mut()
+            .execute(
+                "INSERT INTO pending (hash, archive, copy, frame, since, reason) \
+                 VALUES ('h', x'00', x'00', ?, 1, 'r')",
+                params![owed],
+            )
+            .unwrap();
+        let report = lib.index_tree(&dir, &mut quiet()).unwrap();
+        assert_eq!(report.forgotten, 2, "{report:?}");
+        assert_eq!(report.missing, 0, "{report:?}");
+        assert_eq!(lib.len().unwrap(), 1);
+        assert_eq!(lib.folders().unwrap(), [canonical(&dir).unwrap()]);
+        assert!(inside.join("m.tif").is_file());
+        assert!(sidecar.is_file());
+        let pending: i64 = lib
+            .conn_mut()
+            .query_row("SELECT count(*) FROM pending", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pending, 1, "the archive write owed is kept");
+        // A second pass finds nothing more to forget.
+        let again = lib.index_tree(&dir, &mut quiet()).unwrap();
+        assert_eq!(again.forgotten, 0, "{again:?}");
+        // Once a root: a frame opened there by hand since keeps its row
+        // through the walks after.
+        lib.index_folder(&inside, &mut quiet()).unwrap();
+        assert_eq!(lib.len().unwrap(), 3);
+        let after = lib.index_tree(&dir, &mut quiet()).unwrap();
+        assert_eq!((after.forgotten, after.missing), (0, 0), "{after:?}");
+        assert_eq!(lib.len().unwrap(), 3);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A folder past the batch size commits as it goes, so a reader
     /// on another connection sees the first batch before the folder
     /// is done, and a read-only open never waits.
@@ -11256,6 +11472,14 @@ pub(crate) mod tests {
         let report = lib.index_folder(&samples, &mut quiet()).unwrap();
         assert_eq!(report.added, files.len(), "{report:?}");
         assert!(report.errors.is_empty(), "{:?}", report.errors);
+        // A Canon CRW says its camera and nothing more: rawler's CRW
+        // decoder reads none of the CIFF's EXIF (a gap upstream).
+        let crw = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("crw"));
+        let raws: Vec<&PathBuf> = raws.into_iter().filter(|p| !crw(p)).collect();
+        for raw in files.iter().filter(|p| crw(p)) {
+            let e = lib.by_path(raw).unwrap().unwrap();
+            assert!(!e.exif.camera.is_empty(), "{}: no camera", raw.display());
+        }
         for raw in &raws {
             let e = lib.by_path(raw).unwrap().unwrap();
             assert!(!e.exif.camera.is_empty(), "{}: no camera", raw.display());
@@ -11283,7 +11507,7 @@ pub(crate) mod tests {
             .filter(|e| e.exif.lens.is_some())
             .count();
         assert!(
-            with_lens * 2 > raws.len(),
+            raws.is_empty() || with_lens * 2 > raws.len(),
             "{with_lens} of {} lenses",
             raws.len()
         );
