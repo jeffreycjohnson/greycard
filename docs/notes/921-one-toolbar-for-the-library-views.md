@@ -1,4 +1,4 @@
-# Unified Library toolbar, VIEW section, and Library settings
+# §921. One toolbar for the Library views
 
 Part of the interface rework in discussion 303. Library's Grid, Loupe, Compare, and Lightbox views now share one top toolbar (`LibraryBar`), one right-panel fold state, and a `VIEW` section in the right panel replacing the old `CULLING` section.
 

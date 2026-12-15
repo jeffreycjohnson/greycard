@@ -84,6 +84,8 @@ design note behind it.
 
 ### Library
 
+- Grid, Loupe, Compare, and the lightbox share one toolbar; Compare shows developed pictures and the selected frames, and **C** opens it with the open frame pinned.
+  Thanks to @alanqchen (PR 638, [§921](https://github.com/jessolmstead/greycard/blob/master/docs/notes/921-one-toolbar-for-the-library-views.md))!
 - Stack bursts groups an Olympus or OM System focus bracket by the camera's shot number, whatever the time between its frames (issue 585)
   ([§910](https://github.com/jessolmstead/greycard/blob/master/docs/notes/910-focus-brackets-in-stack-bursts.md)).
 - A photo whose sidecar holds only a rating, flag, label, or keywords is left alone while that sidecar is out of reach, and the status line says so in a few words.

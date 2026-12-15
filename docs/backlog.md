@@ -435,10 +435,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       position given to a frame by hand, and a position copied from a
       frame that has one to frames that do not. Low priority; asked
       again 2026-10-19 (issue 30)
-- [ ] Compare on the developed picture and on chosen frames: today
-      it is the camera JPEG's alone and takes the frames that follow
-      the open one; a tester wants the selected frames side by side
-      as edited (email)
+- [ ] Compare on Developed: develop never-edited tiles on their
+      default edit, as the one-frame view does (§921)
 - [ ] A slideshow of the grid's frames with a plain cross-fade (a
       tester, email)
 - [ ] A click that zooms to 1:1 in Cull's loupe and compare, as it
