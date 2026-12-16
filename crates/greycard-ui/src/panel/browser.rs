@@ -3160,6 +3160,7 @@ fn same_base(a: &Edit, b: &Edit) -> bool {
     a.white_balance == b.white_balance
         && a.noise == b.noise
         && a.demosaic == b.demosaic
+        && a.hot_pixels == b.hot_pixels
         && a.highlight_fill == b.highlight_fill
         && a.camera == b.camera
         && a.lens == b.lens

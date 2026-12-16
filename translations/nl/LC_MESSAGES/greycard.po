@@ -1592,6 +1592,42 @@ msgstr "DEMOZAÏEK"
 msgid "Demosaic"
 msgstr "Demozaïek"
 
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+msgid "Hot pixels"
+msgstr "Pixels"
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Aggressive"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+msgid "Normal"
+msgstr "Formaat"
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Leave hot and dead photosites as shot"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid ""
+"Repair a photosite far out from its own color only when the colors round it "
+"are not lit"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid ""
+"Also lower the threshold where defects are dense, as on a long exposure, and "
+"repair defects of several photosites; may take a speck of shadow noise"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid ""
+"This frame has no hot pixel repair: a linear file, a merge, or a mosaic it "
+"does not read"
+msgstr ""
+
 #. Spoken: a Library filter tab whose criteria apply while it is shut
 #: crates/greycard-slint/ui/panel/filter.slint
 msgid "in use"

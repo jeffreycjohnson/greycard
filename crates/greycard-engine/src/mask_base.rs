@@ -142,7 +142,8 @@ fn strip_verbatim(p: &Path) -> std::path::PathBuf {
 }
 
 /// `edit` with only what the base made at `size` reads of it: the
-/// white balance, the camera profile, the demosaic, the highlight fill
+/// white balance, the camera profile, the demosaic, the hot pixel
+/// repair, the highlight fill
 /// (which comes before the masks' tap; off, it writes nothing, so no
 /// print moves), the noise, and the lens; and for the reduced develop
 /// the geometry, which picks its bin, and the Detail section, which
@@ -152,6 +153,7 @@ pub fn base_edit(edit: &Edit, size: Size) -> Edit {
         white_balance: edit.white_balance.clone(),
         camera: edit.camera.clone(),
         demosaic: edit.demosaic,
+        hot_pixels: edit.hot_pixels,
         highlight_fill: edit.highlight_fill.clone(),
         noise: edit.noise.clone(),
         lens: edit.lens.clone(),
@@ -481,6 +483,12 @@ mod tests {
             moved("defringe", &|e| e.lens.defringe = false),
             moved("denoise", &|e| e.noise.strength += 0.1),
             moved("demosaic", &|e| e.demosaic = greycard_edit::Demosaic::Vng4),
+            moved("hot pixels off", &|e| {
+                e.hot_pixels = greycard_edit::HotPixels::Off
+            }),
+            moved("hot pixels aggressive", &|e| {
+                e.hot_pixels = greycard_edit::HotPixels::Aggressive
+            }),
             moved("highlight fill off", &|e| e.highlight_fill = None),
             moved("another highlight fill", &|e| {
                 e.highlight_fill = Some("hl-9".into())

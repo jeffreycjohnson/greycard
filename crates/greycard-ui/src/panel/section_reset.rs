@@ -136,6 +136,7 @@ pub(crate) fn reset_section(
         "lens-blur" => edit.lens_blur = original.lens_blur,
         "demosaic" => {
             edit.demosaic = original.demosaic;
+            edit.hot_pixels = original.hot_pixels;
             edit.highlight_fill = original.highlight_fill.clone();
         }
         "crop" => {
@@ -222,7 +223,9 @@ pub(crate) fn section_at_reset(
         "diffusion" => edit.effects.diffusion == original.effects.diffusion,
         "lens-blur" => edit.lens_blur == original.lens_blur,
         "demosaic" => {
-            edit.demosaic == original.demosaic && edit.highlight_fill == original.highlight_fill
+            edit.demosaic == original.demosaic
+                && edit.hot_pixels == original.hot_pixels
+                && edit.highlight_fill == original.highlight_fill
         }
         "crop" => {
             g.crop == o.crop

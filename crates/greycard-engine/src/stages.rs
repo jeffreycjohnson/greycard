@@ -291,6 +291,26 @@ impl Facts {
             && !self.file_corrects().chromatic_aberration
     }
 
+    /// Whether the develop has a hot pixel repair to set on this frame,
+    /// as `balanced_samples` decides: an RGB Bayer or X-Trans mosaic,
+    /// or a monochrome sensor's plane that no merge of ours made. A
+    /// rendered picture, a linear raw, a merge, and any other mosaic do
+    /// not: the window greys the choice on them, its setting kept.
+    pub fn repairs_hot_pixels(&self) -> bool {
+        match &self.input {
+            InputKind::Raw {
+                pattern: Some(p), ..
+            } => p.is_rgb() && greycard_core::develop::hotpixels::repairs(p),
+            InputKind::Raw {
+                pattern: None,
+                merged,
+                monochrome,
+                ..
+            } => *monochrome && !*merged,
+            _ => false,
+        }
+    }
+
     /// Why the frame takes no learned highlight fill (notes §719 §7),
     /// for the log; none when it takes it: a 2x2 Bayer mosaic of the
     /// camera's own. A rendered picture, a raw with no mosaic (a linear
@@ -2509,6 +2529,22 @@ mod tests {
             }
             f
         };
+        // The hot pixel repair's frames, on the same cases.
+        for (what, facts, repairs) in [
+            ("Bayer", raw(0), true),
+            ("X-Trans", xtrans(), true),
+            ("linear", linear(), false),
+            ("monochrome", monochrome(), true),
+            ("quad", quad(), false),
+            ("picture", picture(0), false),
+        ] {
+            assert_eq!(facts.repairs_hot_pixels(), repairs, "{what}");
+        }
+        let mut merged_plane = monochrome();
+        if let InputKind::Raw { merged, .. } = &mut merged_plane.input {
+            *merged = true;
+        }
+        assert!(!merged_plane.repairs_hot_pixels(), "a merged plane");
         let cases: [(&str, Facts, &str); 6] = [
             (
                 "X-Trans",

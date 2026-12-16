@@ -2735,6 +2735,10 @@ export component App inherits Window {
         root.demosaic-stored = v;
         root.develop-changed();
     }
+    // The hot pixel repair: "off", "normal" or "aggressive", and whether
+    // the open frame has a repair to set: one that does not greys the row.
+    in-out property <string> hot-pixels: "normal";
+    in property <bool> hot-pixels-takes: true;
     // The camera profile: what the edit stores ("embedded" or a DCP's
     // path under the profile directory), the rows of what the
     // directory holds, a word on the directory, and a warning when the
@@ -6024,6 +6028,9 @@ export component App inherits Window {
                                     demosaics: root.demosaics;
                                     menu-hint: root.demosaic-hint;
                                     picked(v) => { root.demosaic-picked(v); }
+                                    hot-pixels <=> root.hot-pixels;
+                                    hot-pixels-takes: root.hot-pixels-takes;
+                                    hot-pixels-picked(v) => { root.develop-changed(); }
                                 }
                             }
                         }

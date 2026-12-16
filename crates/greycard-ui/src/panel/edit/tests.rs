@@ -966,6 +966,31 @@ fn the_demosaic_menu_follows_the_open_raw_s_mosaic() {
     assert_eq!(read_demosaic(&app), Demosaic::Rcd);
 }
 
+/// The Demosaic section's hot pixel choice shows what the edit holds
+/// and reads back as it shows, each of off, normal and aggressive.
+#[test]
+fn the_hot_pixel_choice_goes_through_the_panel() {
+    use greycard_edit::HotPixels;
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let base = state.borrow().develop.edit.clone();
+    assert_eq!(base.hot_pixels, HotPixels::Normal);
+    for choice in HotPixels::ALL.iter().copied() {
+        let mut edit = base.clone();
+        edit.hot_pixels = choice;
+        show_edit(&state.borrow(), &edit, &app, Some(0));
+        assert_eq!(app.get_hot_pixels(), choice.name());
+        assert_eq!(read_edit(&app, &base, Some(0)).hot_pixels, choice);
+    }
+    // A name this build does not know reads as the default.
+    app.set_hot_pixels("fierce".into());
+    assert_eq!(
+        read_edit(&app, &base, Some(0)).hot_pixels,
+        HotPixels::Normal
+    );
+}
+
 /// The defringe's dropper needs the fringes on screen to aim at,
 /// so while it is out the picture is developed with the pass off.
 /// The edit itself is not touched: the sidecar still says the

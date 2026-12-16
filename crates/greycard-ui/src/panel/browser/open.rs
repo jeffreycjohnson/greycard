@@ -570,6 +570,7 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     // fill or without by its own kind.
     st.develop.fill_takes = None;
     app.set_highlight_fill_takes(true);
+    app.set_hot_pixels_takes(true);
     let offline = !crate::rows::is_loaded(st, i);
     // The session's first open, whichever way it goes, is the one
     // the command line's mask, patch and zoom are for. A first file
