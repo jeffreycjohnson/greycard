@@ -34,6 +34,12 @@
 //! an f64 port of the reference, and to the reference within its own
 //! drift.
 //!
+//! Every dispatch runs in bands of its workgroup rows, each submission
+//! held to [`crate::SUBMIT_BUDGET`] as the sharpen's are ([`Paced`]).
+//! No pass reads in a dispatch what another of its workgroups writes,
+//! and a workgroup reads its window whole from the planes, so a band's
+//! result is the whole dispatch's to the bit.
+//!
 //! The planes are R32Float textures, only those the run's sliders
 //! need: Texture's gain when Texture is on, the full-size slope and
 //! intercept when Texture or an exact filter takes them, the grid's
@@ -55,9 +61,10 @@ use greycard_core::develop::local_contrast::{
 };
 use greycard_core::image::WorkingImage;
 
+use crate::pace::{Paced, PacedRun};
 use crate::plumbing::{
-    PICTURE, PICTURE_OUT, SAMPLED, Uniforms, groups, layout_at, picture_texture, picture_view,
-    pipeline, storage_texture, uniform,
+    PICTURE, PICTURE_OUT, SAMPLED, groups, layout_at, picture_texture, picture_view, pipeline,
+    storage_texture, uniform,
 };
 use crate::{Context, Error, Image, Result};
 
@@ -83,7 +90,10 @@ struct Params {
     structure_step: u32,
     knee: f32,
     texture_knee: f32,
-    _pad: [u32; 2],
+    /// A band of the dispatch's rows ([`Paced`]): its first row of
+    /// workgroups.
+    band: u32,
+    _pad: u32,
 }
 
 const _: () = assert!(std::mem::size_of::<Params>() == 112);
@@ -1127,12 +1137,34 @@ enum Output<'a> {
 /// its source and destination, dispatched on a plane of one size.
 struct Passes<'a> {
     ctx: &'a Context,
-    uniforms: &'a Uniforms,
     base: Params,
 }
 
+/// The kernels as [`Paced`] times them.
+const LOG: usize = 0;
+const ROWS: usize = 1;
+const COLS: usize = 2;
+const FUSED_BOX: usize = 3;
+const MOMENTS: usize = 4;
+const COEFFICIENTS: usize = 5;
+const GAIN: usize = 6;
+const BLOCKS: usize = 7;
+const GRID_COEFFICIENTS: usize = 8;
+const GRID_DIVIDE: usize = 9;
+const TOP: usize = 10;
+const APPLY: usize = 11;
+const KERNELS: usize = 12;
+
+/// A pixel a workgroup's invocation, sixteen by sixteen.
+const PIXELS: f64 = 256.0;
+
 impl Passes<'_> {
-    fn group(&self, src: &wgpu::Texture, dst: &wgpu::Texture) -> wgpu::BindGroup {
+    fn group(
+        &self,
+        paced: &Paced<'_>,
+        src: &wgpu::Texture,
+        dst: &wgpu::Texture,
+    ) -> wgpu::BindGroup {
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         self.ctx
             .device
@@ -1142,7 +1174,7 @@ impl Passes<'_> {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: self.uniforms.binding(),
+                        resource: paced.binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -1163,32 +1195,26 @@ impl Passes<'_> {
     /// separable kernel is compiled for fused radii.
     fn box_mean(
         &self,
-        pass: &mut wgpu::ComputePass<'_>,
+        paced: &mut Paced<'_>,
         (src, tmp, dst): (&wgpu::Texture, &wgpu::Texture, &wgpu::Texture),
         size: [u32; 2],
         radius: u32,
         square: bool,
         specialize: bool,
-    ) {
+    ) -> Result<()> {
         let p = &self.ctx.local_contrast;
-        let rows = self.uniforms.push(
-            &self.ctx.queue,
-            &Params {
-                size,
-                radius,
-                square: square as u32,
-                ..self.base
-            },
-        );
-        let cols = self.uniforms.push(
-            &self.ctx.queue,
-            &Params {
-                size,
-                radius,
-                square: 0,
-                ..self.base
-            },
-        );
+        let rows = Params {
+            size,
+            radius,
+            square: square as u32,
+            ..self.base
+        };
+        let cols = Params {
+            size,
+            radius,
+            square: 0,
+            ..self.base
+        };
         let made = specialize
             .then(|| p.kernel(&self.ctx.device, Kernel::Box, radius))
             .flatten();
@@ -1196,36 +1222,50 @@ impl Passes<'_> {
             Some([rows, cols]) => (rows, cols),
             _ => (&p.box_rows, &p.box_cols),
         };
-        pass.set_pipeline(box_rows);
-        pass.set_bind_group(0, &self.group(src, tmp), &[rows]);
-        pass.dispatch_workgroups(groups(size[0], ROW_TILE), size[1], 1);
-        pass.set_pipeline(box_cols);
-        pass.set_bind_group(0, &self.group(tmp, dst), &[cols]);
-        pass.dispatch_workgroups(groups(size[0], COL_W), groups(size[1], COL_H), 1);
+        // Each output a window's taps.
+        let taps = f64::from(2 * radius + 1);
+        let group = self.group(paced, src, tmp);
+        paced.dispatch(
+            ROWS,
+            (box_rows, &group),
+            (groups(size[0], ROW_TILE), size[1]),
+            f64::from(ROW_TILE) * taps,
+            &|band| Params { band, ..rows },
+        )?;
+        let group = self.group(paced, tmp, dst);
+        paced.dispatch(
+            COLS,
+            (box_cols, &group),
+            (groups(size[0], COL_W), groups(size[1], COL_H)),
+            f64::from(COL_W * COL_H) * taps,
+            &|band| Params { band, ..cols },
+        )
     }
 
     /// Single-pass box mean of `src` into `dst` using the fused kernel compiled
     /// for `radius` (`radius <= FUSED_TO_RADIUS`).
     fn box_mean_fused(
         &self,
-        pass: &mut wgpu::ComputePass<'_>,
+        paced: &mut Paced<'_>,
         box_mean: &wgpu::ComputePipeline,
         (src, dst): (&wgpu::Texture, &wgpu::Texture),
         size: [u32; 2],
         radius: u32,
-    ) {
-        let slot = self.uniforms.push(
-            &self.ctx.queue,
-            &Params {
-                size,
-                radius,
-                ..self.base
-            },
-        );
+    ) -> Result<()> {
+        let params = Params {
+            size,
+            radius,
+            ..self.base
+        };
         let ((pw, ph), _) = fused_patches(radius);
-        pass.set_pipeline(box_mean);
-        pass.set_bind_group(0, &self.group(src, dst), &[slot]);
-        pass.dispatch_workgroups(groups(size[0], pw), groups(size[1], ph), 1);
+        let group = self.group(paced, src, dst);
+        paced.dispatch(
+            FUSED_BOX,
+            (box_mean, &group),
+            (groups(size[0], pw), groups(size[1], ph)),
+            f64::from(pw * ph) * f64::from(2 * radius + 1),
+            &|band| Params { band, ..params },
+        )
     }
 
     /// Returns the single-pass `box_mean` pipeline for `radius` if
@@ -1259,13 +1299,13 @@ impl Passes<'_> {
     /// read.
     fn guided_filter(
         &self,
-        pass: &mut wgpu::ComputePass<'_>,
+        paced: &mut Paced<'_>,
         input: &wgpu::Texture,
         work: &Work,
         size: [u32; 2],
         radius: u32,
         epsilon: f32,
-    ) {
+    ) -> Result<()> {
         let p = &self.ctx.local_contrast;
         let (a, b) = match (work.a.as_ref(), work.b.as_ref()) {
             (Some(a), Some(b)) => (a, b),
@@ -1287,7 +1327,7 @@ impl Passes<'_> {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: self.uniforms.binding(),
+                            resource: paced.binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -1303,27 +1343,34 @@ impl Passes<'_> {
                         },
                     ],
                 });
-            let slot = self.uniforms.push(
-                &self.ctx.queue,
-                &Params {
-                    size,
-                    radius,
-                    epsilon,
-                    ..self.base
-                },
-            );
+            let params = Params {
+                size,
+                radius,
+                epsilon,
+                ..self.base
+            };
             let (_, (pw, ph)) = fused_patches(radius);
-            pass.set_pipeline(&moments);
-            pass.set_bind_group(0, &group, &[slot]);
-            pass.dispatch_workgroups(groups(size[0], pw), groups(size[1], ph), 1);
-            self.box_mean_fused(pass, &box_mean, (a, b), size, radius);
-            self.box_mean_fused(pass, &box_mean, (&work.tmp, a), size, radius);
-            return;
+            paced.dispatch(
+                MOMENTS,
+                (&moments, &group),
+                (groups(size[0], pw), groups(size[1], ph)),
+                f64::from(pw * ph) * f64::from(2 * radius + 1),
+                &|band| Params { band, ..params },
+            )?;
+            self.box_mean_fused(paced, &box_mean, (a, b), size, radius)?;
+            return self.box_mean_fused(paced, &box_mean, (&work.tmp, a), size, radius);
         }
         let specialize = radius > FUSED_TO_RADIUS;
         // a: the mean; b: the mean of the squares.
-        self.box_mean(pass, (input, &work.tmp, a), size, radius, false, specialize);
-        self.box_mean(pass, (input, &work.tmp, b), size, radius, true, specialize);
+        self.box_mean(
+            paced,
+            (input, &work.tmp, a),
+            size,
+            radius,
+            false,
+            specialize,
+        )?;
+        self.box_mean(paced, (input, &work.tmp, b), size, radius, true, specialize)?;
         // b: the slope; a: the intercept.
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let coef = self
@@ -1335,7 +1382,7 @@ impl Passes<'_> {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: self.uniforms.binding(),
+                        resource: paced.binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
@@ -1347,23 +1394,21 @@ impl Passes<'_> {
                     },
                 ],
             });
-        pass.set_pipeline(&p.coefficients);
-        pass.set_bind_group(
-            0,
-            &coef,
-            &[self.uniforms.push(
-                &self.ctx.queue,
-                &Params {
-                    size,
-                    epsilon,
-                    ..self.base
-                },
-            )],
-        );
-        pass.dispatch_workgroups(groups(size[0], 16), groups(size[1], 16), 1);
+        let params = Params {
+            size,
+            epsilon,
+            ..self.base
+        };
+        paced.dispatch(
+            COEFFICIENTS,
+            (&p.coefficients, &coef),
+            (groups(size[0], 16), groups(size[1], 16)),
+            PIXELS,
+            &|band| Params { band, ..params },
+        )?;
         // Each averaged over the windows.
-        self.box_mean(pass, (b, &work.tmp, b), size, radius, false, specialize);
-        self.box_mean(pass, (a, &work.tmp, a), size, radius, false, specialize);
+        self.box_mean(paced, (b, &work.tmp, b), size, radius, false, specialize)?;
+        self.box_mean(paced, (a, &work.tmp, a), size, radius, false, specialize)
     }
 
     /// The reference's `coarse_guided_filter`'s stages on the grid:
@@ -1372,15 +1417,16 @@ impl Passes<'_> {
     /// apply to take back to full size.
     fn coarse_guided_filter(
         &self,
-        pass: &mut wgpu::ComputePass<'_>,
+        paced: &mut Paced<'_>,
         input: &wgpu::Texture,
         grid: &Grid,
         full: [u32; 2],
         epsilon: f32,
-    ) {
+    ) -> Result<()> {
         let p = &self.ctx.local_contrast;
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let size = [grid.width, grid.height];
+        let tiles = (groups(size[0], 16), groups(size[1], 16));
         let blocks = self
             .ctx
             .device
@@ -1390,7 +1436,7 @@ impl Passes<'_> {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: self.uniforms.binding(),
+                        resource: paced.binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -1410,41 +1456,40 @@ impl Passes<'_> {
                     },
                 ],
             });
-        pass.set_pipeline(&p.block_sums);
-        pass.set_bind_group(
-            0,
-            &blocks,
-            &[self.uniforms.push(
-                &self.ctx.queue,
-                &Params {
-                    size: full,
-                    grid: size,
-                    step: grid.step,
-                    ..self.base
-                },
-            )],
-        );
-        pass.dispatch_workgroups(groups(size[0], 16), groups(size[1], 16), 1);
+        let params = Params {
+            size: full,
+            grid: size,
+            step: grid.step,
+            ..self.base
+        };
+        // A block's pixels an invocation.
+        paced.dispatch(
+            BLOCKS,
+            (&p.block_sums, &blocks),
+            tiles,
+            PIXELS * f64::from(grid.step).powi(2),
+            &|band| Params { band, ..params },
+        )?;
         // A window's pixels as a share of its blocks, then the
         // filter's first stages on the grid.
         let r = grid.radius;
         self.box_mean(
-            pass,
+            paced,
             (&grid.share, &grid.tmp, &grid.held),
             size,
             r,
             false,
             true,
-        );
+        )?;
         self.box_mean(
-            pass,
+            paced,
             (&grid.mean, &grid.tmp, &grid.mean),
             size,
             r,
             false,
             true,
-        );
-        self.box_mean(pass, (&grid.sq, &grid.tmp, &grid.sq), size, r, false, true);
+        )?;
+        self.box_mean(paced, (&grid.sq, &grid.tmp, &grid.sq), size, r, false, true)?;
         let coef = self
             .ctx
             .device
@@ -1454,7 +1499,7 @@ impl Passes<'_> {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: self.uniforms.binding(),
+                        resource: paced.binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
@@ -1474,29 +1519,34 @@ impl Passes<'_> {
                     },
                 ],
             });
-        let slot = self.uniforms.push(
-            &self.ctx.queue,
-            &Params {
-                size,
-                epsilon,
-                ..self.base
-            },
-        );
-        pass.set_pipeline(&p.grid_coefficients);
-        pass.set_bind_group(0, &coef, &[slot]);
-        pass.dispatch_workgroups(groups(size[0], 16), groups(size[1], 16), 1);
-        self.box_mean(pass, (&grid.sq, &grid.tmp, &grid.sq), size, r, false, true);
+        let params = Params {
+            size,
+            epsilon,
+            ..self.base
+        };
+        paced.dispatch(
+            GRID_COEFFICIENTS,
+            (&p.grid_coefficients, &coef),
+            tiles,
+            PIXELS,
+            &|band| Params { band, ..params },
+        )?;
+        self.box_mean(paced, (&grid.sq, &grid.tmp, &grid.sq), size, r, false, true)?;
         self.box_mean(
-            pass,
+            paced,
             (&grid.mean, &grid.tmp, &grid.mean),
             size,
             r,
             false,
             true,
-        );
-        pass.set_pipeline(&p.grid_divide);
-        pass.set_bind_group(0, &coef, &[slot]);
-        pass.dispatch_workgroups(groups(size[0], 16), groups(size[1], 16), 1);
+        )?;
+        paced.dispatch(
+            GRID_DIVIDE,
+            (&p.grid_divide, &coef),
+            tiles,
+            PIXELS,
+            &|band| Params { band, ..params },
+        )
     }
 }
 
@@ -1506,6 +1556,21 @@ impl Context {
     /// kernels remain cached and are used whenever `build != KernelBuild::Off`.
     pub fn set_local_contrast_kernels(&self, build: KernelBuild) {
         self.local_contrast.set_kernel_build(build);
+    }
+
+    /// Every band of the local contrast's dispatches `rows` rows of
+    /// workgroups, each alone in its submission (none: as many as
+    /// [`crate::SUBMIT_BUDGET`] holds), for a test: the picture must not
+    /// depend on them.
+    #[doc(hidden)]
+    pub fn local_contrast_rows_a_submission(&self, rows: Option<u32>) {
+        self.local_contrast_pace.force_rows(rows);
+    }
+
+    /// How the local contrast's runs since the last call were split.
+    #[doc(hidden)]
+    pub fn take_local_contrast_run(&self) -> PacedRun {
+        self.local_contrast_pace.take_run()
     }
 
     /// [`greycard_core::develop::local_contrast::local_contrast`] on a
@@ -1672,30 +1737,29 @@ impl Context {
             texture_knee: reference::TEXTURE_KNEE,
             ..Default::default()
         };
-        let uniforms = Uniforms::new(&self.device, "local contrast params", 64);
-        let passes = Passes {
-            ctx: self,
-            uniforms: &uniforms,
-            base,
-        };
+        let mut paced = Paced::new(
+            self,
+            "local contrast",
+            &self.local_contrast_pace,
+            KERNELS,
+            64,
+        );
+        let passes = Passes { ctx: self, base };
         let size = [w, h];
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let or_spare = |t: Option<&'_ wgpu::Texture>| view(t.unwrap_or(&p.spare_plane));
 
-        let mut encoder = self.encoder("local contrast");
         let mut mode = 0;
         {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
             // The log luminance, once, from the picture before either
             // band.
-            pass.set_pipeline(&p.log_lum);
             let log = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("local contrast log"),
                 layout: &p.log_layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: uniforms.binding(),
+                        resource: paced.binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -1707,26 +1771,31 @@ impl Context {
                     },
                 ],
             });
-            pass.set_bind_group(0, &log, &[uniforms.push(&self.queue, &base)]);
-            pass.dispatch_workgroups(groups(w, 16), groups(h, 16), 1);
+            paced.dispatch(
+                LOG,
+                (&p.log_lum, &log),
+                (groups(w, 16), groups(h, 16)),
+                PIXELS,
+                &|band| Params { band, ..base },
+            )?;
             if texture_on {
                 mode |= MODE_TEXTURE;
                 let k = options.texture.clamp(-1.0, 1.0) * reference::TEXTURE_GAIN;
                 passes.guided_filter(
-                    &mut pass,
+                    &mut paced,
                     &work.log,
                     work,
                     size,
                     texture_radius as u32,
                     reference::TEXTURE_EPSILON,
-                );
+                )?;
                 let gain = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("local contrast gain"),
                     layout: &p.gain_layout,
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: uniforms.binding(),
+                            resource: paced.binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
@@ -1758,13 +1827,13 @@ impl Context {
                         },
                     ],
                 });
-                pass.set_pipeline(&p.texture_gain);
-                pass.set_bind_group(
-                    0,
-                    &gain,
-                    &[uniforms.push(&self.queue, &Params { k, ..base })],
-                );
-                pass.dispatch_workgroups(groups(w, 16), groups(h, 16), 1);
+                paced.dispatch(
+                    GAIN,
+                    (&p.texture_gain, &gain),
+                    (groups(w, 16), groups(h, 16)),
+                    PIXELS,
+                    &|band| Params { k, band, ..base },
+                )?;
             }
             if clarity_filter {
                 if clarity_on {
@@ -1776,40 +1845,40 @@ impl Context {
                 let radius = texture_radius as u32;
                 if let Some(box_mean) = passes.fused_box(radius) {
                     let (log, tmp) = (&work.log, &work.tmp);
-                    passes.box_mean_fused(&mut pass, &box_mean, (log, tmp), size, radius);
-                    passes.box_mean_fused(&mut pass, &box_mean, (tmp, log), size, radius);
+                    passes.box_mean_fused(&mut paced, &box_mean, (log, tmp), size, radius)?;
+                    passes.box_mean_fused(&mut paced, &box_mean, (tmp, log), size, radius)?;
                 } else {
                     let specialize = radius > FUSED_TO_RADIUS;
                     for _ in 0..2 {
                         passes.box_mean(
-                            &mut pass,
+                            &mut paced,
                             (&work.log, &work.tmp, &work.log),
                             size,
                             radius,
                             false,
                             specialize,
-                        );
+                        )?;
                     }
                 }
                 match work.grid.as_ref() {
                     Some(grid) => {
                         mode |= MODE_COARSE;
                         passes.coarse_guided_filter(
-                            &mut pass,
+                            &mut paced,
                             &work.log,
                             grid,
                             size,
                             reference::CLARITY_EPSILON,
-                        );
+                        )?;
                     }
                     None => passes.guided_filter(
-                        &mut pass,
+                        &mut paced,
                         &work.log,
                         work,
                         size,
                         clarity_radius as u32,
                         reference::CLARITY_EPSILON,
-                    ),
+                    )?,
                 }
             }
             let top = work.top.as_ref();
@@ -1830,7 +1899,7 @@ impl Context {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: uniforms.binding(),
+                            resource: paced.binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
@@ -1862,39 +1931,38 @@ impl Context {
                         },
                     ],
                 });
-                pass.set_pipeline(&p.structure_top);
-                pass.set_bind_group(
-                    0,
-                    &group,
-                    &[uniforms.push(
-                        &self.queue,
-                        &Params {
-                            mode: mode & MODE_COARSE,
-                            step: grid_step,
-                            ..base
-                        },
-                    )],
-                );
-                pass.dispatch_workgroups(groups(w, 16), groups(h, 16), 1);
+                let top_mode = mode & MODE_COARSE;
+                paced.dispatch(
+                    TOP,
+                    (&p.structure_top, &group),
+                    (groups(w, 16), groups(h, 16)),
+                    PIXELS,
+                    &|band| Params {
+                        mode: top_mode,
+                        step: grid_step,
+                        band,
+                        ..base
+                    },
+                )?;
                 match work.structure_grid.as_ref() {
                     Some(grid) => {
                         mode |= MODE_STRUCTURE_COARSE;
                         passes.coarse_guided_filter(
-                            &mut pass,
+                            &mut paced,
                             top,
                             grid,
                             size,
                             reference::STRUCTURE_EPSILON,
-                        );
+                        )?;
                     }
                     None => passes.guided_filter(
-                        &mut pass,
+                        &mut paced,
                         top,
                         work,
                         size,
                         structure_radius as u32,
                         reference::STRUCTURE_EPSILON,
-                    ),
+                    )?,
                 }
             }
             // The gains onto the picture.
@@ -1919,7 +1987,7 @@ impl Context {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: uniforms.binding(),
+                        resource: paced.binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 9,
@@ -1971,28 +2039,27 @@ impl Context {
                     },
                 ],
             });
-            pass.set_pipeline(match out {
+            let apply_pipeline = match out {
                 Output::Half(_) => &p.apply_half,
                 Output::Full(_) => &p.apply_full,
-            });
-            pass.set_bind_group(
-                0,
-                &apply,
-                &[uniforms.push(
-                    &self.queue,
-                    &Params {
-                        k,
-                        mode,
-                        step,
-                        structure_k,
-                        structure_step,
-                        ..base
-                    },
-                )],
-            );
-            pass.dispatch_workgroups(groups(w, 16), groups(h, 16), 1);
+            };
+            paced.dispatch(
+                APPLY,
+                (apply_pipeline, &apply),
+                (groups(w, 16), groups(h, 16)),
+                PIXELS,
+                &|band| Params {
+                    k,
+                    mode,
+                    step,
+                    structure_k,
+                    structure_step,
+                    band,
+                    ..base
+                },
+            )?;
         }
-        self.queue.submit(Some(encoder.finish()));
+        paced.submit();
         Ok(stats)
     }
 }
@@ -2036,6 +2103,7 @@ mod tests {
         assert_eq!(offset_of!(Params, structure_k), 88);
         assert_eq!(offset_of!(Params, structure_step), 92);
         assert_eq!(offset_of!(Params, knee), 96);
+        assert_eq!(offset_of!(Params, band), 104);
         assert_eq!(std::mem::size_of::<Params>(), 112);
         // And the shader's struct is the same size.
         let source = with_halves!("local_contrast.wgsl");
@@ -2058,12 +2126,12 @@ mod tests {
             (
                 "local_contrast_box.wgsl",
                 super::box_source(1),
-                &[("size", 0u32), ("radius", 8), ("square", 12)][..],
+                &[("size", 0u32), ("radius", 8), ("square", 12), ("band", 104)][..],
             ),
             (
                 "local_contrast_fused_box.wgsl",
                 super::fused_box_source(1),
-                &[("size", 0u32), ("radius", 8), ("square", 12)][..],
+                &[("size", 0u32), ("radius", 8), ("square", 12), ("band", 104)][..],
             ),
             (
                 "local_contrast_fused_moments.wgsl",
@@ -2073,6 +2141,7 @@ mod tests {
                     ("radius", 8),
                     ("square", 12),
                     ("epsilon", 16),
+                    ("band", 104),
                 ][..],
             ),
         ] {

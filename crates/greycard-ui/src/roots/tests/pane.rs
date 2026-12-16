@@ -618,7 +618,7 @@ fn the_panes_import_and_the_keys_still_reach_their_sheets() {
     let line = "Copying 3 of 10";
     app.set_import_running(true);
     app.set_import_status(line.into());
-    let (pane_line, header_line) = ("App::import-status-line", "GridSheet::import-line-text");
+    let (pane_line, header_line) = ("App::import-status-line", "LibraryBar::import-line-text");
     assert_eq!(crate::testing::count_id(&app, pane_line), 1, "the pane's");
     assert_eq!(crate::testing::label_of(&app, pane_line), line);
     assert_eq!(crate::testing::count_id(&app, header_line), 0);

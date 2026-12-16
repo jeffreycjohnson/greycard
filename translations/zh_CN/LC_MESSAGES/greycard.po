@@ -844,116 +844,6 @@ msgstr ""
 msgid "Reset all"
 msgstr "全部复位"
 
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "CULLING"
-msgstr "选片"
-
-#. Culling section: the row that picks which picture is shown
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Picture"
-msgstr "图像"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Camera JPEG"
-msgstr "相机 JPEG"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Camera JPEG pictures"
-msgstr "相机 JPEG 图像"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Developed"
-msgstr "已处理"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Developed pictures"
-msgstr "处理后的图像"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · Enter "
-"develops"
-msgstr ""
-"1-5 星级 · P 留用 · X 排除 · U 取消旗标 · 6-9 色标 · Space 1:1 · Enter 修改照"
-"片"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
-"compare · Enter develops"
-msgstr ""
-"1-5 星级 · P 留用 · X 排除 · U 取消旗标 · 6-9 色标 · Space 1:1 · V 比较 · "
-"Enter 修改照片"
-
-#. Culling section: the row with the Left and Right buttons
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Turn"
-msgstr "转向"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Left"
-msgstr "向左"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Turn the frame left"
-msgstr "将照片向左转"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Right"
-msgstr "向右"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Turn the frame right"
-msgstr "将照片向右转"
-
-#. Culling section: the row with the filter bar's toggle
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Show"
-msgstr "显示"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Compare"
-msgstr "比较"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-#, fuzzy
-msgid "Keep this frame on the left"
-msgstr "将此照片设为"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Move on after a rating, flag or label"
-msgstr "打星级、旗标或色标后前进到下一张"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "No rejects to move"
-msgstr "没有要移动的排除照片"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Move {n} reject..."
-msgid_plural "Move {n} rejects..."
-msgstr[0] "移动 {n} 张排除的照片..."
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Move {n} frame back to {}"
-msgid_plural "Move {n} frames back to {}"
-msgstr[0] "将 {n} 张照片移回 {}"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Move back to {}"
-msgstr "移回 {}"
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Delete selection..."
-msgstr "删除所选..."
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Delete rejects folder..."
-msgstr "删除排除文件夹..."
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Develop"
-msgstr "修改照片"
-
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "CURVES"
 msgstr "曲线"
@@ -1102,6 +992,11 @@ msgstr "Web 2048"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Replace"
 msgstr "替换"
+
+#. Export sheet: a heading over a group of rows
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Picture"
+msgstr "图像"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Format"
@@ -1897,6 +1792,7 @@ msgstr "合并到焦点堆叠"
 msgid "Leave lightbox"
 msgstr "离开灯箱"
 
+#. Library's view switch: the frames alone on the canvas
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Lightbox"
 msgstr "灯箱"
@@ -1980,6 +1876,15 @@ msgid "All apps..."
 msgstr "所有应用..."
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Move {n} frame back to {}"
+msgid_plural "Move {n} frames back to {}"
+msgstr[0] "将 {n} 张照片移回 {}"
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Move back to {}"
+msgstr "移回 {}"
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
 #, fuzzy
 msgid "Move {n} frame to folder..."
 msgid_plural "Move {n} frames to folder..."
@@ -1998,38 +1903,6 @@ msgstr "{}到 {}..."
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "All archives..."
 msgstr "所有归档..."
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "{} and {n} other"
-msgid_plural "{} and {n} others"
-msgstr[0] "{} 和其他 {n} 张"
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "Export every queued set, in order"
-msgstr "按顺序导出队列中的每一组"
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "{n} frame"
-msgid_plural "{n} frames"
-msgstr[0] "{n} 张照片"
-
-#. Grid header: 'by capture time', after the frame count
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "by {}"
-msgstr "按{}"
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "Tile size"
-msgstr "图块大小"
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "Rejects"
-msgstr "排除的照片"
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "{n} reject"
-msgid_plural "{n} rejects"
-msgstr[0] "{n} 张排除的照片"
 
 #. Spoken by a screen reader: a folder tile
 #: crates/greycard-slint/ui/panel/grid.slint
@@ -2055,6 +1928,20 @@ msgstr "网格滚动条"
 #: crates/greycard-slint/ui/panel/grid.slint
 msgid "Close lightbox"
 msgstr "关闭灯箱"
+
+#: crates/greycard-slint/ui/panel/grid.slint
+msgid "{} and {n} other"
+msgid_plural "{} and {n} others"
+msgstr[0] "{} 和其他 {n} 张"
+
+#: crates/greycard-slint/ui/panel/grid.slint
+msgid "{n} frame"
+msgid_plural "{n} frames"
+msgstr[0] "{n} 张照片"
+
+#: crates/greycard-slint/ui/panel/grid.slint
+msgid "Tile size"
+msgstr "图块大小"
 
 #: crates/greycard-slint/ui/panel/history.slint
 msgid "SNAPSHOTS"
@@ -2133,9 +2020,26 @@ msgstr "未选择文件夹"
 msgid "From"
 msgstr "来源"
 
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "All files"
+msgstr "所有人物"
+
+#. Import sheet: every frame with its JPEG, or the raws alone
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+#, fuzzy
+msgid "Raws only"
+msgstr "仅限 RAW"
+
 #: crates/greycard-slint/ui/panel/import-sheet.slint
 msgid "No card found"
 msgstr "未找到存储卡"
+
+#. Import sheet: the row of the card's days, each a box
+#: crates/greycard-slint/ui/panel/import-sheet.slint
+msgid "Days"
+msgstr ""
 
 #. Import sheet: the heading over where the frames go
 #: crates/greycard-slint/ui/panel/import-sheet.slint
@@ -2292,6 +2196,32 @@ msgstr "中心"
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Pick hue"
 msgstr "拾取色相"
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "Export every queued set, in order"
+msgstr "按顺序导出队列中的每一组"
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "Rejects"
+msgstr "排除的照片"
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "{n} reject"
+msgid_plural "{n} rejects"
+msgstr[0] "{n} 张排除的照片"
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "No rejects to move"
+msgstr "没有要移动的排除照片"
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "Move {n} reject..."
+msgid_plural "Move {n} rejects..."
+msgstr[0] "移动 {n} 张排除的照片..."
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "Delete rejects folder..."
+msgstr "删除排除文件夹..."
 
 #. Lightroom import sheet: the button that unfolds the report
 #: crates/greycard-slint/ui/panel/lightroom-sheet.slint
@@ -2995,6 +2925,17 @@ msgstr "选区"
 msgid "Press a key"
 msgstr "请按键"
 
+#. Settings: where a double-click on a photo in Library opens it
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Double-click opens"
+msgstr ""
+
+#. Settings: the view Library comes back to from another module
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+msgid "Back to Library"
+msgstr "图库"
+
 #. Sidecars: the move row's count
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "{n} sidecar"
@@ -3161,15 +3102,6 @@ msgstr "指定的文件夹"
 msgid "Last folder"
 msgstr "上次的文件夹"
 
-#. Library: the view a launch opens on, Loupe or Library
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Start view"
-msgstr "启动视图"
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Loupe"
-msgstr "放大视图"
-
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "GRID"
 msgstr ""
@@ -3185,6 +3117,43 @@ msgstr "单元格大小"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Resize with the wheel"
 msgstr "用滚轮调整大小"
+
+#. Settings: where a double-click opens a photo
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Develop"
+msgstr "修改照片"
+
+#. Settings: where a double-click opens a photo
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Loupe"
+msgstr "放大视图"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Alt (Option on a Mac) and a double-click open it in Develop"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Alt (Option on a Mac) and a double-click open it in the Loupe"
+msgstr ""
+
+#. Settings: the view Library comes back to
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Grid"
+msgstr ""
+
+#. Settings: the view Library comes back to
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+#, fuzzy
+msgid "Last view"
+msgstr "启动视图"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "CULLING"
+msgstr "选片"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Move on after a rating, flag or label"
+msgstr "打星级、旗标或色标后前进到下一张"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SIDECARS"
@@ -3595,6 +3564,31 @@ msgstr "用户指南"
 msgid "Report a problem..."
 msgstr "报告问题..."
 
+#. Library's right panel: how the Loupe and Compare show the frames
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "VIEW"
+msgstr ""
+
+#. VIEW's picture: the camera's own JPEG; the frame as greycard develops it
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "Camera JPEG"
+msgstr "相机 JPEG"
+
+#. VIEW's picture: the camera's own JPEG; the frame as greycard develops it
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "Developed"
+msgstr "已处理"
+
+#. VIEW: how many frames Compare shows side by side
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "Side by side"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/view-section.slint
+#, fuzzy
+msgid "Pin this photo on the left"
+msgstr "将此照片设为"
+
 #. The word over the stand-in picture while the frame develops
 #: crates/greycard-slint/ui/panel/viewport.slint
 msgid "camera preview"
@@ -3604,9 +3598,9 @@ msgstr "相机预览"
 msgid "Soft proof on (S turns it off)"
 msgstr "软打样已开启（按 S 关闭）"
 
-#. Compare view: on the frame kept on the left
+#. Compare view: on the photo pinned on the left
 #: crates/greycard-slint/ui/panel/viewport.slint
-msgid "Kept"
+msgid "Pinned"
 msgstr ""
 
 #. People mask: the button over the picture that takes everyone in it
@@ -3747,6 +3741,11 @@ msgstr "堆叠，共 {} 张"
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Version {}"
 msgstr "版本 {}"
+
+#. Library's view switch: two to four frames side by side
+#: crates/greycard-slint/ui/widgets/view-switch.slint
+msgid "Compare"
+msgstr "比较"
 
 #: crates/greycard-ui/src/adapter.rs
 msgid "Vulkan or DX12"
@@ -4196,6 +4195,12 @@ msgid_plural ", {n} crops reach past the picture's edge"
 msgstr[0] ""
 
 #: crates/greycard-ui/src/import.rs
+#, fuzzy
+msgid ", {n} frame left out by its day"
+msgid_plural ", {n} frames left out by their days"
+msgstr[0] "已从{stacks}中移去 {n} 张照片"
+
+#: crates/greycard-ui/src/import.rs
 msgid ", {} renamed with -1 (the name was another file's)"
 msgstr "，{} 以 -1 重命名（该名称已被其他文件占用）"
 
@@ -4223,6 +4228,10 @@ msgstr "正在导入第 {} 张，共 {total} 张：{name}"
 #, fuzzy
 msgid "checking the destination for existing frames"
 msgstr "备份就是目标，或位于目标之中"
+
+#: crates/greycard-ui/src/import.rs
+msgid "reading {}..."
+msgstr "正在读取 {}..."
 
 #: crates/greycard-ui/src/import.rs
 #, fuzzy
@@ -4417,13 +4426,13 @@ msgid "In the grid, the frame above or below (with Shift, added)"
 msgstr "在网格中，上方或下方的照片（按住 Shift 则追加）"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "In Cull, swap the frame kept on the left with the one beside it"
+msgid "In Compare, swap the pinned photo with the one beside it"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""
-"In Cull, keep the frame beside the left one in its place, and bring in the "
-"next"
+"In Compare, pin the photo on the right in place of the left one, and bring "
+"in the next"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -4456,7 +4465,7 @@ msgid "Develop: the Loupe with the edit panel"
 msgstr "修改照片：带编辑面板的放大视图"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Library, as it was left: the grid or Cull"
+msgid "Library, as it was left: the grid, the Loupe, or Compare"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -4478,11 +4487,14 @@ msgid "In the lightbox, the rating, flag, and label on the tiles, or not"
 msgstr "在灯箱中，显示或隐藏图块上的星级、旗标和色标"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "In Cull, compare two or four frames"
+#, fuzzy
+msgid "In Compare, two or four frames side by side"
 msgstr "在选片中，比较两张或四张照片"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Open the frame chosen in the grid or the lightbox; from Cull, Develop"
+#, fuzzy
+msgid ""
+"Open the frame chosen in the grid or the lightbox; from the Loupe, Develop"
 msgstr "打开在网格或灯箱中选中的照片；在选片中则进入修改照片"
 
 #: crates/greycard-ui/src/keys.rs
@@ -4615,7 +4627,7 @@ msgstr "裁剪，以及完成"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""
-"In Cull, keep the open frame on the left while comparing two, and let it go"
+"In Library, Compare with the open photo pinned; in Compare, unpin or pin it"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -4655,7 +4667,6 @@ msgstr "画笔羽化，减少和增加"
 msgid "Brush opacity, less and more"
 msgstr "画笔不透明度，降低和提高"
 
-#. Keys sheet: V outside Cull
 #: crates/greycard-ui/src/keys.rs
 msgid "In Develop, black and white on and off"
 msgstr ""
@@ -4677,6 +4688,10 @@ msgstr "裁剪时，转动黄金螺旋或三角形"
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the frame as it was, and back"
 msgstr "显示照片原来的样子，再按一次返回"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "In Compare, open the pinned photo or the one beside it"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 #, fuzzy
@@ -6419,7 +6434,7 @@ msgstr "参考线需要两条不同的线"
 
 #: crates/greycard-ui/src/panel/cull.rs
 #, fuzzy
-msgid "{name} kept on the left"
+msgid "{name} pinned on the left"
 msgstr "{name} 不在列表中。"
 
 #: crates/greycard-ui/src/panel/cull.rs
@@ -7351,6 +7366,17 @@ msgstr "对照存储卡校验"
 msgid "no frames here the editor opens"
 msgstr "此处没有编辑器能打开的照片"
 
+#. Import sheet: Raws only chosen on a card with none
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "no raws here"
+msgstr "{n} 张已在那里"
+
+#. Import sheet: while the frames' capture days are read, which can move a frame to another day
+#: crates/greycard-ui/src/panel/import.rs
+msgid "reading the capture days; the counts are checked when import starts"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/import.rs
 #, fuzzy
 msgctxt "count"
@@ -7363,6 +7389,13 @@ msgstr[0] "子文件夹"
 msgid "{n} folder could not be read"
 msgid_plural "{n} folders could not be read"
 msgstr[0] "；{n} 个文件夹无法读取"
+
+#. Import sheet: a day the card's frames were taken on, and how many
+#: crates/greycard-ui/src/panel/import.rs
+#, fuzzy
+msgid "{day}, {n} frame"
+msgid_plural "{day}, {n} frames"
+msgstr[0] "{name}：{n} 张照片"
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "{} becomes {}"
@@ -7387,10 +7420,6 @@ msgstr "备份位置缺失；驱动器是否已连接？"
 #: crates/greycard-ui/src/panel/import.rs
 msgid "Backup is on the same drive."
 msgstr "备份位于同一驱动器上。"
-
-#: crates/greycard-ui/src/panel/import.rs
-msgid "reading {}..."
-msgstr "正在读取 {}..."
 
 #: crates/greycard-ui/src/panel/import.rs
 msgid "looking for a card..."
@@ -9788,11 +9817,6 @@ msgstr ""
 msgid "Info"
 msgstr ""
 
-#. Tool strip: Cull panel
-#: crates/greycard-ui/src/sidebars.rs
-msgid "Cull"
-msgstr "选片"
-
 #: crates/greycard-ui/src/sidecars.rs
 msgid "its sidecar is from a newer greycard; update to save"
 msgid_plural "their sidecars are from a newer greycard; update to save"
@@ -10093,6 +10117,53 @@ msgstr "已在浏览器中打开发布页面：{url}"
 #, fuzzy
 #~ msgid "Negative"
 #~ msgstr "相对"
+
+#~ msgid "Camera JPEG pictures"
+#~ msgstr "相机 JPEG 图像"
+
+#~ msgid "Developed pictures"
+#~ msgstr "处理后的图像"
+
+#~ msgid ""
+#~ "1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · Enter "
+#~ "develops"
+#~ msgstr ""
+#~ "1-5 星级 · P 留用 · X 排除 · U 取消旗标 · 6-9 色标 · Space 1:1 · Enter 修"
+#~ "改照片"
+
+#~ msgid ""
+#~ "1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
+#~ "compare · Enter develops"
+#~ msgstr ""
+#~ "1-5 星级 · P 留用 · X 排除 · U 取消旗标 · 6-9 色标 · Space 1:1 · V 比较 · "
+#~ "Enter 修改照片"
+
+#~ msgid "Turn"
+#~ msgstr "转向"
+
+#~ msgid "Left"
+#~ msgstr "向左"
+
+#~ msgid "Turn the frame left"
+#~ msgstr "将照片向左转"
+
+#~ msgid "Right"
+#~ msgstr "向右"
+
+#~ msgid "Turn the frame right"
+#~ msgstr "将照片向右转"
+
+#~ msgid "Show"
+#~ msgstr "显示"
+
+#~ msgid "Delete selection..."
+#~ msgstr "删除所选..."
+
+#~ msgid "by {}"
+#~ msgstr "按{}"
+
+#~ msgid "Cull"
+#~ msgstr "选片"
 
 #~ msgid "Full screen"
 #~ msgstr "全屏"

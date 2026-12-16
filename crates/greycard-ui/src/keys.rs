@@ -192,15 +192,15 @@ pub(crate) const TABLE: &[Group] = &[
                 "↑ ↓",
                 marked::tr!("In the grid, the frame above or below (with Shift, added)"),
             ),
-            // Lightroom's Compare keys, with a frame kept by C.
+            // Lightroom's Compare keys, with the photo C pinned.
             line(
                 &["Down"],
-                marked::tr!("In Cull, swap the frame kept on the left with the one beside it"),
+                marked::tr!("In Compare, swap the pinned photo with the one beside it"),
             ),
             line(
                 &["Up"],
                 marked::tr!(
-                    "In Cull, keep the frame beside the left one in its place, and bring in the next"
+                    "In Compare, pin the photo on the right in place of the left one, and bring in the next"
                 ),
             ),
             shown(
@@ -257,7 +257,7 @@ pub(crate) const TABLE: &[Group] = &[
                 "workspace-library",
                 &["Ctrl+1", "Ctrl+Alt+1"],
                 "Ctrl+1 or Ctrl+Alt+1",
-                marked::tr!("Library, as it was left: the grid or Cull"),
+                marked::tr!("Library, as it was left: the grid, the Loupe, or Compare"),
             ),
             acts(
                 "workspace-develop",
@@ -276,16 +276,18 @@ pub(crate) const TABLE: &[Group] = &[
                 &["J"],
                 marked::tr!("In the lightbox, the rating, flag, and label on the tiles, or not"),
             ),
+            // The black and white's other line, as J has two: Compare
+            // has no black and white.
             act(
-                "compare",
+                "black-white",
                 &["V"],
-                marked::tr!("In Cull, compare two or four frames"),
+                marked::tr!("In Compare, two or four frames side by side"),
             ),
             shown(
                 &["Return"],
                 "Enter",
                 marked::tr!(
-                    "Open the frame chosen in the grid or the lightbox; from Cull, Develop"
+                    "Open the frame chosen in the grid or the lightbox; from the Loupe, Develop"
                 ),
             ),
             shown(
@@ -427,13 +429,14 @@ pub(crate) const TABLE: &[Group] = &[
                 marked::tr!("Sync the selected frames to the open one"),
             ),
             acts("crop", &["C", "R"], "C or R", marked::tr!("Crop, and Done")),
-            // Crop's other line, as V has two: Cull has no crop.
+            // Crop's other line, as J has two: Library has no crop, and
+            // C is Lightroom's Compare key there.
             acts(
                 "crop",
                 &["C", "R"],
                 "C or R",
                 marked::tr!(
-                    "In Cull, keep the open frame on the left while comparing two, and let it go"
+                    "In Library, Compare with the open photo pinned; in Compare, unpin or pin it"
                 ),
             ),
             acts(
@@ -488,12 +491,10 @@ pub(crate) const TABLE: &[Group] = &[
                 "Ctrl+[ Ctrl+]",
                 marked::tr!("Brush opacity, less and more"),
             ),
-            // V's other line, as J has two: Lightroom's key for the
-            // black and white, where nothing is compared.
+            // Lightroom's key for the black and white.
             act(
-                "compare",
+                "black-white",
                 &["V"],
-                // Keys sheet: V outside Cull
                 marked::tr!("In Develop, black and white on and off"),
             ),
             act("show-mask", &["O"], marked::tr!("Show the mask")),
@@ -515,6 +516,13 @@ pub(crate) const TABLE: &[Group] = &[
                 "original",
                 &["\\"],
                 marked::tr!("Show the frame as it was, and back"),
+            ),
+            // Backslash's other line, as J has two: Compare shows no
+            // Original.
+            act(
+                "original",
+                &["\\"],
+                marked::tr!("In Compare, open the pinned photo or the one beside it"),
             ),
             act(
                 "before-after",

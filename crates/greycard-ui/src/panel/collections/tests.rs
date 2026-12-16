@@ -2085,8 +2085,8 @@ fn no_list_fed_menu_passes_the_texture_limit() {
         app.set_archive_rejects_choices(names("Rejects ", n));
         settle(app);
         for (button, prefix, own) in [
-            ("GridSheet::archive-button", "Header ", 1),
-            ("GridSheet::rejects-button", "Rejects ", 6),
+            ("LibraryBar::archive-button", "Header ", 1),
+            ("LibraryBar::rejects-button", "Rejects ", 6),
         ] {
             ElementHandle::find_by_element_id(app, button)
                 .next()

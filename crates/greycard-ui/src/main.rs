@@ -574,7 +574,7 @@ struct Cli {
     #[arg(long)]
     cull: bool,
     /// Open the Loupe in Cull with its Developed switch on: each frame
-    /// developed, under the CULLING section, with no edit panel
+    /// developed, beside VIEW and METADATA, with no edit panel
     #[arg(
         long,
         conflicts_with_all = [

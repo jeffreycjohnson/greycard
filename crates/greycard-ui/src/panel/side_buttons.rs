@@ -362,6 +362,10 @@ mod tests {
         let mut b = SideButtons::default();
         app.set_culling(true);
         app.set_panel_tab("Cull".into());
+        // Library's right panel, which starts closed: opened once the
+        // workspace has swapped its folds in.
+        settle();
+        app.set_right_hidden(false);
         app.invoke_select(1);
         settle();
         let (at, size) = crate::testing::by_id(&app, "MetaSection::title-field");

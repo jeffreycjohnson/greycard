@@ -97,6 +97,13 @@ export component SettingsSheet inherits Rectangle {
     /// "Wide" (`ScrollBars`).
     in-out property <string> scroll-bars;
     callback scroll-bars-changed();
+    /// Where a double-click in Library opens a photo: "Loupe" or
+    /// "Develop".
+    in-out property <string> double-click;
+    callback double-click-changed();
+    /// Which view Library comes back to: "Last view" or "Grid".
+    in-out property <string> library-return;
+    callback library-return-changed();
     in-out property <string> scroll-bar-size;
     callback scroll-bar-size-changed();
     /// The Language row: "System" and each language a catalog holds,
@@ -112,9 +119,29 @@ export component SettingsSheet inherits Rectangle {
     // The room between a heading and its rows, and a category's
     // spacing: a `Rule` adds its own above the next heading.
     property <length> section-gap: Theme.space-2;
-    // The Library's filter bar, cell size, and wheel rows: one label
-    // width, the longest of the three, so their controls line up.
-    property <length> grid-label-w: max(root.label-w, filter-bar-toggle.label-preferred, wheel-resizes-toggle.label-preferred);
+    // The Library's filter bar, cell size, wheel, double-click and
+    // return rows: one label width, the longest, so their controls line
+    // up.
+    property <length> grid-label-w: max(root.label-w, filter-bar-toggle.label-preferred, wheel-resizes-toggle.label-preferred,
+        double-click-measure.preferred-width, library-return-measure.preferred-width);
+    // Settings: where a double-click on a photo in Library opens it
+    property <string> double-click-label: @tr("Double-click opens");
+    // Settings: the view Library comes back to from another module
+    property <string> library-return-label: @tr("Back to Library");
+    double-click-measure := Text {
+        accessible-role: none;
+        visible: false;
+        width: 0;
+        text: root.double-click-label;
+        font-size: Theme.font-sm;
+    }
+    library-return-measure := Text {
+        accessible-role: none;
+        visible: false;
+        width: 0;
+        text: root.library-return-label;
+        font-size: Theme.font-sm;
+    }
     // The label column of a row with a control beside it, and a number
     // field's width.
     property <length> label-w: 68px;
@@ -138,10 +165,7 @@ export component SettingsSheet inherits Rectangle {
     in-out property <string> start-choice;
     in property <string> start-folder;
     callback start-picked(string);
-    /// The view a launch opens on: "Loupe" or "Library".
-    in-out property <string> start-view;
-    callback start-view-changed();
-    /// Whether the filter bar is shown, over the grid and in culling.
+    /// Whether the filter bar is shown in Library's toolbar.
     in-out property <bool> filter-bar;
     callback filter-bar-changed();
     /// The grid's cell in logical pixels as typed; taken on Enter or
@@ -150,6 +174,9 @@ export component SettingsSheet inherits Rectangle {
     callback grid-cell-typed-changed();
     in-out property <bool> wheel-resizes;
     callback wheel-resizes-changed();
+    /// Culling's Move on: the next frame after a rating, flag or label.
+    in-out property <bool> move-on;
+    callback move-on-changed();
     /// "Beside the raw" or "Hidden folder", as the row spells it.
     in-out property <string> sidecar-placement;
     in-out property <bool> xmp-sidecars;
@@ -865,19 +892,6 @@ export component SettingsSheet inherits Rectangle {
                                         wrap: word-wrap;
                                     }
                                 }
-                                HorizontalLayout {
-                                    spacing: Theme.space-2;
-                                    // Library: the view a launch opens on, Loupe or Library
-                                    start-view-words := Text { accessible-role: none; text: @tr("Start view"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                    start-view-row := Segmented {
-                                        height: Theme.input-height;
-                                        name: start-view-words.text;
-                                        options: ["Loupe", "Library"];
-                                        labels: [@tr("Loupe"), @tr("Library")];
-                                        current <=> root.start-view;
-                                        selected => { root.start-view-changed(); }
-                                    }
-                                }
                             }
                             Rule { }
                             Heading { text: @tr("GRID"); }
@@ -908,6 +922,46 @@ export component SettingsSheet inherits Rectangle {
                                     column: root.grid-label-w + Theme.space-2;
                                     checked <=> root.wheel-resizes;
                                     toggled => { root.wheel-resizes-changed(); }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    double-click-words := Text { accessible-role: none; text: root.double-click-label; width: root.grid-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    double-click-row := Segmented {
+                                        height: Theme.input-height;
+                                        name: double-click-words.text;
+                                        options: ["Loupe", "Develop"];
+                                        // Settings: where a double-click opens a photo
+                                        labels: [@tr("Loupe"), @tr("Develop")];
+                                        tips: [@tr("Alt (Option on a Mac) and a double-click open it in Develop"), @tr("Alt (Option on a Mac) and a double-click open it in the Loupe")];
+                                        current <=> root.double-click;
+                                        selected => { root.double-click-changed(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    library-return-words := Text { accessible-role: none; text: root.library-return-label; width: root.grid-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    library-return-row := Segmented {
+                                        height: Theme.input-height;
+                                        name: library-return-words.text;
+                                        options: ["Last view", "Grid"];
+                                        // Settings: the view Library comes back to
+                                        labels: [@tr("Last view"), @tr("Grid")];
+                                        current <=> root.library-return;
+                                        selected => { root.library-return-changed(); }
+                                    }
+                                }
+                            }
+                            Rule { }
+                            Heading { text: @tr("CULLING"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                // One press instead of two: the key and
+                                // then the arrow. Off until asked for.
+                                move-on-toggle := Toggle {
+                                    label: @tr("Move on after a rating, flag or label");
+                                    checked <=> root.move-on;
+                                    toggled => { root.move-on-changed(); }
                                 }
                             }
                             Rule { }

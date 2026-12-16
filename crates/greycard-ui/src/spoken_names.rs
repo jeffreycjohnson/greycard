@@ -95,7 +95,7 @@ const LEAST: [(&str, [usize; 3]); 38] = [
     ("the settings sheet, Export", [79, 25, 14]),
     ("the settings sheet, Interface", [79, 28, 19]),
     ("the settings sheet, Keys", [126, 25, 12]),
-    ("the settings sheet, Library", [78, 29, 16]),
+    ("the settings sheet, Library", [78, 29, 15]),
     ("the settings sheet, Models", [80, 25, 12]),
     ("the sync sheet", [81, 25, 12]),
     ("the time shift sheet", [80, 25, 13]),
@@ -264,7 +264,7 @@ fn open_every_section(app: &App) {
     app.set_collapsed_folders_library(false);
     app.set_collapsed_folders_loupe(false);
     app.set_collapsed_roots(false);
-    app.set_collapsed_culling(false);
+    app.set_collapsed_view(false);
     app.set_collapsed_navigator(false);
     app.set_collapsed_adjustments(false);
     app.set_collapsed_mask(false);

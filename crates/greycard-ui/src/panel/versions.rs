@@ -580,7 +580,6 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, path: &Path, was: Option<us
     cull.set = (up > 1).then_some(set);
     cull.status.clear();
     app.set_compare(up as i32);
-    app.set_compare_text(up.to_string().into());
     if changed {
         // The tiles are another size: fitted afresh.
         st.develop.zoom = 0.0;

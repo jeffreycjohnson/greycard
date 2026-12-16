@@ -435,10 +435,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       position given to a frame by hand, and a position copied from a
       frame that has one to frames that do not. Low priority; asked
       again 2026-10-19 (issue 30)
-- [ ] Compare on the developed picture and on chosen frames: today
-      it is the camera JPEG's alone and takes the frames that follow
-      the open one; a tester wants the selected frames side by side
-      as edited (email)
 - [ ] A slideshow of the grid's frames with a plain cross-fade (a
       tester, email)
 - [ ] A click that zooms to 1:1 in Cull's loupe and compare, as it
@@ -543,8 +539,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the same click to clear, and beside them pick and reject as
       buttons, for whoever does not use the keys; in the grid too
       (issue 123, 2026-11-12)
-- [ ] A choice of file types in the Import sheet, such as raws only, so
-      JPEGs or other kinds can be left out of a copy (discussion 59)
 - [ ] A record of the frames ever imported, so a frame deleted from
       disk is not copied again from the same card, behind a switch on
       the Import sheet (issues 539 and 645)
@@ -557,12 +551,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Local previews and thumbnails of a whole folder made ahead of
       time, with an estimate first and a job with Stop, for culling a
       NAS shoot offline (issue 639; a PR was offered)
-- [ ] Choosing which frames an import takes, by hand or by day, not
-      everything on the card (issue 645)
+- [ ] Choosing single frames for an import by hand, from thumbnails
+      on the Import sheet (§923; issue 645)
+- [ ] `--import` flags for the kinds and days an import takes (§923)
 - [ ] A collection that holds other collections as well as frames of
       its own, a tree as folders are (discussion 598)
-- [ ] Keywords, title, and description read from the XMP embedded in a
-      DNG or JPEG, as from a sidecar (issue 558)
 - [ ] The window opened before the startup folder is read, and a
       sleeping drive waited for in the background with a banner
       (issue 565; the launch's look is bounded since issue 641)
@@ -1019,8 +1012,6 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       would cure; no pair rejected by the fit itself; the
       point-sampled resize in the search aliases a 40 MP JPEG
 - [ ] The parity sweep past 2000 edits still fails at four of the default seed's first 5000 (2029, 4331, 4771, 4946; 4 to 24 levels, all under color curves, grading, and locals, two of them blacks with a green cast on the CPU), older than the gamut edges' fix; and the op's seam where all three cones are at or under zero remains
-- [ ] Camera match's Fit N groups button counts checked groups that
-      will be skipped as under the 20 frames a fit needs (PR 570)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -1412,6 +1403,13 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       main thread, as a folder opened later is (issue 641)
 - [ ] A root that is another program's package, or lies in one, is absorbed by a parent root added later: its rows are forgotten or go stale by the order of things, and no walk reaches it again; refuse the absorbing (needs words), and the same staleness holds for a frame opened by hand in a package (§920)
 
+- [ ] Compare on Developed, never-edited tiles (§921): a raw with a
+      Lightroom XMP not yet taken shows our default, not Lightroom's
+      edit; a change of the lens default leaves the tiles on the
+      camera JPEG until the next step; and stepping through
+      thousands of them can push edited frames' kept pictures out of
+      the cache
+
 ### Merge: HDR, panorama, and focus stacks
 
 - [ ] A masked DNG, the rest (§898): the outside painted white or
@@ -1535,6 +1533,14 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       correction's were, with captured models re-read per pixel; the
       lens gain (§165) says they are the next place to look
 
+- [ ] The lens blur's longest submission on an integrated card is a
+      third of a second against the quarter aimed at (§922): its
+      strips mix kernels whose cost varies with the picture; a rate
+      by kernel and size did not help
+- [ ] A log of GPU submissions that names the ones over half a
+      second and the unfinished ones at a loss, to say which pass a
+      lost device was in (issue 434)
+
 ### Platforms, packaging, and code health
 
 - [ ] Tests leave their scratch folders in the temp folder: the
@@ -1642,6 +1648,15 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       a vector component is not looked at. The two shaders' fix is
       unproven until a Windows machine without DXC runs the GPU tests
       (issue 600)
+- [ ] A launch into a hung editor waits about 25 s before it opens
+      its own window, and that window does not listen for launches,
+      so each later launch waits again
+- [ ] The export queue between two editors: the last writer wins and
+      a set queued in both runs twice; a merge needs a lasting id an
+      entry and a claim on each while it runs
+- [ ] Fixed-name temporary files two editors could cross, in
+      `panel/filter_presets.rs`, `ai/rasters.rs`, `ai/depth.rs`, and
+      `greycard-ai/src/cache.rs`; the export queue's is per process
 
 ### The interface
 

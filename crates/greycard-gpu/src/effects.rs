@@ -13,13 +13,18 @@
 //! a device fuses the source's multiply and add; the apply agrees to
 //! rounding. The tests hold both to the reference.
 //!
-//! Nothing is kept between runs.
+//! Both halves run in bands of rows, each submission held to
+//! [`crate::SUBMIT_BUDGET`] as the sharpen's are ([`Paced`]): a slow
+//! card's driver never sees one pass over the whole picture.
+//!
+//! Nothing is kept between runs but the passes' measured speed.
 
 use std::sync::OnceLock;
 
 use greycard_core::develop::effects::{self as reference, EffectsOptions, Kind, Plan};
 use greycard_core::image::WorkingImage;
 
+use crate::pace::{Paced, PacedRun};
 use crate::plumbing::{
     PICTURE, PICTURE_OUT, STORAGE_BUFFER, STORAGE_BUFFER_READ, groups, layout_at, picture_texture,
     picture_view, pipeline, storage_texture, uniform,
@@ -46,9 +51,10 @@ struct Params {
     glow: [f32; 4],
     parts: [[u32; 4]; 3],
     offsets: [[u32; 4]; 3],
+    band: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 208);
+const _: () = assert!(std::mem::size_of::<Params>() == 224);
 
 /// A tap as the shader reads it.
 #[repr(C)]
@@ -62,6 +68,10 @@ struct Tap {
 
 /// The shader's workgroup edge.
 const GROUP: u32 = 16;
+
+/// The kernels as [`Paced`] times them.
+const SUMS: usize = 0;
+const APPLY: usize = 1;
 
 fn kind_index(kind: Kind) -> u32 {
     match kind {
@@ -94,13 +104,13 @@ impl Pipelines {
         let sums_layout = layout_at(
             device,
             "effects block sums",
-            &[(0, uniform(false)), (1, PICTURE), (2, STORAGE_BUFFER)],
+            &[(0, uniform(true)), (1, PICTURE), (2, STORAGE_BUFFER)],
         );
         let apply_layout = layout_at(
             device,
             "effects apply",
             &[
-                (0, uniform(false)),
+                (0, uniform(true)),
                 (1, PICTURE),
                 (3, STORAGE_BUFFER_READ),
                 (4, STORAGE_BUFFER_READ),
@@ -219,8 +229,8 @@ impl Context {
 
     /// The block sums of every part of `plan` on `image`, read back,
     /// one vector a part: what [`reference::block_sums`] makes on the
-    /// CPU. Every part's pass in one submission, into one buffer, read
-    /// back once. For the tests too.
+    /// CPU. Every part's pass into one buffer, in submissions paced to
+    /// [`crate::SUBMIT_BUDGET`], read back once. For the tests too.
     #[doc(hidden)]
     pub fn effects_sums(&self, image: &Image, plan: &Plan) -> Result<Vec<Vec<f32>>> {
         let p = self.effects_pipelines()?;
@@ -239,43 +249,66 @@ impl Context {
             mapped_at_creation: false,
         });
         let view = picture_view(&image.texture);
-        let mut encoder = self.encoder("effects block sums");
+        let mut paced = Paced::new(
+            self,
+            "effects block sums",
+            &self.effects_pace,
+            2,
+            plan.parts.len() as u64,
+        );
         let mut base = 0usize;
         for (part, len) in plan.parts.iter().zip(&lens) {
             let (gw, gh) = (part.grid.0 as u32, part.grid.1 as u32);
-            let params = self.effects_params(Params {
+            let params = Params {
                 size: [w, h],
                 grid: [gw, gh],
                 factor: part.factor as u32,
                 kind: kind_index(part.kind),
                 base: base as u32,
                 ..base_params(plan)
-            });
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("effects block sums"),
-                layout: &p.sums_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: params.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: buffer.as_entire_binding(),
-                    },
-                ],
-            });
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&p.block_sums);
-            pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(groups(gw, GROUP), groups(gh, GROUP), 1);
+            };
+            // A block's pixels an invocation.
+            let per_row =
+                f64::from(groups(gw, GROUP) * GROUP * GROUP) * (part.factor as f64).powi(2);
+            paced.rows(
+                SUMS,
+                groups(gh, GROUP),
+                per_row,
+                &mut |encoder, uniforms, first, count| {
+                    let offset = uniforms.push(
+                        &self.queue,
+                        &Params {
+                            band: [first * GROUP, 0, 0, 0],
+                            ..params
+                        },
+                    );
+                    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("effects block sums"),
+                        layout: &p.sums_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: uniforms.binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(&view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: buffer.as_entire_binding(),
+                            },
+                        ],
+                    });
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&p.block_sums);
+                    pass.set_bind_group(0, &group, &[offset]);
+                    pass.dispatch_workgroups(groups(gw, GROUP), count, 1);
+                },
+            )?;
             base += len;
         }
-        self.queue.submit(Some(encoder.finish()));
+        paced.submit();
         let read = self.read_buffer(&buffer, 0, total as u64 * 4)?;
         let all: &[f32] = bytemuck::cast_slice(&read);
         let mut out = Vec::with_capacity(lens.len());
@@ -296,16 +329,19 @@ impl Context {
         )
     }
 
-    fn effects_params(&self, params: Params) -> wgpu::Buffer {
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("effects params"),
-            size: std::mem::size_of::<Params>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        self.queue
-            .write_buffer(&buffer, 0, bytemuck::bytes_of(&params));
-        buffer
+    /// Every band of the effects' dispatches `rows` rows of
+    /// workgroups, each alone in its submission (none: as many as
+    /// [`crate::SUBMIT_BUDGET`] holds), for a test: the picture must not
+    /// depend on them.
+    #[doc(hidden)]
+    pub fn effects_rows_a_submission(&self, rows: Option<u32>) {
+        self.effects_pace.force_rows(rows);
+    }
+
+    /// How the effects' runs since the last call were split.
+    #[doc(hidden)]
+    pub fn take_effects_run(&self) -> PacedRun {
+        self.effects_pace.take_run()
     }
 
     fn effects_buffer<T: bytemuck::Pod>(&self, label: &str, data: &[T]) -> wgpu::Buffer {
@@ -361,7 +397,6 @@ impl Context {
             grids.extend(spread);
         }
         let p = self.effects_pipelines()?;
-        let params = self.effects_params(params);
         let grids = self.effects_buffer("effects grids", &grids);
         let taps = self.effects_buffer("effects taps", &taps);
         let (out_half, out_full) = match out {
@@ -369,47 +404,63 @@ impl Context {
             Output::Full(t) => (&p.spare_half, t),
         };
         let half_view = out_half.create_view(&Default::default());
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("effects apply"),
-            layout: &p.apply_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&picture_view(&image.texture)),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: grids.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: taps.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&half_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: wgpu::BindingResource::TextureView(&picture_view(out_full)),
-                },
-            ],
-        });
-        let mut encoder = self.encoder("effects apply");
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(match out {
-                Output::Half(_) => &p.apply_half,
-                Output::Full(_) => &p.apply_full,
-            });
-            pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(groups(w, GROUP), groups(h, GROUP), 1);
-        }
-        self.queue.submit(Some(encoder.finish()));
+        let picture = picture_view(&image.texture);
+        let full_view = picture_view(out_full);
+        let mut paced = Paced::new(self, "effects apply", &self.effects_pace, 2, 1);
+        // A pixel an invocation, each reading every part's grid.
+        let per_row = f64::from(groups(w, GROUP) * GROUP * GROUP) * plan.parts.len() as f64;
+        paced.rows(
+            APPLY,
+            groups(h, GROUP),
+            per_row,
+            &mut |encoder, uniforms, first, count| {
+                let offset = uniforms.push(
+                    &self.queue,
+                    &Params {
+                        band: [first * GROUP, 0, 0, 0],
+                        ..params
+                    },
+                );
+                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("effects apply"),
+                    layout: &p.apply_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: uniforms.binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&picture),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: grids.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: taps.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&half_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::TextureView(&full_view),
+                        },
+                    ],
+                });
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(match out {
+                    Output::Half(_) => &p.apply_half,
+                    Output::Full(_) => &p.apply_full,
+                });
+                pass.set_bind_group(0, &group, &[offset]);
+                pass.dispatch_workgroups(groups(w, GROUP), count, 1);
+            },
+        )?;
+        paced.submit();
         Ok(())
     }
 }
@@ -484,6 +535,7 @@ mod tests {
             ("base", offset_of!(Params, base)),
             ("parts", offset_of!(Params, parts)),
             ("offsets", offset_of!(Params, offsets)),
+            ("band", offset_of!(Params, band)),
         ] {
             let member = members
                 .iter()

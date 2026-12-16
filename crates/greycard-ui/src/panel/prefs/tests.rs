@@ -760,32 +760,94 @@ fn the_start_row_takes_a_chosen_folder_or_the_last() {
     crate::testing::remove_scratch(state, &dir);
 }
 
-/// Start in's view: the Loupe until the Library is clicked, which
-/// the row then shows; a word the settings do not know is the
-/// Loupe.
+/// Move on after a rating, flag or label is the Settings sheet's,
+/// under CULLING on its Library tab: a click on it turns culling's
+/// Move on on and keeps it, and again off.
 #[test]
-fn the_start_view_row_takes_the_loupe_or_the_library() {
+fn the_move_on_switch_is_in_the_settings_sheet() {
     let app = crate::testing::window(0);
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
-    app.set_settings_category("Interface".into());
-    app.invoke_settings_asked();
-    let row = "SettingsSheet::start-view-row";
-    assert_eq!(crate::testing::segments_shown(&app, row), 0);
     app.set_settings_category("Library".into());
-    assert_eq!(app.get_start_view(), "Loupe");
-    // The row's two.
-    assert_eq!(crate::testing::segments_shown(&app, row), 2);
-    app.set_start_view("Library".into());
-    app.invoke_start_view_changed();
-    assert_eq!(app.get_start_view(), "Library");
-    app.set_start_view("Grid".into());
-    app.invoke_start_view_changed();
-    assert_eq!(app.get_start_view(), "Loupe");
-    drop(state);
+    app.invoke_settings_asked();
+    crate::testing::settle(&app);
+    const ID: &str = "SettingsSheet::move-on-toggle";
+    assert_eq!(crate::testing::count_id(&app, ID), 1);
+    assert!(!app.get_cull_move_on());
+    crate::testing::click_switch_by_id(&app, ID);
+    assert!(app.get_cull_move_on());
+    assert!(state.borrow().culling.cull_move_on);
+    crate::testing::click_switch_by_id(&app, ID);
+    assert!(!state.borrow().culling.cull_move_on);
 }
 
-/// The filter bar's switch: off, the bar is gone from the grid's
-/// header and from culling's section, and the filter set still
+/// Move on in the right panel's VIEW, in the Loupe and in Compare, is
+/// the Settings sheet's switch: one setting, which either flips and
+/// both show, kept as it is flipped and read back at the next start.
+#[test]
+fn the_move_on_switch_in_view_is_the_settings_one() {
+    use i_slint_backend_testing::ElementHandle;
+    const VIEW: &str = "ViewSection::move-on-toggle";
+    const SHEET: &str = "SettingsSheet::move-on-toggle";
+    let on = |app: &App, id: &str| {
+        ElementHandle::find_by_element_id(app, id)
+            .next()
+            .unwrap_or_else(|| panic!("no {id}"))
+            .accessible_checked()
+    };
+    let app = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+    app.invoke_select(0);
+    crate::testing::open_loupe(&app);
+    assert_eq!(crate::testing::count_id(&app, VIEW), 1, "in the Loupe");
+    assert_eq!(on(&app, VIEW), Some(false));
+
+    // Flipped in VIEW: the setting, and the sheet's switch with it.
+    crate::testing::click_switch_by_id(&app, VIEW);
+    assert!(app.get_cull_move_on());
+    assert!(state.borrow().culling.cull_move_on);
+    assert_eq!(on(&app, VIEW), Some(true));
+    app.set_settings_category("Library".into());
+    app.invoke_settings_asked();
+    crate::testing::settle(&app);
+    assert_eq!(on(&app, SHEET), Some(true), "the sheet shows VIEW's flip");
+
+    // Flipped in the sheet: VIEW shows it.
+    crate::testing::click_switch_by_id(&app, SHEET);
+    assert!(!state.borrow().culling.cull_move_on);
+    app.set_settings_open(false);
+    crate::testing::settle(&app);
+    assert_eq!(on(&app, VIEW), Some(false), "VIEW shows the sheet's flip");
+
+    // In Compare too.
+    crate::testing::press(&app, "c");
+    crate::testing::settle(&app);
+    assert!(app.get_compare() > 1, "Compare");
+    assert_eq!(crate::testing::count_id(&app, VIEW), 1, "in Compare");
+    crate::testing::click_switch_by_id(&app, VIEW);
+    assert!(state.borrow().culling.cull_move_on);
+
+    // Kept as it is flipped, as `prefs::keep` writes it, and read back
+    // into the next window as the start reads it.
+    let path = scratch("move-on").join("settings.toml");
+    let flipped = state.borrow().culling.cull_move_on;
+    settings::Settings::change_at(&path, |s| s.cull_move_on = flipped);
+    let read = settings::Settings::load_from(&path);
+    assert!(read.cull_move_on);
+    let next = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&next, crate::testing::folder(4));
+    state.borrow_mut().culling.cull_move_on = read.cull_move_on;
+    next.set_cull_move_on(read.cull_move_on);
+    next.invoke_select(0);
+    crate::testing::open_loupe(&next);
+    assert_eq!(on(&next, VIEW), Some(true), "read back in VIEW");
+    next.set_settings_category("Library".into());
+    next.invoke_settings_asked();
+    crate::testing::settle(&next);
+    assert_eq!(on(&next, SHEET), Some(true), "and in the sheet");
+}
+
+/// The filter bar's switch: off, the bar is gone from Library's
+/// toolbar over the grid and over the Loupe, and the filter set still
 /// holds; on, it is back in both.
 #[test]
 fn the_filter_bar_switch_hides_the_bar_in_the_grid_and_in_culling() {
@@ -798,8 +860,8 @@ fn the_filter_bar_switch_hides_the_bar_in_the_grid_and_in_culling() {
         tip: TIP.into(),
         ..Default::default()
     });
-    // The saved filters are the bar's, gone with it; the Sort button
-    // is the bar's, and the header's top row's while the bar is away.
+    // The saved filters are the filter bar's, gone with it; the Sort
+    // button stays on the toolbar's header row either way.
     app.set_grid_open(true);
     let grid_on = crate::testing::count_id(&app, "FilterPresets::preset-drop");
     assert_eq!(grid_on, 1);
@@ -815,7 +877,10 @@ fn the_filter_bar_switch_hides_the_bar_in_the_grid_and_in_culling() {
     assert_eq!(crate::testing::count_id(&app, SORT), 1, "Sort stays");
     assert_eq!(crate::testing::label_of(&app, SORT), TIP);
     let (row_sort, _) = crate::testing::by_id(&app, SORT);
-    assert!(row_sort.y < bar_sort.y, "on the top row: {row_sort:?}");
+    assert_eq!(
+        row_sort.y, bar_sort.y,
+        "stays on the header row: {row_sort:?}"
+    );
     assert!(
         app.global::<FilterState>().get_on(),
         "the filter still applies"
@@ -827,16 +892,19 @@ fn the_filter_bar_switch_hides_the_bar_in_the_grid_and_in_culling() {
         1
     );
     assert_eq!(crate::testing::count_id(&app, SORT), 1);
-    // Culling's section, with its "Show" over a stacked bar.
+    // The Loupe: the same toolbar over the photo, the same bar in it.
+    app.set_culling(true);
     app.set_grid_open(false);
-    app.set_panel_tab(crate::panel::cull::CULL_TAB.into());
-    let cull_on = crate::testing::count_id(&app, "FilterBar::stacked-text-tab");
-    assert!(cull_on >= 1, "the stacked bar's Text tab");
+    assert!(app.get_library_bar_on());
+    assert_eq!(
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        1
+    );
     app.set_filter_bar(false);
     app.invoke_filter_bar_changed();
     assert_eq!(
-        crate::testing::count_id(&app, "FilterBar::stacked-text-tab"),
-        cull_on - 1
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        0
     );
     assert!(
         app.global::<FilterState>().get_on(),

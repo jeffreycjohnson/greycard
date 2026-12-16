@@ -12,14 +12,14 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use greycard_edit::preset;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::files::tilde;
-use crate::import::{self, Job, Options, Report, Scan};
+use crate::import::{self, Choice, Job, Kinds, Options, Report, Scan};
 use crate::naming::Fields;
 use crate::panel::browser::open_folder;
 use crate::worker::Worker;
-use crate::{App, STATE, Shared, State, WORKER, chooser, settings, tr};
+use crate::{App, MatchGroup, STATE, Shared, State, WORKER, chooser, settings, tr};
 
 /// The sheet's side of the state.
 #[derive(Default)]
@@ -27,9 +27,18 @@ pub(crate) struct Sheet {
     pub(crate) source: Option<PathBuf>,
     pub(crate) destination: Option<PathBuf>,
     pub(crate) backup: Option<PathBuf>,
-    /// What the source holds, and its first frame's tokens, once read.
+    /// What the source holds, and the tokens of the first frame the
+    /// choice takes with that frame's file, once read.
     pub(crate) scan: Option<Scan>,
-    pub(crate) first: Option<Fields>,
+    pub(crate) first: Option<(PathBuf, Fields)>,
+    /// The days of the card left out, all taken when it is read.
+    pub(crate) days_out: std::collections::BTreeSet<chrono::NaiveDate>,
+    /// The first frame's reading the window last asked for, as
+    /// `generation` is the source's.
+    pub(crate) first_generation: u64,
+    /// The reading of the frames' days on its thread ([`date`]), set to
+    /// stop it; none when none runs.
+    pub(crate) dating: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The source reading the window last asked for, so an older one
     /// that answers late says nothing.
     pub(crate) generation: u64,
@@ -102,18 +111,18 @@ fn path_text(p: &Option<PathBuf>) -> slint::SharedString {
 /// their JPEGs and XMPs, and what stays on the card.
 pub(crate) fn scan_facts(scan: &Scan) -> Vec<crate::Fact> {
     let n = scan.items.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let mut facts = vec![
-        super::fact(n, tr!("Frame" | "Frames" % n), false),
+    let mut facts = Vec::new();
+    // None taken (a card of JPEGs under Raws only, every day unticked):
+    // what stays on the card is still said.
+    if n > 0 {
+        facts.push(super::fact(n, tr!("Frame" | "Frames" % n), false));
         // Import sheet: under the count of files, the frames with their JPEGs and XMPs
-        super::fact(
+        facts.push(super::fact(
             scan.files(),
             tr!("count" => "File" | "Files" % scan.files()),
             false,
-        ),
-    ];
+        ));
+    }
     if !scan.left.is_empty() {
         // Import sheet: under the count of files that stay on the card
         facts.push(super::fact(scan.left.len(), tr!("Left on the card"), true));
@@ -128,6 +137,107 @@ pub(crate) fn scan_rest(scan: &Scan) -> String {
         return tr!("no frames here the editor opens");
     }
     unreadable_words(scan.unreadable)
+}
+
+/// The note under a read source: [`scan_rest`], that the kinds chosen
+/// find nothing, and while the days are read, that the counts wait on
+/// them.
+pub(crate) fn source_note(scan: &Scan, kinds: Kinds, dating: bool) -> String {
+    let mut words = vec![scan_rest(scan)];
+    if !scan.items.is_empty() && scan.days(kinds).is_empty() {
+        // Import sheet: Raws only chosen on a card with none
+        words.push(tr!("no raws here"));
+    }
+    if dating && !scan.items.is_empty() {
+        // Import sheet: while the frames' capture days are read, which can move a frame to another day
+        words.push(tr!(
+            "reading the capture days; the counts are checked when import starts"
+        ));
+    }
+    words.retain(|w| !w.is_empty());
+    words.join("; ")
+}
+
+/// Read each frame's day as its date folder will have it, on a thread,
+/// the list's days put right as the answers come in ([`dated`]).
+fn date(st: &mut State, app: &App) {
+    if let Some(stop) = st.import.dating.take() {
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    let Some(scan) = &st.import.scan else {
+        return;
+    };
+    let undated = scan.undated();
+    if undated.is_empty() {
+        return;
+    }
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    st.import.dating = Some(stop.clone());
+    let generation = st.import.generation;
+    let weak = app.as_weak();
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let mut batch = Vec::new();
+        let mut said = std::time::Instant::now();
+        let post = |batch: Vec<(PathBuf, import::FrameRead)>, done: bool| {
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+                    dated(&mut state.borrow_mut(), &app, generation, batch, done);
+                }
+            });
+        };
+        for file in undated.iter() {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            batch.push((file.clone(), import::read_frame(file)));
+            if said.elapsed() >= std::time::Duration::from_millis(250) {
+                said = std::time::Instant::now();
+                post(std::mem::take(&mut batch), false);
+            }
+        }
+        tracing::info!(
+            "import: {} frames' days read in {:.2} s",
+            undated.len(),
+            started.elapsed().as_secs_f64()
+        );
+        post(batch, true);
+    });
+}
+
+/// The sheet closed: its reading of the days stopped, so no file on the
+/// card is held open by it and no late answer reaches a closed sheet.
+pub(crate) fn closed(st: &mut State) {
+    if let Some(stop) = st.import.dating.take() {
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!("import: the sheet closed; the days' reading stopped");
+    }
+}
+
+/// Frames read by [`date`]: each moved to its date folder's day, the
+/// boxes kept by their days, so a frame moved to a day left out is left
+/// out with it; and what was read kept for the import to name it by.
+/// Nothing once the reading was stopped (the sheet closed, the import
+/// begun, another source read).
+pub(crate) fn dated(
+    st: &mut State,
+    app: &App,
+    generation: u64,
+    batch: Vec<(PathBuf, import::FrameRead)>,
+    done: bool,
+) {
+    if generation != st.import.generation || st.import.dating.is_none() {
+        return;
+    }
+    if let Some(scan) = &mut st.import.scan {
+        for (file, read) in batch {
+            scan.take_read(&file, read);
+        }
+    }
+    if done {
+        st.import.dating = None;
+    }
+    chose(st, app);
 }
 
 /// Add in place's folder in figures: its frames and its subfolders.
@@ -185,6 +295,103 @@ fn options(st: &State, app: &App) -> Option<Options> {
     })
 }
 
+/// What the sheet's kinds and days ask to take of the card.
+fn choice(st: &State, app: &App) -> Choice {
+    Choice {
+        kinds: Kinds::from_key(&app.get_import_kinds()),
+        days_out: st.import.days_out.clone(),
+    }
+}
+
+/// The card as the choice takes it: what is counted, checked and
+/// copied.
+fn chosen(st: &State, app: &App) -> Option<Scan> {
+    st.import.scan.as_ref().map(|s| s.chosen(&choice(st, app)))
+}
+
+/// The card's days for the sheet's list, by kinds: each its date (the
+/// row's key) and its count, checked unless left out.
+pub(crate) fn day_rows(
+    scan: &Scan,
+    kinds: Kinds,
+    out: &std::collections::BTreeSet<chrono::NaiveDate>,
+) -> Vec<MatchGroup> {
+    scan.days(kinds)
+        .into_iter()
+        .map(|(day, n)| {
+            let day_text = day.format("%Y-%m-%d").to_string();
+            MatchGroup {
+                // Import sheet: a day the card's frames were taken on, and how many
+                text: tr!("{day}, {n} frame" | "{day}, {n} frames" % n, day = day_text).into(),
+                name: day_text.into(),
+                checked: !out.contains(&day),
+            }
+        })
+        .collect()
+}
+
+/// The days' rows on the sheet, changed in place when they are the
+/// same days, so a box ticked by the keys keeps the focus.
+fn show_days(app: &App, rows: Vec<MatchGroup>) {
+    let model = app.get_import_days();
+    let same = model.row_count() == rows.len()
+        && rows
+            .iter()
+            .enumerate()
+            .all(|(i, r)| model.row_data(i).is_some_and(|m| m.name == r.name));
+    if same {
+        for (i, r) in rows.into_iter().enumerate() {
+            if model.row_data(i).as_ref() != Some(&r) {
+                model.set_row_data(i, r);
+            }
+        }
+    } else {
+        app.set_import_days(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+/// The kinds or a day changed: the first frame the choice takes read
+/// for the example, on a thread, when it is another than the one read.
+pub(crate) fn chose(st: &mut State, app: &App) {
+    let kinds = Kinds::from_key(&app.get_import_kinds());
+    if let Some(scan) = &st.import.scan {
+        // A day left out keeps a box to tick it back with: one no longer
+        // listed, or the only one (no list is shown), is taken again.
+        let listed: Vec<_> = scan.days(kinds).into_iter().map(|(d, _)| d).collect();
+        if listed.len() < 2 {
+            st.import.days_out.clear();
+        } else {
+            st.import.days_out.retain(|d| listed.contains(d));
+        }
+        app.set_import_note(source_note(scan, kinds, st.import.dating.is_some()).into());
+    }
+    let wanted = chosen(st, app).and_then(|s| s.items.first().map(|i| i.file.clone()));
+    let have = st.import.first.as_ref().map(|(f, _)| f.clone());
+    if let (Some(file), Some(source)) = (wanted, st.import.source.clone())
+        && have.as_ref() != Some(&file)
+    {
+        st.import.first_generation += 1;
+        let generation = st.import.first_generation;
+        let weak = app.as_weak();
+        std::thread::spawn(move || {
+            let fields = Fields {
+                folder: import::folder_under(&source, &file),
+                ..import::fields_of(&file, 1)
+            };
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+                    let mut st = state.borrow_mut();
+                    if generation == st.import.first_generation {
+                        st.import.first = Some((file, fields));
+                        show(&st, &app);
+                    }
+                }
+            });
+        });
+    }
+    show(st, app);
+}
+
 /// What the sheet shows of the first frame, and whether it is ready
 /// to import.
 #[derive(Debug, Default, PartialEq)]
@@ -239,15 +446,17 @@ pub(crate) fn preview(
     subfolder: &str,
     name: &str,
     scan: Option<&Scan>,
-    first: Option<&Fields>,
+    first: Option<&(PathBuf, Fields)>,
 ) -> Preview {
     let Some(_) = source else {
         return Preview::default();
     };
-    let (Some(scan), Some(first)) = (scan, first) else {
+    let (Some(scan), Some((first_file, first))) = (scan, first) else {
         return Preview::default();
     };
-    let Some(item) = scan.items.first() else {
+    // The frame read for the example is the first the choice takes;
+    // another is being read when it is not.
+    let Some(item) = scan.items.first().filter(|i| i.file == *first_file) else {
         return Preview::default();
     };
     let mut first = first.clone();
@@ -343,14 +552,28 @@ pub(crate) fn show(st: &State, app: &App) {
         app.set_import_ready(st.import.place.is_some() && frames > 0 && st.import.job.is_none());
         return;
     }
-    let count = st.import.scan.as_ref().map_or(0, |s| s.items.len());
+    let chosen = chosen(st, app);
+    let count = chosen.as_ref().map_or(0, |s| s.items.len());
     app.set_import_count(count as i32);
+    app.set_import_facts(super::tally(
+        chosen.as_ref().map(scan_facts).unwrap_or_default(),
+    ));
+    show_days(
+        app,
+        st.import.scan.as_ref().map_or_else(Vec::new, |s| {
+            day_rows(
+                s,
+                Kinds::from_key(&app.get_import_kinds()),
+                &st.import.days_out,
+            )
+        }),
+    );
     let preview = preview(
         st.import.source.as_deref(),
         st.import.destination.as_deref(),
         &app.get_import_subfolder(),
         &app.get_import_name(),
-        st.import.scan.as_ref(),
+        chosen.as_ref(),
         st.import.first.as_ref(),
     );
     let ready = preview.ready;
@@ -421,16 +644,36 @@ fn read_source(st: &mut State, app: &App, source: PathBuf) {
     st.import.source = Some(source.clone());
     st.import.scan = None;
     st.import.first = None;
+    st.import.days_out.clear();
+    if let Some(stop) = st.import.dating.take() {
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     app.set_import_note(tr!("reading {}...", source.display()).into());
-    app.set_import_facts(super::tally(Vec::new()));
     show(st, app);
+    let kinds = Kinds::from_key(&app.get_import_kinds());
     let weak = app.as_weak();
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let read = import::scan(&source).map(|scan| {
-            let first = scan.items.first().map(|item| Fields {
-                folder: import::folder_under(&source, &item.file),
-                ..import::fields_of(&item.file, 1)
+            // The first frame of the kinds chosen, every day taken.
+            let taken = scan.chosen(&Choice {
+                kinds,
+                ..Choice::default()
+            });
+            let first = taken.items.first().map(|item| {
+                let read = import::read_frame(&item.file);
+                let fields = Fields {
+                    folder: import::folder_under(&source, &item.file),
+                    ..read.0.clone()
+                };
+                (item.file.clone(), fields, read)
+            });
+            let mut scan = scan;
+            // Read once: its day is listed, and the import names it by
+            // what was read.
+            let first = first.map(|(file, fields, read)| {
+                scan.take_read(&file, read);
+                (file, fields)
             });
             (scan, first)
         });
@@ -516,7 +759,7 @@ pub(crate) fn scanned(
     st: &mut State,
     app: &App,
     generation: u64,
-    read: Result<(Scan, Option<Fields>)>,
+    read: Result<(Scan, Option<(PathBuf, Fields)>)>,
     seconds: f64,
 ) {
     if generation != st.import.generation {
@@ -544,18 +787,18 @@ pub(crate) fn scanned(
                     .unwrap_or_default()
             );
             app.set_import_note(scan_rest(&scan).into());
-            app.set_import_facts(super::tally(scan_facts(&scan)));
             st.import.scan = Some(scan);
             st.import.first = first;
         }
         Err(e) => {
             app.set_import_note(format!("{e:#}").into());
-            app.set_import_facts(super::tally(Vec::new()));
             st.import.scan = None;
             st.import.first = None;
         }
     }
-    show(st, app);
+    date(st, app);
+    // The kinds may have changed while it read.
+    chose(st, app);
 }
 
 /// Open the sheet: the remembered choices the first time, a card
@@ -597,6 +840,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         }
         app.set_import_subfolder(kept.subfolder.into());
         app.set_import_name(kept.name.into());
+        app.set_import_kinds(Kinds::from_key(&kept.kinds).key().into());
         // The list's own spelling of it: a name remembered before the
         // list's names lost their control characters is still found.
         app.set_import_preset(if kept.preset.is_empty() {
@@ -683,9 +927,12 @@ pub(crate) fn found(
 
 /// Start the import the sheet describes, on a thread; the sheet goes.
 pub(crate) fn start(st: &mut State, app: &App) {
-    let (Some(opts), Some(scan)) = (options(st, app), st.import.scan.clone()) else {
+    let (Some(opts), Some(scan), Some(card)) =
+        (options(st, app), chosen(st, app), st.import.scan.clone())
+    else {
         return;
     };
+    let choice = choice(st, app);
     if let Err(e) = import::check(&opts) {
         app.set_import_preview(format!("{e:#}").into());
         app.set_import_preview_note("".into());
@@ -711,8 +958,13 @@ pub(crate) fn start(st: &mut State, app: &App) {
                     .as_ref()
                     .map(|p| p.name.clone())
                     .unwrap_or_default(),
+                kinds: Kinds::from_key(&app.get_import_kinds()).key().into(),
             };
         });
+    }
+    // The import reads what days are left itself.
+    if let Some(stop) = st.import.dating.take() {
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let job = Arc::new(Job::default());
     st.import.job = Some(job.clone());
@@ -737,7 +989,7 @@ pub(crate) fn start(st: &mut State, app: &App) {
     let weak = app.as_weak();
     st.import.thread = Some(std::thread::spawn(move || {
         let progress_weak = weak.clone();
-        let report = import::run(&opts, &scan, &job, |progress| {
+        let progress = move |progress: import::Progress<'_>| {
             let line = progress.line();
             let name = progress.name().to_string();
             let done = match progress {
@@ -760,7 +1012,11 @@ pub(crate) fn start(st: &mut State, app: &App) {
                     say(&app, line);
                 }
             });
-        });
+        };
+        // The frames whose day was not read yet are read now, and the
+        // choice is taken by the days their date folders get: what is
+        // counted and copied is what is named, never the files' times.
+        let (scan, report) = import::run_chosen(&opts, card, &choice, &job, progress);
         import::log_report(&opts, &scan, &report);
         // Canonical as the roots are, made here and not on the window's
         // thread: the destination may be a share.
@@ -1008,6 +1264,38 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     {
         let state = state.clone();
+        app.on_import_sheet_closed(move || {
+            closed(&mut state.borrow_mut());
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = app.as_weak();
+        app.on_import_kinds_changed(move || {
+            let app = weak.unwrap();
+            chose(&mut state.borrow_mut(), &app);
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = app.as_weak();
+        app.on_import_day_toggled(move |i| {
+            let app = weak.unwrap();
+            let mut st = state.borrow_mut();
+            let Some(row) = app.get_import_days().row_data(i.max(0) as usize) else {
+                return;
+            };
+            let Ok(day) = chrono::NaiveDate::parse_from_str(&row.name, "%Y-%m-%d") else {
+                return;
+            };
+            if !st.import.days_out.remove(&day) {
+                st.import.days_out.insert(day);
+            }
+            chose(&mut st, &app);
+        });
+    }
+    {
+        let state = state.clone();
         let weak = app.as_weak();
         app.on_import_backup_cleared(move || {
             let app = weak.unwrap();
@@ -1215,9 +1503,13 @@ mod tests {
                     companions: Vec::new(),
                 })
                 .collect(),
-            left: Vec::new(),
-            unreadable: 0,
+            ..Scan::default()
         }
+    }
+
+    /// The tokens of `scan_of`'s first frame, with its file.
+    fn first() -> (PathBuf, Fields) {
+        (PathBuf::from("card").join("IMG_0001.CR3"), fields())
     }
 
     #[test]
@@ -1230,7 +1522,7 @@ mod tests {
             "{yyyy}/{date}",
             "{camera}-{seq}",
             Some(&scan),
-            Some(&fields()),
+            Some(&first()),
         );
         assert!(said.ready);
         let folder = dest.join("2026").join("2026-09-24");
@@ -1257,7 +1549,7 @@ mod tests {
             "",
             "{name}",
             Some(&scan),
-            Some(&fields()),
+            Some(&first()),
         );
         assert!(!said.ready);
         assert_eq!(said.text, "IMG_0001.CR3 becomes IMG_0001.CR3");
@@ -1272,7 +1564,7 @@ mod tests {
             "",
             "{lens}",
             Some(&scan),
-            Some(&fields()),
+            Some(&first()),
         );
         assert!(!said.ready);
         assert!(
@@ -1287,7 +1579,7 @@ mod tests {
             "",
             "{seq} of {total}",
             Some(&scan),
-            Some(&fields()),
+            Some(&first()),
         );
         assert!(said.ready);
         assert_eq!(said.name, "0001 of [total].CR3");
@@ -1305,7 +1597,7 @@ mod tests {
             "{total}/{total}",
             "{name}-{total}",
             Some(&scan),
-            Some(&fields()),
+            Some(&first()),
         );
         assert!(!said.ready);
         assert_eq!(
@@ -1324,7 +1616,7 @@ mod tests {
             "{total}",
             "{bad}",
             Some(&scan),
-            Some(&fields()),
+            Some(&first()),
         );
         assert!(!said.ready);
         assert!(said.text.starts_with("Not a pattern: {bad}"));
@@ -1419,7 +1711,14 @@ mod tests {
             &mut state.borrow_mut(),
             &app,
             generation,
-            Ok((scan_of(&["IMG_0001.CR3"]), Some(fields()))),
+            Ok((
+                {
+                    let mut s = scan_of(&["IMG_0001.CR3"]);
+                    date_as(&mut s, &["2026-09-24"]);
+                    s
+                },
+                Some(first()),
+            )),
             0.01,
         );
         // Not until the destination has been looked at and is there.
@@ -1463,6 +1762,427 @@ mod tests {
         crate::testing::press(&app, slint::platform::Key::Escape);
         assert!(!app.get_import_open());
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The frames of `scan` dated, in order, as the days read would date
+    /// them, so no reading of them starts.
+    fn date_as(scan: &mut Scan, days: &[&str]) {
+        let files: Vec<PathBuf> = scan.items.iter().map(|i| i.file.clone()).collect();
+        for (file, d) in files.iter().zip(days) {
+            scan.take_read(file, read_on(d));
+        }
+    }
+
+    /// A sheet with `scan` read from "card", going to "photos".
+    fn read_in(state: &Rc<Shared>, app: &App, scan: Scan, first: Option<(PathBuf, Fields)>) {
+        let generation = {
+            let mut st = state.borrow_mut();
+            st.import.source = Some(PathBuf::from("card"));
+            st.import.destination = Some(PathBuf::from("photos"));
+            st.import.generation
+        };
+        scanned(
+            &mut state.borrow_mut(),
+            app,
+            generation,
+            Ok((scan, first)),
+            0.01,
+        );
+    }
+
+    /// A frame's read as the days' reading posts it, its day `d`.
+    fn read_on(d: &str) -> import::FrameRead {
+        let date = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+        use chrono::Datelike;
+        let mut fields = fields();
+        fields.day.year = date.year();
+        fields.day.month = date.month();
+        fields.day.day = date.day();
+        (fields, None)
+    }
+
+    fn day_list(app: &App) -> Vec<(String, bool)> {
+        app.get_import_days()
+            .iter()
+            .map(|d| (d.text.to_string(), d.checked))
+            .collect()
+    }
+
+    /// A day left out never loses the box that takes it back: raws on
+    /// one day and JPEGs alone on another, the raws' day unticked, then
+    /// Raws only lists one day, so no list: the day is taken again.
+    #[test]
+    fn a_day_left_out_is_never_left_without_its_box() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.invoke_import_asked();
+        let mut scan = scan_of(&["IMG_0001.CR3", "IMG_0002.JPG"]);
+        date_as(&mut scan, &["2026-03-01", "2026-03-02"]);
+        read_in(&state, &app, scan, Some(first()));
+        app.invoke_import_day_toggled(0);
+        assert_eq!(app.get_import_count(), 1);
+        app.set_import_kinds(Kinds::RAWS.into());
+        app.invoke_import_kinds_changed();
+        assert_eq!(day_list(&app), [("2026-03-01, 1 frame".to_string(), true)]);
+        assert!(state.borrow().import.days_out.is_empty());
+        assert_eq!(app.get_import_count(), 1);
+        // Back to All files: both days, both ticked.
+        app.set_import_kinds(Kinds::ALL.into());
+        app.invoke_import_kinds_changed();
+        assert!(day_list(&app).iter().all(|(_, on)| *on));
+        assert_eq!(app.get_import_count(), 2);
+    }
+
+    /// Nothing taken is said: Raws only on a card of JPEGs leaves them
+    /// counted on the card with a note why, and every day unticked
+    /// still counts what stays.
+    #[test]
+    fn nothing_taken_still_says_what_stays_and_why() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.invoke_import_asked();
+        let mut scan = scan_of(&["IMG_0001.JPG", "IMG_0002.JPG"]);
+        date_as(&mut scan, &["2026-03-01", "2026-03-02"]);
+        read_in(
+            &state,
+            &app,
+            scan,
+            Some((PathBuf::from("card").join("IMG_0001.JPG"), fields())),
+        );
+        assert_eq!(app.get_import_note(), "");
+        app.invoke_import_day_toggled(0);
+        app.invoke_import_day_toggled(1);
+        assert_eq!(app.get_import_count(), 0);
+        assert!(!app.get_import_ready());
+        assert_eq!(
+            crate::panel::told(&app.get_import_facts()),
+            "2 Left on the card"
+        );
+        app.set_import_kinds(Kinds::RAWS.into());
+        app.invoke_import_kinds_changed();
+        assert_eq!(app.get_import_count(), 0);
+        assert_eq!(
+            crate::panel::told(&app.get_import_facts()),
+            "2 Left on the card"
+        );
+        assert_eq!(app.get_import_note(), "no raws here");
+        assert!(day_list(&app).is_empty());
+    }
+
+    /// While the days are read the counts are said to wait on them;
+    /// each answer moves its frame to its date folder's day, the boxes
+    /// staying with their days, so a frame moved to a day left out is
+    /// left out with it.
+    #[test]
+    fn the_days_read_move_frames_and_the_boxes_stay_with_their_days() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.invoke_import_asked();
+        let day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        // The days of the files' times, not read yet.
+        let mut scan = scan_of(&["IMG_0001.CR3", "IMG_0002.CR3", "IMG_0003.CR3"]);
+        for (item, d) in scan
+            .items
+            .iter()
+            .zip(["2026-03-01", "2026-03-01", "2026-03-02"])
+        {
+            scan.days.insert(item.file.clone(), day(d));
+        }
+        read_in(&state, &app, scan, Some(first()));
+        assert!(state.borrow().import.dating.is_some());
+        assert!(
+            app.get_import_note()
+                .contains("the counts are checked when import starts"),
+            "{}",
+            app.get_import_note()
+        );
+        app.invoke_import_day_toggled(1);
+        assert_eq!(app.get_import_count(), 2);
+        // The second frame was shot the day after; the third the day
+        // before its file was written.
+        let generation = state.borrow().import.generation;
+        dated(
+            &mut state.borrow_mut(),
+            &app,
+            generation,
+            vec![
+                (
+                    PathBuf::from("card").join("IMG_0002.CR3"),
+                    read_on("2026-03-02"),
+                ),
+                (
+                    PathBuf::from("card").join("IMG_0003.CR3"),
+                    read_on("2026-03-01"),
+                ),
+            ],
+            false,
+        );
+        assert_eq!(
+            day_list(&app),
+            [
+                ("2026-03-01, 2 frames".to_string(), true),
+                ("2026-03-02, 1 frame".to_string(), false),
+            ]
+        );
+        assert_eq!(app.get_import_count(), 2);
+        // An answer for another reading says nothing.
+        dated(
+            &mut state.borrow_mut(),
+            &app,
+            generation + 1,
+            vec![(
+                PathBuf::from("card").join("IMG_0001.CR3"),
+                read_on("2026-03-02"),
+            )],
+            true,
+        );
+        assert_eq!(app.get_import_count(), 2);
+        dated(
+            &mut state.borrow_mut(),
+            &app,
+            generation,
+            vec![(
+                PathBuf::from("card").join("IMG_0001.CR3"),
+                read_on("2026-03-01"),
+            )],
+            true,
+        );
+        assert!(state.borrow().import.dating.is_none());
+        assert_eq!(app.get_import_note(), "");
+    }
+
+    /// The sheet put away stops its reading of the days, and an answer
+    /// that comes after says nothing to it.
+    #[test]
+    fn closing_the_sheet_stops_the_days_reading() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.invoke_import_asked();
+        let mut scan = scan_of(&["IMG_0001.CR3", "IMG_0002.CR3"]);
+        date_as(&mut scan, &["2026-03-01"]);
+        read_in(&state, &app, scan, Some(first()));
+        let stop = state
+            .borrow()
+            .import
+            .dating
+            .clone()
+            .expect("the days are read");
+        crate::testing::press(&app, slint::platform::Key::Escape);
+        assert!(!app.get_import_open());
+        assert!(stop.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(state.borrow().import.dating.is_none());
+        let generation = state.borrow().import.generation;
+        dated(
+            &mut state.borrow_mut(),
+            &app,
+            generation,
+            vec![(
+                PathBuf::from("card").join("IMG_0002.CR3"),
+                read_on("2026-03-09"),
+            )],
+            true,
+        );
+        let scan = state.borrow().import.scan.clone().unwrap();
+        assert_eq!(scan.undated(), [PathBuf::from("card").join("IMG_0002.CR3")]);
+    }
+
+    /// Import copies what the sheet chose: a day unticked stays on the
+    /// card, and the kinds are kept for next time. A frame whose day was
+    /// not read yet is read by the import, which decides by the day its
+    /// date folder gets.
+    #[test]
+    fn import_copies_only_the_days_ticked() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir =
+            std::env::temp_dir().join(format!("greycard-import-chosen-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        let card = dir.join("card");
+        let dest = dir.join("photos");
+        std::fs::create_dir_all(&card).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        let noon = |d: &str| {
+            use chrono::TimeZone;
+            let date = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+            std::time::SystemTime::from(
+                chrono::Local
+                    .from_local_datetime(&date.and_hms_opt(12, 0, 0).unwrap())
+                    .earliest()
+                    .unwrap(),
+            )
+        };
+        for (name, d) in [
+            ("a.CR3", "2026-03-01"),
+            ("b.CR3", "2026-03-02"),
+            ("c.CR3", "2026-03-01"),
+        ] {
+            let f = card.join(name);
+            std::fs::write(&f, name.as_bytes()).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&f)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(noon(d)))
+                .unwrap();
+        }
+        app.invoke_import_asked();
+        state.borrow_mut().window.settings_file = Some(dir.join("settings.json"));
+        let mut scan = import::scan(&card).unwrap();
+        // The first frame's day read, the rest left to the import.
+        let a = card.join("a.CR3");
+        let read = import::read_frame(&a);
+        let first = (a.clone(), read.0.clone());
+        scan.take_read(&a, read);
+        {
+            let mut st = state.borrow_mut();
+            st.import.source = Some(card.clone());
+            st.import.destination = Some(dest.clone());
+            let generation = st.import.generation;
+            scanned(&mut st, &app, generation, Ok((scan, Some(first))), 0.01);
+            let folders = st.import.folders_generation;
+            folders_looked(&mut st, &app, folders, (Some(true), None, false));
+        }
+        app.set_import_subfolder("{date}".into());
+        app.set_import_kinds(Kinds::RAWS.into());
+        app.invoke_import_kinds_changed();
+        app.invoke_import_day_toggled(1);
+        assert_eq!(app.get_import_count(), 2);
+        assert!(app.get_import_ready());
+        let generation = state.borrow().import.generation;
+        start(&mut state.borrow_mut(), &app);
+        // A late answer from the sheet's reading, moving c to the day
+        // left out, changes nothing once the import has begun.
+        dated(
+            &mut state.borrow_mut(),
+            &app,
+            generation,
+            vec![(card.join("c.CR3"), read_on("2026-03-02"))],
+            true,
+        );
+        let thread = state
+            .borrow_mut()
+            .import
+            .thread
+            .take()
+            .expect("the import runs");
+        thread.join().unwrap();
+        let day1 = dest.join("2026-03-01");
+        assert!(day1.join("a.CR3").is_file());
+        assert!(day1.join("c.CR3").is_file());
+        assert!(!dest.join("2026-03-02").exists());
+        let listed = state.borrow().import.scan.as_ref().map(|s| {
+            s.days
+                .get(&card.join("c.CR3"))
+                .map(|d| d.format("%Y-%m-%d").to_string())
+        });
+        assert_eq!(listed, Some(Some("2026-03-01".to_string())));
+        let kept = state
+            .borrow()
+            .window
+            .settings_file
+            .as_deref()
+            .map(settings::Settings::load_from)
+            .unwrap_or_default()
+            .import;
+        assert_eq!(kept.kinds, Kinds::RAWS);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The card's days are listed with their counts, each a box; a box
+    /// unticked leaves its day out of the button's count and the
+    /// figures, and Raws only leaves the JPEGs out of both and of the
+    /// days. The kinds are kept for next time when an import starts.
+    #[test]
+    fn the_sheet_takes_the_days_ticked_and_the_kinds_chosen() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.invoke_import_asked();
+        let mut scan = scan_of(&["IMG_0001.CR3", "IMG_0002.JPG", "IMG_0003.CR3"]);
+        scan.items[0]
+            .companions
+            .push(PathBuf::from("card").join("IMG_0001.JPG"));
+        date_as(&mut scan, &["2026-03-01", "2026-03-01", "2026-03-02"]);
+        let generation = {
+            let mut st = state.borrow_mut();
+            st.import.source = Some(PathBuf::from("card"));
+            st.import.destination = Some(PathBuf::from("photos"));
+            st.import.generation
+        };
+        scanned(
+            &mut state.borrow_mut(),
+            &app,
+            generation,
+            Ok((scan, Some(first()))),
+            0.01,
+        );
+        let days = || -> Vec<(String, String, bool)> {
+            app.get_import_days()
+                .iter()
+                .map(|d| (d.name.to_string(), d.text.to_string(), d.checked))
+                .collect()
+        };
+        let pair = |n: &str, t: &str, c| (n.to_string(), t.to_string(), c);
+        assert_eq!(
+            days(),
+            [
+                pair("2026-03-01", "2026-03-01, 2 frames", true),
+                pair("2026-03-02", "2026-03-02, 1 frame", true),
+            ]
+        );
+        assert_eq!(app.get_import_count(), 3);
+        assert_eq!(
+            crate::panel::told(&app.get_import_facts()),
+            "3 Frames, 4 Files"
+        );
+        // The second day's box, found by its date and turned over as
+        // Space or a screen reader would.
+        let check = |key: &str| {
+            ElementHandle::find_by_element_id(&app, "ImportSheet::day-check")
+                .find(|e| crate::testing::key_of(e).as_deref() == Some(key))
+                .expect("the day's box")
+        };
+        check("2026-03-02").invoke_accessible_default_action();
+        assert_eq!(app.get_import_count(), 2);
+        assert_eq!(
+            crate::panel::told(&app.get_import_facts()),
+            "2 Frames, 3 Files, 1 Left on the card"
+        );
+        assert!(!days()[1].2);
+        // Raws only: the lone JPEG and the raw's JPEG stay too.
+        app.set_import_kinds(Kinds::RAWS.into());
+        app.invoke_import_kinds_changed();
+        assert_eq!(app.get_import_count(), 1);
+        assert_eq!(
+            crate::panel::told(&app.get_import_facts()),
+            "1 Frame, 1 File, 3 Left on the card"
+        );
+        assert_eq!(
+            days(),
+            [
+                pair("2026-03-01", "2026-03-01, 1 frame", true),
+                pair("2026-03-02", "2026-03-02, 1 frame", false),
+            ]
+        );
+        // Ticked again, the day is back.
+        check("2026-03-02").invoke_accessible_default_action();
+        assert_eq!(app.get_import_count(), 2);
+        // One day left: no list to choose from.
+        let mut one = scan_of(&["IMG_0001.CR3"]);
+        date_as(&mut one, &["2026-03-01"]);
+        let generation = state.borrow().import.generation;
+        scanned(
+            &mut state.borrow_mut(),
+            &app,
+            generation,
+            Ok((one, Some(first()))),
+            0.01,
+        );
+        assert!(
+            ElementHandle::find_by_element_id(&app, "ImportSheet::day-check")
+                .next()
+                .is_none()
+        );
     }
 
     /// The sheet opens on Copy every time, a card found filling From
@@ -1649,7 +2369,9 @@ mod tests {
         assert!(dir.join("photos/open/A001.CR3").is_file());
         assert!(dir.join("photos/C001.CR3").is_file());
         assert!(!dir.join("photos/shut").exists());
-        let scan = scan.unwrap();
+        let mut scan = scan.unwrap();
+        // Its days read, so the note is the folders' alone.
+        assert!(scan.date_all(&|| false, |_, _, _| {}));
         let report = report.unwrap();
         assert_eq!(report.unreadable, 1);
         assert!(!report.whole());
@@ -1669,7 +2391,7 @@ mod tests {
             &mut state.borrow_mut(),
             &app,
             generation,
-            Ok((scan, Some(fields()))),
+            Ok((scan, Some(first()))),
             0.01,
         );
         assert_eq!(app.get_import_count(), 2, "only the frames it reached");
@@ -1832,7 +2554,7 @@ mod tests {
             st.import.destination = Some(dir.join("photos"));
             st.import.backup = Some(gone.clone());
             st.import.scan = Some(scan_of(&["IMG_0001.CR3"]));
-            st.import.first = Some(fields());
+            st.import.first = Some(first());
             let generation = st.import.folders_generation;
             folders_looked(&mut st, &app, generation, looked);
         }

@@ -1441,11 +1441,7 @@ pub(crate) const FOLDS: &[Fold] = &[
         App::get_collapsed_navigator,
         App::set_collapsed_navigator,
     ),
-    (
-        "culling",
-        App::get_collapsed_culling,
-        App::set_collapsed_culling,
-    ),
+    ("view", App::get_collapsed_view, App::set_collapsed_view),
     (
         "metadata",
         App::get_collapsed_metadata,

@@ -437,7 +437,6 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, id: &str, was: Option<usize
     cull.set = Some(set);
     cull.status.clear();
     app.set_compare(up as i32);
-    app.set_compare_text(up.to_string().into());
     if changed {
         st.develop.zoom = 0.0;
         st.develop.image_size = (0, 0);

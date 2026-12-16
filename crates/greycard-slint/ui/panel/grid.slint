@@ -1,12 +1,11 @@
-// The grid: the folder as a contact sheet over the window, its header
-// with the filter, and the cells riding on one scrolled offset, under
+// The grid: the folder as a contact sheet over the window, under the
+// room Library's toolbar takes, and the cells riding on one scrolled offset, under
 // a row of tiles for the folders in the folder open.
 
-import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
-import { Theme, MenuFit } from "../theme.slint";
-import { Thumb, ThumbCell, FolderTile, SortMenu, GridHead, GridPlace } from "../structs.slint";
-import { ButtonKeys, FrameDrag, NameTip, PanelButton, ScrollBand, SizeSlider, ThumbBadges, ThumbMarks, ThumbStack, ThumbTag, TipArea } from "../controls.slint";
-import { FilterBar, FilterRoom, SortButton } from "filter.slint";
+import { PopMenu, PopItem } from "../kit/menu.slint";
+import { Theme } from "../theme.slint";
+import { Thumb, ThumbCell, FolderTile, GridHead, GridPlace } from "../structs.slint";
+import { ButtonKeys, FrameDrag, NameTip, ScrollBand, SizeSlider, ThumbBadges, ThumbMarks, ThumbStack, ThumbTag, TipArea } from "../controls.slint";
 import { LoadingCard } from "loading.slint";
 
 // A button on the lightbox's bar: an icon alone on the bar's dark
@@ -49,7 +48,7 @@ component BarButton inherits Rectangle {
 }
 
 export component GridSheet inherits Rectangle {
-    /// Every row, for the header; the cells are drawn from `cells`,
+    /// Every row, for the lightbox's bar; the cells are drawn from `cells`,
     /// the rows on screen and a margin, each placed by its row.
     in property <[Thumb]> thumbs;
     in property <[ThumbCell]> cells;
@@ -102,8 +101,8 @@ export component GridSheet inherits Rectangle {
                     + p.y + p.pic / 2);
         }
     }
-    /// The lightbox: the sheet alone on the canvas's dark, no header,
-    /// no folder tiles, and each frame its picture and nothing else,
+    /// The lightbox: the sheet alone on the canvas's dark, no folder
+    /// tiles, and each frame its picture and nothing else,
     /// drawn from the row's `big` (the picture an export of it will
     /// be) over the whole cell, the name's room included. The current
     /// frame and the set keep their ring, which is how the arrows are
@@ -112,8 +111,6 @@ export component GridSheet inherits Rectangle {
     /// The badges (rating, flag, label) on the lightbox's tiles too,
     /// asked for by a key.
     in property <bool> lightbox-badges;
-    /// The header's Lightbox button.
-    callback lightbox-asked();
     /// The bar's close: out of the lightbox to the grid, as L.
     callback lightbox-close();
     /// The lightbox's surround: MONITOR's canvas shade, the viewport's
@@ -160,7 +157,9 @@ export component GridSheet inherits Rectangle {
     property <bool> bar-held: bar-ta.has-hover || root.bar-under || bar-close.hovered
         || bar-close.focused || bar-size.held || bar-size.focused || bar-size.hovered;
     function bar-wake() {
-        if (!root.lightbox) { return; }
+        // Library's lightbox has its toolbar; the export queue's keeps
+        // this bar, the toolbar being away over it.
+        if (!root.lightbox || !root.queue-view) { return; }
         root.bar-up = true;
         bar-timer.running = true;
         bar-timer.restart();
@@ -179,6 +178,7 @@ export component GridSheet inherits Rectangle {
     changed lightbox => {
         if (root.lightbox) { root.bar-wake(); } else { root.bar-up = false; }
     }
+    changed queue-view => { root.bar-up = false; }
     init => {
         if (root.lightbox) { root.bar-wake(); } else { root.bar-up = false; }
     }
@@ -211,7 +211,7 @@ export component GridSheet inherits Rectangle {
             root.grid-cols, root.thumbs.length, root.grid-head-rows, root.grid-shape);
         return min(max(0, start) + col, root.thumbs.length);
     }
-    /// How many frames the selection holds, for the header.
+    /// How many frames the selection holds, for the lightbox's bar.
     in property <int> set-count;
     in property <int> meta-stars;
     in-out property <bool> grid-open;
@@ -253,15 +253,8 @@ export component GridSheet inherits Rectangle {
         running: root.queue-busy;
         triggered => { root.busy-phase = mod(root.busy-phase + 0.015, 1); }
     }
-    /// The export queue's view: no rejects folder to delete.
+    /// The export queue's view, whose lightbox keeps its own bar.
     in property <bool> queue-view;
-    /// The queue's view runs the queue from its own header, as the
-    /// export sheet's foot does: the count line, and the button, off
-    /// while any export or the queue itself is running.
-    in property <string> queue-line;
-    in property <bool> queue-running;
-    in property <bool> queue-can-run;
-    callback queue-run();
     /// Where a frame sits under the headings, and the first frame of
     /// the row at a height, asked of the arithmetic the Rust side
     /// tests: the rows are as tall as the tallest picture in them, so
@@ -286,9 +279,9 @@ export component GridSheet inherits Rectangle {
     callback grid-wheel(length, bool);
     callback grid-relay();
     /// The sheet's height changed and nothing else: the scroll held,
-    /// moved by the header's change in height (`by`).
+    /// moved by the toolbar's change in height (`by`).
     callback grid-hold(length);
-    // The header's height and the lightbox as the sheet last saw them.
+    // The toolbar's room and the lightbox as the sheet last saw them.
     property <length> head-was;
     property <bool> lightbox-was;
     /// The scroll bar: a drag of its thumb or a press in its track
@@ -302,66 +295,15 @@ export component GridSheet inherits Rectangle {
     /// Whether the scroll bar is awake after a scroll: it fades once
     /// the sheet has been still a moment.
     in-out property <bool> bar-awake;
-    /// The Loupe asked for, by the header's button or a double-click on
-    /// a cell: the window's one way back to it.
-    callback loupe-asked();
-    /// Whether the filter bar is shown under the header's top row;
-    /// off, the header is that row alone and the filter still applies.
-    in property <bool> filter-bar: true;
-    /// Which of the bar's sections are open (Text, Attribute,
-    /// Metadata), and a toggle of one, for the settings to keep.
-    in-out property <bool> filter-text-open;
-    in-out property <bool> filter-attribute-open;
-    in-out property <bool> filter-metadata-open;
-    callback filter-tabs-changed();
-    /// The bar's Sort menu, and its two picks.
-    in property <SortMenu> sort-menu;
-    callback sort-picked(int);
-    callback sort-turned(bool);
-    in-out property <bool> sort-shown;
-    /// An import's progress and then its end, said in place of the
-    /// selection while the left pane, which says it under Import, is
-    /// put away: the grid covers the status plate. Empty for none.
-    in property <string> import-line;
-    /// The window's status line, which the viewport's plate shows and
-    /// the grid covers: said after the selection's name, so what the
-    /// header's actions answer ("there is no rejects folder", a move's
-    /// clash) is seen from here as it is from the loupe.
-    in property <string> status-line;
-    /// What waits to go to an archive, beside the status; a click on
-    /// it tries now.
-    in property <string> sync-note;
-    callback sync-retry();
+    /// A cell double-clicked: the window opens it, in the Loupe or in
+    /// Develop by the setting, Alt (Option) held turning it the other
+    /// way.
+    callback loupe-asked(bool);
+    /// The toolbar's height, which the window places over the sheet:
+    /// the sheet keeps that much room at its head, and holds its
+    /// scroll by the room's change in height.
+    in property <length> head-room;
     callback focus-keys();
-    /// The header's Back up or Bring back (§216): its words ("3 frames
-    /// not on Archive", "Back up...", "Bring back..."), empty for none;
-    /// the choices it offers, in full ("Back up to Archive..."), a menu
-    /// when more than one.
-    in property <string> archive-text;
-    in property <[string]> archive-choices;
-    callback archive-pressed(int);
-    /// All archives... on either menu, past what the window holds: the
-    /// whole list as a sheet; the rejects' with the menu's button's
-    /// words for its heading.
-    callback archive-all();
-    callback archive-rejects-all(string);
-    property <bool> archive-cut: root.archive-choices.length > MenuFit.rows(0);
-    property <bool> rejects-cut: root.archive-rejects-choices.length > MenuFit.rows(5);
-    /// The header's Rejects menu: CULLING's ways out for the rejects,
-    /// here because the grid covers the panel. The same counts and
-    /// the same callbacks as the section's, which the window forwards
-    /// to the one handler each: Move rejects (none to move grays it),
-    /// Move back over the selection (none in a rejects folder leaves
-    /// it out), Delete rejects folder, and Remove rejects from each
-    /// archive (no archive, no item).
-    in property <int> reject-count;
-    callback rejects-asked();
-    in property <int> back-count;
-    in property <string> back-to;
-    callback move-back();
-    callback delete-asked(string);
-    in property <[string]> archive-rejects-choices;
-    callback archive-rejects-asked(int);
     /// A view's sidecars being read, past the moment a fast one takes:
     /// its bar over the sheet, which holds the list before it until
     /// the new one lands.
@@ -371,260 +313,20 @@ export component GridSheet inherits Rectangle {
 
     background: root.ground;
     // Nothing may fall through to the viewport behind, the wheel
-    // over the header least of all: it would zoom a picture that
+    // over the toolbar's room least of all: it would zoom a picture that
     // is not on screen, or size the brush in hand.
     TouchArea {
         pointer-event(e) => { root.side-press(e); }
         scroll-event(e) => { return accept; }
     }
     VerticalLayout {
-        // The header: what is selected and how large the cells
-        // are, then the filter. Where the frames are (the folder, the
-        // roots, the tree) is the left pane's; what is looked for
-        // among them is here, over the sheet it narrows.
-        // Always there and of no height in the lightbox, rather than
-        // made and unmade by an `if`: an element brought in by one is
-        // built a frame late, and the sheet would be born at the
-        // window's height and re-flow once the header came in.
+        // The room Library's toolbar takes, the toolbar itself placed
+        // over it by the window. Always there rather than made and
+        // unmade by an `if`: an element brought in by one is built a
+        // frame late, and the sheet would be born at the window's
+        // height and re-flow once the room came in.
         head := Rectangle {
-            visible: !root.lightbox;
-            // Two rows: the selection's line, then the filter's tabs,
-            // and under them its open sections. Spelled out rather
-            // than asked of the layout: a header whose height settles
-            // a frame late re-flows the sheet twice on the way in, and
-            // the second re-flow is a folder's worth of thumbnails
-            // asked for again.
-            height: root.lightbox ? 0px
-                : root.filter-bar ? 2 * Theme.control-height + 3 * Theme.space-2 + 1px
-                    + FilterRoom.sections(root.filter-text-open, root.filter-attribute-open,
-                        root.filter-metadata-open)
-                : Theme.control-height + 2 * Theme.space-2 + 1px;
-            clip: true;
-            background: Theme.surface;
-            Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.border; }
-            header := VerticalLayout {
-                padding: Theme.space-2;
-                padding-left: Theme.space-4;
-                padding-right: Theme.space-4;
-                spacing: Theme.space-2;
-                HorizontalLayout {
-                    spacing: Theme.space-3;
-                    height: Theme.control-height;
-                    if root.import-line != "": import-line-text := Text {
-                        text: root.import-line;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
-                    if root.import-line == "": chosen-name := Text {
-                        text: root.selected >= 0 && root.selected < root.thumbs.length
-                            ? (root.set-count > 1
-                                ? @tr("{} and {n} other" | "{} and {n} others" % (root.set-count - 1), root.thumbs[root.selected].name)
-                                : root.thumbs[root.selected].name)
-                            : "";
-                        color: Theme.text;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                        // Cut short, the whole line at the pointer.
-                        chosen-ta := TouchArea {
-                            property <int> downs;
-                            pointer-event(e) => {
-                                if (e.kind == PointerEventKind.down) { self.downs += 1; }
-                            }
-                        }
-                        NameTip {
-                            width: 100%;
-                            height: 100%;
-                            name: chosen-name.text;
-                            cut: chosen-name.preferred-width > chosen-name.width;
-                            row-hover: chosen-ta.has-hover;
-                            hover: chosen-ta.has-hover;
-                            pointer-x: chosen-ta.mouse-x;
-                            pointer-y: chosen-ta.mouse-y;
-                            downs: chosen-ta.downs;
-                            quiet: root.menu-shown();
-                        }
-                    }
-                    if root.import-line == "" && root.status-line != "": Text {
-                        text: root.status-line;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                        horizontal-stretch: 2;
-                        overflow: elide;
-                    }
-                    if root.import-line == "" && root.sync-note != "": Text {
-                        // A click tries the sync again: a button to a
-                        // screen reader, named by its words.
-                        accessible-role: button;
-                        accessible-action-default => { root.sync-retry(); }
-                        text: root.sync-note;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        TouchArea {
-                            clicked => { root.sync-retry(); }
-                        }
-                    }
-                    if root.queue-view && root.queue-line != "": Text {
-                        text: root.queue-running ? @tr("{}, running", root.queue-line) : root.queue-line;
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    if root.queue-view: queue-run-button := PanelButton {
-                        text: @tr("Export the queue");
-                        icon: @image-url("../icons/image-down.svg");
-                        words: @tr("Export every queued set, in order");
-                        enabled: root.queue-can-run;
-                        clicked => { root.focus-keys(); root.queue-run(); }
-                    }
-                    // The order in words rides here, on the header's top
-                    // row, which has room to spare: beside the filter's
-                    // count it took the last label chips off the row
-                    // below at the editor's default width.
-                    count-line := Text {
-                        text: @tr("{n} frame" | "{n} frames" % root.thumbs.length) + " · "
-                            // Grid header: 'by capture time', after the frame count
-                            + (root.sort-menu.label == "" ? "" : @tr("by {}", root.sort-menu.label) + " · ")
-                            + round(root.grid-cell / 1px) + " px";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        vertical-alignment: center;
-                    }
-                    // The cells' size, beside the size in words: the
-                    // lightbox's bar has the same slider for its tiles.
-                    SizeSlider {
-                        width: 96px;
-                        label: @tr("Tile size");
-                        words: @tr("Tile size");
-                        value: root.size-at;
-                        steps: root.size-steps;
-                        shown: root.grid-cell / 1px;
-                        least: root.size-least / 1px;
-                        most: root.size-most / 1px;
-                        moved(at) => { root.size-moved(at); }
-                        stepped(by) => { root.size-stepped(by); }
-                        released => { root.focus-keys(); }
-                    }
-                    if root.archive-text != "": archive-button := PanelButton {
-                        text: root.archive-text;
-                        icon: @image-url("../icons/cloud.svg");
-                        clicked => {
-                            root.focus-keys();
-                            if (root.archive-choices.length > 1) {
-                                archive-menu.open(0, self.height);
-                            } else {
-                                root.archive-pressed(0);
-                            }
-                        }
-                        archive-menu := PopMenu {
-                            // Past what the window holds, as the
-                            // frame menu's archives are: the last
-                            // row is All archives..., the whole
-                            // list as a sheet.
-                            for i in root.archive-cut ? MenuFit.rows(1) : root.archive-choices.length: PopItem {
-                                text: root.archive-choices[i];
-                                activated => { root.archive-pressed(i); }
-                            }
-                            if root.archive-cut: PopItem {
-                                text: @tr("All archives...");
-                                activated => { root.archive-all(); }
-                            }
-                        }
-                    }
-                    // What CULLING offers for the folder's rejects, which
-                    // the grid would otherwise hide: folder-level, so it
-                    // sits here beside the archive's button rather than
-                    // on the frame menu, which is the selection's. Move
-                    // back is in both, as it is in CULLING beside Move
-                    // rejects. One menu, so the header keeps its width.
-                    rejects-button := PanelButton {
-                        text: root.reject-count == 0 ? @tr("Rejects")
-                            : @tr("{n} reject" | "{n} rejects" % root.reject-count);
-                        icon: @image-url("../icons/folder-open.svg");
-                        clicked => {
-                            root.focus-keys();
-                            rejects-menu.open(0, self.height);
-                        }
-                        rejects-menu := PopMenu {
-                            PopItem {
-                                text: root.reject-count == 0 ? @tr("No rejects to move")
-                                    : @tr("Move {n} reject..." | "Move {n} rejects..." % root.reject-count);
-                                enabled: root.reject-count > 0;
-                                activated => { root.rejects-asked(); }
-                            }
-                            if root.back-count > 0: PopItem {
-                                text: root.back-count > 1
-                                    ? @tr("Move {n} frame back to {}" | "Move {n} frames back to {}" % root.back-count, root.back-to)
-                                    : @tr("Move back to {}", root.back-to);
-                                activated => { root.move-back(); root.menu-done(); }
-                            }
-                            PopLine { }
-                            // These two, and Move rejects above,
-                            // open a sheet that takes the
-                            // focus itself, so no `menu-done`: its
-                            // timer would take the focus back to the
-                            // window's keys after the sheet had it,
-                            // and Return on the sheet would answer
-                            // nothing. The timer is for a pick from
-                            // a sub-menu, and this menu has none.
-                            PopItem {
-                                text: @tr("Delete rejects folder...");
-                                enabled: !root.queue-view;
-                                activated => { root.delete-asked("rejects"); }
-                            }
-                            if root.archive-rejects-choices.length > 0: PopLine { }
-                            // Beside the menu's five rows above; past
-                            // them, as the archive button's are,
-                            // All archives... last.
-                            for i in root.rejects-cut ? MenuFit.rows(6) : root.archive-rejects-choices.length: PopItem {
-                                text: root.archive-rejects-choices[i];
-                                activated => { root.archive-rejects-asked(i); }
-                            }
-                            if root.rejects-cut: PopItem {
-                                text: @tr("All archives...");
-                                activated => { root.archive-rejects-all(rejects-button.text); }
-                            }
-                        }
-                    }
-                    lightbox-button := PanelButton {
-                        text: @tr("Lightbox");
-                        icon: @image-url("../icons/grid-2x2.svg");
-                        clicked => { root.focus-keys(); root.lightbox-asked(); }
-                    }
-                    // The bar put away: its Sort button here instead,
-                    // the one way to change the order.
-                    if !root.filter-bar: SortButton {
-                        sort: root.sort-menu;
-                        sort-shown <=> root.sort-shown;
-                        picked(i) => { root.sort-picked(i); }
-                        turned(d) => { root.sort-turned(d); }
-                        released => { root.focus-keys(); }
-                    }
-                }
-                // Made and unmade by an `if`, unlike the header: the
-                // bar comes and goes only from the Settings sheet, and
-                // the one re-flow then is the change asked for.
-                if root.filter-bar: FilterBar {
-                    takes-focus: true;
-                    text-open <=> root.filter-text-open;
-                    attribute-open <=> root.filter-attribute-open;
-                    metadata-open <=> root.filter-metadata-open;
-                    tabs-changed => { root.filter-tabs-changed(); }
-                    sort: root.sort-menu;
-                    sort-shown <=> root.sort-shown;
-                    sort-picked(i) => { root.sort-picked(i); }
-                    sort-turned(d) => { root.sort-turned(d); }
-                    released => { root.focus-keys(); }
-                }
-            }
+            height: root.head-room;
         }
         grid-sheet := Rectangle {
             clip: true;
@@ -634,10 +336,10 @@ export component GridSheet inherits Rectangle {
             // says nothing about a first value, so `init` reads
             // it; `changed` is for the window resizing under it. A
             // change of height alone moves no cell across the sheet:
-            // the scroll holds, by the header's change too, so that a
-            // header grown or shrunk (a filter section opened or shut)
-            // leaves the cells still on screen. Into or out of the
-            // lightbox lays out afresh.
+            // the scroll holds, by the toolbar's change too, so that a
+            // toolbar grown or shrunk by a line of the filter's chips
+            // (a count that gained a digit) leaves the cells still on
+            // screen. Into or out of the lightbox lays out afresh.
             init => {
                 root.grid-w = self.width;
                 root.grid-h = self.height;
@@ -1165,6 +867,7 @@ export component GridSheet inherits Rectangle {
                     ct := TouchArea {
                         property <bool> ctrl;
                         property <bool> shift;
+                        property <bool> alt;
                         property <bool> menu;
                         property <bool> dragging;
                         property <bool> dragged;
@@ -1275,6 +978,7 @@ export component GridSheet inherits Rectangle {
                                 }
                                 self.ctrl = e.modifiers.control;
                                 self.shift = e.modifiers.shift;
+                                self.alt = e.modifiers.alt;
                             }
                         }
                         clicked => {
@@ -1283,7 +987,7 @@ export component GridSheet inherits Rectangle {
                             root.frame-clicked(i, self.ctrl, self.shift);
                         }
                         // The frame under the pointer, in the loupe.
-                        double-clicked => { if (!self.menu) { root.loupe-asked(); } }
+                        double-clicked => { if (!self.menu) { root.loupe-asked(self.alt); } }
                     }
                     // The stack's badge on the picture's bottom right,
                     // held inside the cell as the marks are; after the
@@ -1392,7 +1096,7 @@ export component GridSheet inherits Rectangle {
             // The lightbox's bar, over the sheet's top on its own scrim,
             // so the tiles stay where they are as it comes and goes:
             // close at the left, the selection and the count in the
-            // grid header's words in the middle, the tiles' size at the
+            // toolbar's words in the middle, the tiles' size at the
             // right. Faded out, it takes no press; the sheet under it
             // wakes it.
             // Short of the scroll bar's band, whose thumb and track stay
@@ -1439,7 +1143,7 @@ export component GridSheet inherits Rectangle {
                     }
                     bar-words := Text {
                         horizontal-stretch: 1;
-                        // The grid header's own words: the frame on
+                        // The toolbar's own words: the frame on
                         // screen, or it and the rest of the set, and
                         // how many frames the view has.
                         text: (root.selected >= 0 && root.selected < root.thumbs.length

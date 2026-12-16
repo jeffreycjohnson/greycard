@@ -16,9 +16,9 @@
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 mod pipe;
@@ -46,13 +46,34 @@ const MOST_TOKENS: u32 = 16;
 const LONGEST_TOKEN: u32 = 4096;
 /// How long a launch waits for the running editor to say the window
 /// has its paths. The editor reads them on a thread of its own and
-/// answers once the window's queue has them; a long wait is an editor
-/// still starting, whose thread is not yet listening, or one hung.
-/// Past it the launch opens a window of its own.
-const ANSWER_WAIT: Duration = Duration::from_secs(10);
+/// answers once the window's own thread has them, not when they are
+/// only queued there; a long wait is an editor still starting (all of
+/// a cold start after `panel::handed::serve` runs before the window's
+/// loop does), or one hung. Long, so a slow start does not make two
+/// editors of a second double-click. Past it the launch opens a window
+/// of its own, beside the stuck one rather than none. Two editors at
+/// once are safe for the library (SQLite waits its turn), the settings
+/// (read again and changed, `Settings::change_at`), and the roots and
+/// thumbnails (written through files of each process's own); the
+/// export queue is not: each writes its whole queue over the other's,
+/// so the last to write wins, and a set queued in both runs twice.
+#[cfg(not(test))]
+const ANSWER_WAIT: Duration = Duration::from_secs(25);
+#[cfg(test)]
+const ANSWER_WAIT: Duration = Duration::from_secs(3);
 /// How long the running editor waits on a launch that has connected
 /// for what it sends, and for it to hang up after the answer.
 const READ_WAIT: Duration = Duration::from_secs(5);
+/// How long the running editor waits for its window to take a launch
+/// (`Ack::taken`), from the moment the launch connected, before it
+/// lets the launch go: inside the launch's own wait, so the launch
+/// hears the answer before it gives up. A window that has not taken it
+/// by then is hung, or not yet running. Each launch is served on a
+/// thread of its own, so one waiting does not spend the next one's.
+#[cfg(not(test))]
+const TAKE_WAIT: Duration = Duration::from_secs(20);
+#[cfg(test)]
+const TAKE_WAIT: Duration = Duration::from_millis(2000);
 /// The variables a desktop sets for the launch it starts, which a
 /// window would need to be let forward by the compositor (Wayland's
 /// xdg-activation, X11's startup notification). Carried over; the
@@ -267,6 +288,10 @@ fn hand(stream: &mut (impl Read + Write), launch: &Launch) -> io::Result<u32> {
             io::ErrorKind::ConnectionAborted,
             "the running editor did not take the paths",
         ),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the running editor did not answer; it may be hung",
+        ),
         _ => e,
     })?;
     if &answer != TAKEN {
@@ -275,14 +300,68 @@ fn hand(stream: &mut (impl Read + Write), launch: &Launch) -> io::Result<u32> {
     read_u32(stream)
 }
 
-/// The running editor's side of one launch: read, and answered only
-/// once `take` says the window has it. Not answered (an editor that is
-/// closing, a window gone), the launch opens a window of its own.
-/// Whether it was answered.
-fn serve_one(
-    stream: &mut (impl Read + Write),
-    left: &AtomicBool,
-    take: &impl Fn(Launch) -> bool,
+/// One launch on its way to the window: the window says `taken` when
+/// it has it in hand, on its own thread, not when it is queued there;
+/// a window whose loop is stuck never does, and the launch is not told
+/// a stuck editor has its paths.
+pub struct Ack {
+    state: Arc<AtomicU8>,
+    left: Arc<AtomicBool>,
+    done: mpsc::SyncSender<()>,
+}
+
+const WAITING: u8 = 0;
+const TOOK: u8 = 1;
+const GIVEN_UP: u8 = 2;
+
+impl Ack {
+    fn new(left: Arc<AtomicBool>) -> (Self, Arc<AtomicU8>, mpsc::Receiver<()>) {
+        let state = Arc::new(AtomicU8::new(WAITING));
+        let (done, heard) = mpsc::sync_channel(1);
+        let ack = Self {
+            state: state.clone(),
+            left,
+            done,
+        };
+        (ack, state, heard)
+    }
+
+    /// The window has the launch: whether to open it. False when the
+    /// launch was let go first, and has opened a window of its own, or
+    /// when the window is closing, which would not open it.
+    pub fn taken(self) -> bool {
+        let to = if self.left.load(Ordering::SeqCst) {
+            GIVEN_UP
+        } else {
+            TOOK
+        };
+        let took = self
+            .state
+            .compare_exchange(WAITING, to, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+            && to == TOOK;
+        let _ = self.done.send(());
+        took
+    }
+}
+
+/// The window's side the launches are handed to, one at a time: each
+/// launch's own thread calls it, then waits on its own.
+type Take<F> = Arc<std::sync::Mutex<F>>;
+
+/// The running editor's side of one launch, on a thread of its own:
+/// read, and answered only once the window says it has it
+/// (`Ack::taken`), within `TAKE_WAIT` of `since`, when the launch
+/// connected. Not answered (an editor that is closing, a window gone
+/// or stuck), the launch opens a window of its own. `rearm` readies
+/// the stream's deadline for the answer after the wait. Whether it was
+/// answered.
+fn serve_one<S: Read + Write>(
+    stream: &mut S,
+    since: Instant,
+    left: &Arc<AtomicBool>,
+    take: &Take<impl Fn(Launch, Ack) -> bool>,
+    rearm: impl FnOnce(&mut S),
 ) -> bool {
     let launch = match read_launch(stream) {
         Ok(launch) => launch,
@@ -295,14 +374,40 @@ fn serve_one(
         tracing::info!("another launch came as this editor closes; it opens its own window");
         return false;
     }
+    if since.elapsed() >= TAKE_WAIT {
+        // Accepted while the start was slow, and waited past the take's
+        // time before the window listened: the launch may have given
+        // up and opened its own window, so the window is not asked.
+        tracing::warn!(
+            "another launch waited {} s for the window to listen; it opens its own",
+            since.elapsed().as_secs()
+        );
+        return false;
+    }
     tracing::info!("another launch handed over {:?}", launch.paths);
     for (name, _) in &launch.tokens {
         tracing::info!("the launch carried {name}; winit cannot activate the window with it");
     }
-    if !take(launch) {
+    let (ack, state, heard) = Ack::new(left.clone());
+    let sent = take.lock().map(|take| take(launch, ack)).unwrap_or(false);
+    if !sent {
         tracing::warn!("the window could not take another launch's paths; it opens its own");
         return false;
     }
+    // Taken in the wait, or in the moment after it, is taken; else the
+    // launch is let go, and the window skips it if it comes to it.
+    let wait = (since + TAKE_WAIT).saturating_duration_since(Instant::now());
+    if heard.recv_timeout(wait).is_err() {
+        let _ = state.compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
+    }
+    if state.load(Ordering::SeqCst) != TOOK {
+        tracing::warn!(
+            "the window did not take another launch's paths in {} s; it opens its own",
+            TAKE_WAIT.as_secs()
+        );
+        return false;
+    }
+    rearm(stream);
     let mut answer = TAKEN.to_vec();
     answer.extend_from_slice(&std::process::id().to_le_bytes());
     if let Err(e) = stream.write_all(&answer).and_then(|()| stream.flush()) {
@@ -310,6 +415,17 @@ fn serve_one(
         return false;
     }
     true
+}
+
+/// `work` on a thread of its own, so a launch waiting on the window
+/// does not hold up the next one's wait.
+fn on_own_thread(work: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new()
+        .name("instance-launch".into())
+        .spawn(work)
+    {
+        tracing::warn!("no thread to serve a launch on: {e}; it opens its own window");
+    }
 }
 
 /// What a launch came to.
@@ -376,15 +492,15 @@ pub fn config_key(config: Option<&Path>) -> String {
     format!("{:08x}", (hash ^ (hash >> 32)) as u32)
 }
 
-/// The editor listening, not yet serving: the listener waits until
-/// the window can take what arrives, launches meanwhile waiting in its
-/// backlog. Dropped unserved (a start that failed before its window),
-/// the socket goes as a served one's does.
+/// The editor listening, not yet serving: from the claim on, a thread
+/// of its own accepts each launch as it connects and stamps it with
+/// that moment, so a launch's wait for the window runs from when it
+/// came, however long the start takes before `serve`; the launches
+/// wait in a queue until the window can take them. Dropped unserved (a
+/// start that failed before its window), the socket goes as a served
+/// one's does, and the launches queued are let go.
 pub struct Instance {
-    #[cfg(unix)]
-    listener: std::os::unix::net::UnixListener,
-    #[cfg(windows)]
-    pipe: std::os::windows::io::OwnedHandle,
+    launches: mpsc::Receiver<(sys::Stream, Instant)>,
     address: Address,
     removal: Served,
 }
@@ -394,34 +510,46 @@ impl Instance {
         &self.address
     }
 
-    /// Listen on a thread of its own, each launch handed to `take`
-    /// there as it comes, and answered when `take` says the window has
-    /// it. The listening stops, and the socket goes, when what this
-    /// returns is dropped or left.
-    pub fn serve(self, take: impl Fn(Launch) -> bool + Send + 'static) -> Served {
+    /// Serve on a thread of its own, each launch handed to `take`
+    /// there as it comes with its `Ack`; `take` says whether it sent
+    /// them on, and the launch is answered once the window says
+    /// `Ack::taken`. The listening stops, and the socket goes, when
+    /// what this returns is dropped or left.
+    pub fn serve(self, take: impl Fn(Launch, Ack) -> bool + Send + 'static) -> Served {
         let Instance {
-            address,
-            #[cfg(unix)]
-            listener,
-            #[cfg(windows)]
-            pipe,
-            removal,
+            launches, removal, ..
         } = self;
         let left = removal.left.clone();
-        #[cfg(unix)]
+        let take = Arc::new(std::sync::Mutex::new(take));
         let serve = move || {
-            let _ = address;
-            sys::serve(listener, &left, take);
+            for (stream, since) in launches {
+                if left.load(Ordering::SeqCst) {
+                    // Closing: the launches still waiting are let go,
+                    // each to a window of its own.
+                    return;
+                }
+                let (left, take) = (left.clone(), take.clone());
+                on_own_thread(move || sys::serve_launch(stream, since, &left, &take));
+            }
         };
-        #[cfg(windows)]
-        let serve = move || sys::serve(pipe, &address, &left, take);
         if let Err(e) = std::thread::Builder::new()
             .name("instance".into())
             .spawn(serve)
         {
-            tracing::warn!("no thread to listen for other launches on: {e}");
+            tracing::warn!("no thread to serve other launches on: {e}");
         }
         removal
+    }
+}
+
+/// The thread that accepts launches from the claim on, each sent with
+/// the moment it was accepted; none, and no launch is heard.
+fn accepting(work: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new()
+        .name("instance-accept".into())
+        .spawn(work)
+    {
+        tracing::warn!("no thread to listen for other launches on: {e}");
     }
 }
 

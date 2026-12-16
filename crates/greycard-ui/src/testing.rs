@@ -129,7 +129,10 @@ pub(crate) fn cull_toggled(app: &App) {
 }
 
 /// Height of the top bar above the window body.
-pub(crate) const TOP_BAR: f32 = 48.0;
+pub(crate) const TOP_BAR: f32 = 40.0;
+
+/// Height of Library's toolbar with no filter section open.
+pub(crate) const LIBRARY_BAR: f32 = 40.0;
 
 /// An App with a folder of eleven frames on it, shown and
 /// focused, on a backend that opens no window.
@@ -1195,15 +1198,19 @@ pub(crate) fn click_workspace_tab(app: &App, name: &str) {
     click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
 }
 
-/// Library's loupe (culling), opened by `E` from Library, with Library's
-/// right sidebar open (the test window folds it by default for grid tests).
+/// Library's loupe (culling), opened by `E` from Library's grid, or
+/// Library as it was left in its Loupe or Compare, with Library's right
+/// sidebar open (the test window folds it by default for grid tests).
 pub(crate) fn open_loupe(app: &App) {
     if !app.get_grid_open() && !app.get_cull_mode() {
         app.invoke_workspace_asked("library".into());
         settle(app);
     }
-    press(app, "e");
-    settle(app);
+    // E in Compare is the Loupe on one frame: Compare stays.
+    if app.get_grid_open() || !app.get_cull_mode() {
+        press(app, "e");
+        settle(app);
+    }
     app.set_right_hidden(false);
     settle(app);
 }
@@ -1281,15 +1288,6 @@ pub(crate) fn click_panel_tab(app: &App, tab: &str) {
     assert!(PANEL_TABS.contains(&tab), "no panel tab {tab:?}");
     let (at, size) = segment(app, "App::panel-tabs", tab);
     click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-}
-
-/// Whether the control `id` is pressed, as a screen reader is told;
-/// `None` when there is no such control.
-pub(crate) fn pressed_id(app: &App, id: &str) -> Option<bool> {
-    count_id(app, id);
-    i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
-        .next()
-        .and_then(|e| e.accessible_checked())
 }
 
 /// How many elements anywhere in the window have the id `id`, as

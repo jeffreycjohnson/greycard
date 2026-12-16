@@ -32,6 +32,7 @@ export component SortButton inherits PanelButton {
     // A picture and no words, so the header's row keeps its chips at
     // the editor's default width: the arrows say which way up, the tip
     // at the pointer what by, and the menu checks both.
+    quiet: true;
     words: root.sort.tip;
     icon: root.sort.ways.length == 0 ? @image-url("../icons/arrow-up-down.svg")
         : root.sort.descending ? @image-url("../icons/arrow-down-wide-narrow.svg")
@@ -671,9 +672,11 @@ export component FilterBar inherits Rectangle {
     in-out property <bool> metadata-open;
     callback tabs-changed();
     in property <bool> stacked: false;
-    /// Whether this bar is the one on screen: the grid's header and
-    /// the CULLING section both hold one, and only one of them may
-    /// answer the key.
+    /// Draw the tab and buttons row at the top of the bar: false when
+    /// `LibraryBar` renders them in its single header row, leaving only
+    /// the open filter drawers here.
+    in property <bool> show-tabs: true;
+    /// Whether this bar is the one on screen.
     in property <bool> takes-focus: true;
     /// The field is done with: the window's keys want it back.
     callback released();
@@ -711,7 +714,7 @@ export component FilterBar inherits Rectangle {
     }
     VerticalLayout {
         spacing: 0px;
-        if !root.stacked: HorizontalLayout {
+        if !root.stacked && root.show-tabs: HorizontalLayout {
             spacing: 2px;
             Text {
                 // The Library filter's label, before its sections' toggles

@@ -38,6 +38,12 @@
 //! A strip gives the whole frame's pixels to the bit, as the
 //! reference's do: its blocks are aligned to the frame.
 //!
+//! **Time.** Every dispatch runs through [`Paced`]: cut into bands of
+//! its workgroup rows, each submission held to [`crate::SUBMIT_BUDGET`]
+//! at the rates the context measured, as the sharpen's are. A band's
+//! invocations are the whole dispatch's (`banded` in the shader), so
+//! the result does not depend on the bands.
+//!
 //! **Memory.** The prepare holds the picture (12 bytes a pixel) and the
 //! circle of confusion (4) throughout. Through the estimate, every
 //! level's `F` and `B` is held until their one submission: 24 bytes a
@@ -63,9 +69,10 @@ use greycard_core::develop::lens_blur::{
 use greycard_core::develop::{foreground, local_contrast::LUMA};
 use greycard_core::image::WorkingImage;
 
+use crate::pace::{Paced, PacedRun};
 use crate::plumbing::{
-    PICTURE, PICTURE_OUT, SAMPLED, STORAGE_BUFFER, STORAGE_BUFFER_READ, Uniforms, groups,
-    layout_at, picture_texture, pipeline, storage_texture, texture_bytes, uniform,
+    PICTURE, PICTURE_OUT, SAMPLED, STORAGE_BUFFER, STORAGE_BUFFER_READ, groups, layout_at,
+    picture_texture, pipeline, storage_texture, texture_bytes, uniform,
 };
 use crate::{Context, Error, Image, Result};
 
@@ -90,9 +97,10 @@ struct Params {
     consts: [f32; 4],
     bins: [[f32; 4]; 3],
     grid: [f32; 4],
+    band: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 240);
+const _: () = assert!(std::mem::size_of::<Params>() == 256);
 
 /// The shader's 2D workgroup edge.
 const GROUP: u32 = 16;
@@ -501,21 +509,21 @@ enum Res<'a> {
     Buffer(&'a wgpu::Buffer),
 }
 
-/// One run's encoder and uniforms.
+/// One run's dispatches, in submissions paced to
+/// [`crate::SUBMIT_BUDGET`] ([`Paced`]): each dispatch over more rows
+/// of workgroups than one fits is cut into bands of them.
 struct Run<'a> {
     ctx: &'a Context,
     p: &'a Pipelines,
-    encoder: wgpu::CommandEncoder,
-    uniforms: Uniforms,
+    paced: Paced<'a>,
 }
 
 impl<'a> Run<'a> {
-    fn new(ctx: &'a Context, p: &'a Pipelines, label: &str, slots: u64) -> Self {
+    fn new(ctx: &'a Context, p: &'a Pipelines, label: &'static str, slots: u64) -> Self {
         Self {
             ctx,
             p,
-            encoder: ctx.encoder(label),
-            uniforms: Uniforms::new(&ctx.device, label, slots.max(1)),
+            paced: Paced::new(ctx, label, &ctx.lens_blur_pace, KERNELS.len(), slots),
         }
     }
 
@@ -525,41 +533,81 @@ impl<'a> Run<'a> {
         params: &Params,
         binds: Vec<(u32, Res<'_>)>,
         n: (u32, u32, u32),
-    ) {
+    ) -> Result<()> {
         if n.0 == 0 || n.1 == 0 || n.2 == 0 {
-            return;
+            return Ok(());
         }
         let (layout, pipeline) = &self.p.kernels[kernel as usize];
-        let offset = self.uniforms.push(&self.ctx.queue, params);
-        let mut entries = vec![wgpu::BindGroupEntry {
-            binding: 0,
-            resource: self.uniforms.binding(),
-        }];
-        for (binding, res) in &binds {
-            entries.push(wgpu::BindGroupEntry {
-                binding: *binding,
-                resource: match res {
-                    Res::View(v) => wgpu::BindingResource::TextureView(v),
-                    Res::Buffer(b) => b.as_entire_binding(),
-                },
-            });
-        }
-        let group = self
-            .ctx
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(KERNELS[kernel as usize].0),
-                layout,
-                entries: &entries,
-            });
-        let mut pass = self.encoder.begin_compute_pass(&Default::default());
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &group, &[offset]);
-        pass.dispatch_workgroups(n.0, n.1, n.2);
+        let (rows_a_group, per_group) = kernel.shape(params);
+        let device = &self.ctx.device;
+        let queue = &self.ctx.queue;
+        let per_row = f64::from(n.0) * f64::from(n.2) * per_group;
+        self.paced.rows(
+            kernel as usize,
+            n.1,
+            per_row,
+            &mut |encoder, uniforms, first, count| {
+                let offset = uniforms.push(
+                    queue,
+                    &Params {
+                        band: [first * rows_a_group, first, 0, 0],
+                        ..*params
+                    },
+                );
+                let mut entries = vec![wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.binding(),
+                }];
+                for (binding, res) in &binds {
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: *binding,
+                        resource: match res {
+                            Res::View(v) => wgpu::BindingResource::TextureView(v),
+                            Res::Buffer(b) => b.as_entire_binding(),
+                        },
+                    });
+                }
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(KERNELS[kernel as usize].0),
+                    layout,
+                    entries: &entries,
+                });
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &group, &[offset]);
+                pass.dispatch_workgroups(n.0, count, n.2);
+            },
+        )
     }
 
     fn submit(self) -> wgpu::SubmissionIndex {
-        self.ctx.queue.submit(Some(self.encoder.finish()))
+        self.paced.submit()
+    }
+}
+
+impl Kernel {
+    /// A kernel's invocation rows a row of its workgroups, and the
+    /// units of work a workgroup does as [`Paced`] counts them: its
+    /// invocations, each the pixels or taps it reads where that number
+    /// changes with the dispatch, so that one rate a kernel holds.
+    fn shape(self, params: &Params) -> (u32, f64) {
+        let square = f64::from(GROUP * GROUP);
+        match self {
+            Kernel::Upsample => {
+                let taps = f64::from(2 * params.ints[0].max(0) + 1);
+                (GROUP, square * taps * taps)
+            }
+            Kernel::LayerLow => {
+                let s = f64::from(params.ints[2].max(1));
+                (GROUP, square * s * s)
+            }
+            Kernel::Gather => (GROUP, square * f64::from(params.ints3[0].max(1))),
+            // A row a workgroup row, 64 blocks across, each a block's
+            // run of texels.
+            Kernel::RowSums => (1, 64.0 * f64::from(SPAN_BLOCK as u32)),
+            Kernel::PpTop => (1, 1.0),
+            _ => (GROUP, square),
+        }
     }
 }
 
@@ -575,6 +623,21 @@ impl Context {
             "building the lens blur's pipelines",
             || Pipelines::new(&self.device),
         )
+    }
+
+    /// Every band of the lens blur's dispatches `rows` rows of
+    /// workgroups, each alone in its submission (none: as many as
+    /// [`crate::SUBMIT_BUDGET`] holds), for a test: the picture must not
+    /// depend on them.
+    #[doc(hidden)]
+    pub fn lens_blur_rows_a_submission(&self, rows: Option<u32>) {
+        self.lens_blur_pace.force_rows(rows);
+    }
+
+    /// How the lens blur's runs since the last call were split.
+    #[doc(hidden)]
+    pub fn take_lens_blur_run(&self) -> PacedRun {
+        self.lens_blur_pace.take_run()
     }
 
     fn lens_blur_texture(
@@ -659,7 +722,7 @@ impl Context {
                     (3, Res::View(view(&plane, false))),
                 ],
                 tiles(w, h),
-            );
+            )?;
             run.submit();
             self.read_plane(&plane, (0, 0), (w, h))
         })
@@ -793,7 +856,7 @@ impl Context {
                         (3, Res::View(view(&coc, false))),
                     ],
                     tiles(w, h),
-                );
+                )?;
             }
         }
         run.dispatch(
@@ -801,7 +864,7 @@ impl Context {
             &params,
             vec![(3, Res::View(view(&coc, false)))],
             tiles(w, h),
-        );
+        )?;
         // The estimate's start, the peak, and whether the frame has any
         // background, summed by blocks and read back.
         let (gx, gy, _) = tiles(w, h);
@@ -821,7 +884,7 @@ impl Context {
                 (23, Res::Buffer(&partial)),
             ],
             (gx, gy, 1),
-        );
+        )?;
         run.submit();
         let read = self.read_buffer(&partial, 0, blocks * 64)?;
         drop(partial);
@@ -900,7 +963,7 @@ impl Context {
                     (4, Res::View(view(&cur, true))),
                 ],
                 tiles(lw, lh),
-            );
+            )?;
             for _ in 0..iterations {
                 for color in 0..2 {
                     let mut solve = level;
@@ -914,7 +977,7 @@ impl Context {
                             (4, Res::View(view(&cur, true))),
                         ],
                         tiles(lw.div_ceil(2), lh),
-                    );
+                    )?;
                 }
             }
             prev = cur;
@@ -982,7 +1045,7 @@ impl Context {
                     (6, Res::View(view(&level_textures[0], true))),
                 ],
                 tiles(first[0], first[1]),
-            );
+            )?;
             for i in 1..sizes.len() {
                 let (to, from) = (size_of(i), size_of(i - 1));
                 run.dispatch(
@@ -997,14 +1060,14 @@ impl Context {
                         (6, Res::View(view(&level_textures[i], true))),
                     ],
                     tiles(to[0], to[1]),
-                );
+                )?;
             }
             run.dispatch(
                 Kernel::PpTop,
                 &params,
                 vec![(6, Res::View(view(&level_textures[sizes.len() - 1], true)))],
                 (1, 1, 1),
-            );
+            )?;
             for i in (0..sizes.len() - 1).rev() {
                 let (at, coarse) = (size_of(i), size_of(i + 1));
                 run.dispatch(
@@ -1019,7 +1082,7 @@ impl Context {
                         (6, Res::View(view(&level_textures[i], true))),
                     ],
                     tiles(at[0], at[1]),
-                );
+                )?;
             }
         }
         run.dispatch(
@@ -1037,7 +1100,7 @@ impl Context {
                 (9, Res::View(view(&under, false))),
             ],
             tiles(w, h),
-        );
+        )?;
         run.submit();
         Ok(Planes {
             frame: (w, h),
@@ -1140,7 +1203,7 @@ impl Context {
             mapped_at_creation: false,
         });
         let mut run = Run::new(self, p, "lens blur bins", 1);
-        run.encoder.clear_buffer(&flags, 0, None);
+        run.paced.encoder().clear_buffer(&flags, 0, None);
         run.dispatch(
             Kernel::BinFlags,
             &Params {
@@ -1153,7 +1216,7 @@ impl Context {
                 (24, Res::Buffer(&flags)),
             ],
             tiles(fw, ny1 - ny0),
-        );
+        )?;
         run.submit();
         let bits = u32::from_le_bytes(
             self.read_buffer(&flags, 0, 4)?[..4]
@@ -1308,7 +1371,7 @@ impl Context {
                 (20, Res::View(view(&acc, true))),
             ],
             tiles(fw, oh),
-        );
+        )?;
         for (k, bin) in BINS.iter().enumerate().skip(FOCUS_BIN + 1) {
             if bits & (1 << k) == 0 {
                 continue;
@@ -1345,7 +1408,7 @@ impl Context {
                 (21, Res::View(crate::plumbing::picture_view(&strip))),
             ],
             tiles(fw, oh),
-        );
+        )?;
         run.submit();
         self.read_rows_into(&strip, fw, 0, out)
     }
@@ -1396,7 +1459,7 @@ impl Context {
                 },
                 binds,
                 tiles(fw, oh),
-            );
+            )?;
             return Ok(());
         }
         let Grid {
@@ -1436,7 +1499,7 @@ impl Context {
             },
             binds,
             tiles(lw32, gh),
-        );
+        )?;
         run.dispatch(
             Kernel::RowSums,
             &Params {
@@ -1450,7 +1513,7 @@ impl Context {
                 (14, Res::View(view(ws.sums, false))),
             ],
             (groups(aw / SPAN_BLOCK as u32, 64), gh, 1),
-        );
+        )?;
         // The disc's rows, then its rim's taps.
         let mut taps: Vec<[i32; 4]> = Vec::new();
         let rim_count: usize = disc.rows.iter().map(|r| r.rim.len()).sum();
@@ -1498,7 +1561,7 @@ impl Context {
                 (16, Res::View(view(ws.gathered, false))),
             ],
             tiles(lw32, bh),
-        );
+        )?;
         let mut binds = vec![(17, Res::View(view(ws.gathered, false)))];
         put(&mut binds);
         run.dispatch(
@@ -1516,7 +1579,7 @@ impl Context {
             },
             binds,
             tiles(fw, oh),
-        );
+        )?;
         Ok(())
     }
 }
@@ -1675,6 +1738,7 @@ mod tests {
             ("consts", offset_of!(Params, consts)),
             ("bins", offset_of!(Params, bins)),
             ("grid", offset_of!(Params, grid)),
+            ("band", offset_of!(Params, band)),
         ] {
             let member = members
                 .iter()

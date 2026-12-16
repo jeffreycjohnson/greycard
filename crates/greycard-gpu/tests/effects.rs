@@ -364,6 +364,134 @@ fn the_viewport_texture_holds_the_picture_with_alpha_zero() {
     );
 }
 
+/// The effects' dispatches cut into bands of one row of workgroups,
+/// each its own submission, give the sums and the picture of the
+/// dispatches left whole to the bit.
+#[test]
+fn banded_dispatches_are_the_whole_to_the_bit() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    // Tall enough that every part's grid has more than one row of
+    // workgroups.
+    let (w, h) = (900, 1400);
+    let image = scene(w, h, 12);
+    let options = all(1.0);
+    let plan = Plan::new(&options, (w, h), w.max(h));
+    assert!(
+        plan.parts.iter().all(|p| p.grid.1 > 16),
+        "{:?}",
+        plan.parts.iter().map(|p| p.grid).collect::<Vec<_>>()
+    );
+    let uploaded = ctx.upload(&image).expect("uploads");
+    let run = |rows: u32| {
+        ctx.effects_rows_a_submission(Some(rows));
+        let _ = ctx.take_effects_run();
+        let sums = ctx.effects_sums(&uploaded, &plan).expect("sums");
+        let out = ctx.effects(&uploaded, &options).expect("runs");
+        let out = ctx.download(&out).expect("reads back");
+        ctx.effects_rows_a_submission(None);
+        (sums, out, ctx.take_effects_run().submits)
+    };
+    let (whole_sums, whole, whole_submits) = run(u32::MAX);
+    let (sums, banded, submits) = run(1);
+    assert!(submits > whole_submits, "{submits} against {whole_submits}");
+    for (i, (a, b)) in sums.iter().zip(&whole_sums).enumerate() {
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(a), bits(b), "part {i}'s sums");
+    }
+    assert!(
+        banded
+            .data
+            .iter()
+            .zip(&whole.data)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "the picture"
+    );
+}
+
+/// A large frame (8000 by 6000): the paced submissions, none waited
+/// for longer than [`PACED_LONGEST`]. Slow on lavapipe: `cargo test -p
+/// greycard-gpu --test effects a_large_frame -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn a_large_frame_is_paced() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let image = scene(8000, 6000, 9);
+    let uploaded = ctx.upload(&image).expect("uploads");
+    let options = all(1.0);
+    for round in 0..2 {
+        let t = std::time::Instant::now();
+        let out = ctx.effects(&uploaded, &options).expect("runs");
+        let _ = ctx.download(&out).expect("reads back");
+        let run = ctx.take_effects_run();
+        println!(
+            "8000x6000 on {}: round {round} in {:.1} s, {} submissions, the longest {:.0} ms",
+            ctx.name(),
+            t.elapsed().as_secs_f64(),
+            run.submits,
+            run.longest.as_secs_f64() * 1e3
+        );
+        assert!(run.submits > 1, "{run:?}");
+        assert!(run.longest <= PACED_LONGEST, "{run:?}");
+    }
+    // For the record, each dispatch whole, alone in its submission.
+    ctx.effects_rows_a_submission(Some(u32::MAX));
+    let out = ctx.effects(&uploaded, &options).expect("runs");
+    let _ = ctx.download(&out).expect("reads back");
+    ctx.effects_rows_a_submission(None);
+    println!(
+        "each dispatch whole: the longest {:.0} ms",
+        ctx.take_effects_run().longest.as_secs_f64() * 1e3
+    );
+}
+
+/// What pacing costs a fast card: a 6000 by 4000 frame, four times in
+/// one context with pacing as shipped (its rates start cold) and four
+/// in a fresh one with every dispatch whole, each run's wall time (with
+/// the read back), submissions, and waits printed. Run on the card:
+/// `cargo test --release -p greycard-gpu --test effects pacing_cost --
+/// --ignored --nocapture`.
+#[test]
+#[ignore]
+fn pacing_cost() {
+    let image = scene(6000, 4000, 9);
+    let options = all(1.0);
+    for (mode, forced) in [("paced", None), ("whole", Some(u32::MAX))] {
+        let Some(ctx) = context() else {
+            return;
+        };
+        ctx.effects_rows_a_submission(forced);
+        let uploaded = ctx.upload(&image).expect("uploads");
+        ctx.device()
+            .poll(greycard_gpu::wgpu::PollType::wait_indefinitely())
+            .expect("the upload lands");
+        let _ = ctx.take_effects_run();
+        for round in 0..4 {
+            let t = std::time::Instant::now();
+            let out = ctx.effects(&uploaded, &options).expect("runs");
+            let _ = ctx.download(&out).expect("reads back");
+            let run = ctx.take_effects_run();
+            println!(
+                "{} {mode} run {round}: {:.0} ms, {} submissions, {} waits, the longest {:.0} ms",
+                ctx.name(),
+                t.elapsed().as_secs_f64() * 1e3,
+                run.submits,
+                run.waits,
+                run.longest.as_secs_f64() * 1e3
+            );
+        }
+    }
+}
+
+/// The longest a paced submission may be waited for in the large
+/// frame's test: eight times [`greycard_gpu::SUBMIT_BUDGET`], room for
+/// a machine whose load changes between a submission measured and the
+/// next.
+const PACED_LONGEST: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[derive(Debug)]
 struct Drawn {
     width: usize,

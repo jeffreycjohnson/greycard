@@ -4913,15 +4913,18 @@ fn library_and_loupe_switch_the_view_and_the_one_on_screen_is_pressed() {
     assert!(app.get_grid_open());
     assert_eq!(workspace_tab_on(&app, "library"), Some(true));
     // The lightbox has the whole window, the strips away: Ctrl+2
-    // leaves it for the frame in Develop, Ctrl+1 for the grid.
-    for (key, grid) in [("2", false), ("1", true)] {
-        app.invoke_lightbox_enter();
-        assert!(app.get_lightbox());
-        assert_eq!(app.get_edge_l(), 0.0, "no strip in the lightbox");
-        crate::testing::press_ctrl(&app, key);
-        assert!(!app.get_lightbox(), "Ctrl+{key}");
-        assert_eq!(app.get_grid_open(), grid, "Ctrl+{key}");
-    }
+    // leaves it for the frame in Develop. It is one of Library's
+    // views, so Ctrl+1 keeps it.
+    app.invoke_lightbox_enter();
+    assert!(app.get_lightbox());
+    assert_eq!(app.get_edge_l(), 0.0, "no strip in the lightbox");
+    crate::testing::press_ctrl(&app, "2");
+    assert!(!app.get_lightbox(), "Ctrl+2");
+    assert!(!app.get_grid_open(), "Ctrl+2");
+    app.invoke_lightbox_enter();
+    crate::testing::press_ctrl(&app, "1");
+    assert!(app.get_lightbox(), "Ctrl+1");
+    app.invoke_lightbox_leave();
     // And between the two, outside it.
     crate::testing::press_ctrl(&app, "2");
     assert!(!app.get_grid_open());

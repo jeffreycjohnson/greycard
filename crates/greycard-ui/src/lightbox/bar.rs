@@ -1,5 +1,6 @@
 //! The lightbox's bar and the tile size slider, on the testing backend:
-//! the bar's coming, resting, and holding; its close; the slider and
+//! the bar's coming, resting, and holding, over the export queue's
+//! lightbox, the one that keeps it; its close; the slider and
 //! the keys agreeing, in the grid and in the lightbox; the size a
 //! narrow sheet holds; the pictures asked for as the size moves; the
 //! sizes kept across a restart; the surround following MONITOR's
@@ -68,8 +69,10 @@ fn session(count: usize) -> (App, std::rc::Rc<crate::Shared>) {
     (app, state)
 }
 
-/// Into the lightbox by L, the pointer then over the tiles.
+/// Into the lightbox by L, the pointer then over the tiles: the export
+/// queue's, whose bar this is; Library's has its toolbar.
 fn into_lightbox(app: &App) {
+    app.set_frozen(true);
     key(app, "l");
     crate::testing::settle(app);
     move_to(app, 700.0, 500.0);
@@ -571,13 +574,19 @@ fn the_header_keeps_its_words_beside_the_slider_at_1366() {
         // The header's top row's words, under the top bar and right of
         // the left pane: each
         // as `sized` names it, its words, its left, and its width.
+        let sheet_bounds = |app: &App| -> (f32, f32) {
+            let e = ElementHandle::find_by_element_type_name(app, "LibraryBar")
+                .next()
+                .expect("the toolbar");
+            (e.absolute_position().x, e.size().width)
+        };
         let header_texts = |app: &App| -> Vec<(String, String, f32, f32)> {
             crate::testing::settle(app);
-            let sheet = app.window().size().to_logical(1.0).width - app.get_grid_w();
-            ElementHandle::find_by_element_type_name(app, "Text")
+            let (sx, sw) = sheet_bounds(app);
+            ElementHandle::find_by_element_type_name(app, "FilterTab")
                 .filter(|e| {
                     let p = e.absolute_position();
-                    p.y < crate::testing::TOP_BAR + 40.0 && p.x >= sheet - 0.5
+                    p.y < crate::testing::TOP_BAR + 44.0 && p.x >= sx - 0.5 && p.x < sx + sw + 0.5
                 })
                 .filter_map(|e| {
                     e.accessible_label().map(|l| {
@@ -589,11 +598,7 @@ fn the_header_keeps_its_words_beside_the_slider_at_1366() {
                         )
                     })
                 })
-                // The selection's name and the status, which take the
-                // row's slack and are cut short by design.
-                .filter(|(l, ..)| {
-                    !l.is_empty() && !l.contains(".CR3") && *l != app.get_status_shown().as_str()
-                })
+                .filter(|(l, ..)| !l.is_empty())
                 .collect()
         };
         // The width the same words take on a wide window, where nothing
@@ -621,17 +626,21 @@ fn the_header_keeps_its_words_beside_the_slider_at_1366() {
         app.set_left_size(200.0);
         let wide = header_texts(&app);
         assert_eq!(app.get_tile_cell(), 512.0);
-        // The words checked: the count and the size, and the buttons.
-        let (count, rejects, lightbox) = match lang {
-            "es" => ("24 fotos", "Rechazadas", "Mesa de luz"),
-            "fr" => ("24 photos", "Photos rejetées", "Table lumineuse"),
-            _ => ("24 frames", "Rejects", "Lightbox"),
+        // The words checked: the filter tab and the quiet icon buttons' accessible names.
+        let (text_tab, rejects, lightbox) = match lang {
+            "es" => ("Texto", "Rechazadas", "Mesa de luz"),
+            "fr" => ("Texte", "Photos rejetées", "Table lumineuse"),
+            _ => ("Text", "Rejects", "Lightbox"),
         };
-        for word in [count, rejects, lightbox] {
-            assert!(
-                wide.iter().any(|(l, ..)| l.starts_with(word)),
-                "{lang}: {word:?} in {wide:?}"
-            );
+        assert!(
+            wide.iter().any(|(_, w, ..)| w == text_tab),
+            "{lang}: {text_tab:?} in {wide:?}"
+        );
+        for (id, word) in [
+            ("LibraryBar::rejects-button", rejects),
+            ("ViewSwitch::lightbox-item", lightbox),
+        ] {
+            assert_eq!(crate::testing::label_of(&app, id), word, "{lang}");
         }
         for left in [200.0, 240.0, 455.0] {
             let at_1366 = |app: &App| {
@@ -642,16 +651,17 @@ fn the_header_keeps_its_words_beside_the_slider_at_1366() {
             };
             at_1366(&app);
             let narrow = header_texts(&app);
-            let sheet = 1366.0 - app.get_grid_w();
+            let (sx, sw) = sheet_bounds(&app);
             for (label, ..) in &wide {
                 let Some((_, words, x, w)) = narrow.iter().find(|(l, ..)| l == label).cloned()
                 else {
                     panic!("{lang} at {left}: {label:?} gone from {narrow:?}");
                 };
-                // Inside the header, right of the left pane.
+                // Inside the header, between the left and right edges.
                 assert!(
-                    x >= sheet - 0.5 && x + w <= 1366.0 + 0.5,
-                    "{lang} at {left}: {words:?} at {x}+{w}, the header {sheet}..1366"
+                    x >= sx - 0.5 && x + w <= sx + sw + 0.5,
+                    "{lang} at {left}: {words:?} at {x}+{w}, the header {sx}..{}",
+                    sx + sw
                 );
                 // Not cut: as wide as the same words with room to spare.
                 let whole = natural(&app, &words);
@@ -690,17 +700,8 @@ fn capped_grid() -> (App, std::rc::Rc<crate::Shared>) {
     (app, state)
 }
 
-/// The size the header says, in its count's line.
-fn header_px(app: &App) -> String {
-    crate::testing::label_of(app, "GridSheet::count-line")
-        .rsplit("\u{b7} ")
-        .next()
-        .unwrap_or_default()
-        .to_string()
-}
-
 /// The slider's right end on a sheet that holds the size keeps the
-/// largest step, as plus does: the header says what is laid out, the
+/// largest step, as plus does: the slider says what is laid out, the
 /// Settings row what is set, and a wider window, or the pane put away,
 /// gives the largest back.
 #[test]
@@ -713,7 +714,10 @@ fn the_slider_s_end_keeps_the_largest_size_on_a_narrow_sheet() {
     up(&app, x1, y);
     assert_eq!(app.get_grid_cell(), 512.0, "the largest step kept");
     assert_eq!(app.get_tile_cell(), most, "laid out at the most");
-    assert_eq!(header_px(&app), format!("{} px", most.round()));
+    assert_eq!(
+        slider(&app).accessible_value().unwrap(),
+        format!("{}", most.round())
+    );
     assert_eq!(app.get_grid_cell_typed(), "512", "the setting");
     // The pane put away: the sheet is wide enough for 512.
     key(&app, Key::Tab);

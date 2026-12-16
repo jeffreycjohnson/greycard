@@ -158,8 +158,11 @@ fn set_aside(path: &Path, why: &str) {
     }
 }
 
-/// Write the queue to `path`, through a file beside it renamed over
-/// the old one, so a crash mid-write leaves the last queue whole. An
+/// Write the queue to `path`, through a file beside it of this
+/// process's own renamed over the old one, so a crash mid-write leaves
+/// the last queue whole and a second editor writing at once does not
+/// write into this one's. Whole, read again by nobody: of two editors
+/// the last to write wins. An
 /// empty queue removes the file. Compact, not pretty: it is written
 /// after every frame of a running entry, edits and all.
 pub fn save(path: &Path, entries: &[Entry]) {
@@ -187,7 +190,7 @@ pub fn save(path: &Path, entries: &[Entry]) {
         tracing::warn!("export queue directory {}: {e}", dir.display());
         return;
     }
-    let partial = path.with_extension("json.partial");
+    let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
     let written = (|| {
         use std::io::Write;
         let mut f = std::fs::File::create(&partial)?;
@@ -287,6 +290,30 @@ mod tests {
         assert_eq!(count_line(&q[1..]), "1 set, 1 frame queued");
         save(&file, &[]);
         assert!(!file.exists());
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// Each editor writes through a file of its own: another's, half
+    /// written beside the queue, is left alone.
+    #[test]
+    fn the_queue_is_written_through_a_file_of_this_process_alone() {
+        let dir = scratch("partial");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE);
+        let other = dir.join("export-queue.json.partial");
+        std::fs::write(&other, "another editor's, half written").unwrap();
+        let q = vec![entry(1, None)];
+        save(&file, &q);
+        assert_eq!(load(&file), q);
+        assert_eq!(
+            std::fs::read_to_string(&other).unwrap(),
+            "another editor's, half written"
+        );
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}");
         greycard_render::testing::remove_dir_retry(&dir);
     }
 

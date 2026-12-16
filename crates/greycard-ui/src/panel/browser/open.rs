@@ -430,7 +430,7 @@ pub(crate) fn open_row(st: &mut State, app: &App, worker: &Worker, row: i32, ext
         enter_cull(st, app, compare);
     }
     // The last run's Cull drawn developed: the frame opens as in
-    // Develop, under the CULLING section.
+    // Develop, beside VIEW and METADATA.
     if std::mem::take(&mut st.launch.developed_at_start) {
         crate::panel::cull::enter_developed(st, app);
     }

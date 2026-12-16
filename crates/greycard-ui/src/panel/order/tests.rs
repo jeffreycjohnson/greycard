@@ -1303,15 +1303,16 @@ fn new_mask_at_the_most_masks_leaves_no_reveal_waiting() {
     assert_eq!(app.get_panel_scroll(), 0.0, "no reveal waiting");
 }
 
-/// With no list on show (culling with no tree) there is no stack, so no
-/// gap is left for an empty one at the pane's foot.
+/// With no list on show (Develop over the export queue's view, which
+/// has none of its own) there is no stack, so no gap is left for an
+/// empty one at the pane's foot.
 #[test]
 fn no_list_on_show_leaves_no_stack() {
     let app = window(3);
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 1000.0));
     install(&app);
-    app.set_culling(true);
+    app.set_frozen(true);
     settle(&app);
     assert!(
         ElementHandle::find_by_element_id(&app, "App::left-stack")
@@ -1319,6 +1320,8 @@ fn no_list_on_show_leaves_no_stack() {
             .is_none(),
         "no stack with nothing in it"
     );
+    app.set_frozen(false);
+    app.set_culling(true);
     app.set_folder_tree_shown(true);
     settle(&app);
     assert!(element(&app, "FoldersSection").is_some());

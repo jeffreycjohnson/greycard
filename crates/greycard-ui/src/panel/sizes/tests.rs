@@ -314,63 +314,13 @@ fn the_picture_keeps_its_place() {
     }
 }
 
-/// Culling's Picture row in the narrowest panel: its two buttons
-/// whole, the label over them; at the default width, beside them.
-#[test]
-fn the_culling_picture_row_keeps_its_buttons_whole() {
-    let app = loupe();
-    app.set_culling(true);
-    app.set_panel_tab("Cull".into());
-    settle(&app);
-    let rows = |app: &App| {
-        let button = ElementHandle::find_by_element_id(app, "CullSection::camera-jpeg")
-            .next()
-            .expect("the Camera JPEG button");
-        // The row's words, over the buttons or beside them.
-        let label = ElementHandle::find_by_element_id(app, "CullSection::picture-over-words")
-            .chain(ElementHandle::find_by_element_id(
-                app,
-                "CullSection::picture-words",
-            ))
-            .next()
-            .expect("the Picture label");
-        (
-            label.absolute_position().y,
-            button.absolute_position().y,
-            button.size().width,
-        )
-    };
-    // At the default the button is as wide as its words need.
-    let (label, button, wants) = rows(&app);
-    assert!(label >= button, "beside at the default: {label} {button}");
-    app.set_right_size(280.0);
-    settle(&app);
-    settle(&app);
-    let (label, button, width) = rows(&app);
-    assert!(label < button, "over at 280: {label} {button}");
-    assert!(width >= wants, "whole at 280: {width} {wants}");
-}
-
-/// The culling panel up, at the right pane's `width`.
-fn culling(width: f32) -> (App, std::rc::Rc<crate::Shared>) {
-    let app = loupe();
-    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
-    app.set_library_right_away(false);
-    app.set_culling(true);
-    app.set_panel_tab("Cull".into());
-    app.set_right_size(width);
-    crate::panel::cull::show_filter(&state.borrow(), &app);
-    settle(&app);
-    settle(&app);
-    (app, state)
-}
-
 /// The panel's head keeps its height whether the open frame says
 /// when it was shot or not, so stepping across frames does not move
-/// the CULLING section under the pointer.
+/// the sections under the pointer.
 #[test]
 fn the_heads_shot_time_line_keeps_its_height_when_empty() {
-    let (app, _state) = culling(RIGHT);
+    let app = loupe();
+    settle(&app);
     let head = || {
         ElementHandle::find_by_element_type_name(&app, "PanelHead")
             .next()

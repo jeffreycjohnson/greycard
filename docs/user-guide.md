@@ -243,8 +243,8 @@ shows your own.
 | ← → | Previous or next frame |
 | Shift+← → | Previous or next frame, added to the selection |
 | ↑ ↓ | In the grid, the frame above or below (with Shift, added) |
-| ↓ | In Cull, swap the frame kept on the left with the one beside it |
-| ↑ | In Cull, keep the frame beside the left one in its place, and bring in the next |
+| ↓ | In Compare, swap the pinned photo with the one beside it |
+| ↑ | In Compare, pin the photo on the right in place of the left one, and bring in the next |
 | Home, End | The first or the last frame (with Shift, added) |
 | Alt+← → | In the grid, back or forward through the folders visited |
 | Ctrl+A | Select every frame shown |
@@ -254,7 +254,7 @@ shows your own.
 In the grid, **Alt+←** and **Alt+→**, or a mouse's back and forward
 buttons, go to the folders visited, as a browser's do: back returns
 to the folder a subfolder was opened from, and forward goes there
-again. In Cull, the mouse's buttons step the frames instead.
+again. In the Loupe, the mouse's buttons step the frames instead.
 
 ### Views
 
@@ -263,12 +263,12 @@ again. In Cull, the mouse's buttons step the frames instead.
 | G | Library (the grid), and back to Library's loupe |
 | E | In Library, the Loupe on one frame; in Develop, the Edit tool |
 | D | Develop: the Loupe with the edit panel |
-| Ctrl+1 or Ctrl+Alt+1 | Library, as it was left: the grid or Cull |
+| Ctrl+1 or Ctrl+Alt+1 | Library, as it was left: the grid, the Loupe, or Compare |
 | Ctrl+2 or Ctrl+Alt+2 | Develop, on the open frame |
 | I | Info: the frame's metadata, and back |
 | L | The lightbox, and back |
-| V | In Cull, compare two or four frames; in Develop, black and white on and off |
-| Enter | Open the frame chosen in the grid or the lightbox; from Cull, Develop |
+| V | In Compare, two or four frames side by side |
+| Enter | Open the frame chosen in the grid or the lightbox; from the Loupe, Develop |
 | + − | Bigger or smaller tiles in the grid; fewer or more across the lightbox |
 | Tab | Hide the panels and the filmstrip, and bring them back (in the grid, the sidebars; in the lightbox, the left pane) |
 | F6, F7, F8 | Toggle the filmstrip, the left pane, or the right sidebar alone |
@@ -283,6 +283,9 @@ again. In Cull, the mouse's buttons step the frames instead.
 
 **Ctrl+wheel** over the grid changes the tile size as **+** and **−**
 do.
+
+In Compare, zoom or pan with **Shift** held to move the open frame
+alone; the other tiles keep their view.
 
 With a repair or a mask's shape in hand, **Space** or **Shift** held
 with a drag moves the picture; a tap of **Space** still zooms.
@@ -312,7 +315,8 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Ctrl+C | Copy the open frame's settings |
 | Ctrl+V | Paste them onto the selected frames |
 | Ctrl+Shift+S | Sync the selected frames to the open one |
-| C or R | Crop, and Done; in Cull, keep the open frame on the left while comparing two, and let it go |
+| C or R | Crop, and Done; in Library, Compare with the open photo pinned, and in Compare, unpin or pin it |
+| V | In Develop, black and white on and off |
 | H or Q | Retouch: heal, clone, and fill, and back |
 | Shift+E | Effects: vignette, grain, bloom, halation, diffusion, and lens blur, and back |
 | Shift+F | Film: the negative and the paper it is printed on, and back |
@@ -324,7 +328,7 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Ctrl+[ Ctrl+] | Brush opacity, less and more |
 | O | Show the mask; in the crop, the next guide over it |
 | Shift+O | In the crop, turn the golden spiral or the triangles |
-| \ | Show the frame as it was, and back |
+| \ | Show the frame as it was, and back; in Compare, open the pinned photo or the one beside it |
 | Y | Show the Original beside the edit, and back |
 | Shift+Y | Side by side or split |
 | ↑ ↓ ← →, + − | Nudge the focused slider, or its typed value with ↑ ↓; Shift on an arrow for more, Ctrl on the slider for less, and Shift on a drag for finer |

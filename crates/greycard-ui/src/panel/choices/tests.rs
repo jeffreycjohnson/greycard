@@ -333,8 +333,8 @@ fn the_archive_menus_offer_all_archives_only_past_the_window() {
         assert_eq!(rows(app, 0), FIT);
         for (menu, prefix, own) in [
             ("frame menu", "arch", 0),
-            ("GridSheet::archive-button", "Back up to arch", 0),
-            ("GridSheet::rejects-button", "Remove rejects from arch", 5),
+            ("LibraryBar::archive-button", "Back up to arch", 0),
+            ("LibraryBar::rejects-button", "Remove rejects from arch", 5),
         ] {
             if own == 0 && menu == "frame menu" {
                 frame_submenu(app, "Back up to");
@@ -440,7 +440,7 @@ fn the_sheet_holds_its_list_while_the_live_one_changes() {
 fn the_header_s_all_archives_asks_the_backup() {
     let a = archives("header", 400);
     let app = &a.app;
-    a.header_menu("GridSheet::archive-button");
+    a.header_menu("LibraryBar::archive-button");
     take(app, "All archives...");
     assert_eq!(app.get_choice_sheet_title(), "Back up to");
     type_text(app, "arch077");
@@ -452,7 +452,7 @@ fn the_header_s_all_archives_asks_the_backup() {
     assert_eq!(app.get_archive_title(), "Back up to arch077");
     app.invoke_archive_answered(false);
 
-    a.header_menu("GridSheet::archive-button");
+    a.header_menu("LibraryBar::archive-button");
     take(app, "All archives...");
     press(app, Key::Escape);
     settle(app);
@@ -468,7 +468,7 @@ fn the_header_s_all_archives_asks_the_backup() {
 fn the_rejects_menu_s_all_archives_asks_the_remove() {
     let a = archives("rejects", 400);
     let (app, state) = (&a.app, &a.state);
-    a.header_menu("GridSheet::rejects-button");
+    a.header_menu("LibraryBar::rejects-button");
     take(app, "All archives...");
     // The button's words with no count of rejects taken.
     assert_eq!(app.get_choice_sheet_title(), "Rejects");
@@ -485,7 +485,7 @@ fn the_rejects_menu_s_all_archives_asks_the_remove() {
     );
     app.invoke_archive_rejects_answered(0);
 
-    a.header_menu("GridSheet::rejects-button");
+    a.header_menu("LibraryBar::rejects-button");
     take(app, "All archives...");
     press(app, Key::Escape);
     settle(app);
