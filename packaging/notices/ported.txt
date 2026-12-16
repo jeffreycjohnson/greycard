@@ -43,6 +43,11 @@ From RCD demosaicing (https://github.com/LuisSR/RCD-Demosaicing),
 GPL-3.0-or-later, copyright Luis Sanz Rodríguez: the RCD demosaic,
 release 2.3.
 
+From Mimizan (https://github.com/Draganito/mimizan), GPL-3.0-or-later,
+copyright 2026 Dragan Bojovic: the X-Trans carrier separation
+(crates/mimizan-lab-xtrans/src/xtrans.rs, filter.rs, convert.rs),
+version 0.99.21.
+
 From Exiv2 (https://github.com/Exiv2/exiv2), GPL-2.0-or-later,
 copyright the Exiv2 authors: the names of the makers' picture styles
 read from maker notes.
