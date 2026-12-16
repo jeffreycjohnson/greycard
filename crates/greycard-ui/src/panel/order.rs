@@ -62,7 +62,9 @@ pub(crate) const VIEWS: &[View] = &[
     },
     View {
         name: "cull",
-        first: &["culling", "metadata"],
+        // VIEW over METADATA: how the frames are shown, then what is
+        // said of them.
+        first: &["view", "metadata"],
         pane: "cull",
         get: App::get_cull_order,
         set: App::set_cull_order,
@@ -78,7 +80,6 @@ pub(crate) const VIEWS: &[View] = &[
             "white-balance",
             "camera",
             "light",
-            "film",
             "color",
             "curves",
             "mixer",
@@ -112,6 +113,16 @@ pub(crate) const VIEWS: &[View] = &[
         pane: "retouch",
         get: App::get_retouch_order,
         set: App::set_retouch_order,
+    },
+    // The Film tab's: the film simulation, one section for now. A saved
+    // Develop order from the first cut lists it there: `reconcile`
+    // drops it.
+    View {
+        name: "film",
+        first: &["film"],
+        pane: "film",
+        get: App::get_film_order,
+        set: App::set_film_order,
     },
     // A saved order from before the tab lists four of these under
     // Develop: `reconcile` drops them there, and this view starts in

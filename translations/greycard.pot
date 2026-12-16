@@ -474,28 +474,16 @@ msgstr ""
 msgid "Yellow"
 msgstr ""
 
+#. White balance: the dropper's button, click something neutral
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Neutral"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "WHITE BALANCE"
 msgstr ""
 
-#: crates/greycard-slint/ui/panel/color.slint
-msgid "As shot"
-msgstr ""
-
-#. White balance in a mask: take the picture's own
-#: crates/greycard-slint/ui/panel/color.slint
-msgid "Follow global"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/color.slint
-msgid "Temperature"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/color.slint
-msgid "Tint"
-msgstr ""
-
-#. Lens blur: the focus found on the frame
+#. frame's own histogram, in the header so it takes no row.
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
 msgstr ""
@@ -530,9 +518,21 @@ msgstr ""
 msgid "Flash"
 msgstr ""
 
-#. White balance: the dropper's button, click something neutral
 #: crates/greycard-slint/ui/panel/color.slint
-msgid "Neutral"
+msgid "As shot"
+msgstr ""
+
+#. White balance in a mask: take the picture's own
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Follow global"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Temperature"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Tint"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
@@ -837,113 +837,6 @@ msgstr ""
 msgid "Reset all"
 msgstr ""
 
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "CULLING"
-msgstr ""
-
-#. Culling section: the row that picks which picture is shown
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Picture"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Camera JPEG"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Camera JPEG pictures"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Developed"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Developed pictures"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · Enter "
-"develops"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
-"compare · Enter develops"
-msgstr ""
-
-#. Culling section: the row with the Left and Right buttons
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Turn"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Left"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Turn the frame left"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Right"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Turn the frame right"
-msgstr ""
-
-#. Culling section: the row with the filter bar's toggle
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Show"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Compare"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Keep this frame on the left"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Move on after a rating, flag or label"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "No rejects to move"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Move {n} reject..."
-msgid_plural "Move {n} rejects..."
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Move {n} frame back to {}"
-msgid_plural "Move {n} frames back to {}"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Move back to {}"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Delete selection..."
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Delete rejects folder..."
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/cull.slint
-msgid "Develop"
-msgstr ""
-
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "CURVES"
 msgstr ""
@@ -1093,6 +986,11 @@ msgstr ""
 #. Over a preset of that name, in any case.
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Replace"
+msgstr ""
+
+#. Export sheet: a heading over a group of rows
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Picture"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/deliver.slint
@@ -1630,9 +1528,9 @@ msgstr ""
 msgid "FILM"
 msgstr ""
 
-#. Film: the negative stock
+#. Film: the menu of negative stocks
 #: crates/greycard-slint/ui/panel/edit.slint
-msgid "Negative"
+msgid "Film stock"
 msgstr ""
 
 #. Film: the paper the negative is printed on
@@ -1873,6 +1771,7 @@ msgstr ""
 msgid "Leave lightbox"
 msgstr ""
 
+#. Library's view switch: the frames alone on the canvas
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Lightbox"
 msgstr ""
@@ -1959,6 +1858,16 @@ msgid "All apps..."
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Move {n} frame back to {}"
+msgid_plural "Move {n} frames back to {}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Move back to {}"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Move {n} frame to folder..."
 msgid_plural "Move {n} frames to folder..."
 msgstr[0] ""
@@ -1976,41 +1885,6 @@ msgstr ""
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "All archives..."
 msgstr ""
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "{} and {n} other"
-msgid_plural "{} and {n} others"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "Export every queued set, in order"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "{n} frame"
-msgid_plural "{n} frames"
-msgstr[0] ""
-msgstr[1] ""
-
-#. Grid header: 'by capture time', after the frame count
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "by {}"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "Tile size"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "Rejects"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/grid.slint
-msgid "{n} reject"
-msgid_plural "{n} rejects"
-msgstr[0] ""
-msgstr[1] ""
 
 #. Spoken by a screen reader: a folder tile
 #: crates/greycard-slint/ui/panel/grid.slint
@@ -2035,6 +1909,22 @@ msgstr ""
 #. language.
 #: crates/greycard-slint/ui/panel/grid.slint
 msgid "Close lightbox"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/grid.slint
+msgid "{} and {n} other"
+msgid_plural "{} and {n} others"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/panel/grid.slint
+msgid "{n} frame"
+msgid_plural "{n} frames"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/panel/grid.slint
+msgid "Tile size"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/history.slint
@@ -2269,6 +2159,34 @@ msgstr ""
 #. Defringe: the dropper that reads the hue off the picture
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Pick hue"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "Export every queued set, in order"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "Rejects"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "{n} reject"
+msgid_plural "{n} rejects"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "No rejects to move"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "Move {n} reject..."
+msgid_plural "Move {n} rejects..."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/panel/library-bar.slint
+msgid "Delete rejects folder..."
 msgstr ""
 
 #. Lightroom import sheet: the button that unfolds the report
@@ -2963,6 +2881,16 @@ msgstr ""
 msgid "Press a key"
 msgstr ""
 
+#. Settings: where a double-click on a photo in Library opens it
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Double-click opens"
+msgstr ""
+
+#. Settings: the view Library comes back to from another module
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Back to Library"
+msgstr ""
+
 #. Sidecars: the move row's count
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "{n} sidecar"
@@ -3129,15 +3057,6 @@ msgstr ""
 msgid "Last folder"
 msgstr ""
 
-#. Library: the view a launch opens on, Loupe or Library
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Start view"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Loupe"
-msgstr ""
-
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "GRID"
 msgstr ""
@@ -3152,6 +3071,42 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Resize with the wheel"
+msgstr ""
+
+#. Settings: where a double-click opens a photo
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Develop"
+msgstr ""
+
+#. Settings: where a double-click opens a photo
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Loupe"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Alt (Option on a Mac) and a double-click open it in Develop"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Alt (Option on a Mac) and a double-click open it in the Loupe"
+msgstr ""
+
+#. Settings: the view Library comes back to
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Grid"
+msgstr ""
+
+#. Settings: the view Library comes back to
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Last view"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "CULLING"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Move on after a rating, flag or label"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -3553,6 +3508,30 @@ msgstr ""
 msgid "Report a problem..."
 msgstr ""
 
+#. Library's right panel: how the Loupe and Compare show the frames
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "VIEW"
+msgstr ""
+
+#. VIEW's picture: the camera's own JPEG; the frame as greycard develops it
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "Camera JPEG"
+msgstr ""
+
+#. VIEW's picture: the camera's own JPEG; the frame as greycard develops it
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "Developed"
+msgstr ""
+
+#. VIEW: how many frames Compare shows side by side
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "Side by side"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/view-section.slint
+msgid "Pin this photo on the left"
+msgstr ""
+
 #. The word over the stand-in picture while the frame develops
 #: crates/greycard-slint/ui/panel/viewport.slint
 msgid "camera preview"
@@ -3562,9 +3541,9 @@ msgstr ""
 msgid "Soft proof on (S turns it off)"
 msgstr ""
 
-#. Compare view: on the frame kept on the left
+#. Compare view: on the photo pinned on the left
 #: crates/greycard-slint/ui/panel/viewport.slint
-msgid "Kept"
+msgid "Pinned"
 msgstr ""
 
 #. People mask: the button over the picture that takes everyone in it
@@ -3700,6 +3679,11 @@ msgstr ""
 msgid "Version {}"
 msgstr ""
 
+#. Library's view switch: two to four frames side by side
+#: crates/greycard-slint/ui/widgets/view-switch.slint
+msgid "Compare"
+msgstr ""
+
 #: crates/greycard-ui/src/adapter.rs
 msgid "Vulkan or DX12"
 msgstr ""
@@ -3785,7 +3769,8 @@ msgstr ""
 msgid "Light"
 msgstr ""
 
-#: crates/greycard-ui/src/carry.rs
+#. Tool strip: the film simulation, a negative printed on a paper
+#: crates/greycard-ui/src/carry.rs crates/greycard-ui/src/sidebars.rs
 msgid "Film"
 msgstr ""
 
@@ -4104,6 +4089,10 @@ msgid "reading {}"
 msgstr ""
 
 #: crates/greycard-ui/src/import.rs
+msgid "the date sequence counter could not be read or saved"
+msgstr ""
+
+#: crates/greycard-ui/src/import.rs
 msgid "import stopped: {done} of {n} frame imported"
 msgid_plural "import stopped: {done} of {n} frames imported"
 msgstr[0] ""
@@ -4301,6 +4290,10 @@ msgstr ""
 msgid "Downloading model"
 msgstr ""
 
+#: crates/greycard-ui/src/jobs.rs
+msgid "Downloading film data"
+msgstr ""
+
 #. Top bar: jobs that ended failed, beside the ring
 #: crates/greycard-ui/src/jobs.rs
 msgid "{n} failed"
@@ -4358,13 +4351,13 @@ msgid "In the grid, the frame above or below (with Shift, added)"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "In Cull, swap the frame kept on the left with the one beside it"
+msgid "In Compare, swap the pinned photo with the one beside it"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""
-"In Cull, keep the frame beside the left one in its place, and bring in the "
-"next"
+"In Compare, pin the photo on the right in place of the left one, and bring "
+"in the next"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -4397,7 +4390,7 @@ msgid "Develop: the Loupe with the edit panel"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Library, as it was left: the grid or Cull"
+msgid "Library, as it was left: the grid, the Loupe, or Compare"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -4417,11 +4410,12 @@ msgid "In the lightbox, the rating, flag, and label on the tiles, or not"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "In Cull, compare two or four frames"
+msgid "In Compare, two or four frames side by side"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Open the frame chosen in the grid or the lightbox; from Cull, Develop"
+msgid ""
+"Open the frame chosen in the grid or the lightbox; from the Loupe, Develop"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -4551,7 +4545,7 @@ msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""
-"In Cull, keep the open frame on the left while comparing two, and let it go"
+"In Library, Compare with the open photo pinned; in Compare, unpin or pin it"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -4561,6 +4555,10 @@ msgstr ""
 #: crates/greycard-ui/src/keys.rs
 msgid ""
 "Effects: vignette, grain, bloom, halation, diffusion, and lens blur, and back"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Film: the negative and the paper it is printed on, and back"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -4587,7 +4585,6 @@ msgstr ""
 msgid "Brush opacity, less and more"
 msgstr ""
 
-#. Keys sheet: V outside Cull
 #: crates/greycard-ui/src/keys.rs
 msgid "In Develop, black and white on and off"
 msgstr ""
@@ -4608,6 +4605,10 @@ msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the frame as it was, and back"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "In Compare, open the pinned photo or the one beside it"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -6368,7 +6369,7 @@ msgid "the guide needs two different lines"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/cull.rs
-msgid "{name} kept on the left"
+msgid "{name} pinned on the left"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/cull.rs
@@ -6658,8 +6659,9 @@ msgstr ""
 msgid "{first} and {last}"
 msgstr ""
 
-#. Status line: a Best or Fast fill whose window is past the
-#. remove's largest, made by Patch's model instead.
+#. Status line: a Best or Fast fill made by Patch's model
+#. instead: a long thin stroke across a window past the remove's
+#. largest, or a window past it the remove cannot make here.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "developing... {name} is too large for remove, using Patch instead"
 msgstr ""
@@ -6740,10 +6742,12 @@ msgid "mask: {message}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/deliver.rs
+#: crates/greycard-ui/src/panel/film_data.rs
 msgid "downloading {name}: {done} of {total} MB"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/deliver.rs
+#: crates/greycard-ui/src/panel/film_data.rs
 msgid "{name} is ready"
 msgstr ""
 
@@ -7050,6 +7054,56 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "export queue cleared ({sets})"
+msgstr ""
+
+#. Settings, Models: the film data's licenses. The first is
+#. the film and paper profiles' own; the second is the
+#. license of the repository the other files sit in, which
+#. state none of their own
+#: crates/greycard-ui/src/panel/film_data.rs
+msgid "Profiles {profiles}; the rest under the repository's {rest}"
+msgstr ""
+
+#. Models list: a model's state
+#: crates/greycard-ui/src/panel/film_data.rs
+#: crates/greycard-ui/src/panel/models.rs
+msgid "downloading {pct}%"
+msgstr ""
+
+#. Models list: a model's state
+#: crates/greycard-ui/src/panel/film_data.rs
+#: crates/greycard-ui/src/panel/models.rs
+msgid "in the store"
+msgstr ""
+
+#. Models list: a model's state
+#: crates/greycard-ui/src/panel/film_data.rs
+#: crates/greycard-ui/src/panel/models.rs
+msgid "failed: {why}"
+msgstr ""
+
+#. Settings, Models: what the film data is, and the site it
+#. comes from
+#: crates/greycard-ui/src/panel/film_data.rs
+msgid "Film and paper stocks for the Film section, from {host}"
+msgstr ""
+
+#. Jobs list: a model or runtime's download, by its name
+#: crates/greycard-ui/src/panel/film_data.rs
+#: crates/greycard-ui/src/panel/models.rs
+msgid "Download {}"
+msgstr ""
+
+#. Jobs list: a download that is done, by the model's name
+#: crates/greycard-ui/src/panel/film_data.rs
+#: crates/greycard-ui/src/panel/models.rs
+msgid "{} downloaded"
+msgstr ""
+
+#. Jobs list: a download that failed: the model's name, and why
+#: crates/greycard-ui/src/panel/film_data.rs
+#: crates/greycard-ui/src/panel/models.rs
+msgid "{} did not download: {}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/filter_columns.rs
@@ -8020,22 +8074,7 @@ msgstr ""
 
 #. Models list: a model's state
 #: crates/greycard-ui/src/panel/models.rs
-msgid "downloading {pct}%"
-msgstr ""
-
-#. Models list: a model's state
-#: crates/greycard-ui/src/panel/models.rs
 msgid "queued"
-msgstr ""
-
-#. Models list: a model's state
-#: crates/greycard-ui/src/panel/models.rs
-msgid "failed: {why}"
-msgstr ""
-
-#. Models list: a model's state
-#: crates/greycard-ui/src/panel/models.rs
-msgid "in the store"
 msgstr ""
 
 #. Models list: a model's state
@@ -8073,21 +8112,6 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/models.rs
 msgid "downloading {}"
-msgstr ""
-
-#. Jobs list: a model or runtime's download, by its name
-#: crates/greycard-ui/src/panel/models.rs
-msgid "Download {}"
-msgstr ""
-
-#. Jobs list: a download that failed: the model's name, and why
-#: crates/greycard-ui/src/panel/models.rs
-msgid "{} did not download: {}"
-msgstr ""
-
-#. Jobs list: a download that is done, by the model's name
-#: crates/greycard-ui/src/panel/models.rs
-msgid "{} downloaded"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/models.rs
@@ -9749,11 +9773,6 @@ msgstr ""
 #. Tool strip: Info and Metadata sidebar
 #: crates/greycard-ui/src/sidebars.rs
 msgid "Info"
-msgstr ""
-
-#. Tool strip: Cull panel
-#: crates/greycard-ui/src/sidebars.rs
-msgid "Cull"
 msgstr ""
 
 #: crates/greycard-ui/src/sidecars.rs

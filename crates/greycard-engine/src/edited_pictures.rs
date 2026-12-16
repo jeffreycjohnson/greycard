@@ -750,6 +750,15 @@ impl Edited {
         true
     }
 
+    /// The film's pack read, or read again after a download: a film
+    /// keyed before as off, or as neither while the read was out
+    /// (`film::keyed`), keys otherwise now, so every frame held under a
+    /// key has it read again when it is next looked up, as after
+    /// [`Edited::files_moved`].
+    pub fn film_moved(&self) {
+        self.read_all_again();
+    }
+
     /// The frames held as edited.
     pub fn held_frames(&self) -> Vec<Key> {
         self.wants().keys().cloned().collect()
@@ -767,6 +776,11 @@ impl Edited {
     /// the develop reads now, the file's camera frame taken in as the
     /// index takes it (`greycard_edit::key::framed_key`).
     pub fn key_of(&self, path: &Path, edit: &Edit) -> u64 {
+        // A film that acts in the edit is keyed by the pack's read, which
+        // this thread (never the window's) waits for; nothing else does.
+        if edit.film.acts() {
+            crate::film::pack();
+        }
         self.key_under(edit, path, camera_of(path))
     }
 
@@ -785,6 +799,11 @@ impl Edited {
         camera: Option<greycard_core::raw::CameraFrame>,
     ) -> u64 {
         let lenses = self.lenses();
+        // The film keyed as it acts here: a film carried to a machine
+        // with no pack keys as the picture made without it, and one
+        // keyed before the pack's read answers keys as neither.
+        let (keyed, unread) = crate::film::keyed(edit);
+        let edit = &*keyed;
         let key = match &*self.dirs.lock().expect("key dirs") {
             Some((looks, profiles)) => greycard_edit_io::key::develop_key_in(
                 edit,
@@ -793,6 +812,15 @@ impl Edited {
                 lenses.as_deref(),
             ),
             None => greycard_edit_io::key::develop_key(edit, lenses.as_deref()),
+        };
+        let key = match unread {
+            Some(salt) => {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (key, salt, "film unread").hash(&mut h);
+                h.finish()
+            }
+            None => key,
         };
         Self::framed(key, edit, path, camera)
     }
@@ -2056,6 +2084,47 @@ pub mod tests {
         let headroom = greycard_edit::key::headroom_key(own, true);
         assert_eq!(edited.key_known(cr3, &edit), headroom);
         assert_eq!(edited.key_of(cr3, &edit), headroom);
+    }
+
+    /// A film on with no pack keys as the edit with the film off, and
+    /// once the pack is read with its stocks, as a key of its own; before
+    /// the read answers, as neither.
+    #[test]
+    fn a_film_keys_as_it_acts_here() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let pack = crate::film::made_pack();
+        let mut on = Edit::default();
+        on.film.enabled = true;
+        on.film.negative = "test_film".into();
+        on.film.paper = "test_paper".into();
+        let mut off = on.clone();
+        off.film.enabled = false;
+        let nef = Path::new("not-there/a.NEF");
+        let key = |e: &Edit| edited.key_known(nef, e);
+        let off_key = crate::film::with_read(Some(None), || key(&off));
+        let no_pack = crate::film::with_read(Some(None), || key(&on));
+        assert_eq!(no_pack, off_key, "no pack: the picture without the film");
+        let with_pack = crate::film::with_read(Some(Some(pack)), || key(&on));
+        assert_ne!(with_pack, off_key, "the pack: a key of its own");
+        let unread = crate::film::with_read(None, || key(&on));
+        assert!(unread != off_key && unread != with_pack, "unread: neither");
+    }
+
+    /// The film's pack read again: a key found is read again when the
+    /// frame is next looked up, as after a look moved.
+    #[test]
+    fn the_film_moved_reads_every_key_again() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let path = &Key::file("/x/IMG_0001.CR3");
+        assert!(edited.note(path, true, None, None));
+        edited.settle_key(path, "ab", 5, None);
+        assert_eq!(edited.shows(path), Shows::Edit(5));
+        edited.film_moved();
+        assert_eq!(
+            edited.shows(path),
+            Shows::Newest,
+            "read again, from a sidecar that is not there"
+        );
     }
 
     /// A DNG's pictures are keyed with the DNG decode's version, as its

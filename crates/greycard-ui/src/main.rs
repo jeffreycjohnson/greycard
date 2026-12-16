@@ -574,7 +574,7 @@ struct Cli {
     #[arg(long)]
     cull: bool,
     /// Open the Loupe in Cull with its Developed switch on: each frame
-    /// developed, under the CULLING section, with no edit panel
+    /// developed, beside VIEW and METADATA, with no edit panel
     #[arg(
         long,
         conflicts_with_all = [
@@ -674,7 +674,7 @@ struct Cli {
     backup: Option<PathBuf>,
     /// The names --import gives, a pattern of {date}, {yyyy}, {mm},
     /// {dd}, {hours}, {mins}, {secs}, {ms}, {name}, {num}, {camera},
-    /// {seq}, {total} and {folder} with any text
+    /// {seq}, {total}, {date-seq}, and {folder} with any text
     /// between; {name} without it
     #[arg(long, value_name = "PATTERN")]
     name: Option<String>,
@@ -881,6 +881,7 @@ impl State {
                 lenses_wanted: false,
                 lenses_retry: slint::Timer::default(),
                 models: Default::default(),
+                film: Default::default(),
                 preset_checks: carry::Checks::new(Vec::new(), |_| false).for_presets(),
                 preset_rows: carry::Shown::default(),
                 sync_checks: carry::Checks::new(Vec::new(), |_| false),
@@ -1052,6 +1053,7 @@ impl State {
                 white_cache: None,
                 shown_white: None,
                 debounce: slint::Timer::default(),
+                live: None,
                 save_timer: slint::Timer::default(),
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),

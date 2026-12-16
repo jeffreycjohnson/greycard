@@ -23,7 +23,8 @@ use crate::naming::{self, Day, Fields};
 use crate::tr;
 use anyhow::{Context, Result, bail};
 use greycard_edit::{Placement, Preset};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -199,6 +200,12 @@ impl<'a> Walker<'a> {
                 Ok(t) if t.is_symlink() => {
                     tracing::debug!("import: {} is a link, not followed", path.display());
                 }
+                // Another program's package (an Apple Photos library on
+                // the disk) holds that program's pictures, not frames to
+                // take.
+                Ok(t) if t.is_dir() && greycard_core::decode::is_package(&path) => {
+                    tracing::debug!("import: {} is a package, not gone into", path.display());
+                }
                 Ok(t) if t.is_dir() => {
                     let below = canonical.join(e.file_name());
                     if let Err(e) = self.walk_from(&path, below, file) {
@@ -239,7 +246,7 @@ impl<'a> Walker<'a> {
 }
 
 /// How many folders are under `dir`, at any depth, as [`walk`] goes
-/// through them: hidden ones and links left out, a folder reached
+/// through them: hidden ones, packages, and links left out, a folder reached
 /// twice counted once. One that cannot be read counts, and nothing
 /// under it.
 pub fn subfolders(dir: &Path) -> usize {
@@ -255,7 +262,7 @@ pub fn subfolders(dir: &Path) -> usize {
         };
         entries
             .filter_map(|e| e.ok())
-            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .filter(|e| !greycard_core::decode::is_passed_over(Path::new(&e.file_name())))
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .map(|e| 1 + count(&e.path(), seen))
             .sum()
@@ -404,9 +411,113 @@ pub fn probe_file(file: &Path, seq: usize) -> (Fields, Option<greycard_core::dec
         camera,
         seq,
         total: 0,
+        date_seq: 1,
         folder: String::new(),
     };
     (fields, body)
+}
+
+/// The global counter file: it belongs to greycard on this computer,
+/// not to a destination, so another import job or destination continues
+/// the same count for a capture date.
+/// Under greycard's data folder as the library finds its own
+/// ([`greycard_library::Library::data_dir`]).
+fn date_sequence_path() -> Result<PathBuf> {
+    let data = greycard_library::Library::data_dir().context("finding greycard's data folder")?;
+    Ok(data.join("import-sequences").join("counters.json"))
+}
+
+/// A capture date's key excludes the time, so every frame from the
+/// same day shares one counter.
+fn date_key(day: Day) -> String {
+    format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
+}
+
+/// Lock a separate, stable file: replacing the counter file itself
+/// must not let another process acquire a lock on its replacement.
+fn with_sequence_lock<T>(path: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let parent = path
+        .parent()
+        .context("the sequence file has no parent folder")?;
+    std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    let lock_path = path.with_extension("json.lock");
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("opening {}", lock_path.display()))?;
+    lock.lock()
+        .with_context(|| format!("locking {}", lock_path.display()))?;
+    work()
+}
+
+/// A missing file starts fresh; an unreadable or malformed file must
+/// stop the import rather than reuse numbers.
+fn read_date_sequences(path: &Path) -> Result<BTreeMap<String, u64>> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("reading date sequences from {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// Replace the counters whole ([`greycard_edit::replace_synced`]): a
+/// crash leaves the old file or the new one, never half of one.
+fn write_date_sequences(path: &Path, sequences: &BTreeMap<String, u64>) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(sequences).context("encoding date sequences")?;
+    greycard_edit::replace_synced(path, &bytes)
+        .with_context(|| format!("replacing {}", path.display()))
+}
+
+/// The value after `day`'s last one in `sequences`.
+fn next_date_sequence_in(sequences: &BTreeMap<String, u64>, day: Day) -> Result<u64> {
+    sequences
+        .get(&date_key(day))
+        .copied()
+        .unwrap_or_default()
+        .checked_add(1)
+        .context("the date sequence is exhausted")
+}
+
+/// Reserve the next value under the lock, or look at it without
+/// reserving for a preview. A preview can change before import starts.
+fn date_sequence_at(path: &Path, day: Day, reserve: bool) -> Result<u64> {
+    if !reserve {
+        // The file is only ever replaced whole, so a read without the
+        // lock sees the counters before a reservation or after it,
+        // never half of one, and the preview never waits on another
+        // greycard's import.
+        return next_date_sequence_in(&read_date_sequences(path)?, day);
+    }
+    with_sequence_lock(path, || {
+        let mut sequences = read_date_sequences(path)?;
+        let next = next_date_sequence_in(&sequences, day)?;
+        sequences.insert(date_key(day), next);
+        write_date_sequences(path, &sequences)?;
+        Ok(next)
+    })
+}
+
+/// The test path isolates counters; an ordinary import uses the
+/// computer's shared counters. What went wrong, the file and the step,
+/// goes to the log; the import's line says only that the count failed.
+fn reserve_date_sequence(path: Option<&Path>, day: Day) -> Result<u64> {
+    let reserved = match path {
+        Some(path) => date_sequence_at(path, day, true),
+        None => date_sequence_path().and_then(|path| date_sequence_at(&path, day, true)),
+    };
+    reserved.map_err(|e| {
+        tracing::warn!("import: the date sequence for {}: {e:#}", date_key(day));
+        anyhow::anyhow!(tr!("the date sequence counter could not be read or saved"))
+    })
+}
+
+/// The next global `{date-seq}` value for the preview, not a reservation.
+pub fn next_date_sequence(day: Day) -> Result<u64> {
+    date_sequence_at(&date_sequence_path()?, day, false)
 }
 
 /// `file`'s folder under `source`, its levels joined by `/` whatever
@@ -1888,8 +1999,13 @@ fn sample() -> Fields {
         camera: String::new(),
         seq: 1,
         total: 0,
+        date_seq: 1,
         folder: "100CANON".into(),
     }
+}
+
+fn uses_date_sequence(opts: &Options) -> bool {
+    opts.name.contains("{date-seq}") || opts.subfolder.contains("{date-seq}")
 }
 
 /// What a run keeps between frames.
@@ -1898,6 +2014,7 @@ struct Run<'a> {
     card: PathBuf,
     existing: Existing,
     library: Option<greycard_library::Library>,
+    date_sequence_path: Option<PathBuf>,
     /// The names this run has given, case-blind as two of the three
     /// platforms' file systems are, so two frames never meet.
     given: HashSet<String>,
@@ -2111,11 +2228,16 @@ fn plan<'a>(
 /// first error, which the report names; a cancel stops the preflight, or
 /// the duplicate check of a frame, or takes effect before the next frame
 /// during copying.
-pub fn run(
+pub fn run(opts: &Options, scan: &Scan, job: &Job, progress: impl FnMut(Progress<'_>)) -> Report {
+    run_with_sequence_path(opts, scan, job, progress, None)
+}
+
+fn run_with_sequence_path(
     opts: &Options,
     scan: &Scan,
     job: &Job,
     mut progress: impl FnMut(Progress<'_>),
+    date_sequence_path: Option<PathBuf>,
 ) -> Report {
     let started = std::time::Instant::now();
     let total = scan.items.len();
@@ -2197,6 +2319,7 @@ pub fn run(
         card: card_root(&opts.source),
         existing,
         library,
+        date_sequence_path,
         given: HashSet::new(),
         swept: HashSet::new(),
     };
@@ -2312,6 +2435,10 @@ fn import_one(
             let (mut fields, body) = probe_file(&item.file, seq);
             fields.total = total.unwrap_or(0);
             fields.folder = folder_under(&opts.source, &item.file);
+            if uses_date_sequence(opts) {
+                fields.date_seq =
+                    reserve_date_sequence(run.date_sequence_path.as_deref(), fields.day)?;
+            }
             let rel = relative_within(opts, &item.file, &fields, reserve)?;
             let planned = opts.destination.join(&rel);
             let (to, moved) = run.free_name(&planned, reserve);

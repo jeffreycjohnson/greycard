@@ -550,9 +550,14 @@ fn output(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var d = 0u; d < ndir; d++) {
         if hm[d] >= most {
             let rix = i32(d) * PLANE + i32(y * TS + x);
-            for (var c = 0u; c < 3u; c++) {
-                avg[c] = pin(avg[c] + rgb[at(t, rix, c)]);
-            }
+            // Built whole, no component written by index: FXC writes
+            // one only by unrolling every loop around it, and it cannot
+            // unroll this one to `ndir` (X3511, issue 600).
+            avg = vec3<f32>(
+                pin(avg.x + rgb[at(t, rix, 0u)]),
+                pin(avg.y + rgb[at(t, rix, 1u)]),
+                pin(avg.z + rgb[at(t, rix, 2u)]),
+            );
             n += 1u;
         }
     }

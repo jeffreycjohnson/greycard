@@ -342,35 +342,6 @@ fn the_grid_holding_its_place_leaves_a_buttons_word_up() {
 }
 
 #[test]
-fn the_grid_headers_chosen_name_cut_short_comes_up_whole() {
-    let long = "a frame named at such length that the grid's header line cannot hold it, \
-                not even across the wide sheet of a large window, nor at half the size \
-                of the type, which is to say a name a card reader would never make, 0001.CR3";
-    let (app, _state) = frames(&[long, SHORT]);
-    app.set_grid_open(true);
-    settle(&app);
-    // The header's line, above the sheet's cells.
-    let header = |name: &str| {
-        *texts(&app, name)
-            .iter()
-            .find(|p| p.1 < 100.0)
-            .expect("the header's line")
-    };
-    app.invoke_select(1);
-    settle(&app);
-    let short = header(SHORT);
-    app.invoke_select(0);
-    settle(&app);
-    let at = header(long);
-    says_the_whole(&app, at, None, long, PointerEventButton::Left);
-    // A name that fits, in the same place, says nothing.
-    app.invoke_select(1);
-    settle(&app);
-    rest(&app, short);
-    assert_eq!(app.get_tip_text(), "", "a name that fits says nothing");
-}
-
-#[test]
 fn the_open_frames_name_cut_short_comes_up_whole() {
     let app = window(1);
     app.window()
@@ -421,8 +392,8 @@ fn the_folder_trees_names_cut_short_come_up_whole() {
     says_the_whole(&app, at, Some(short), long, PointerEventButton::Left);
 }
 
-/// A slider's or a switch's label the panel cuts short, as French cuts
-/// Highlights and Cull's Move on at the default width, comes up whole
+/// A slider's label the panel cuts short, as French cuts Highlights at
+/// the default width, comes up whole
 /// after a rest on the label; a label that fits says nothing, and nor
 /// does the slider's track.
 #[test]
@@ -453,13 +424,5 @@ fn a_cut_label_in_the_panel_comes_up_whole() {
     let (_, fits, _) = label_of("LightSection::shadows-slider");
     rest(&app, fits);
     assert_eq!(app.get_tip_text(), "", "a label that fits says nothing");
-    away(&app);
-
-    app.set_panel_tab("Cull".into());
-    settle(&app);
-    let (whole, at, _) = label_of("CullSection::move-on-toggle");
-    assert!(whole.starts_with("Passer"), "the switch's label: {whole}");
-    rest(&app, at);
-    assert_eq!(app.get_tip_text(), whole, "the switch's whole label");
     away(&app);
 }

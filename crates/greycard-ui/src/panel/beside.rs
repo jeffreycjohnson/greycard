@@ -400,7 +400,13 @@ pub(crate) fn develops_alike(st: &State, app: &App, edit: &Edit, original: &Edit
     match st.develop.frame.as_ref() {
         Some((frame, _)) => {
             let facts = greycard_engine::stages::Facts::raw(frame, current_turn(st));
-            greycard_engine::stages::same_develop(&a, &b, &facts, None)
+            // The film's stage as far as it is known now: the window
+            // never waits on the film's pack or on a grey match.
+            // A film stage it cannot make so is not alike.
+            greycard_engine::film::without_waiting(|| {
+                greycard_engine::stages::same_develop(&a, &b, &facts, None)
+            })
+            .unwrap_or(false)
         }
         None => crate::panel::history::same_develop(&a, &b),
     }

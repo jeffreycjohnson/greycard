@@ -1892,7 +1892,7 @@ pub(crate) fn iso_of(exif: &::rawler::exif::Exif) -> Option<u32> {
 pub fn frame_from_rawler(image: RawImage) -> Result<RawFrame> {
     let layout = match &image.photometric {
         _ if is_monochrome(&image) => SensorLayout::Monochrome,
-        RawPhotometricInterpretation::Cfa(config) => SensorLayout::Cfa(cfa_pattern(&config.cfa)?),
+        RawPhotometricInterpretation::Cfa(config) => SensorLayout::Cfa(config_pattern(config)?),
         _ => SensorLayout::Linear,
     };
 
@@ -2295,6 +2295,14 @@ fn xyz_to_camera(
         }
     }
     m
+}
+
+/// A mosaic's pattern and layout: [`cfa_pattern`], staggered when its
+/// photosites are (a DNG's `CFALayout` other than 1, a Super CCD RAF
+/// as rawler hands it out), which no demosaic of ours reads.
+fn config_pattern(config: &::rawler::rawimage::CFAConfig) -> Result<CfaPattern> {
+    let staggered = config.layout != ::rawler::cfa::CFALayout::Rectangular;
+    Ok(cfa_pattern(&config.cfa)?.with_stagger(staggered))
 }
 
 fn cfa_pattern(cfa: &CFA) -> Result<CfaPattern> {
@@ -2992,6 +3000,78 @@ mod tests {
             Some(WhiteLevel::new(vec![4000])),
             false,
         )
+    }
+
+    /// A 16x8 mosaic of the 4x2 RGBGBGRG a converter writes for a Super
+    /// CCD body, its photosites laid out as `layout` says, to be
+    /// written as a DNG.
+    fn a_super_ccd_mosaic(layout: ::rawler::cfa::CFALayout) -> RawImage {
+        use ::rawler::cfa::PlaneColor;
+        use ::rawler::decoders::Camera;
+        use ::rawler::pixarray::PixU16;
+        use ::rawler::rawimage::{BlackLevel, CFAConfig, WhiteLevel};
+
+        let (w, h) = (16usize, 8usize);
+        let data: Vec<u16> = (0..w * h).map(|i| 600 + (i as u16 * 37) % 900).collect();
+        let cfa = CFA::try_new_with_size("RGBGBGRG", 4, 2).unwrap();
+        let mut camera = Camera::new();
+        camera.make = "Test".into();
+        camera.model = "Super CCD".into();
+        camera.clean_make = camera.make.clone();
+        camera.clean_model = camera.model.clone();
+        camera.cfa = cfa.clone();
+        RawImage::new(
+            camera,
+            PixU16::new_with(data, w, h),
+            1,
+            [1.0, 1.0, 1.0, f32::NAN],
+            RawPhotometricInterpretation::Cfa(CFAConfig {
+                layout,
+                ..CFAConfig::new(&cfa, &PlaneColor::default())
+            }),
+            Some(BlackLevel::new(&[100u16], 1, 1, 1)),
+            Some(WhiteLevel::new(vec![4000])),
+            false,
+        )
+    }
+
+    /// A DNG whose photosites are staggered (`CFALayout` 2, the S100FS
+    /// DNG's) is a mosaic of no kind, in the decode's pattern and in
+    /// the index's read of its tags alike, and the develop refuses it
+    /// as such; the same pattern on a square grid is another RGB
+    /// mosaic, which the develop takes.
+    #[test]
+    fn a_staggered_dng_is_no_mosaic_of_ours() {
+        use ::rawler::cfa::CFALayout;
+        for (layout, want) in [
+            (CFALayout::Rectangular, Mosaic::OtherRgb),
+            (CFALayout::StaggeredA, Mosaic::Other),
+            (CFALayout::StaggeredC, Mosaic::Other),
+        ] {
+            let bytes = dng_bytes(&a_super_ccd_mosaic(layout), |_| {});
+            let frame = RawlerDecoder.decode_bytes(&bytes).unwrap();
+            let SensorLayout::Cfa(pattern) = &frame.layout else {
+                panic!("{layout:?}: a mosaic");
+            };
+            assert_eq!(pattern.staggered, layout != CFALayout::Rectangular);
+            assert_eq!(pattern.mosaic(), want, "{layout:?}");
+            let source = RawSource::new_from_slice(&bytes);
+            assert_eq!(dng_mosaic(&source).unwrap(), Some(want), "{layout:?}");
+            let developed = crate::develop::develop(&frame, &Default::default());
+            match want {
+                // Past the door: it stops only on the fixture's want of
+                // a color matrix.
+                Mosaic::OtherRgb => assert!(
+                    !matches!(developed, Err(Error::Unsupported(_))),
+                    "{developed:?}"
+                ),
+                _ => assert_eq!(
+                    developed.unwrap_err().to_string(),
+                    "unsupported: this build does not develop a 4x2 RGBGBGRG mosaic; \
+                     it demosaics 2x2 Bayer and 6x6 X-Trans",
+                ),
+            }
+        }
     }
 
     /// `raw` written as an uncompressed DNG through rawler's writer,
@@ -6178,7 +6258,7 @@ fn white_unguarded(path: &Path) -> Result<CameraWhite> {
 fn mosaic_of(image: &RawImage) -> Option<Mosaic> {
     match &image.photometric {
         RawPhotometricInterpretation::Cfa(config) => {
-            cfa_pattern(&config.cfa).ok().map(|p| p.mosaic())
+            config_pattern(config).ok().map(|p| p.mosaic())
         }
         _ => None,
     }
@@ -6504,6 +6584,15 @@ fn dng_mosaic(source: &RawSource) -> Result<Option<Mosaic>> {
         return Ok(Some(Mosaic::Other));
     };
     if dims.value.count() != 2 || pattern.value.count() > MAX_CFA * MAX_CFA {
+        return Ok(Some(Mosaic::Other));
+    }
+    // Staggered photosites (`CFALayout` other than 1) are no mosaic a
+    // demosaic of ours reads, whatever the pattern, as the decode's
+    // pattern says ([`config_pattern`]).
+    let layout = values(raw.get_entry(::rawler::tags::DngTag::CFALayout))
+        .and_then(|v| v.first().copied())
+        .unwrap_or(1);
+    if layout != 1 {
         return Ok(Some(Mosaic::Other));
     }
     let planes = raw

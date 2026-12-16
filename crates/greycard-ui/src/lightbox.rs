@@ -793,7 +793,7 @@ mod tests {
                 crate::testing::cell_names(app, "f03.CR3").len()
                     + crate::testing::count_labeled(app, "f03.CR3")
                     - f03_cells(app),
-                crate::testing::count_id(app, "GridSheet::lightbox-button"),
+                crate::testing::count_id(app, "ViewSwitch::lightbox-item"),
             )
         };
         let (badges, edited, exported, name, button) = counts(&app);
@@ -802,14 +802,54 @@ mod tests {
             "the grid draws them"
         );
         assert!(name >= 1, "the grid names the frame");
-        assert_eq!(button, 1, "the header offers the lightbox");
+        assert_eq!(button, 1, "the toolbar offers the lightbox");
         press(&app, "l");
-        assert_eq!(counts(&app), (0, 0, 0, 0, 0));
+        // Library's toolbar stays, its switch lit on the lightbox.
+        assert_eq!(counts(&app), (0, 0, 0, 0, 1));
+        let item = &crate::testing::all_by_id(&app, "ViewSwitch::lightbox-item")[0];
+        assert_eq!(item.accessible_checked(), Some(true));
         assert_eq!(f03_cells(&app), 1);
         // The rating key still rates, and still draws nothing.
         press(&app, "4");
         assert_eq!(model.row_data(0).unwrap().rating, 4);
         assert_eq!(counts(&app).0, 0);
+    }
+
+    #[test]
+    fn librarys_toolbar_stays_over_the_lightbox_and_its_switch_leaves_it() {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        let (app, _state) = lightbox_window(6);
+        press(&app, "g");
+        press(&app, "l");
+        assert!(app.get_lightbox());
+        assert!(app.get_library_bar_h() > 0.0, "the toolbar's room");
+        let item = |id: &str| crate::testing::all_by_id(&app, id).remove(0);
+        assert_eq!(
+            item("ViewSwitch::lightbox-item").accessible_checked(),
+            Some(true)
+        );
+        let sliders = ElementHandle::find_by_element_type_name(&app, "SizeSlider")
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Slider))
+            .count();
+        assert_eq!(sliders, 1, "the toolbar's, for the tiles across");
+        // The pointer over the tiles brings no bar up.
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(700.0, 500.0),
+        });
+        crate::testing::settle(&app);
+        assert!(!app.get_lightbox_bar_up());
+        item("ViewSwitch::lightbox-item").invoke_accessible_default_action();
+        crate::testing::settle(&app);
+        assert!(app.get_lightbox(), "Lightbox again stays");
+        item("ViewSwitch::grid-item").invoke_accessible_default_action();
+        crate::testing::settle(&app);
+        assert!(!app.get_lightbox() && app.get_grid_open(), "the grid");
+        press(&app, "l");
+        item("ViewSwitch::loupe-item").invoke_accessible_default_action();
+        crate::testing::settle(&app);
+        assert!(!app.get_lightbox() && !app.get_grid_open(), "the Loupe");
+        assert!(app.get_culling());
+        assert_eq!(app.get_library_view(), "loupe");
     }
 
     /// J puts the grid's badges on the lightbox's tiles, and only the

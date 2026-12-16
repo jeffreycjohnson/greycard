@@ -88,15 +88,15 @@ pub fn cell_of(pattern: &CfaPattern) -> usize {
 /// green and blue at least once, wherever the cells fall on the
 /// pattern: 2 for the 4x2 RGBGBGRG. Cells fall on the pattern
 /// with the period of the bin and the pattern together, so that
-/// period's cells are all there are to look at. A cell as wide as the
-/// pattern's longer side covers a whole repeat of it, so it holds
-/// every color of a [`Mosaic::OtherRgb`]: past every smaller bin, that
-/// one is taken.
+/// period's cells are all there are to look at. Every 3x3 window of a
+/// [`Mosaic::OtherRgb`] holds all three colors
+/// ([`CfaPattern::bilinear_fills`]), so a bin of three always serves.
 fn rgb_cell(pattern: &CfaPattern) -> usize {
-    let longest = pattern.width.max(pattern.height);
-    (BIN..longest)
-        .find(|&bin| every_cell_holds_every_color(pattern, bin))
-        .unwrap_or(longest.max(BIN))
+    if every_cell_holds_every_color(pattern, BIN) {
+        BIN
+    } else {
+        3
+    }
 }
 
 /// Whether each `bin` by `bin` cell of `pattern`'s mosaic, from the
@@ -411,9 +411,9 @@ mod tests {
     }
 
     /// Another RGB pattern bins by the smallest square whose every cell
-    /// holds each color: two for the 4x2 RGBGBGRG at every phase, four
-    /// for a 4x1 RGBG, whose cells of two and three miss blue, and a
-    /// bin asked between goes up to a multiple of it.
+    /// holds each color: two for the 4x2 RGBGBGRG at every phase, three
+    /// for a 3x1 RGB, whose cells of two miss a color, and a bin asked
+    /// between goes up to a multiple of it.
     #[test]
     fn another_rgb_pattern_bins_by_a_cell_that_holds_every_color() {
         use crate::raw::CfaColor::{Blue as B, Green as G, Red as R};
@@ -435,13 +435,15 @@ mod tests {
         }
         assert_eq!(fit_bin(&super_ccd, 3), 4);
         assert_eq!(fit_bin(&super_ccd, 1), 1);
-        let stripes = CfaPattern::new(4, 1, vec![R, G, B, G]).unwrap();
-        assert_eq!(cell_of(&stripes), 4);
-        assert_eq!(fit_bin(&stripes, 2), 4);
-        let samples = mosaic(16, 8, |y, x| {
+        let stripes = CfaPattern::new(3, 1, vec![R, G, B]).unwrap();
+        assert_eq!(stripes.mosaic(), Mosaic::OtherRgb);
+        assert_eq!(cell_of(&stripes), 3);
+        assert_eq!(fit_bin(&stripes, 2), 3);
+        assert_eq!(fit_bin(&stripes, 4), 6);
+        let samples = mosaic(15, 9, |y, x| {
             want[stripes.color_at(y, x).rgb_index().unwrap()]
         });
-        let (rgb, _, _) = bin_mosaic(&samples, 16, 8, &stripes, 4);
+        let (rgb, _, _) = bin_mosaic(&samples, 15, 9, &stripes, 3);
         for px in rgb.as_chunks::<3>().0 {
             assert_eq!(px, &want);
         }

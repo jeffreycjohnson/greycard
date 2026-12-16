@@ -1372,6 +1372,23 @@ fn a_walk_leaves_the_archive_out() {
     greycard_render::testing::remove_dir_retry(&dir);
 }
 
+/// Another program's package below the folder (Lightroom's previews)
+/// is not gone into; a folder that is one is walked.
+#[test]
+fn a_walk_leaves_packages_out() {
+    let dir = scratch("walk-package");
+    let top = dir.join("top");
+    let previews = top.join("Catalog Smart Previews.lrdata");
+    std::fs::create_dir_all(&previews).unwrap();
+    write_frame(&top.join("a.tif"), &R5, 1);
+    write_frame(&previews.join("p.tif"), &R6, 2);
+    let (frames, _) = walk(&top, false, &[], &|| {}, &|| false);
+    assert_eq!(frames, [top.join("a.tif")]);
+    let (frames, _) = walk(&previews, false, &[], &|| {}, &|| false);
+    assert_eq!(frames, [previews.join("p.tif")]);
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
 /// Under `--no-sidecars` the frames go without them, and nothing of
 /// a sidecar is compared.
 #[test]

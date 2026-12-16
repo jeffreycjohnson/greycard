@@ -84,6 +84,7 @@ them:
 | `{camera}` | The camera model, or "Unknown camera" |
 | `{seq}` | The frame's place in this import, `0001`, `0002`, … |
 | `{total}` | The number of new frames planned for this import, without leading zeroes |
+| `{date-seq}` | The frame's number for its capture date, `0001`, `0002`, …; continues across imports and destinations on this computer |
 | `{seq:N}` `{date:FMT}` | The count from `N`, and the day by `%Y`, `%y`, `%m`, and `%d` and the time by `%H`, `%M`, and `%S`, as an [export's Name](export.md#the-files-name) takes them |
 | `{folder}` | The frame's folder under **From**, such as `ceremony` or `reception/late`; nothing for a frame directly in **From** |
 
@@ -114,6 +115,22 @@ For a wholly new set, `{seq} of {total}` numbers the set in order.
 
 If a pattern has a typo, such as an unknown token, the preview says
 "Not a pattern" and the import button stays off.
+
+`{date-seq}` counts new frames separately for each capture date. Its
+counters are kept in greycard's application data and shared by imports
+to different destinations:
+
+- **macOS:** `~/Library/Application Support/greycard/import-sequences`
+- **Linux:** `$XDG_DATA_HOME/greycard/import-sequences`, normally
+  `~/.local/share/greycard/import-sequences`
+- **Windows:** `%LOCALAPPDATA%\greycard\import-sequences`
+
+A frame recognized as already imported does not use a number; a number
+is reserved as a new frame starts copying, so a failed copy can leave a
+gap. The preview shows the next number but does not reserve it, so it
+may change before the import starts. The counters belong to this
+computer: on another one, or after its application data is cleared,
+each date starts again at `0001`.
 
 The date is the day the frame was taken, or the day the file was
 saved when the frame doesn't say. The time tokens use the same source,

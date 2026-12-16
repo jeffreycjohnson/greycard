@@ -249,11 +249,21 @@ fetches the model.
 
 There are two engines. LaMa fills on any machine and at any size. On a
 machine with a GPU, the generative remove makes up what was behind what
-you remove, working in a window around the area up to 1024 pixels
-a side; a window up to four times that is scaled down to it and back,
-and a bigger one is still LaMa's. On a card that cannot hold a large
-fill at 1024, it runs at 512, softer in fine texture, rather than not
-at all.
+you remove, working in a window around the area up to 1024 pixels a
+side; a bigger window is scaled down to it and back, however large.
+
+Two kinds of fill go to LaMa instead. A long, thin stroke across a very
+large window, such as a wire across a high-resolution frame, is one
+LaMa sees in more detail than the remove would. And a window more than
+4096 pixels on a side that the remove cannot make on this machine is
+made by LaMa rather than left as it was: when the card has no room for
+it, there is no GPU it runs on, its model is not downloaded, or its run
+fails. The status line usually says so while LaMa works.
+
+On a card short of memory, a smaller fill, in a window up to 2048
+pixels, runs at 512, softer in fine texture, rather than not at all.
+One in a window from 2048 to 4096 pixels needs the card's room for
+1024; without it, its row says why and suggests **Patch**.
 
 With **Fill** in hand, or a Fill chosen in the list, three buttons above
 the list say what makes it:

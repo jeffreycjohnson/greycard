@@ -453,6 +453,35 @@ pub fn anchor_for(anchor: usize, current: usize, n: usize, count: usize) -> usiz
     }
 }
 
+/// The rows a compare of `n` shows with `kept` pinned in its first
+/// tile: the pinned one's row, then a run of `n - 1` of the other rows
+/// that holds `beside`, placed among those others from `anchor` as
+/// `anchor_for` places a run. With the anchor it was placed from, to be
+/// kept for the next step. A frame not shown has no tile.
+pub fn pinned_rows(
+    shown: &[usize],
+    kept: usize,
+    beside: usize,
+    n: usize,
+    anchor: usize,
+) -> (Vec<usize>, usize) {
+    let others: Vec<usize> = (0..shown.len()).filter(|&r| shown[r] != kept).collect();
+    let at = others.iter().position(|&r| shown[r] == beside).unwrap_or(0);
+    let run = n.saturating_sub(1).max(1);
+    let anchor = anchor_for(anchor, at, run, others.len());
+    let rows = shown
+        .binary_search(&kept)
+        .ok()
+        .into_iter()
+        .chain(
+            compare_rows(anchor, run, others.len())
+                .into_iter()
+                .map(|i| others[i]),
+        )
+        .collect();
+    (rows, anchor)
+}
+
 /// The rows a compare set shows, from its anchor.
 pub fn compare_rows(anchor: usize, n: usize, count: usize) -> Vec<usize> {
     (anchor..(anchor + n.max(1)).min(count)).collect()

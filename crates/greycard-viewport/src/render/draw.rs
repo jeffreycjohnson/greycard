@@ -494,7 +494,7 @@ impl Renderer {
         // export draws them; the shader takes a zero amount as none.
         let locals_shown = &v.locals[..v.locals.len().min(MAX_LOCALS)];
         let (grain, grain_amount, grain_base) =
-            match greycard_render::finish::grain_drawn(&v.grain, locals_shown) {
+            match greycard_render::finish::grain_drawn(&v.picture_grain(), locals_shown) {
                 Some((g, base)) => (g, g.amount, base),
                 None => (v.grain, 0.0, 0.0),
             };
@@ -1581,8 +1581,8 @@ impl Renderer {
         self.drawn = Some((width, height, v.clone()));
         // The grain drawn ahead let go of where this view reads none.
         let shown = &v.locals[..v.locals.len().min(MAX_LOCALS)];
-        let grain =
-            greycard_render::finish::grain_drawn(&v.grain, shown).map_or(0.0, |(g, _)| g.amount);
+        let grain = greycard_render::finish::grain_drawn(&v.picture_grain(), shown)
+            .map_or(0.0, |(g, _)| g.amount);
         if !grain_field::wanted(v, grain) {
             self.grain_field.release();
         }

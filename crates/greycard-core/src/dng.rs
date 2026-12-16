@@ -216,7 +216,10 @@ pub fn write_cfa_dng<W: Write + Seek>(
 
 /// rawler's pattern for ours: its letters, row by row.
 fn rawler_cfa(pattern: &CfaPattern) -> Result<CFA> {
-    if !matches!((pattern.width, pattern.height), (2, 2) | (6, 6)) || !pattern.is_rgb() {
+    if !matches!((pattern.width, pattern.height), (2, 2) | (6, 6))
+        || !pattern.is_rgb()
+        || pattern.staggered
+    {
         return Err(Error::Unsupported(format!(
             "a CFA DNG of a {pattern:?} mosaic"
         )));
@@ -1056,6 +1059,17 @@ mod tests {
             width: 1,
             height: 1,
             pattern: &odd,
+        };
+        let mut buf = Cursor::new(Vec::new());
+        assert!(write_cfa_dng(&mut buf, &frame, &mosaic, [1.0; 3], &Default::default()).is_err());
+        // Nor a staggered one, whose layout it would drop.
+        let staggered = CfaPattern::rggb().with_stagger(true);
+        let four = [0.5f32; 4];
+        let mosaic = CfaMosaic {
+            samples: &four,
+            width: 2,
+            height: 2,
+            pattern: &staggered,
         };
         let mut buf = Cursor::new(Vec::new());
         assert!(write_cfa_dng(&mut buf, &frame, &mosaic, [1.0; 3], &Default::default()).is_err());

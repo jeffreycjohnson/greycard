@@ -1968,15 +1968,28 @@ pub(super) fn seed_near(st: &State, worker: &Worker, row: Option<usize>) -> Opti
 
 /// The cells of the rows near those last on screen
 /// ([`crate::thumbpool::near_rows`]), as the list stands now: by row,
-/// so a filter's hidden cells between two rows are never near. None
-/// before any rows were on screen.
+/// so a filter's hidden cells between two rows are never near. Compare
+/// on Developed's tiles are near wherever they stand, a pinned frame
+/// far off among them. Before any rows were on screen (a launch into
+/// the Loupe with the strip put away), none, unless Compare on
+/// Developed shows tiles: then those and the rows about the open one,
+/// as [`seed_near`] has them, since the pool makes no edit's picture
+/// until it is told what is near.
 pub(crate) fn near_cells(st: &State) -> Option<std::collections::HashSet<usize>> {
-    let (first, last) = st.views.near_rows?;
-    Some(
-        crate::thumbpool::near_rows(first, last, st.views.shown.len())
-            .map(|row| st.views.shown[row])
-            .collect(),
-    )
+    let tiles = crate::panel::cull::developed_tiles(st);
+    let len = st.views.shown.len();
+    let rows = match st.views.near_rows {
+        Some((first, last)) => crate::thumbpool::near_rows(first, last, len),
+        None if tiles.is_empty() => return None,
+        None => {
+            let at = st
+                .current
+                .and_then(|c| st.views.shown.iter().position(|&s| s == c))
+                .unwrap_or(0);
+            crate::thumbpool::near_rows(at.saturating_sub(SEED_ROWS), at + SEED_ROWS, len)
+        }
+    };
+    Some(rows.map(|row| st.views.shown[row]).chain(tiles).collect())
 }
 
 /// The browser's list again: the filter over the flags, the strip's
@@ -2546,6 +2559,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 fetch: _,
                 runtime_next: _,
                 models: _,
+                film: _,
                 preset_checks: _,
                 preset_rows: _,
                 sync_checks: _,
@@ -2765,6 +2779,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 white_cache: _,
                 shown_white: _,
                 debounce: _,
+                live: _,
                 save_timer: _,
                 image_size: _,
                 centered_in: _,
@@ -3510,7 +3525,7 @@ pub(crate) fn step_tags_at(
 /// the nearest, once the state is free.
 ///
 /// In culling the key's answer goes up over the picture as a word
-/// (`say_notice`), and with the CULLING section's switch on the
+/// (`say_notice`), and with the Move on switch on the
 /// selection moves on to the next frame, by the arrow's own path
 /// (`step`) so it stops at the end as the arrow does. Not when the
 /// frame left the filtered list, whose nearest is already the next;

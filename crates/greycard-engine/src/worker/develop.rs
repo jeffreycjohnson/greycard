@@ -437,6 +437,24 @@ fn develop_with(
         }
         _ => steps,
     };
+    // The window's first round prints the film at about the size the
+    // window shows the picture, laid up on the frame's (the film's
+    // passes are sized on a 35 mm frame, so it is the same print at a
+    // coarser pitch); the settle after it prints the frame's own.
+    let steps = match (&how, round.seen.as_ref()) {
+        (Walk::Plain | Walk::Part(_), Some(seen)) => {
+            match super::seen::film_quickened(&steps, seen, facts.full()) {
+                Some(steps) => {
+                    round
+                        .quick
+                        .get_or_insert(super::seen::Quick::whole(facts.full()));
+                    steps
+                }
+                None => steps,
+            }
+        }
+        _ => steps,
+    };
     // The frame's depth, where a stage reads it: from the cache, else
     // left to the round after.
     let mut steps = steps;

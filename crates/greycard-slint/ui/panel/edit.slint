@@ -50,6 +50,12 @@ export component LightSection inherits Section {
     switchable: true;
     on <=> root.light-enabled;
     switched => { root.view-changed(); }
+    // Exposure, Highlights, Shadows, Whites, and Blacks from the
+    // frame's own histogram, in the header so it takes no row.
+    action: root.auto-shown ? @tr("Auto") : "";
+    action-button: true;
+    action-enabled: root.raw-input;
+    action-clicked => { root.light-auto(); }
     // Named so the tests find it.
     exposure := EditSlider {
         label: @tr("Exposure");
@@ -143,18 +149,6 @@ export component LightSection inherits Section {
         scale: 100;
         text: (root.blacks >= 0 ? "+" : "") + round(root.blacks * 100) + "%";
         changed(v) => { root.view-changed(); }
-    }
-    // Exposure, Highlights, Shadows, Whites, and Blacks from the
-    // frame's own histogram.
-    if root.auto-shown: HorizontalLayout {
-        spacing: Theme.space-2;
-        padding-top: Theme.space-1;
-        alignment: end;
-        auto-button := PanelButton {
-            text: @tr("Auto");
-            enabled: root.raw-input;
-            clicked => { root.light-auto(); }
-        }
     }
     // Its name on the label column, the choice from where the sliders'
     // tracks start to the row's end, as the rows above it.
@@ -1215,8 +1209,8 @@ export component FilmSection inherits Section {
         film-negative-words := Text {
             accessible-role: none;
             width: LabelColumn.width;
-            // Film: the negative stock
-            text: @tr("Negative");
+            // Film: the menu of negative stocks
+            text: @tr("Film stock");
             color: root.film-enabled ? Theme.text : Theme.text-muted;
             font-size: Theme.font-sm;
             vertical-alignment: center;

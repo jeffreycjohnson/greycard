@@ -103,10 +103,10 @@ Cull's compare of 2 or 4 frames is not affected. See
 
 Off by default. On, opening a section of the develop panel folds every
 other section of its tab, so the one you are working in has the room.
-The Develop, Crop, Masks, Retouch, Effects, and Cull tabs each fold
-their own, but a section on both Develop and Masks (Light, Color,
-Curves, Mixer, Grading, Tint, and Detail), or on both Effects and Masks
-(Grain), is folded or open on both at once. The left
+The Develop, Crop, Masks, Retouch, and Effects tabs and Library's right
+panel each fold their own, but a section on both Develop and Masks
+(Light, Color, Curves, Mixer, Grading, Tint, and Detail), or on both
+Effects and Masks (Grain), is folded or open on both at once. The left
 pane's sections are not touched. Turning it on folds nothing until the
 next section opens. A section you open by its title is scrolled into
 view as the others fold: all of it if it fits, else from its title.
@@ -159,16 +159,15 @@ does from the folder tree when it is a root or under one: its folders
 as tiles, or everything under it with **With subfolders** on. Under no
 root, the last folder opens.
 
-**Start view**, the row under it, picks the view: **Loupe** (default),
-one frame, or **Library**, the grid. A file you open greycard with
-opens in the Loupe whatever this says.
+greycard opens where you left off: Library's grid, Library's Loupe,
+or Develop. A file you open greycard with opens in Develop.
 
 ### Show the filter bar
 
-On by default. Turn it off and the filter bar leaves the grid's header
-and the Cull tab, and the grid takes its room. A filter you set stays
+On by default. Turn it off and the filter bar leaves Library's
+toolbar, and the grid or the frame takes its room. A filter you set stays
 on, so the grid may show fewer frames than the folder holds; turn the
-bar back on to see or clear it. **Sort** moves to the grid's top row
+bar back on to see or clear it. **Sort** moves into the toolbar's row
 while the bar is off.
 
 ### Cell size
@@ -185,6 +184,28 @@ shows that size; the row keeps the one you set.
 On by default. Turn it off and **Ctrl+wheel** scrolls the grid and the
 lightbox as the wheel alone does, never resizing them. **+** and **−**
 still resize.
+
+### Double-click opens
+
+Where a double-click on a frame in the grid opens it:
+**Loupe**, the default, or **Develop**. With **Alt** (**Option** on a
+Mac) held, a double-click opens it in the other one.
+
+### Back to Library
+
+Which view Library shows when you come back to it from Develop:
+**Last view**, the default, is the grid, Loupe, Compare, or lightbox
+you left it in. **Grid** always opens the grid.
+
+### Culling
+
+#### Move on after a rating, flag, or label
+
+Off by default. On, a rating, flag, or label key steps to the next
+frame in Library's grid, Loupe, and Compare, while one frame is
+selected; not in Develop. The same switch is at the
+foot of **VIEW** in the Loupe and Compare. See
+[Move on](culling.md#move-on).
 
 ### Sidecars
 
@@ -422,7 +443,8 @@ session to the next:
   exports go to ([Exporting](export.md))
 - how many frames go across the lightbox
   ([Culling](culling.md#the-lightbox))
-- the Loupe's mode, Cull or Develop, and Cull's **Picture** switch
+- whether the window closed on Library's grid, and the **Picture**
+  switch in the Loupe's **VIEW** section
   ([Culling mode](culling.md#culling-mode))
 - the grid's sort order, for each kind of view
   ([Sort order](library.md#sort-order))

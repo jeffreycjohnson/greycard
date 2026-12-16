@@ -38,9 +38,11 @@ pub enum Bracket {
 pub(crate) fn sequence_stream(mut file: impl Read + Seek) -> Result<Option<Sequence>> {
     // From the start, wherever a reader before this one left it.
     file.seek(SeekFrom::Start(0))?;
-    let mut head = [0u8; 8];
-    if read_up_to(&mut file, &mut head)? < head.len()
+    let mut head = [0u8; 14];
+    if read_up_to(&mut file, &mut head)? < 8
         || !(head.starts_with(b"II") || head.starts_with(b"MM"))
+        // A Canon CRW: a CIFF heap behind an `II` head, no TIFF.
+        || &head[6..14] == b"HEAPCCDR"
     {
         return Ok(None);
     }
@@ -103,6 +105,15 @@ mod tests {
                 shot: 7
             })
         );
+    }
+
+    /// A Canon CRW begins `II` but is a CIFF heap: no sequence, and no
+    /// error.
+    #[test]
+    fn a_crw_has_no_sequence_and_no_error() {
+        let mut crw = b"II\x1a\0\0\0HEAPCCDR\x01\0\x02\0".to_vec();
+        crw.resize(64, 0);
+        assert_eq!(read(&crw).unwrap(), None);
     }
 
     #[test]

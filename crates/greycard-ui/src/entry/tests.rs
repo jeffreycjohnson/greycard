@@ -948,6 +948,41 @@ fn period_walks_the_effects_tab_in_its_order() {
     }
 }
 
+/// On the Film tab, with greycard-film's made pack handed to the
+/// window so its section draws: the film's Exposure takes the keys,
+/// the arrows move it, and Period and comma find no other slider, the
+/// Develop tab's least of all.
+#[test]
+fn the_keys_walk_the_film_tab() {
+    use crate::testing::press;
+    use slint::platform::Key;
+    let app = crate::testing::window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    app.invoke_select(0);
+    crate::panel::film::offer(&app, greycard_engine::film::made_pack());
+    app.set_raw_input(true);
+    for (_, _, set) in crate::panel::edit::FOLDS {
+        set(&app, false);
+    }
+    // Its sliders take the keys only with it on.
+    app.set_film_enabled(true);
+    app.set_panel_tab("Film".into());
+    crate::testing::settle(&app);
+    let exposure = "FilmSection::film-exposure-slider";
+    focus_slider(&app, exposure);
+    assert_eq!(focused_slider(&app).0, exposure);
+    let before = app.get_film_exposure();
+    press(&app, Key::UpArrow);
+    assert!(app.get_film_exposure() > before, "the arrow moved it");
+    press(&app, Key::DownArrow);
+    for key in [".", ","] {
+        press(&app, key);
+        assert_eq!(focused_slider(&app).0, exposure, "{key} left the tab");
+    }
+}
+
 /// The other way: the user's wheel over the panel, a slider
 /// focused, takes it out of view, and the slider lets go of the
 /// keys, so the next arrow is the window's.

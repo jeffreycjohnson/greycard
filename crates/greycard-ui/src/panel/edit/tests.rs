@@ -1976,11 +1976,12 @@ fn a_slider_s_hold_ends_with_its_frame() {
     assert_eq!(states(0), before + 1, "the last frame kept the drag");
 }
 
-/// The window's left release, heard ahead of Slint (`side_buttons`),
-/// ends a hold whose slider never hears it, as a slider gone with a
-/// sheet closed under the drag never does; the drag is one step after
-/// the rest. A slider that does hear the release afterwards finds the
-/// hold ended, and starts no rest of its own.
+/// A slider ends its own hold at Slint's release of the left button; the
+/// window's hook (`side_buttons`), once Slint has had that release, ends
+/// only a hold whose slider is gone, as one under a sheet closed
+/// mid-drag is. Here no slider hears it: the hook ends the hold, and the
+/// drag is one step after the rest. Were the slider's release to come
+/// later all the same, it finds no hold and starts no rest of its own.
 #[test]
 fn the_window_s_release_ends_a_hold_its_slider_never_hears() {
     use slint::platform::{PointerEventButton, WindowEvent as SlintEvent};
@@ -1996,6 +1997,7 @@ fn the_window_s_release_ends_a_hold_its_slider_never_hears() {
         button: MouseButton::Left,
     };
     crate::panel::side_buttons::SideButtons::default().event(&app, &release);
+    wait(1);
     assert!(
         !app.global::<crate::SliderHold>().get_held(),
         "the window's release ended the hold"
@@ -2014,4 +2016,480 @@ fn the_window_s_release_ends_a_hold_its_slider_never_hears() {
     assert_eq!(released.get(), 0, "the slider released nothing again");
     rest();
     assert_eq!(states(), before + 1);
+}
+
+const CLARITY: &str = "DetailSection::clarity-slider";
+
+/// A develop slider of frame 0 under the pointer, and the worker's
+/// answers given by hand.
+struct Held {
+    app: App,
+    state: Rc<Shared>,
+    /// Where it was pressed.
+    at: (f32, f32),
+}
+
+impl Held {
+    /// The slider `id` pressed at its track's middle, frame 0's open
+    /// landed.
+    fn press(app: App, state: &Rc<Shared>, id: &str) -> Self {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let open = state.borrow().develop.generation;
+        answer(&app, open, false);
+        let at = crate::testing::track_middle(&app, id);
+        let position = slint::LogicalPosition::new(at.0, at.1);
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        assert!(app.global::<crate::SliderHold>().get_held());
+        Self {
+            app,
+            state: state.clone(),
+            at,
+        }
+    }
+
+    /// The pointer moved to `by` from the press.
+    fn to(&self, by: f32) {
+        let position = slint::LogicalPosition::new(self.at.0 + by, self.at.1);
+        self.app
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+    }
+
+    fn release(&self, by: f32) {
+        self.app
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                position: slint::LogicalPosition::new(self.at.0 + by, self.at.1),
+                button: slint::platform::PointerEventButton::Left,
+            });
+        assert!(!self.app.global::<crate::SliderHold>().get_held());
+    }
+
+    fn generation(&self) -> u64 {
+        self.state.borrow().develop.generation
+    }
+
+    /// The newest develop is of the panel's Clarity, with no move and no
+    /// rest still to come after it.
+    fn developing_the_panel(&self) {
+        let st = self.state.borrow();
+        assert_eq!(
+            st.develop.edit.detail.clarity,
+            self.app.get_detail_clarity()
+        );
+        assert_eq!(st.develop.live, Some((st.develop.generation, false)));
+        assert!(!st.develop.debounce.running());
+    }
+}
+
+/// The develop of `generation` landed, its settle to come or not.
+fn answer(app: &App, generation: u64, settles: bool) {
+    crate::panel::deliver::deliver(
+        app,
+        crate::worker::Outcome::Developed {
+            generation,
+            turn: 0,
+            kind: crate::finish::Source::SCENE,
+            image: crate::worker::Developed::Halves(std::sync::Arc::new(crate::worker::Halves {
+                width: 60,
+                height: 40,
+                pixels: Vec::new(),
+            })),
+            guide: std::sync::Arc::new(crate::finish::Guide::NONE),
+            planes: None,
+            white: crate::worker::WhiteBase::IDENTITY,
+            seconds: 0.1,
+            sharpen: None,
+            sources: Vec::new(),
+            learned: crate::worker::LearnedReport::Off,
+            fills: crate::worker::FillReport::default(),
+            settles,
+        },
+    );
+}
+
+fn wait(ms: u64) {
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+    slint::platform::update_timers_and_animations();
+}
+
+/// Clarity dragged: the first move develops at once, the moves during
+/// that develop ask nothing however long they go on or pause, and its
+/// answer, the first round's with the settle still to come, sends the
+/// newest of them alone. The settle's own answer, late, sends nothing.
+#[test]
+fn a_drag_develops_one_at_a_time_and_the_newest_move_next() {
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    let before = drag.generation();
+    drag.to(10.0);
+    let first = drag.generation();
+    assert_eq!(first, before + 1, "the first move at once");
+    drag.developing_the_panel();
+    for by in [20.0, 30.0, 40.0] {
+        drag.to(by);
+        wait(DEBOUNCE_MS + 50);
+        assert_eq!(drag.generation(), first, "one in flight: {by} waits");
+    }
+    answer(&drag.app, first, true);
+    assert_eq!(drag.generation(), first + 1, "the newest, and one alone");
+    drag.developing_the_panel();
+    answer(&drag.app, first, false);
+    assert_eq!(drag.generation(), first + 1, "the settle given way to");
+    drag.developing_the_panel();
+
+    // Nothing moved meanwhile: nothing is sent, and the next move is at
+    // once again.
+    answer(&drag.app, first + 1, true);
+    assert_eq!(state.borrow().develop.live, None);
+    assert_eq!(drag.generation(), first + 1);
+    drag.to(50.0);
+    assert_eq!(drag.generation(), first + 2);
+    drag.developing_the_panel();
+}
+
+/// Let go over a develop of an older value: the last value is sent at
+/// once. The older develop gives way and answers nothing, or its answer
+/// was on its way already: either way the one waited on is the last
+/// value's, and once that lands the next drag develops as it moves.
+#[test]
+fn a_release_sends_the_last_value_over_the_develop_in_flight() {
+    for stale_lands in [false, true] {
+        let (app, state, _worker, _) = held_setup(1);
+        let drag = Held::press(app, &state, CLARITY);
+        drag.to(10.0);
+        let stale = drag.generation();
+        drag.to(40.0);
+        drag.release(40.0);
+        let last = drag.generation();
+        assert_eq!(last, stale + 1, "at the release, not its answer");
+        drag.developing_the_panel();
+        if stale_lands {
+            answer(&drag.app, stale, true);
+            drag.developing_the_panel();
+        }
+        answer(&drag.app, last, true);
+        assert_eq!(state.borrow().develop.live, None, "answered");
+        wait(DEBOUNCE_MS + 50);
+        assert_eq!(drag.generation(), last, "and nothing after it");
+
+        // Pressed off the handle, which jumps there: a move.
+        let again = Held::press(drag.app, &state, CLARITY);
+        assert_eq!(again.generation(), last + 1, "the next drag is live");
+        again.developing_the_panel();
+    }
+}
+
+/// Let go where the develop in flight already is: nothing more is sent.
+#[test]
+fn a_release_with_nothing_newer_sends_nothing() {
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    drag.to(10.0);
+    let sent = drag.generation();
+    drag.release(10.0);
+    wait(DEBOUNCE_MS + 50);
+    assert_eq!(drag.generation(), sent);
+    drag.developing_the_panel();
+}
+
+/// A develop that failed is answered as one that landed is: the move
+/// that waited on it goes next.
+#[test]
+fn a_failed_develop_lets_the_next_move_go() {
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    let fail = |generation| {
+        crate::panel::deliver::deliver(
+            &drag.app,
+            crate::worker::Outcome::Failed {
+                generation,
+                message: "a test's".into(),
+            },
+        );
+    };
+    drag.to(10.0);
+    let first = drag.generation();
+    drag.to(20.0);
+    fail(first);
+    assert_eq!(drag.generation(), first + 1);
+    drag.developing_the_panel();
+    fail(first + 1);
+    assert_eq!(state.borrow().develop.live, None);
+    drag.to(30.0);
+    assert_eq!(drag.generation(), first + 2);
+}
+
+/// The generation moved on by something else mid-drag (a frame opened
+/// again, an undo, the Original): the develop in flight never answers,
+/// and the next move is not held up by it.
+#[test]
+fn a_develop_overtaken_holds_no_move_up() {
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    drag.to(10.0);
+    drag.to(20.0);
+    state.borrow_mut().develop.generation += 1;
+    let overtaken = drag.generation();
+    drag.to(30.0);
+    assert_eq!(drag.generation(), overtaken + 1);
+    drag.developing_the_panel();
+}
+
+/// Clarity gone mid-drag with its tab, a move still waiting: no release
+/// is heard, and the answer of the develop in flight sends it.
+#[test]
+fn a_slider_gone_mid_drag_has_its_last_value_developed() {
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    drag.to(10.0);
+    let first = drag.generation();
+    drag.to(40.0);
+    drag.app.set_panel_tab("Crop".into());
+    drag.app.invoke_tab_changed("Crop".into());
+    assert!(!drag.app.global::<crate::SliderHold>().get_held());
+    assert_eq!(drag.generation(), first);
+    answer(&drag.app, first, true);
+    assert_eq!(drag.generation(), first + 1);
+    drag.developing_the_panel();
+}
+
+/// A drag of Clarity with a develop landed at each move and a pause past
+/// the save's rest is one step of the history, where it was let go.
+#[test]
+fn a_drag_developed_as_it_moves_is_one_step() {
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let drag = Held::press(app, &state, CLARITY);
+    let (before, pressed) = (states(), drag.generation());
+    for by in [10.0, 20.0, 30.0] {
+        drag.to(by);
+        answer(&drag.app, drag.generation(), false);
+        rest();
+        assert_eq!(states(), before, "nothing kept while held");
+    }
+    assert_eq!(drag.generation(), pressed + 3, "a develop a move");
+    drag.to(40.0);
+    drag.release(40.0);
+    assert_eq!(states(), before, "nor at the release itself");
+    rest();
+    assert_eq!(states(), before + 1, "the drag's one step");
+    let kept = state.borrow().sidecars[0].current().detail.clarity;
+    assert_eq!(kept, drag.app.get_detail_clarity());
+}
+
+/// Which frame of a drag shows its moves first, for the log's times
+/// (`drag`): Clarity's the develop sent after the move, so not the one
+/// in flight as it was made, nor that one's settle; one past the track's
+/// end none; Temperature's the next.
+#[test]
+fn a_move_is_timed_to_the_frame_that_shows_it() {
+    use crate::panel::drag::shows_by_test as shows;
+
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    let before = drag.generation();
+    // What a test before this one left waiting on the thread.
+    shows(u64::MAX);
+    drag.to(10.0);
+    assert!(!shows(before), "the picture before the drag");
+    drag.to(20.0);
+    assert!(shows(before + 1), "the first move, on its develop");
+    answer(&drag.app, before + 1, true);
+    assert!(!shows(before + 1), "its settle shows no move");
+    drag.to(2000.0);
+    assert!(shows(before + 2), "the move made during the first");
+    drag.release(2000.0);
+    assert!(shows(before + 3), "the last, sent at the release");
+    answer(&drag.app, before + 3, false);
+
+    let end = Held::press(drag.app, &state, CLARITY);
+    end.to(2000.0);
+    answer(&end.app, end.generation(), false);
+    answer(&end.app, end.generation(), false);
+    assert!(shows(end.generation()));
+    end.to(2010.0);
+    assert!(!shows(u64::MAX), "past the track's end, nothing to show");
+    end.release(2010.0);
+
+    let (app, state, _worker, _) = held_setup(1);
+    let white = Held::press(app, &state, "WhiteBalanceSection::temperature-slider");
+    shows(u64::MAX);
+    let on_screen = white.generation();
+    white.to(10.0);
+    assert!(shows(on_screen), "the viewport's own, on the next frame");
+}
+
+/// A drag of half a minute, each develop landed within a second of its
+/// ask and the next sent at once, so the window is busy at every look:
+/// the watch on a develop slow to land (`develop_wait`) says nothing.
+/// The last one, which never lands, is said once, ten seconds on.
+#[test]
+fn a_long_drag_is_not_a_develop_slow_to_land() {
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    let t0 = std::time::Instant::now();
+    let said = |s: u64| {
+        let now = t0 + std::time::Duration::from_secs(s);
+        crate::panel::develop_wait::tick(&state.borrow(), &drag.app, now)
+    };
+    drag.to(10.0);
+    for s in 0..30 {
+        let sent = drag.generation();
+        drag.to(if s % 2 == 0 { 20.0 } else { 10.0 });
+        answer(&drag.app, sent, true);
+        assert_eq!(drag.generation(), sent + 1, "the next at once");
+        assert!(drag.app.get_busy());
+        assert!(!said(s), "{s} s into the drag, its develops landing");
+    }
+    // The last was sent, and first looked at, at 29 s.
+    assert!(!said(38), "waited for 9 s");
+    assert!(said(39), "waited for 10 s");
+    assert!(!said(60), "once");
+}
+
+/// Clarity stepped once a second (a key, the wheel) with nothing
+/// landing: each step asks a develop of its own, and the worker stuck
+/// under them is still said, ten seconds after the first ask; a
+/// landing then starts the wait again.
+#[test]
+fn steady_steps_with_nothing_landing_are_said() {
+    let (app, state, _worker, _) = held_setup(1);
+    let t0 = std::time::Instant::now();
+    let said = |s: u64| {
+        let now = t0 + std::time::Duration::from_secs(s);
+        crate::panel::develop_wait::tick(&state.borrow(), &app, now)
+    };
+    let step = |s: u64| {
+        let before = state.borrow().develop.generation;
+        app.set_detail_clarity(0.01 * (s + 1) as f32);
+        app.invoke_develop_changed();
+        wait(DEBOUNCE_MS + 50);
+        assert!(
+            state.borrow().develop.generation > before,
+            "{s} s: a develop asked"
+        );
+        assert!(app.get_busy());
+    };
+    for s in 0..10 {
+        step(s);
+        assert!(!said(s), "{s} s of asks");
+    }
+    step(10);
+    assert!(said(10), "ten seconds after the first ask, nothing landed");
+    assert!(!said(11), "once");
+    // A landing, the next ask already on its way: a wait of its own.
+    let asked = state.borrow().develop.generation;
+    answer(&app, asked, false);
+    step(12);
+    assert!(!said(12));
+    assert!(!said(21), "9 s after the landing");
+    assert!(said(22), "10 s after it");
+}
+
+/// What still waits for the rest: Temperature, which the viewport draws
+/// as it moves, held or not, and a step of Clarity's with no hold (a
+/// key, the wheel, a typed number).
+#[test]
+fn a_white_balance_drag_and_a_step_wait_for_the_rest() {
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, "WhiteBalanceSection::temperature-slider");
+    let before = drag.generation();
+    drag.to(10.0);
+    drag.to(20.0);
+    assert_eq!(drag.generation(), before, "nothing as it moves");
+    wait(DEBOUNCE_MS + 50);
+    assert_eq!(drag.generation(), before + 1, "one at the rest");
+    answer(&drag.app, before + 1, false);
+    drag.release(20.0);
+
+    drag.app.set_detail_clarity(0.3);
+    drag.app.invoke_develop_changed();
+    assert_eq!(drag.generation(), before + 1, "a step waits");
+    wait(DEBOUNCE_MS + 50);
+    assert_eq!(drag.generation(), before + 2);
+}
+
+/// The order a release comes in from the window: its own hearing of it
+/// first (`side_buttons`), then the last move, which Slint kept back
+/// until another event came, and the slider's release last. The last
+/// move is the drag's: developed at the release, not after a rest.
+#[test]
+fn the_move_kept_back_to_the_release_is_developed_with_it() {
+    use slint::winit_030::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let drag = Held::press(app, &state, CLARITY);
+    let before = states();
+    drag.to(10.0);
+    let first = drag.generation();
+    drag.to(20.0);
+    crate::panel::side_buttons::SideButtons::default().event(
+        &drag.app,
+        &WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        },
+    );
+    drag.to(40.0);
+    drag.release(40.0);
+    assert_eq!(drag.generation(), first + 1, "one, of the last move");
+    drag.developing_the_panel();
+    wait(DEBOUNCE_MS + 50);
+    assert_eq!(drag.generation(), first + 1, "and none after a rest");
+    rest();
+    assert_eq!(states(), before + 1, "the drag's one step");
+}
+
+/// A held move that changes nothing (the pointer past the track's end,
+/// or let go where its last move was) develops nothing, then or later.
+#[test]
+fn a_held_move_that_changes_nothing_develops_nothing() {
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    drag.to(2000.0);
+    assert_eq!(drag.app.get_detail_clarity(), 1.0, "past the end");
+    let sent = drag.generation();
+    answer(&drag.app, sent, false);
+    drag.to(2010.0);
+    drag.release(2010.0);
+    wait(DEBOUNCE_MS + 50);
+    assert_eq!(drag.generation(), sent);
+}
+
+/// A hold whose slider never hears its release ends at the window's next
+/// event if that comes first, so a press straight after the release
+/// takes a hold of its own that nothing left over ends.
+#[test]
+fn a_hold_let_go_ends_before_the_next_press() {
+    use slint::winit_030::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+    let (app, _state, _worker, _) = held_setup(1);
+    let hold = app.global::<crate::SliderHold>();
+    let mut hook = crate::panel::side_buttons::SideButtons::default();
+    let mut left = |state| {
+        hook.event(
+            &app,
+            &WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state,
+                button: MouseButton::Left,
+            },
+        )
+    };
+    hold.set_held(true);
+    left(ElementState::Released);
+    assert!(hold.get_held(), "not ahead of Slint");
+    left(ElementState::Pressed);
+    assert!(!hold.get_held(), "before the press goes on");
+    hold.set_held(true);
+    wait(1);
+    assert!(hold.get_held(), "the new one stands");
 }

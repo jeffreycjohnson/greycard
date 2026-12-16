@@ -30,17 +30,27 @@ impl Ai {
         let Some(((engine, lesser), stored, data)) = read else {
             return false;
         };
+        let hidden = self.hidden_key(window, size);
+        let made = (patch.clone(), window, hidden, stored, engine, lesser, data);
+        // LaMa's fill of a removal past the remove's old size cap: the
+        // remove makes it where it can hold it here, and its fill takes
+        // the slot; LaMa's is shown meanwhile ([`Ai::stand_in`]), and
+        // served if the card is short of the remove when asked.
+        if engine == Engine::Lama && self.remove_runs_here(patch, window) {
+            tracing::info!(
+                "fill {}: the fill cache's was LaMa's, made past the remove's old size cap; the remove makes it now",
+                patch.name()
+            );
+            self.superseded.insert((patch.id, patch.seed), made);
+            return false;
+        }
         tracing::info!(
             "fill {}: read from the fill cache, {}x{} made by {engine:?}",
             patch.name(),
             region.width,
             region.height
         );
-        let hidden = self.hidden_key(window, size);
-        self.fills.insert(
-            (patch.id, patch.seed),
-            (patch.clone(), window, hidden, stored, engine, lesser, data),
-        );
+        self.fills.insert((patch.id, patch.seed), made);
         true
     }
 
@@ -132,6 +142,9 @@ impl Ai {
             );
         }
         let hidden = self.hidden_key(window, size);
+        // LaMa's kept from before the remove took the window has served
+        // its turn once another fill takes the slot.
+        self.superseded.remove(&(patch.id, patch.seed));
         self.fills.insert(
             (patch.id, patch.seed),
             (

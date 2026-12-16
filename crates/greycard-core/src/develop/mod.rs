@@ -2902,6 +2902,137 @@ pub(crate) mod tests {
         );
     }
 
+    /// A pattern by its letters, `width` across.
+    fn letters(width: usize, rows: &str) -> CfaPattern {
+        let colors: Vec<CfaColor> = rows
+            .chars()
+            .map(|c| match c {
+                'R' => CfaColor::Red,
+                'G' => CfaColor::Green,
+                'B' => CfaColor::Blue,
+                _ => CfaColor::Other(3),
+            })
+            .collect();
+        CfaPattern::new(width, colors.len() / width, colors).unwrap()
+    }
+
+    /// Bilinear on a flat field of `pattern`, `width` by `height`, at
+    /// every phase: whether every pixel came out the field's color
+    /// (none of it the 0 the fill writes for a color it cannot find).
+    fn bilinear_fills_flat(pattern: &CfaPattern, width: usize, height: usize) -> bool {
+        let want = [0.5f32, 1.0, 0.25];
+        (0..pattern.height).all(|dy| {
+            (0..pattern.width).all(|dx| {
+                let p = pattern.shifted(dx, dy);
+                let samples: Vec<f32> = (0..height)
+                    .flat_map(|y| (0..width).map(move |x| (y, x)))
+                    .map(|(y, x)| want[p.color_at(y, x).rgb_index().unwrap()])
+                    .collect();
+                demosaic_bilinear(&samples, width, height, &p)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .all(|px| (0..3).all(|c| close(px[c], want[c])))
+            })
+        })
+    }
+
+    /// Another RGB pattern is taken only where bilinear gives every
+    /// site every color, at every phase and up to a frame's corner:
+    /// every 3x3 window of it holds all three. One with a color past
+    /// the fill's 5x5 reach, or one past it only at a frame's edge,
+    /// is refused at the door in the words a mosaic of no kind gets.
+    #[test]
+    fn another_rgb_pattern_is_taken_only_where_bilinear_fills_it() {
+        // Taken: the Super CCD 4x2, the smallest stripes, a 3x3, and a
+        // 16x16 repeat of the 4x2, at every phase and down to frames of
+        // three sites a side.
+        let big = {
+            let small = super_ccd_pattern();
+            let colors = (0..16)
+                .flat_map(|y| (0..16).map(move |x| (y, x)))
+                .map(|(y, x)| small.color_at(y, x))
+                .collect();
+            CfaPattern::new(16, 16, colors).unwrap()
+        };
+        for pattern in [
+            super_ccd_pattern(),
+            letters(3, "RGB"),
+            letters(1, "RGB"),
+            letters(3, "GRGBGBGRG"),
+            big,
+        ] {
+            assert_eq!(pattern.mosaic(), Mosaic::OtherRgb, "{pattern}");
+            assert!(demosaics(&pattern), "{pattern}");
+            for (w, h) in [(3, 3), (7, 5), (17, 18)] {
+                assert!(bilinear_fills_flat(&pattern, w, h), "{pattern} {w}x{h}");
+            }
+        }
+        // Refused: blue and red past the 5x5 of the sites between them;
+        // a 4x1 RGBG, red within two sites of each but not inside a
+        // frame that starts on its second column, which bilinear would
+        // leave black there; a 16x16 with one blue; and patterns too
+        // small to hold the three colors.
+        let one_blue = {
+            let mut colors = vec![CfaColor::Green; 256];
+            colors[0] = CfaColor::Blue;
+            colors[1] = CfaColor::Red;
+            CfaPattern::new(16, 16, colors).unwrap()
+        };
+        let stripes = letters(4, "RGBG");
+        assert!(!bilinear_fills_flat(&stripes, 8, 4));
+        for pattern in [
+            letters(8, "RGBGGGGG"),
+            stripes,
+            letters(6, "RGBGGG"),
+            one_blue,
+            letters(2, "RG"),
+            letters(1, "G"),
+        ] {
+            assert_eq!(pattern.mosaic(), Mosaic::Other, "{pattern}");
+            let mut frame = super_ccd_frame(16, 8);
+            frame.layout = SensorLayout::Cfa(pattern.clone());
+            let refused = develop(&frame, &DevelopSettings::default())
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                refused,
+                format!(
+                    "unsupported: this build does not develop a {pattern} mosaic; \
+                     it demosaics 2x2 Bayer and 6x6 X-Trans"
+                )
+            );
+        }
+    }
+
+    /// Staggered photosites (a DNG's `CFALayout` other than 1) are no
+    /// mosaic of ours, whatever their colors: the 4x2 and a Bayer
+    /// pattern both refused at the door as a mosaic of no kind, never
+    /// developed as if they sat on a square grid. A crop keeps the
+    /// stagger.
+    #[test]
+    fn a_staggered_mosaic_is_refused() {
+        let staggered = super_ccd_pattern().with_stagger(true);
+        assert_eq!(staggered.mosaic(), Mosaic::Other);
+        assert_eq!(staggered.shifted(1, 1).mosaic(), Mosaic::Other);
+        assert!(!demosaics(&staggered));
+        assert!(DemosaicMethod::for_pattern(&staggered).is_empty());
+        let bayer = CfaPattern::rggb().with_stagger(true);
+        assert!(!rcd::is_bayer(&bayer));
+        assert_eq!(bayer.mosaic(), Mosaic::Other);
+        for pattern in [staggered, bayer] {
+            let mut frame = super_ccd_frame(16, 8);
+            frame.layout = SensorLayout::Cfa(pattern.clone());
+            let refused = develop(&frame, &DevelopSettings::default())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.starts_with("unsupported: this build does not develop a "),
+                "{refused}"
+            );
+        }
+    }
+
     /// An X-Trans frame, cropped off its pattern's phase, under the
     /// default settings and every method.
     pub(crate) fn xtrans_frame() -> RawFrame {

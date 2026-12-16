@@ -931,7 +931,7 @@ mod tests {
     }
 
     /// The fields are where a hand looks for them in each view: on
-    /// Develop's Info tab, under CULLING in Cull, and in the Info
+    /// Develop's Info tab, in the Loupe's right panel, and in the Info
     /// sidebar beside the grid, which covers the panel.
     #[test]
     fn the_fields_are_on_the_info_tab_in_culling_and_beside_the_grid() {
@@ -946,10 +946,12 @@ mod tests {
         assert_eq!(testing::count_id(&app, "MetaSection::title-field"), 1);
         crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
         assert_eq!(app.get_panel_tab(), "Cull");
+        // The Loupe's panel is Library's, open the first time.
+        testing::settle(&app);
+        assert!(!app.get_right_hidden());
         testing::by_id(&app, "MetaSection::keyword-field");
         assert_eq!(testing::count_id(&app, "MetaSection::keyword-field"), 1);
-        // Info beside the grid, which starts closed.
-        app.set_library_right_away(false);
+        // Info beside the grid, open as the Loupe left it.
         app.set_grid_open(true);
         testing::settle(&app);
         // The panel's own are under the grid, and Library's right sidebar has the second.

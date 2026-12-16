@@ -2600,3 +2600,89 @@ fn a_flip_back_keeps_a_step_an_export_waiting_on_its_folder_holds() {
     assert!(lens_on(&state));
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// Issue 634: the open frame, its develop at the default edit, then a
+/// move of `change` recorded and developed; with `raw` a decoded frame
+/// behind it, so the engine's own test decides, and without one the
+/// window's. Undoing the move asks for a develop, and so does redoing
+/// it.
+fn undo_and_redo_develop(change: impl Fn(&mut Edit), raw: bool) {
+    use greycard_core::color::profile_from_frame;
+    let app = crate::testing::window(1);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    if raw {
+        let frame = crate::panel::viewport::tests::daylight_frame();
+        let profile = profile_from_frame(&frame).unwrap();
+        state.borrow_mut().develop.frame = Some((Arc::new(frame), Box::new(profile)));
+    }
+    {
+        let mut st = state.borrow_mut();
+        let mut edit = st.develop.edit.clone();
+        change(&mut edit);
+        st.line_mut(0).expect("the open frame's line").record(edit);
+        take_current_settled(&mut st, &app, &worker);
+    }
+    let generation = || state.borrow().develop.generation;
+    let before = generation();
+    app.invoke_undo_edit();
+    assert_eq!(generation(), before + 1, "the undo develops");
+    app.invoke_redo_edit();
+    assert_eq!(generation(), before + 2, "the redo develops");
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
+fn bloom(e: &mut Edit) {
+    e.effects.bloom.enabled = true;
+    e.effects.bloom.amount = 0.5;
+}
+
+fn lens_blur(e: &mut Edit) {
+    e.lens_blur.enabled = true;
+    e.lens_blur.amount = 0.5;
+}
+
+fn film(e: &mut Edit) {
+    e.film.enabled = true;
+    e.film.negative = "kodak_portra_400".into();
+    e.film.paper = "kodak_portra_endura".into();
+}
+
+#[test]
+fn undoing_a_bloom_develops() {
+    undo_and_redo_develop(bloom, false);
+    undo_and_redo_develop(bloom, true);
+}
+
+#[test]
+fn undoing_a_lens_blur_develops() {
+    undo_and_redo_develop(lens_blur, false);
+    undo_and_redo_develop(lens_blur, true);
+}
+
+/// The window's test only: on a raw the engine's list decides, and
+/// whether the film is in it turns on the process's film data, which
+/// other tests set (`stages`' own tests read the film's lists).
+#[test]
+fn undoing_a_film_develops() {
+    undo_and_redo_develop(film, false);
+}
+
+/// The window's own test, where it has no frame: a Bloom's threshold
+/// reads the Exposure, so an Exposure move under one develops; with
+/// no effect and no film it stays the finish's.
+#[test]
+fn the_exposure_develops_only_under_an_effect_or_the_film() {
+    let moved = |e: &Edit| {
+        let mut m = e.clone();
+        m.light.exposure = 1.0;
+        m
+    };
+    let plain = Edit::default();
+    assert!(same_develop(&plain, &moved(&plain)));
+    for change in [bloom, film] {
+        let mut e = Edit::default();
+        change(&mut e);
+        assert!(!same_develop(&e, &moved(&e)));
+    }
+}

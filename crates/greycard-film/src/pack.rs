@@ -464,7 +464,8 @@ pub fn pack_id(hashes: &BTreeMap<String, String>) -> String {
     hex(&h.finalize())[..16].to_string()
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+/// Bytes' SHA-256 in lower-case hex, as an entry pins a file.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 

@@ -632,7 +632,13 @@ fn camera_style_agrees_with_exiv2() {
         let maker = Maker::from_make(&make);
         // The makers whose raws the reader declines: any but those it
         // reads, and a Ricoh that is not a GR (a Pentax body).
+        // A Canon CRW too: exiv2 reads its Make from the CIFF heap, but
+        // the reader reads no CIFF and answers none for it.
+        let crw = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("crw"));
         let declined = maker == Maker::Other
+            || crw
             || (maker == Maker::Ricoh && !body.to_ascii_uppercase().starts_with("RICOH GR"));
         let mut c = Check {
             tally: &mut tally,

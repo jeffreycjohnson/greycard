@@ -118,6 +118,8 @@ pub(crate) enum Shown {
     /// The Effects tab: the vignette, the grain, the three glows, and
     /// the lens blur.
     Effects,
+    /// The Film tab: the film simulation, where its data is.
+    Film,
     /// The masks panel's People menu, open over the chosen mask.
     Parts,
     /// The masks panel's Landscape button pressed on the chosen mask:
@@ -241,8 +243,9 @@ impl Shown {
             "guide" => Ok(Self::Guide),
             "retouch" => Ok(Self::Retouch),
             "effects" => Ok(Self::Effects),
+            "film" => Ok(Self::Film),
             _ => Err(format!(
-                "want crop, level, guide, retouch, or effects, not {name}"
+                "want crop, level, guide, retouch, effects, or film, not {name}"
             )),
         }
     }
@@ -424,6 +427,7 @@ impl Shown {
             }
             Self::Retouch => app.set_panel_tab("Retouch".into()),
             Self::Effects => app.set_panel_tab("Effects".into()),
+            Self::Film => app.set_panel_tab("Film".into()),
             Self::Parts => {
                 app.set_panel_tab("Masks".into());
                 app.set_parts_menu_shown(true);

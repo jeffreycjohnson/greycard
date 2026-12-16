@@ -43,6 +43,9 @@ pub enum Error {
     /// its place.
     #[error("models folder {}: not found", .0.display())]
     NotFound(PathBuf),
+    /// The fetch was stopped by its caller ([`crate::whole::fetch`]).
+    #[error("stopped")]
+    Stopped,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -891,17 +894,35 @@ const BACKOFF: std::time::Duration = if cfg!(test) {
 /// Redirects are not followed here but by [`get`], since ureq reads a
 /// redirect's body to its end, uncounted and unbounded.
 fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
-        ureq::Agent::config_builder()
-            .timeout_connect(Some(std::time::Duration::from_secs(30)))
-            .timeout_per_read(Some(std::time::Duration::from_secs(60)))
-            .accept_encoding(ureq::config::AutoHeaderValue::None)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .build()
-            .into()
-    });
+    static AGENT: std::sync::LazyLock<ureq::Agent> =
+        std::sync::LazyLock::new(|| build_agent(std::time::Duration::from_secs(60)));
     &AGENT
+}
+
+/// [`agent`] for a fetch its caller may stop ([`fetch_stoppable`]):
+/// a read waits ten seconds at most, not a minute, so a stop is heard
+/// within that even while the host is silent. A read that times out is
+/// a stall like any other, retried from where the part ends. The models'
+/// fetches keep [`agent`].
+fn stoppable_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::LazyLock<ureq::Agent> =
+        std::sync::LazyLock::new(|| build_agent(std::time::Duration::from_secs(10)));
+    &AGENT
+}
+
+/// How long a stoppable fetch goes without looking at its stop, while
+/// it waits to try again.
+const STOP_SLICE: std::time::Duration = std::time::Duration::from_millis(200);
+
+fn build_agent(per_read: std::time::Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(30)))
+        .timeout_per_read(Some(per_read))
+        .accept_encoding(ureq::config::AutoHeaderValue::None)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .build()
+        .into()
 }
 
 /// What one fetch of one file may spend, across all its attempts,
@@ -934,6 +955,10 @@ struct Budget {
     max_requests: u64,
     max_bytes: u64,
     reread: u64,
+    /// Set by the caller to stop the fetch: looked at before each
+    /// request and after each read of a body, so a stop takes effect
+    /// within a read.
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Budget {
@@ -947,11 +972,23 @@ impl Budget {
                 * (u64::from(TRIES) * (max_bytes / STEP + 1) + 1),
             max_bytes,
             reread: 0,
+            stop: None,
+        }
+    }
+
+    /// The fetch stopped by its caller.
+    fn stopped(&self) -> std::result::Result<(), Failed> {
+        match &self.stop {
+            Some(stop) if stop.load(std::sync::atomic::Ordering::Relaxed) => {
+                Err(Error::Stopped.into())
+            }
+            _ => Ok(()),
         }
     }
 
     /// Count a request about to be sent.
     fn request(&mut self, file: &File) -> std::result::Result<(), Failed> {
+        self.stopped()?;
         self.requests += 1;
         if self.requests > self.max_requests {
             return Err(http(
@@ -965,6 +1002,7 @@ impl Budget {
 
     /// Count `n` bytes of body received.
     fn body(&mut self, file: &File, n: u64) -> std::result::Result<(), Failed> {
+        self.stopped()?;
         self.bytes += n;
         if self.bytes > self.max_bytes {
             return Err(http(
@@ -995,6 +1033,19 @@ impl Budget {
 /// ([`Store::hold`]).
 fn fetch_to(file: &File, part: &Path, progress: &mut impl FnMut(Progress)) -> Result<()> {
     fetch_counted(file, part, progress).0
+}
+
+/// [`fetch_to`], stopped when `stop` is set: before its next request
+/// or after its next read, with [`Error::Stopped`] and the part kept.
+pub(crate) fn fetch_stoppable(
+    file: &File,
+    part: &Path,
+    progress: &mut impl FnMut(Progress),
+    stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<()> {
+    let mut budget = Budget::new(file);
+    budget.stop = Some(stop.clone());
+    fetch_within(file, part, progress, &mut budget)
 }
 
 /// [`fetch_to`], answering what it spent as well.
@@ -1116,7 +1167,18 @@ fn fetch_within(
             failed.error,
             file.bytes
         );
-        std::thread::sleep(wait);
+        // In slices, so a stop is heard within one.
+        let until = std::time::Instant::now() + wait;
+        loop {
+            if let Err(stopped) = budget.stopped() {
+                return Err(stopped.error);
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(STOP_SLICE));
+        }
     }
 }
 
@@ -1343,7 +1405,12 @@ fn get(
     let mut url = file.url.to_string();
     for hop in 0..=HOPS {
         budget.request(file)?;
-        let mut request = agent().get(&url);
+        let agent = if budget.stop.is_some() {
+            stoppable_agent()
+        } else {
+            agent()
+        };
+        let mut request = agent.get(&url);
         if kept > 0 {
             request = request.header("Range", format!("bytes={kept}-"));
         }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::test_support::patch_at;
+use crate::ai::test_support::{GIB, patch_at};
 
 /// A fill of one stroke keeps the slot and the print it had before
 /// a Fill could have more (version 9): its kept picture is found
@@ -982,4 +982,147 @@ fn the_print_by_rows_of_blocks_is_the_plain_ones() {
             );
         }
     }
+}
+
+/// A wide stroke across a 5200 x 1200 frame, its window past four
+/// times the remove's side, and the frame.
+fn past_four_case() -> (WorkingImage, Patch) {
+    let patch = Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points: vec![[0.03, 0.1], [0.97, 0.1]],
+        radius: 0.05,
+        remove: true,
+        ..Default::default()
+    };
+    (WorkingImage::new(5200, 1200), patch)
+}
+
+/// An engine on disk whose fills are a test's, on WebGPU, with LaMa's
+/// fill of `patch` kept from before the remove took its window when
+/// `kept`: what it kept.
+fn past_four_ai(
+    name: &str,
+    image: &WorkingImage,
+    patch: &Patch,
+    kept: bool,
+) -> (Ai, Option<FillData>) {
+    let dir = crate::testing::scratch_dir(name);
+    let mut ai = Ai::for_test_on_disk(Store::at(dir.join("models")));
+    ai.providers = vec![Provider::WebGpu, Provider::Cpu];
+    // No model in the store: a test's fills stand in for both.
+    ai.fill_by_test = Some(0.5);
+    ai.unet_held_by_test = Some(false);
+    ai.forget(Some(PathBuf::from("open.CR3")));
+    let region = patch.region(image.width, image.height).unwrap();
+    let (window, _) = ai.window_of(patch, &region, image);
+    assert!(window.width > 4096, "{window:?}");
+    let kept = kept.then(|| {
+        let made = vec![0.3; region.width * region.height * 3];
+        ai.keep_fill(patch, &region, image, window, (Engine::Lama, false), made)
+    });
+    ai.forget(Some(PathBuf::from("open.CR3")));
+    (ai, kept)
+}
+
+/// The reviewer's probes: a removal past four times the remove's side,
+/// LaMa's fill of it kept from before, on a machine whose remove cannot
+/// make it: a 6 GiB card, which never holds it; an 8 GiB card with
+/// 6.5 GiB free, short of it when asked; an adapter without 16-bit
+/// floats in its shaders. LaMa's fill is kept and served, no error,
+/// nothing refused or said short, and it is said to be LaMa's. With no
+/// fill kept, LaMa makes it.
+#[test]
+fn a_removal_past_four_times_the_remove_cannot_make_here_stays_lama_s() {
+    let (image, patch) = past_four_case();
+    let region = patch.region(image.width, image.height).unwrap();
+    let six = |ai: &mut Ai| {
+        ai.card_by_test = Some(Some(6 * GIB));
+        ai.free_memory_by_test = Some(55 * GIB / 10);
+    };
+    let eight_short = |ai: &mut Ai| {
+        ai.card_by_test = Some(Some(8 * GIB));
+        ai.free_memory_by_test = Some(65 * GIB / 10);
+    };
+    let no_f16 = |ai: &mut Ai| ai.f16_by_test = Some(false);
+    type Set<'a> = &'a dyn Fn(&mut Ai);
+    let cases: [(&str, Set); 3] = [
+        ("six", &six),
+        ("eight-short", &eight_short),
+        ("no-f16", &no_f16),
+    ];
+    for (name, set) in cases {
+        let (mut ai, kept) = past_four_ai(&format!("past-four-{name}"), &image, &patch, true);
+        set(&mut ai);
+        let kept = kept.unwrap();
+        match ai.fill(&patch, &region, &image) {
+            Ok((data, engine)) => {
+                assert_eq!(engine, Engine::Lama, "{name}");
+                assert_eq!(data, kept, "{name}: the fill kept");
+            }
+            Err(e) => panic!("{name}: {e:?}"),
+        }
+        assert!(ai.refused.is_empty() && !ai.take_fill_short(), "{name}");
+        assert!(ai.short_figures.is_none(), "{name}");
+        assert!(ai.removal_made_by_lama(&patch, &region, &image), "{name}");
+        // Served again, nothing made again.
+        assert!(ai.fill_kept(&patch, &region, &image), "{name}");
+        assert!(ai.rooms_by_test.len() <= 1, "{name}");
+
+        let (mut ai, _) = past_four_ai(&format!("past-four-{name}-new"), &image, &patch, false);
+        set(&mut ai);
+        match ai.fill(&patch, &region, &image) {
+            Ok((data, engine)) => {
+                assert_eq!(engine, Engine::Lama, "{name}");
+                assert!(
+                    data.iter().all(|v| f32::from(*v) == 0.5),
+                    "{name}: LaMa's made"
+                );
+            }
+            Err(e) => panic!("{name}: {e:?}"),
+        }
+        assert!(ai.refused.is_empty() && !ai.take_fill_short(), "{name}");
+    }
+}
+
+/// LaMa's fill of a removal made under the remove's old size cap, its
+/// window past four times the remove's side, is made again where the
+/// remove may hold it here, and shown while it is; kept where it cannot
+/// run (no WebGPU), and kept for a thin stroke there, which is still
+/// LaMa's.
+#[test]
+fn a_lama_fill_past_the_old_cap_is_made_again_by_the_remove() {
+    let (image, wide) = past_four_case();
+    let (mut ai, kept) = past_four_ai("fill-past-cap", &image, &wide, true);
+    let thin = Patch {
+        id: 2,
+        radius: 0.002,
+        ..wide.clone()
+    };
+    {
+        let region = thin.region(image.width, image.height).unwrap();
+        let (window, _) = ai.window_of(&thin, &region, &image);
+        let made = vec![0.3; region.width * region.height * 3];
+        ai.keep_fill(&thin, &region, &image, window, (Engine::Lama, false), made);
+    }
+    let file = PathBuf::from("open.CR3");
+    let kept_now = |ai: &mut Ai, patch: &Patch| {
+        ai.forget(Some(file.clone()));
+        let region = patch.region(image.width, image.height).unwrap();
+        ai.fill_kept(patch, &region, &image)
+    };
+    assert!(!kept_now(&mut ai, &wide), "the remove makes it now");
+    let region = wide.region(image.width, image.height).unwrap();
+    assert_eq!(
+        ai.stand_in(&wide, &region, &image),
+        kept,
+        "LaMa's shown meanwhile"
+    );
+    // The remove's fill made and kept: LaMa's is let go.
+    ai.fill(&wide, &region, &image).expect("the remove's");
+    assert!(ai.superseded.is_empty(), "LaMa's let go");
+    assert!(ai.stand_in(&wide, &region, &image).is_none());
+    assert!(kept_now(&mut ai, &thin), "still LaMa's");
+    ai.providers = vec![Provider::Cpu];
+    assert!(kept_now(&mut ai, &wide), "no remove here: LaMa's kept");
 }

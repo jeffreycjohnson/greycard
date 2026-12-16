@@ -553,11 +553,10 @@ impl crate::walk::Models for WorkerModels<'_> {
         let started = Instant::now();
         let (deliver, generation, (of, made)) = (self.deliver, self.generation, self.ahead);
         let budget = self.budget;
-        // A removal whose window is past the remove's largest is LaMa's
-        // ([`crate::ai::engine_for`]): said so as it starts.
-        let (window, _) = self.ai.window_of(patch, region, picture);
-        let lesser =
-            patch.remove && greycard_ai::remove::factor_for(window.width, window.height).is_none();
+        // A removal LaMa makes, a thin hole in a window past four times
+        // the remove's largest, or a window past it the remove cannot
+        // hold here ([`crate::ai::engine_for`]): said so as it starts.
+        let lesser = self.ai.removal_made_by_lama(patch, region, picture);
         let fill = self.ai.fill_or_run(
             patch,
             region,

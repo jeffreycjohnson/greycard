@@ -32,6 +32,9 @@
 //! 2026 Andrea Volpato, GPL-3.0-or-later as the project's CITATION.cff
 //! states it.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// The truncation upstream's truncated blurs use, below
 /// [`SMALL_SIGMA_MAX`]: three sigmas.
 pub const TRUNCATE: f64 = 3.0;
@@ -171,15 +174,27 @@ impl Plane {
 /// Fill each row of `out`, `f(frame row, row)`, the rows split across
 /// up to `threads` threads. Each row is its own, so the result does not
 /// depend on the split.
+///
+/// Under [`until`], a row is begun only while its flag is down: once it
+/// is raised the rows left are skipped, in this pass and every one
+/// after it, so a render stops within a row of each thread's.
 pub fn for_rows(out: &mut Plane, threads: usize, f: impl Fn(usize, &mut [f32]) + Sync) {
     let w = out.rect.w;
     let y0 = out.rect.y;
     if w == 0 || out.rect.h == 0 {
         return;
     }
+    let stop = STOP.with(|s| s.borrow().clone());
+    let stopped = || stop.as_ref().is_some_and(|s| s.load(Ordering::Relaxed));
+    if stopped() {
+        return;
+    }
     let threads = threads.clamp(1, out.rect.h);
     if threads == 1 {
         for (i, row) in out.data.chunks_mut(w).enumerate() {
+            if stopped() {
+                return;
+            }
             f(y0 + i, row);
         }
         return;
@@ -187,14 +202,58 @@ pub fn for_rows(out: &mut Plane, threads: usize, f: impl Fn(usize, &mut [f32]) +
     let rows_each = out.rect.h.div_ceil(threads);
     std::thread::scope(|s| {
         for (t, band) in out.data.chunks_mut(rows_each * w).enumerate() {
-            let f = &f;
+            let (f, stopped) = (&f, &stopped);
             s.spawn(move || {
                 for (i, row) in band.chunks_mut(w).enumerate() {
+                    if stopped() {
+                        return;
+                    }
                     f(y0 + t * rows_each + i, row);
                 }
             });
         }
     });
+}
+
+thread_local! {
+    /// The flag the passes run on this thread stop at ([`until`]).
+    static STOP: std::cell::RefCell<Option<Arc<AtomicBool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the passes on this thread are to stop: [`until`]'s flag is
+/// up. What a pass would do over the whole frame outside its rows (a
+/// copy, a rearrangement) is skipped too once it is.
+pub fn stopped() -> bool {
+    STOP.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(|s| s.load(Ordering::Relaxed))
+    })
+}
+
+/// `data` while the passes on this thread go on, nothing once they are
+/// to stop ([`stopped`]): for a loop over a whole frame outside the
+/// row passes, so a stopped render skips it too.
+pub fn live<T>(data: &mut [T]) -> &mut [T] {
+    if stopped() { &mut [] } else { data }
+}
+
+/// `work` with every pass it runs on this thread (each [`for_rows`])
+/// stopping once `stop` is raised: what is left of it is skipped, and
+/// what it returns is not to be used. The flag is this thread's for
+/// as long as `work` runs, and the one before it is put back after.
+pub fn until<R>(stop: &Arc<AtomicBool>, work: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Arc<AtomicBool>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let was = self.0.take();
+            STOP.with(|s| *s.borrow_mut() = was);
+        }
+    }
+    let was = STOP.with(|s| s.borrow_mut().replace(Arc::clone(stop)));
+    let _restore = Restore(was);
+    work()
 }
 
 /// scipy.ndimage's `reflect` edge: (d c b a | a b c d | d c b a), at
@@ -655,7 +714,7 @@ impl Mixture {
                 continue;
             }
             let p = b.apply(src, fw, fh, out, threads);
-            for (a, v) in acc.data.iter_mut().zip(&p.data) {
+            for (a, v) in live(&mut acc.data).iter_mut().zip(&p.data) {
                 *a += w * v;
             }
         }

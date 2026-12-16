@@ -89,6 +89,39 @@ impl Quick {
     }
 }
 
+impl Quick {
+    /// What a round that sharpened the whole of a picture of `size`
+    /// says, when it was quick for another reason (the film printed
+    /// small, [`film_quickened`]): no part and no iterations short, so
+    /// it never wants more ([`Quick::wants_more`]) and keeps nothing
+    /// outside, and the settle after it makes the picture at rest.
+    pub(super) fn whole(size: (usize, usize)) -> Self {
+        Self {
+            size,
+            sigma: 0.0,
+            full: 0,
+            part: None,
+            iterations: 0,
+        }
+    }
+}
+
+/// `steps` with its film printed at about the size `seen` shows a
+/// picture of `size` at (`film::quick`); none when there is no film
+/// or that would save too little.
+pub(super) fn film_quickened(steps: &Steps, seen: &Seen, (w, h): (usize, usize)) -> Option<Steps> {
+    let size = crate::film::quick(w, h, seen.zoom)?;
+    let mut out = steps.clone();
+    let mut any = false;
+    for step in &mut out.steps {
+        if let Step::Op(Stage::Film(film)) = step {
+            film.size = Some(size);
+            any = true;
+        }
+    }
+    any.then_some(out)
+}
+
 /// The rectangle of the tiles `quick` sharpened, pixels of its picture:
 /// left, top, right, bottom, the far ends exclusive; none for every tile.
 pub(super) fn sharpened_rect(quick: &Quick) -> Option<[u32; 4]> {
@@ -489,6 +522,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The film prints at the size a fit view shows, and the round
+    /// that does says it is quick in a way that never wants more and
+    /// keeps nothing outside, so the settle after it prints the frame's
+    /// own; at 1:1, or with no film, the list is as it was.
+    #[test]
+    fn a_fit_view_prints_the_film_small() {
+        let stage = crate::film::FilmStage {
+            negative: "n".into(),
+            paper: "p".into(),
+            scene_stops: 0.0,
+            print_stops: 0.0,
+            halation: true,
+            grain: true,
+            size: None,
+        };
+        let steps = Steps {
+            steps: vec![
+                Step::Keep(crate::stages::Keep::Developed),
+                Step::Op(Stage::Film(stage)),
+            ],
+            skipped: Vec::new(),
+        };
+        let size = (6000, 4000);
+        let fit = Seen {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            zoom: 0.25,
+        };
+        let quick = film_quickened(&steps, &fit, size).expect("small");
+        let Step::Op(Stage::Film(f)) = &quick.steps[1] else {
+            panic!()
+        };
+        assert_eq!(f.size, Some((1500, 1000)));
+        assert_eq!(quick.steps[0], steps.steps[0]);
+        let close = Seen { zoom: 1.0, ..fit };
+        assert!(film_quickened(&steps, &close, size).is_none());
+        let none = Steps {
+            steps: steps.steps[..1].to_vec(),
+            skipped: Vec::new(),
+        };
+        assert!(film_quickened(&none, &fit, size).is_none());
+        let whole = Quick::whole(size);
+        assert!(!whole.wants_more(&close));
+        assert!(sharpened_rect(&whole).is_none());
     }
 
     /// A fill to make keeps the whole sharpen in the first round.

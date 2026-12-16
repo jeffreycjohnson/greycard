@@ -596,7 +596,7 @@ mod tests {
     /// The sheet over two chosen frames in culling, one shifted a
     /// minute already: Apply moves both by the difference typed, the
     /// word over the picture says so, the selection stays where it is
-    /// with the CULLING section's move-on switch on, and culling's undo
+    /// with the Move on switch on, and culling's undo
     /// and redo take the shift back and make it again. Clear shift takes
     /// both back to the camera's time; Cancel does nothing; a rating
     /// key after it still moves on.

@@ -65,6 +65,7 @@ fn one_color() -> CfaPattern {
         width: 1,
         height: 1,
         colors: vec![CfaColor::Green],
+        staggered: false,
     }
 }
 

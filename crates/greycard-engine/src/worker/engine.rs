@@ -2649,6 +2649,7 @@ pub(super) fn run(
             Job::Fetch { .. }
             | Job::FetchRuntime { .. }
             | Job::FetchLenses
+            | Job::FetchFilm { .. }
             | Job::Gpu
             | Job::Thumbnail { .. }
             | Job::CachedThumbnail { .. }

@@ -524,14 +524,12 @@ fn weight_clean(v: f32) -> f32 {
     return 0.0;
 }
 
+// Built whole with `select`, no component written by index: FXC writes
+// one only by unrolling every loop around it, and `pp_frame`'s are
+// around this (issue 600).
 fn premultiply(v: vec4<f32>, a: f32) -> vec4<f32> {
-    var o = vec4<f32>(0.0);
-    for (var c = 0; c < 4; c += 1) {
-        if is_finite(v[c]) {
-            o[c] = v[c] * a;
-        }
-    }
-    return o;
+    let finite = (bitcast<vec4<u32>>(v) & vec4<u32>(0x7fffffffu)) < vec4<u32>(0x7f800000u);
+    return select(vec4<f32>(0.0), v * a, finite);
 }
 
 // The background's value and weight at a pixel of the frame, then what
@@ -609,13 +607,20 @@ fn pp_frame(@builtin(global_invocation_id) id: vec3<u32>) {
     var sua = 0.0;
     let y0 = 2 * i32(id.y);
     let x0 = 2 * i32(id.x);
-    for (var yy = y0; yy < min(y0 + 2, h); yy += 1) {
-        for (var xx = x0; xx < min(x0 + 2, w); xx += 1) {
-            let f = fill_at(xx, yy);
-            sb += f.bg;
-            sba += f.bg_weight;
-            su += f.under;
-            sua += f.under_weight;
+    // Counted from a constant to a constant, the frame's edge a test
+    // inside, so FXC can unroll these should a component write be
+    // reached from them again (X3511, issue 600).
+    for (var dy = 0; dy < 2; dy += 1) {
+        let yy = y0 + dy;
+        for (var dx = 0; dx < 2; dx += 1) {
+            let xx = x0 + dx;
+            if yy < h && xx < w {
+                let f = fill_at(xx, yy);
+                sb += f.bg;
+                sba += f.bg_weight;
+                su += f.under;
+                sua += f.under_weight;
+            }
         }
     }
     store_level(vec2<i32>(id.xy), held(sb, sba), min(sba, 1.0), held(su, sua), min(sua, 1.0));

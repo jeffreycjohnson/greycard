@@ -155,3 +155,21 @@ pub fn synthetic_pack_in_color() -> Pack {
     pack.profiles.insert(slide.id.clone(), slide);
     pack
 }
+
+/// [`synthetic_pack_in_color`] with sublayer curves on its films, each
+/// dye's normalized curve split 0.5, 0.3, and 0.2 among its sublayers,
+/// so a whole frame renders with the grain on: the pack the engine's
+/// and the window's tests hand the develop.
+pub fn synthetic_pack_for_frames() -> Pack {
+    let mut pack = synthetic_pack_in_color();
+    for id in ["test_film", "test_slide"] {
+        let film = pack.profiles.get_mut(id).expect("made above");
+        let norm = curves::normalized(&film.density_curves);
+        film.density_curves_layers = Some(
+            norm.iter()
+                .map(|r| [0.5, 0.3, 0.2].map(|f| r.map(|v| v * f)))
+                .collect(),
+        );
+    }
+    pack
+}

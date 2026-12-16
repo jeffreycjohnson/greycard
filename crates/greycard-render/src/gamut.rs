@@ -276,12 +276,35 @@ impl Op {
             return o;
         }
         let mut lab = self.lab(c);
+        // A color of no lightness, with a hue, is taken where one with a
+        // hair of lightness goes. That is every color whose long and
+        // middle cones are at or under zero and whose short one is over
+        // it: a blue speck under zero from a profile's curve or a look
+        // table, or a color curve's shift at black, where the sign of
+        // the lightness is the cube roots' rounding. Its reach grows
+        // without end as its lightness goes to zero, so
+        // the bound takes its channels under zero all the way in, and
+        // with no bound the roll takes it to the grey axis, black
+        // there. Passed through as a neutral is, it kept a cast the
+        // color a rounding away did not.
+        let dark = lab[0] <= 0.0 && lab[1].hypot(lab[2]) > 1e-7;
+        if dark && self.params.bound.is_none() {
+            return [0.0; 3];
+        }
         let mut ray = self.ray(lab);
-        let mut rho = self.reach_along(&ray, lab);
+        let mut rho = if dark {
+            f32::INFINITY
+        } else {
+            self.reach_along(&ray, lab)
+        };
         if let Some([a, b]) = self.params.bound
             && rho > a
         {
-            let q = (bound_at(rho, a, b) - 1.0) / (rho - 1.0);
+            let q = if dark {
+                0.0
+            } else {
+                (bound_at(rho, a, b) - 1.0) / (rho - 1.0)
+            };
             let w = self.params.soft * o[0].max(o[1]).max(o[2]).max(1e-6);
             let o = if self.params.soft > 0.0 {
                 o.map(|v| q * v + (1.0 - q) * soft_max0(v, w))
@@ -668,14 +691,21 @@ pub fn into_working(c: [f32; 3]) -> [f32; 3] {
 /// neutral is the curve's to the bit and nothing under a stop below
 /// white moves. Blue's share goes 0.9 to red and 1.1 to green, which
 /// keeps a pure blue's hue on its way to white.
+///
+/// The weighted mean is taken on the channels over the largest, then
+/// scaled back: a shaped scene can reach 1e19 (Whites near its top on
+/// a bright frame), where the cubes overflow and inf over inf is NaN,
+/// which the shader and the CPU then carry to different colors.
 pub fn floor(s: [f32; 3], white: f32) -> [f32; 3] {
     let sq = s.map(|v| v.max(0.0));
-    let den = sq[0] * sq[0] + sq[1] * sq[1] + sq[2] * sq[2];
-    if den <= 0.0 {
+    let top = sq[0].max(sq[1]).max(sq[2]);
+    if top <= 0.0 {
         return s;
     }
-    let num = sq[0] * sq[0] * sq[0] + sq[1] * sq[1] * sq[1] + sq[2] * sq[2] * sq[2];
-    let n = num / den;
+    let q = sq.map(|v| v / top);
+    let den = q[0] * q[0] + q[1] * q[1] + q[2] * q[2];
+    let num = q[0] * q[0] * q[0] + q[1] * q[1] * q[1] + q[2] * q[2] * q[2];
+    let n = top * (num / den);
     let kappa = FLOOR * smoothstep(-1.0, 2.0, (n / white).log2());
     if kappa <= 0.0 {
         return s;

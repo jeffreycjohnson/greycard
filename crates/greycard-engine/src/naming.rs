@@ -86,15 +86,30 @@ pub struct Fields {
     pub seq: usize,
     /// The number of frames planned for the run.
     pub total: usize,
+    /// The frame's place among imports from this capture date, from one.
+    pub date_seq: u64,
     /// The frame's folder under the import's source, its levels
     /// joined by `/`; empty for a frame in the source itself.
     pub folder: String,
 }
 
 /// The tokens a pattern may hold, for the sheet's hint and the error.
-pub const TOKENS: [&str; 14] = [
-    "{date}", "{yyyy}", "{mm}", "{dd}", "{hours}", "{mins}", "{secs}", "{ms}", "{name}", "{num}",
-    "{camera}", "{seq}", "{total}", "{folder}",
+pub const TOKENS: [&str; 15] = [
+    "{date}",
+    "{yyyy}",
+    "{mm}",
+    "{dd}",
+    "{hours}",
+    "{mins}",
+    "{secs}",
+    "{ms}",
+    "{name}",
+    "{num}",
+    "{camera}",
+    "{seq}",
+    "{total}",
+    "{date-seq}",
+    "{folder}",
 ];
 
 /// The tokens an export's Name may hold.
@@ -142,7 +157,8 @@ impl std::error::Error for PatternError {}
 /// here; [`file_name`] and [`folders`] do that.
 ///
 /// `{seq:N}` counts from `N` rather than one, at least as wide as `N`
-/// is typed, and `{date:FORMAT}` writes the day by `%Y`, `%y`, `%m`,
+/// is typed; `{date-seq}` is the persistent import count for the
+/// capture day; and `{date:FORMAT}` writes the day by `%Y`, `%y`, `%m`,
 /// and `%d`, and its time by `%H`, `%M`, and `%S` (`%%` for a `%`),
 /// among literal text.
 pub fn expand(pattern: &str, f: &Fields) -> Result<String, PatternError> {
@@ -222,6 +238,8 @@ fn fill(
                 .max(argument.map_or(0, str::len));
                 format!("{at:0width$}")
             }
+            ("date-seq", None) => format!("{:04}", f.date_seq),
+            ("date-seq", Some(_)) => return Err(unknown()),
             ("date", Some(format)) => day_as(f.day, format).ok_or_else(unknown)?,
             (_, Some(_)) => return Err(unknown()),
             (word, None) => match word {
@@ -471,6 +489,7 @@ mod tests {
             camera: "Canon EOS R5".into(),
             seq: 7,
             total: 30,
+            date_seq: 42,
             folder: String::new(),
         }
     }
@@ -488,6 +507,7 @@ mod tests {
         assert_eq!(expand("{seq}", &f).unwrap(), "0007");
         assert_eq!(expand("{seq} of {total}", &f).unwrap(), "0007 of 30");
         assert!(expand("{total:3}", &f).is_err());
+        assert_eq!(expand("{date-seq}", &f).unwrap(), "0042");
         // Literal text between them, as it is.
         assert_eq!(
             expand("{yyyy}{mm}{dd}_{camera} - {name}-{seq}!", &f).unwrap(),
@@ -581,12 +601,14 @@ mod tests {
         let f = fields();
         for bad in [
             "{folder}",
+            "{date-seq}",
             "{lens}",
             "{name:x}",
             "{camera:short}",
             "{seq:}",
             "{seq:abc}",
             "{seq:-1}",
+            "{date-seq:5}",
             "{date:%h}",
             "{date:%s}",
             "{date:%z}",

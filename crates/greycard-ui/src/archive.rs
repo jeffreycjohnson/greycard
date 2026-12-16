@@ -266,8 +266,9 @@ impl Plan {
     }
 }
 
-/// The frames under `dir`, every folder down, the hidden folders and
-/// those at or under `skip` (the other side's roots: a folder of no
+/// The frames under `dir`, every folder down, the hidden folders, other
+/// programs' packages, and those at or under `skip` (the other side's
+/// roots: a folder of no
 /// root's with the archive inside it) left out, and the rejects folders
 /// unless `rejects`; with how many frames the rejects folders hold,
 /// taken or not. By path.
@@ -303,7 +304,7 @@ pub fn walk(
                 continue;
             }
             if kind.is_dir() {
-                if skipped(&e.path()) {
+                if skipped(&e.path()) || greycard_core::decode::is_package(Path::new(&name)) {
                     continue;
                 }
                 let rejected = in_rejects || name == std::ffi::OsStr::new(crate::rejects::REJECTS);

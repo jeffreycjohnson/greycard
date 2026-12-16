@@ -6583,9 +6583,10 @@ fn at(image: &WorkingImage, u: f32) -> f32 {
     image.data[(y * image.width + x) * 3]
 }
 
-/// A removal whose window is past the remove's largest is made by LaMa,
-/// as before, and its start says so (issue 310): `lesser` on its
-/// `Filling`, and not on a removal the remove makes, nor on a Patch.
+/// A thin removal whose window is past four times the remove's largest
+/// is made by LaMa, and its start says so (issue 310): `lesser` on its
+/// `Filling`; not on a wide removal past it, which the remove makes
+/// taken down further, nor on one within it, nor on a Patch.
 #[test]
 fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
     use greycard_edit::retouch::{Method, Patch};
@@ -6599,19 +6600,30 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
         remove,
         ..Default::default()
     };
+    // Across the frame and as deep as it allows: a window past 4096
+    // round a hole LaMa would see at half its pixels.
+    let wide = Patch {
+        radius: 0.03,
+        ..fill(4, vec![[0.03, 0.034], [0.97, 0.034]], true)
+    };
     let edit = Edit {
         retouch: Retouch {
             enabled: true,
             patches: vec![
-                // Across the frame: a window past 4096.
+                // Across the frame, thin: a window past 4096.
                 fill(1, vec![[0.02, 0.034], [0.98, 0.034]], true),
                 fill(2, vec![[0.5, 0.034]], true),
                 fill(3, vec![[0.3, 0.034]], false),
+                wide,
             ],
         },
         ..Default::default()
     };
-    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    // A machine the remove runs on.
+    let mut ai = Ai::for_test(
+        greycard_ai::Store::at("no-store"),
+        vec![greycard_ai::Provider::WebGpu, greycard_ai::Provider::Cpu],
+    );
     ai.fill_by_test = Some(0.9);
     let input = picture_input(&Arc::new(image));
     let said = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -6625,7 +6637,7 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
     };
     let mut base = None;
     let mut round = Round::first();
-    for _ in 0..4 {
+    for _ in 0..5 {
         develop_round(
             &input,
             &edit,
@@ -6646,7 +6658,8 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
         [
             ("Fill 1".to_string(), true),
             ("Fill 2".to_string(), false),
-            ("Fill 3".to_string(), false)
+            ("Fill 3".to_string(), false),
+            ("Fill 4".to_string(), false)
         ]
     );
 }

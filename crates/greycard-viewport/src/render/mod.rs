@@ -48,6 +48,8 @@ pub use variants::VariantBuild;
 mod variants_tests;
 #[cfg(test)]
 mod vignette_tests;
+#[cfg(test)]
+mod whites_pole_tests;
 mod wide_mean;
 
 use self::locals::{Brushes, LocalsGpu, locals_gpu, range_reads};
@@ -190,6 +192,10 @@ pub struct View {
     pub weigh_share: bool,
     pub vignette: Vignette,
     pub grain: Grain,
+    /// The film's Grain switch (`Edit::film`): on a film's print
+    /// ([`Source::Film`]) its grain stands in for [`View::grain`]
+    /// ([`View::picture_grain`]).
+    pub film_grain: bool,
     /// The unsharp mask on the finished picture, its radius in the
     /// window's pixels under 1:1 and the full-size picture's past it
     /// (`osharp`).
@@ -283,6 +289,7 @@ impl View {
             weigh_share: false,
             vignette: Vignette::default(),
             grain: Grain::default(),
+            film_grain: false,
             output_sharpen: OutputSharpen::default(),
             warn: Warn::default(),
             peaking: None,
@@ -310,9 +317,16 @@ impl View {
             display_curve: edit.display_curve,
             vignette: edit.vignette,
             grain: edit.grain,
+            film_grain: edit.film.grain,
             output_sharpen: edit.output_sharpen,
             ..View::blank()
         }
+    }
+
+    /// The picture's own grain as the view draws it: none on a film's
+    /// print whose film lays its own on (`finish::film_grain`).
+    pub fn picture_grain(&self) -> Grain {
+        greycard_render::finish::film_grain(self.grain, self.source, self.film_grain)
     }
 }
 

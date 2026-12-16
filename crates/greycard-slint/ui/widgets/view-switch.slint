@@ -1,0 +1,90 @@
+// Library's view switch: the grid, the Loupe on one frame, Compare on
+// two to four, and the lightbox. At the end of Library's toolbar, which
+// stays over all four.
+
+import { Theme } from "../theme.slint";
+import { TipArea } from "../kit/tip.slint";
+
+component ViewItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> active;
+    callback clicked();
+
+    width: 26px;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.raised : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    Image {
+        accessible-role: none;
+        source: root.icon;
+        colorize: root.active || ta.has-hover ? Theme.text : Theme.text-secondary;
+        width: 14px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    ta := TipArea {
+        words: root.tip;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ViewSwitch inherits Rectangle {
+    /// Active Library view: "grid", "loupe", "compare", or "lightbox".
+    in property <string> view;
+    /// The keys of the four views as they are bound now, in the order
+    /// of the items, for their tips. An unbound one is empty.
+    in property <[string]> keys;
+    callback picked(string);
+
+    width: row.preferred-width;
+    height: Theme.control-height;
+    border-radius: Theme.radius-md;
+    background: Theme.base;
+    border-width: 1px;
+    border-color: Theme.border;
+    row := HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        grid-item := ViewItem {
+            icon: @image-url("../icons/grid-2x2.svg");
+            // Library's view switch: the grid of thumbnails
+            label: @tr("Grid");
+            tip: root.keys[0] == "" ? self.label : self.label + " (" + root.keys[0] + ")";
+            active: root.view == "grid";
+            clicked => { root.picked("grid"); }
+        }
+        loupe-item := ViewItem {
+            icon: @image-url("../icons/rectangle-horizontal.svg");
+            // Library's view switch: one frame large
+            label: @tr("Loupe");
+            tip: root.keys[1] == "" ? self.label : self.label + " (" + root.keys[1] + ")";
+            active: root.view == "loupe";
+            clicked => { root.picked("loupe"); }
+        }
+        compare-item := ViewItem {
+            icon: @image-url("../icons/columns-2.svg");
+            // Library's view switch: two to four frames side by side
+            label: @tr("Compare");
+            tip: root.keys[2] == "" ? self.label : self.label + " (" + root.keys[2] + ")";
+            active: root.view == "compare";
+            clicked => { root.picked("compare"); }
+        }
+        lightbox-item := ViewItem {
+            icon: @image-url("../icons/maximize.svg");
+            // Library's view switch: the frames alone on the canvas
+            label: @tr("Lightbox");
+            tip: root.keys[3] == "" ? self.label : self.label + " (" + root.keys[3] + ")";
+            active: root.view == "lightbox";
+            clicked => { root.picked("lightbox"); }
+        }
+    }
+}

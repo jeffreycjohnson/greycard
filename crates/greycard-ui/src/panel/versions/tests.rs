@@ -1523,7 +1523,7 @@ fn compare_versions_sets_the_file_and_its_versions_side_by_side() {
         assert_eq!(crate::panel::browser::chosen_frames(&st), [5]);
     }
     assert_eq!(app.get_compare(), 3);
-    assert_eq!(app.get_compare_text(), "3");
+    assert_eq!(app.get_compare(), 3);
     // V from three is four, the next step of its cycle.
     crate::testing::press(&app, "v");
     {
@@ -1532,7 +1532,7 @@ fn compare_versions_sets_the_file_and_its_versions_side_by_side() {
         assert_eq!(cull.compare, 4);
         assert_eq!(cull.versions_of, None, "the view is V's now");
     }
-    assert_eq!(app.get_compare_text(), "4");
+    assert_eq!(app.get_compare(), 4);
     // A file with four versions: the first three, and one left out.
     for name in ["A", "B", "C", "D"] {
         version_of(&state, &app, &worker, 0, name);
@@ -1865,7 +1865,7 @@ fn three_up_stands_through_the_culling_keys_and_leaves_with_the_file() {
     assert_eq!(cull.compare, 4, "three up is Compare versions' alone");
     assert_eq!(compared(&st), [2, 3, 4, 5]);
     assert_eq!(app.get_compare(), 4);
-    assert_eq!(app.get_compare_text(), "4");
+    assert_eq!(app.get_compare(), 4);
 }
 
 /// A settle from another cause than a delete refits the compare: a
@@ -1926,7 +1926,7 @@ fn a_drop_of_files_under_compare_keeps_the_set_on_the_file() {
     let cull = st.culling.cull.as_ref().unwrap();
     assert_eq!(cull.versions_of, None);
     assert_eq!(cull.compare, 4);
-    assert_eq!(app.get_compare_text(), "4");
+    assert_eq!(app.get_compare(), 4);
 }
 
 /// Compare versions from the grid or the lightbox shows the compare:
@@ -2051,5 +2051,5 @@ fn a_new_list_ends_a_versions_compare() {
     assert_eq!(cull.set, None);
     assert_eq!(cull.note, None);
     assert_eq!(cull.compare, 4);
-    assert_eq!(app.get_compare_text(), "4");
+    assert_eq!(app.get_compare(), 4);
 }

@@ -225,49 +225,87 @@ export component NamePreview inherits Rectangle {
 // What a job holds or would do, as figures side by side on one plate:
 // each a value and its name after it, a rule between one and the next. The
 // sheets that count frames, sidecars and megabytes say them here, the
-// same way each.
+// same way each. On one line while every figure's words fit its share
+// of it; where a sheet has too many to say for that, on two, a rule
+// between, so no name is cut short.
 export component Tally inherits Rectangle {
     in property <[Fact]> facts;
-    height: cells.preferred-height;
+    // How many a line holds: all of them, or half when the widest, at
+    // its own width and with its rule, is more than an equal share.
+    property <int> per-row: (measure.preferred-width + 1px) * root.facts.length > root.width ? Math.ceil(root.facts.length / 2) : root.facts.length;
+    property <int> rows: root.per-row < root.facts.length ? 2 : 1;
+    // The same width each, however long its words.
+    property <length> cell-width: root.width / max(1, root.per-row);
+    property <length> row-height: measure.preferred-height / max(1, root.facts.length);
+    height: root.rows * root.row-height + (root.rows - 1) * 1px;
     border-radius: Theme.radius-md;
     // No ground of its own: the fields' dark ground is for what is
     // typed into or chosen, and these are only read.
     background: transparent;
     border-width: 1px;
     border-color: Theme.border;
-    cells := HorizontalLayout {
-        for fact[i] in root.facts: HorizontalLayout {
-            // The same width each, however long its words.
-            width: root.width / max(1, root.facts.length);
-            if i > 0: Rectangle { width: 1px; background: Theme.border; }
-            HorizontalLayout {
+    // The figures at their own widths, one under the other and not
+    // drawn: as wide as the widest, as tall as all of them.
+    Rectangle {
+        visible: false;
+        measure := VerticalLayout {
+            for fact in root.facts: HorizontalLayout {
                 padding: Theme.space-3;
                 padding-top: Theme.space-2;
                 padding-bottom: Theme.space-2;
                 spacing: Theme.space-1;
-                alignment: start;
                 Text {
+                    accessible-role: none;
                     text: fact.value;
                     font-size: Theme.font-md;
                     font-weight: Theme.weight-medium;
-                    color: fact.warn ? Theme.warn-red : fact.quiet ? Theme.text-secondary : Theme.text;
-                    vertical-alignment: bottom;
                 }
-                // The name on the value's baseline: both sit on the
-                // cell's foot, and the smaller face is lifted by what
-                // its shorter descent leaves under it.
-                if fact.label != "": VerticalLayout {
-                    alignment: end;
-                    padding-bottom: (Theme.font-md - Theme.font-xs) * 0.24;
-                    Text {
-                        text: fact.label;
-                        font-size: Theme.font-xs;
-                        color: Theme.text-muted;
-                        overflow: elide;
-                    }
+                if fact.label != "": Text {
+                    accessible-role: none;
+                    text: fact.label;
+                    font-size: Theme.font-xs;
                 }
             }
         }
+    }
+    for fact[i] in root.facts: HorizontalLayout {
+        x: Math.mod(i, root.per-row) * root.cell-width;
+        y: Math.floor(i / root.per-row) * (root.row-height + 1px);
+        width: root.cell-width;
+        height: root.row-height;
+        if Math.mod(i, root.per-row) > 0: Rectangle { width: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding: Theme.space-3;
+            padding-top: Theme.space-2;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-1;
+            alignment: start;
+            figure := Text {
+                text: fact.value;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-medium;
+                color: fact.warn ? Theme.warn-red : fact.quiet ? Theme.text-secondary : Theme.text;
+                vertical-alignment: bottom;
+            }
+            // The name on the value's baseline: both sit on the
+            // cell's foot, and the smaller face is lifted by what
+            // its shorter descent leaves under it.
+            if fact.label != "": VerticalLayout {
+                alignment: end;
+                padding-bottom: (Theme.font-md - Theme.font-xs) * 0.24;
+                figure-name := Text {
+                    text: fact.label;
+                    font-size: Theme.font-xs;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+    if root.rows > 1: Rectangle {
+        y: root.row-height;
+        height: 1px;
+        background: Theme.border;
     }
 }
 

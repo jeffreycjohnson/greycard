@@ -21,6 +21,7 @@ use crate::panel::curve::{
     current_channel, curve_points, draw_curve, panel_parametric, select_point, set_curve_points,
     set_panel_parametric, unless_unmoved,
 };
+use crate::panel::drag::Shown;
 use crate::panel::history::show_history;
 use crate::panel::mask::{
     component_invert, component_names, component_on, heading_name, show_component,
@@ -93,7 +94,8 @@ pub(crate) fn current_turn(st: &State) -> u8 {
         .map_or(0, |s| s.turn)
 }
 
-/// How long the sliders must rest before a develop starts.
+/// How long the controls must rest before a develop starts, but for a
+/// held develop slider's ([`develop_held`]).
 pub(crate) const DEBOUNCE_MS: u64 = 300;
 
 /// The slider a timing run moves: `--time-sharpen` the sharpen's
@@ -230,12 +232,13 @@ fn send_move(st: &mut State, app: &App, which: Timed, low: bool) {
     });
 }
 
-/// A control on the frame moved, its preview drawn at once and its
-/// develop to come once the controls rest: the worker's background
-/// work stands aside, and the drag is timed for the log.
-pub(crate) fn moving(worker: &Worker) {
+/// A control on the frame moved, its preview drawn at once where the
+/// viewport draws it and its develop to come: the worker's background
+/// work stands aside, and the drag is timed for the log, the move first
+/// on the frame `shown` says.
+pub(crate) fn moving(worker: &Worker, shown: Shown) {
     worker.window_at_work();
-    crate::panel::drag::moved(std::time::Instant::now());
+    crate::panel::drag::moved(std::time::Instant::now(), shown);
 }
 
 /// The window draws on the card at every move of a drag that changes
@@ -310,10 +313,15 @@ pub(crate) fn refused_waiting(st: &mut State, app: &App) -> bool {
 /// over from the release, so a drag is one step however long it was
 /// held still, and a double-click's jump and reset still fall into
 /// one. Nothing when no save is due, so a click that moved nothing
-/// records nothing.
-pub(crate) fn slider_released(st: &mut State) {
+/// records nothing. A move still waiting on the develop in flight is
+/// where the slider was let go: it is sent now, and the develop of the
+/// older value gives way to it.
+pub(crate) fn slider_released(st: &mut State, app: &App, worker: &Worker) {
     if st.develop.save_timer.running() {
         st.develop.save_timer.restart();
+    }
+    if move_waits(st) {
+        send_develop(st, app, worker);
     }
 }
 
@@ -328,8 +336,9 @@ pub(crate) fn hold_dropped(app: &App) {
 /// The window's left button let go, or its focus lost
 /// (`side_buttons`): any hold ends as its slider's release would, even
 /// a slider that went with a sheet or a tab and will never hear it.
-/// Ahead of Slint's own routing of the release, so a slider that does
-/// hear it finds the hold ended and does not release it again.
+/// After Slint's own routing of a release, so a slider that hears it
+/// has ended the hold itself, its last move made, and nothing is left
+/// to end here.
 pub(crate) fn hold_ends(app: &App) {
     let hold = app.global::<crate::SliderHold>();
     if hold.get_held() {
@@ -376,6 +385,12 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
                 return;
             }
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            // A film's grey match still out: the step waits for it, so
+            // the base it brings is in this step and not a second.
+            if crate::panel::film::waits(&edit.film) {
+                st.develop.save_timer.restart();
+                return;
+            }
             if save_edit_rested(&mut st, edit)
                 && let Some(c) = st.current
                 && let Some(why) = crate::rows::not_kept(&st, c)
@@ -660,31 +675,105 @@ pub(crate) fn develop_soon(
         return;
     }
     crate::panel::original::off(st, &app, true);
-    moving(&worker);
+    moving(&worker, Shown::After(st.develop.generation));
     app.window().request_redraw();
     schedule_save(st, app_weak.clone());
+    develop_at_rest(st, state, worker, app_weak);
+}
+
+/// Develop `st.edit` once nothing has moved for [`DEBOUNCE_MS`].
+fn develop_at_rest(
+    st: &mut State,
+    state: Rc<Shared>,
+    worker: Rc<Worker>,
+    app_weak: slint::Weak<App>,
+) {
     st.develop.debounce.start(
         slint::TimerMode::SingleShot,
         std::time::Duration::from_millis(DEBOUNCE_MS),
         move || {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let mut st = state.borrow_mut();
-            if !develops_here(&st) {
-                return;
+            if let Some(app) = app_weak.upgrade() {
+                send_develop(&mut state.borrow_mut(), &app, &worker);
             }
-            st.develop.generation += 1;
-            app.set_status(tr!("developing...").into());
-            app.set_busy(true);
-            worker.send(Job::Develop {
-                edit: edit_to_develop(&app, &st.develop.edit),
-                generation: st.develop.generation,
-                turn: current_turn(&st),
-                of: develop_of(&st),
-            });
         },
     );
+}
+
+/// Develop `st.edit` now, at a new generation, in place of any develop
+/// waiting on the rest.
+fn send_develop(st: &mut State, app: &App, worker: &Worker) {
+    if !develops_here(st) {
+        return;
+    }
+    st.develop.debounce.stop();
+    st.develop.generation += 1;
+    st.develop.live = Some((st.develop.generation, false));
+    app.set_status(tr!("developing...").into());
+    app.set_busy(true);
+    worker.send(Job::Develop {
+        edit: edit_to_develop(app, &st.develop.edit),
+        generation: st.develop.generation,
+        turn: current_turn(st),
+        of: develop_of(st),
+    });
+}
+
+/// Whether the develop [`send_develop`] sent last is still waited on.
+/// Anything else that moves the generation on (another frame, an undo,
+/// Cull, the Original) ends that, though the develop never answers.
+fn in_flight(st: &State) -> bool {
+    st.develop
+        .live
+        .is_some_and(|(sent, _)| sent == st.develop.generation)
+}
+
+/// Whether `now` is `was` with another white balance, which the viewport
+/// draws.
+fn only_the_white(was: &Edit, now: &Edit) -> bool {
+    let mut whitened = was.clone();
+    whitened.white_balance = now.white_balance.clone();
+    was.white_balance != now.white_balance && whitened == *now
+}
+
+/// A held slider moved the edit on from `was`: developed as it moves,
+/// one develop at a time. With one in flight the move waits for its
+/// answer ([`develop_answered`]) or the release ([`slider_released`]),
+/// and a later move takes its place, since what is sent is `st.edit` as
+/// it stands then. One that changed nothing (a drag on past the track's
+/// end) is nothing to develop. False for a white balance's, which the
+/// viewport draws: it waits on the rest.
+fn develop_held(st: &mut State, app: &App, worker: &Worker, was: &Edit) -> bool {
+    if *was == st.develop.edit {
+        return true;
+    }
+    if only_the_white(was, &st.develop.edit) {
+        return false;
+    }
+    if in_flight(st) {
+        st.develop.live = Some((st.develop.generation, true));
+        // A rest begun before the press sends nothing beside it.
+        st.develop.debounce.stop();
+    } else {
+        send_develop(st, app, worker);
+    }
+    true
+}
+
+/// Whether a held slider's move waits on the develop in flight.
+fn move_waits(st: &State) -> bool {
+    st.develop.live == Some((st.develop.generation, true))
+}
+
+/// The develop of the generation waited on landed or failed: none is in
+/// flight, and a move that waited on it is sent. Told at its first
+/// answer, the first round's where a settle follows, so the next move's
+/// develop has the settle give way rather than wait for it.
+pub(crate) fn develop_answered(st: &mut State, app: &App) {
+    let waited = move_waits(st);
+    st.develop.live = None;
+    if waited && let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
+        send_develop(st, app, &worker);
+    }
 }
 
 /// The DEMOSAIC menu for `stored`, the edit's choice, on a frame of
@@ -1366,11 +1455,7 @@ pub(crate) const FOLDS: &[Fold] = &[
         App::get_collapsed_navigator,
         App::set_collapsed_navigator,
     ),
-    (
-        "culling",
-        App::get_collapsed_culling,
-        App::set_collapsed_culling,
-    ),
+    ("view", App::get_collapsed_view, App::set_collapsed_view),
     (
         "metadata",
         App::get_collapsed_metadata,
@@ -1583,7 +1668,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         });
     }
     // A change the engine must see: the viewport previews what it can
-    // at once, and the develop waits until the sliders rest.
+    // at once, and the develop follows a held slider, or waits until
+    // the controls rest.
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
         app.on_develop_changed(move || {
@@ -1606,12 +1692,22 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             }
             crate::panel::cull::leave_developed(&mut st, &app);
+            // A move that puts the Original away has the edit to develop
+            // again whether or not it changed it.
+            let held = app.global::<crate::SliderHold>().get_held() && !st.develop.original.on;
             crate::panel::original::off(&mut st, &app, true);
-            moving(&worker);
-            let picked = st.develop.edit.lens.chosen.clone();
-            st.develop.edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            let was = std::mem::replace(&mut st.develop.edit, edit);
+            let shown = if only_the_white(&was, &st.develop.edit) {
+                Shown::Next
+            } else if held && was == st.develop.edit {
+                Shown::Never
+            } else {
+                Shown::After(st.develop.generation)
+            };
+            moving(&worker, shown);
             // Another lens picked: the line under the picker names it.
-            if st.develop.edit.lens.chosen != picked {
+            if st.develop.edit.lens.chosen != was.lens.chosen {
                 let d = &st.develop;
                 crate::panel::assets::show_lens(
                     &d.lens,
@@ -1622,29 +1718,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             app.window().request_redraw();
             schedule_save(&mut st, app.as_weak());
-            let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-            st.develop.debounce.start(
-                slint::TimerMode::SingleShot,
-                std::time::Duration::from_millis(DEBOUNCE_MS),
-                move || {
-                    let Some(app) = app_weak.upgrade() else {
-                        return;
-                    };
-                    let mut st = state.borrow_mut();
-                    if !develops_here(&st) {
-                        return;
-                    }
-                    st.develop.generation += 1;
-                    app.set_status(tr!("developing...").into());
-                    app.set_busy(true);
-                    worker.send(Job::Develop {
-                        edit: edit_to_develop(&app, &st.develop.edit),
-                        generation: st.develop.generation,
-                        turn: current_turn(&st),
-                        of: develop_of(&st),
-                    });
-                },
-            );
+            if !held || !develop_held(&mut st, &app, &worker, &was) {
+                develop_at_rest(&mut st, state.clone(), worker.clone(), app.as_weak());
+            }
         });
     }
 }
