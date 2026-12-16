@@ -85,17 +85,26 @@ and blue, and the other methods ignore them. `demosaic_cfa_with` keeps
 its signature and passes no gains.
 
 In the edit it is `Demosaic::Mimizan`, written as `mimizan`. That is a
-variant after schema 10, so it takes the next feature level, 22, with
-its `LATER` line in the census and no schema bump. A build at 21 reads
-the name loosely as the default, so it opens such a file read-only
-and develops it with Markesteijn. The tests' "file from a newer build"
-fixtures move from 22 to 23 in every crate that has one, as they did
-when level 21 came in. The menu shows the engine's names untranslated,
+variant after schema 10, so it takes a feature level, 25, with its
+`LATER` line in the census and no schema bump. 23 and 24 are promised
+to two other changes, and the test that no level is skipped lists them
+until they land. An earlier build reads the name loosely as the
+default, so it opens such a file read-only and develops it with
+Markesteijn. The tests' "file from a newer build" fixtures move to 26
+in every crate that has one. The menu shows the engine's names untranslated,
 so the choice adds no translatable text.
 
 It has no device version. The stage list places it on the CPU even when
 a device is lent (`demosaics_on_device` leaves it out, and a test holds
-that), so the viewport, the prefetch and the export all wait for it.
+that), so the viewport, the prefetch, and the export all wait for it.
+They can stop it part way: the walk's give-way
+(`Hold::give_way_inside`) is asked after the search, before each of the
+21 priors, and before and after the second step. At 24 megapixels the
+priors are about 0.6 s apart, and the longest wait between two asks is
+about 2.5 s, where the color means and the windows' spectra are taken,
+against 20 s for the frame. A stop drops what was made and keeps
+nothing. `demosaic_mimizan_until` and `demosaic_prepared_until` take
+the ask; the other demosaics never ask it.
 The reduced develop bins in the demosaic's place as before.
 
 ## Speed

@@ -322,7 +322,7 @@ pub(super) fn aberrated_frame(width: usize, height: usize) -> RawFrame {
 }
 
 /// [`aberrated_frame`] on `pattern`.
-fn aberrated_frame_on(
+pub(super) fn aberrated_frame_on(
     pattern: greycard_core::raw::CfaPattern,
     width: usize,
     height: usize,

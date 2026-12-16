@@ -766,9 +766,9 @@ impl Stage {
     }
 
     /// Whether the stage is a demosaic with a device version: every one
-    /// but bilinear and Mimizan. The viewport, the prefetch, and the export run
-    /// it there, so a base the one makes is the same demosaic the others
-    /// would.
+    /// but bilinear and Mimizan. The viewport, the prefetch, and the
+    /// export run it there, so a base the one makes is the same demosaic
+    /// the others would.
     pub fn demosaics_on_device(&self) -> bool {
         matches!(
             self,

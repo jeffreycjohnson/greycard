@@ -426,6 +426,27 @@ pub fn demosaic_cfa_balanced(
     contrast: dual::DualContrast,
     gains: Option<[f32; 3]>,
 ) -> Result<(Vec<f32>, Option<dual::DualStats>)> {
+    let never = || false;
+    demosaic_cfa_until(
+        samples, width, height, pattern, method, contrast, gains, &never,
+    )
+    .map(|out| out.expect("never asked to give way"))
+}
+
+/// [`demosaic_cfa_balanced`], asking `give_way` part way through a
+/// method slow enough to stop there, [`DemosaicMethod::Mimizan`] alone:
+/// None when it said yes. The others run through and never ask.
+#[allow(clippy::too_many_arguments)]
+fn demosaic_cfa_until(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    method: DemosaicMethod,
+    contrast: dual::DualContrast,
+    gains: Option<[f32; 3]>,
+    give_way: &dyn Fn() -> bool,
+) -> Result<Option<(Vec<f32>, Option<dual::DualStats>)>> {
     if !demosaics(pattern) {
         return Err(unsupported_mosaic(pattern));
     }
@@ -468,10 +489,14 @@ pub fn demosaic_cfa_balanced(
             pattern,
             xtrans::Passes::Three,
         )),
-        DemosaicMethod::Mimizan => single(mimizan::demosaic_mimizan(
-            samples, width, height, pattern, gains,
-        )),
+        DemosaicMethod::Mimizan => {
+            return mimizan::demosaic_mimizan_until(
+                samples, width, height, pattern, gains, give_way,
+            )
+            .map(|rgb| rgb.map(|rgb| (rgb, None)));
+        }
     }
+    .map(Some)
 }
 
 /// A developed frame plus the white balance that was applied to it.
@@ -966,22 +991,45 @@ fn reaches(frame: &RawFrame, share: f32) -> bool {
 pub fn demosaic_prepared(
     prepared: &Prepared,
     settings: &DevelopSettings,
-) -> Result<(
+) -> Result<DemosaicedCamera> {
+    demosaic_prepared_until(prepared, settings, &|| false)
+        .map(|out| out.expect("never asked to give way"))
+}
+
+/// What [`demosaic_prepared`] makes: the camera RGB, and what the dual
+/// demosaic and the denoise reported.
+pub type DemosaicedCamera = (
     Vec<f32>,
     Option<dual::DualStats>,
     Option<denoise::DenoiseStats>,
-)> {
+);
+
+/// [`demosaic_prepared`], asking `give_way` part way through a demosaic
+/// slow enough to stop there ([`DemosaicMethod::Mimizan`], between its
+/// bank's priors): None when it said yes, with nothing half made.
+pub fn demosaic_prepared_until(
+    prepared: &Prepared,
+    settings: &DevelopSettings,
+    give_way: &dyn Fn() -> bool,
+) -> Result<Option<DemosaicedCamera>> {
     let (width, height) = (prepared.width, prepared.height);
     let (mut rgb, dual_stats) = match &prepared.pattern {
-        Some(pattern) => demosaic_cfa_balanced(
-            &prepared.samples,
-            width,
-            height,
-            pattern,
-            prepared.demosaic,
-            dual_contrast(settings, prepared.noise.as_ref(), prepared.gains),
-            Some(prepared.gains),
-        )?,
+        Some(pattern) => {
+            let made = demosaic_cfa_until(
+                &prepared.samples,
+                width,
+                height,
+                pattern,
+                prepared.demosaic,
+                dual_contrast(settings, prepared.noise.as_ref(), prepared.gains),
+                Some(prepared.gains),
+                give_way,
+            )?;
+            match made {
+                Some(made) => made,
+                None => return Ok(None),
+            }
+        }
         None => (prepared.samples.clone(), None),
     };
     let denoise_stats = match (&settings.denoise, prepared.noise_model()) {
@@ -995,7 +1043,7 @@ pub fn demosaic_prepared(
         )?),
         _ => None,
     };
-    Ok((rgb, dual_stats, denoise_stats))
+    Ok(Some((rgb, dual_stats, denoise_stats)))
 }
 
 /// Everything [`develop`] does after the demosaic: the matrix into the

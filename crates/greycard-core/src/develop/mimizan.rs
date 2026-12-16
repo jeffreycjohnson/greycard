@@ -1468,12 +1468,18 @@ fn hypothesis(m: &Plane, tile: &Tile, prior: &Prior, win: &Windows, energy: bool
 /// `log level + log det G` is what that costs, the score; a prior's
 /// weight is `exp(−½·sharp·(score − best))`. The sums are held against
 /// the best score so far and scaled when a better one arrives.
-fn separate_bank(m: &Plane, tile: &Tile, priors: &[Prior], sel: &Selection) -> (Plane, Plane) {
+fn separate_bank(
+    m: &Plane,
+    tile: &Tile,
+    priors: &[Prior],
+    sel: &Selection,
+    give_way: &dyn Fn() -> bool,
+) -> Option<(Plane, Plane)> {
     let (w, h) = (m.width, m.height);
     let win = Windows::of(m);
     if let [only] = priors {
         let Hypothesis { c1, c2, .. } = hypothesis(m, tile, only, &win, false);
-        return (c1, c2);
+        return Some((c1, c2));
     }
     let kernel = gaussian_kernel(sel.sigma);
     let n = w * h;
@@ -1482,6 +1488,9 @@ fn separate_bank(m: &Plane, tile: &Tile, priors: &[Prior], sel: &Selection) -> (
     let mut best = vec![f64::INFINITY; n];
     let mut sums = vec![[0.0f64; 3]; n];
     for prior in priors {
+        if give_way() {
+            return None;
+        }
         let Hypothesis { c1, c2, energy } = hypothesis(m, tile, prior, &win, true);
         let (e, logdet) = energy.expect("energy was asked for");
         // The lowpass along the columns is taken a row at a time and
@@ -1536,7 +1545,7 @@ fn separate_bank(m: &Plane, tile: &Tile, priors: &[Prior], sel: &Selection) -> (
             *o1 = s[0] / s[2];
             *o2 = s[1] / s[2];
         });
-    (c1, c2)
+    Some((c1, c2))
 }
 
 // ---------------------------------------------------------------- the separation
@@ -1684,7 +1693,13 @@ fn counts(tile: &Tile, w: usize, h: usize, c: usize, k: &[f64]) -> Plane {
 /// The bank with what is slow in the picture held: every photosite less
 /// the mean of its own color's photosites around it is separated, and
 /// the three means are put back as color, whatever the prior.
-fn separate_held(m: &Plane, tile: &Tile, priors: &[Prior], sel: &Selection) -> Separation {
+fn separate_held(
+    m: &Plane,
+    tile: &Tile,
+    priors: &[Prior],
+    sel: &Selection,
+    give_way: &dyn Fn() -> bool,
+) -> Option<Separation> {
     let [r, g, b] = color_means(m, tile);
     let w = m.width;
     let mut rest = m.clone();
@@ -1697,7 +1712,7 @@ fn separate_held(m: &Plane, tile: &Tile, priors: &[Prior], sel: &Selection) -> S
                 *v -= means[tile.at(x as isize, y as isize)][x];
             }
         });
-    let (mut c1, mut c2) = separate_bank(&rest, tile, priors, sel);
+    let (mut c1, mut c2) = separate_bank(&rest, tile, priors, sel, give_way)?;
     drop(rest);
     c1.data
         .par_iter_mut()
@@ -1707,7 +1722,7 @@ fn separate_held(m: &Plane, tile: &Tile, priors: &[Prior], sel: &Selection) -> S
         .par_iter_mut()
         .enumerate()
         .for_each(|(i, v)| *v += (r.data[i] - b.data[i]) / 2.0);
-    Separation::from_chroma(m, tile, c1, c2)
+    Some(Separation::from_chroma(m, tile, c1, c2))
 }
 
 // ---------------------------------------------------------------- the second step
@@ -2077,7 +2092,15 @@ fn frame(tile: &Tile, w: usize, h: usize) -> Option<(usize, usize, usize, usize)
 /// color tile at the origin is `tile`, with the balance `balance` the
 /// red and blue photosites were multiplied by against green: red,
 /// green and blue in light.
-fn separate(m: &Plane, tile: &Tile, balance: [f64; 2], ceiling: f64) -> Rgb {
+/// `give_way` is asked after the search, before each prior of the
+/// bank, and before and after the second step; None once it says yes.
+fn separate(
+    m: &Plane,
+    tile: &Tile,
+    balance: [f64; 2],
+    ceiling: f64,
+    give_way: &dyn Fn() -> bool,
+) -> Option<Rgb> {
     // The prior is that of the cut mosaic: a burnt area has the
     // balance's color and a hard edge, and says nothing about the
     // picture around it. The separation keeps the highlights.
@@ -2090,10 +2113,19 @@ fn separate(m: &Plane, tile: &Tile, balance: [f64; 2], ceiling: f64) -> Rgb {
     let prior = fit_prior(&cut, tile, start);
     drop(cut);
     log::debug!("mimizan: prior {prior:?}");
+    if give_way() {
+        return None;
+    }
     let curved = m.map(srgb_to);
-    let sep = separate_held(&curved, tile, &bank(prior), &Selection::default());
+    let sep = separate_held(&curved, tile, &bank(prior), &Selection::default(), give_way)?;
+    if give_way() {
+        return None;
+    }
     let sep = refine(&curved, tile, &sep, &Refine::default());
     drop(curved);
+    if give_way() {
+        return None;
+    }
     let mut rgb = sep.mapped(srgb_back).rgb();
     // Where the noise differs between the colors, a color between its
     // photosites lacks what makes its mean in light theirs.
@@ -2101,7 +2133,7 @@ fn separate(m: &Plane, tile: &Tile, balance: [f64; 2], ceiling: f64) -> Rgb {
         let found = hold_means(&mut rgb, m, tile);
         log::debug!("mimizan: means lifted by {found:?}");
     }
-    rgb
+    Some(rgb)
 }
 
 /// Demosaic an X-Trans mosaic with Mimizan's carrier separation.
@@ -2117,6 +2149,23 @@ pub fn demosaic_mimizan(
     pattern: &CfaPattern,
     gains: Option<[f32; 3]>,
 ) -> Result<Vec<f32>> {
+    demosaic_mimizan_until(samples, width, height, pattern, gains, &|| false)
+        .map(|rgb| rgb.expect("never asked to give way"))
+}
+
+/// [`demosaic_mimizan`], asking `give_way` between its parts: after the
+/// search, before each prior of the bank, where most of its time goes,
+/// and before and after the second step. A yes drops what was made and returns None.
+/// Run through, it is [`demosaic_mimizan`]'s to the bit. It is asked on
+/// the calling thread alone.
+pub fn demosaic_mimizan_until(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    gains: Option<[f32; 3]>,
+    give_way: &dyn Fn() -> bool,
+) -> Result<Option<Vec<f32>>> {
     let tile = Tile::of(pattern).filter(|_| pattern.is_xtrans());
     let Some(tile) = tile else {
         return Err(Error::Unsupported(format!(
@@ -2172,12 +2221,15 @@ pub fn demosaic_mimizan(
                 *o = f64::from(*v);
             }
         }
-        let rgb = separate(
+        let Some(rgb) = separate(
             &m,
             &tile.shifted(fx as isize, fy as isize),
             balance,
             ceiling,
-        );
+            give_way,
+        ) else {
+            return Ok(None);
+        };
         out.par_chunks_mut(width * 3)
             .enumerate()
             .skip(fy)
@@ -2191,7 +2243,7 @@ pub fn demosaic_mimizan(
             });
     }
     out.par_iter_mut().for_each(|v| *v = v.clamp(0.0, top));
-    Ok(out)
+    Ok(Some(out))
 }
 
 #[cfg(test)]
@@ -2630,6 +2682,34 @@ mod tests {
         assert!(out.iter().all(|v| v.is_finite()));
         let expected = demosaic_mimizan(&cleaned, w, h, &pattern, gains).expect("cleaned");
         assert_eq!(out, expected);
+    }
+
+    /// Asked after the search, before each of the bank's priors, and
+    /// before and after the second step, it stops at the first yes and
+    /// asks no more; run through, it is the
+    /// whole demosaic to the bit.
+    #[test]
+    fn it_gives_way_between_the_bank_s_priors() {
+        let (w, h) = (48, 42);
+        let pattern = CfaPattern::xtrans();
+        let (_, mosaic) = scene(w, h, &pattern);
+        let gains = Some([1.9, 1.0, 1.5]);
+        let until = |stop_at: usize| {
+            let asks = std::cell::Cell::new(0);
+            let out = demosaic_mimizan_until(&mosaic, w, h, &pattern, gains, &|| {
+                asks.set(asks.get() + 1);
+                asks.get() == stop_at
+            })
+            .expect("mimizan");
+            (out, asks.get())
+        };
+        for at in [1, 5, 23, 24] {
+            assert_eq!(until(at), (None, at));
+        }
+        let (out, asks) = until(usize::MAX);
+        assert_eq!(asks, bank(Prior::default()).len() + 3);
+        let whole = demosaic_mimizan(&mosaic, w, h, &pattern, gains).expect("whole");
+        assert_eq!(out, Some(whole));
     }
 
     #[test]

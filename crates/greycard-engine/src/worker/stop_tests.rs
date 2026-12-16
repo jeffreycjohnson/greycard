@@ -354,6 +354,75 @@ fn the_learned_denoiser_stopped_between_tiles_gives_way() {
     assert!(kept.holds(Keep::Base));
 }
 
+/// A hold that says stop at its `at`th ask inside a stage, and counts
+/// them by the stage's name.
+struct AnyInsideAt {
+    asks: std::cell::RefCell<Vec<&'static str>>,
+    at: usize,
+}
+
+impl crate::walk::Hold for AnyInsideAt {
+    fn give_way_inside(&self, stage: &Stage) -> bool {
+        let mut asks = self.asks.borrow_mut();
+        asks.push(stage.name());
+        asks.len() >= self.at
+    }
+}
+
+/// The Mimizan demosaic stopped between its bank's priors is the walk's
+/// give-way: no prior after the stop runs, and nothing of it is kept.
+/// Unstopped, it asks before each of the 21, after its search, and
+/// before and after its second step. The
+/// plain half of a learned pair stops the same way, past the network's
+/// tiles.
+#[test]
+fn the_mimizan_demosaic_stopped_between_priors_gives_way() {
+    let pattern = greycard_core::raw::CfaPattern::xtrans();
+    let input = Input::Raw(Arc::new(super::tests::aberrated_frame_on(pattern, 96, 66)));
+    let walk = |edit: &Edit, at: usize| {
+        let (steps, plan) = window_steps(edit, &input.walked().facts(0), None, false);
+        let mut kept = crate::walk::Kept::new();
+        let hold = AnyInsideAt {
+            asks: Default::default(),
+            at,
+        };
+        let walked = crate::walk::walk(
+            &steps,
+            &plan,
+            &input.walked(),
+            &mut kept,
+            &mut Tiles { asked: 0 },
+            &mut None,
+            &hold,
+        );
+        (walked, kept, hold.asks.into_inner())
+    };
+    let mut edit = Edit {
+        demosaic: greycard_edit::Demosaic::Mimizan,
+        ..Edit::default()
+    };
+    let (walked, kept, asks) = walk(&edit, 3);
+    assert!(matches!(
+        walked,
+        Err(crate::walk::Stopped::GaveWay("demosaic"))
+    ));
+    assert_eq!(asks, ["demosaic"; 3], "no prior after the stop");
+    assert!(!kept.holds(Keep::Base));
+    let (walked, kept, asks) = walk(&edit, usize::MAX);
+    walked.expect("the walk through");
+    assert_eq!(asks.iter().filter(|a| **a == "demosaic").count(), 24);
+    assert!(kept.holds(Keep::Base));
+
+    edit.noise.learned = greycard_edit::Learned::Best;
+    let (walked, kept, asks) = walk(&edit, 8 + 3);
+    assert!(matches!(
+        walked,
+        Err(crate::walk::Stopped::GaveWay("learned denoiser"))
+    ));
+    assert_eq!(asks, ["learned denoiser"; 11]);
+    assert!(!kept.holds(Keep::Pair) && !kept.holds(Keep::Base));
+}
+
 /// An export's walk under a set already canceled stops at its first
 /// stage, with the export's own word for it, and makes nothing.
 #[test]
