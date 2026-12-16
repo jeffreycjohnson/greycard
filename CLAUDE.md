@@ -21,11 +21,21 @@
   applied as gains in camera space before the matrix.
 
 ## Before finishing a change
-- `cargo test`, `cargo clippy --all-targets`, `cargo fmt`. All three clean.
+- `cargo test -p <crate>` for each affected crate, `cargo clippy
+  --all-targets`, `cargo fmt`. All three clean. Affected means the crates
+  you changed and the ones that depend on what you changed in them. Leave
+  the whole suite to CI, unless the change reaches most of the workspace.
 - Every pipeline op gets a CPU reference with a test. GPU implementations are
   checked against those.
 
 ## Docs
+- The maintainer is Jess Olmstead; `git config user.name` says who you are
+  working for. For anyone else, the docs rules in `CONTRIBUTING.md` ("A
+  pull request") override the ones below: a note is `docs/notes/<slug>.md`
+  with no number in its name or title, the changelog lines go in the pull
+  request's description, and `docs/notes.md`, `docs/changelog.md`,
+  `docs/roadmap.md`, and `docs/backlog.md` are left alone. The maintainer
+  does the numbering, index, changelog, and roadmap at the merge.
 - `docs/notes/` is the design and strategy record: one file a section,
   `NNN-slug.md`, numbered in order and never renumbered, with its line in
   the index `docs/notes.md`. `§N` anywhere in the repo means section N. A
