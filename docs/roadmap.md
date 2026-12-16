@@ -22,12 +22,6 @@ and Diffusion, and a Lens blur by the picture's depth.
       issues 343 and 472). Not reproduced here. The switch is in
       (`GREYCARD_SHADER_VARIANTS=off`, or `at-once` to build them in
       the frame): the tester's word on it, then the default
-- [ ] On an Apple M4 the viewport's shader variants drew far from
-      the full shader after §904's rewrite (issue 620; master only,
-      `GREYCARD_SHADER_VARIANTS=off` avoids it). The gamut walk now
-      holds no arrays, the likely cause; unproven until
-      `cargo test -p greycard-viewport` passes on a Mac. If it still
-      fails, the bands' arrays in `fs_main` are next
 - [ ] The Effects tab's name and key, and its sections' look and
       words, judged in the app and signed off (§874, §875, §894)
 - [ ] The Library filter's words signed off (§893): about 45 strings,
@@ -64,6 +58,11 @@ and Diffusion, and a Lens blur by the picture's depth.
       here", "reading the capture days; the counts are checked when
       import starts", and the report's ", {n} frames left out by
       their days"
+- [ ] The hot pixel repair's words signed off (§924): "Hot pixels",
+      "Off", "Normal", "Aggressive", and the four tooltips, the first "Leave
+      hot and dead photosites as shot"
+- [ ] The vectorscope's target letters signed off (PR 651): "R", "Mg",
+      "B", "Cy", "G", "Yl"
 - [ ] The lost-GPU banner's words signed off: the two messages, the
       button, its tooltip, and Dismiss (§887)
 - [ ] The filter's reasons for a bad value signed off: "iso wants a
@@ -199,10 +198,6 @@ What we mean to build, in no order within a theme.
       stand-in's 0.77 under-read; a gain and votes on the sites were
       both measured and not kept); a GPU version if the CPU's 0.65 s
       becomes what a develop waits on
-- [ ] A per-photo switch for the hot pixel repair in the edit schema,
-      since a misfire (a colored point light one site across on busy
-      texture) has no escape in the editor; only the CLI turns it off
-      (§229)
 - [ ] A tool for a broad out-of-focus color cast: §61's lavender bokeh
       discs, which the defringe cannot reach because the cast is wider
       than any local mean it takes (§74)

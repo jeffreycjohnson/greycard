@@ -17,7 +17,7 @@ it:
 | **RGB** | the histogram: how many pixels at each level, dark at the left, bright at the right |
 | **Wave** | a waveform: brightness up the scope against the picture's columns across it, so you can see where in the frame the bright and dark parts are |
 | **Parade** | the same as Wave, with red, green and blue side by side |
-| **Vector** | the colors on a wheel: grey in the middle, stronger color further out, with a line where skin tones fall |
+| **Vector** | the colors on a wheel: grey in the middle, stronger color further out, with a line where skin tones fall and 75% saturation targets for the six Rec.709 hues (**R**, **Mg**, **B**, **Cy**, **G**, **Yl**) |
 
 The scope you pick is remembered. The histogram also shows behind the
 curve in **CURVES**, on the Develop tab and in a mask.

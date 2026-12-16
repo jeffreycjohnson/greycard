@@ -778,6 +778,9 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
     let Some((big, big_queue)) = device("the whole picture for the drift") else {
         return;
     };
+    // One renderer a device, put to every case: building one compiles
+    // the shader, seconds on a software GPU.
+    let mut big = Renderer::new(&big, &big_queue);
     for (w, h, k) in [
         (701usize, 233usize, 3usize),
         (700, 311, 3),
@@ -799,6 +802,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
         else {
             return;
         };
+        let mut small = Renderer::new(&small, &small_queue);
         // Boxes: near the near edge, the middle, and near the far one
         // (the measure's window of two boxes each side inside the
         // picture), each way.
@@ -835,8 +839,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                 (w as f32 / 2.0, mid)
             };
             for zoom in [1.0f32, 3.0] {
-                let centroid = |d: &gpu::Device, q: &gpu::Queue| {
-                    let mut r = Renderer::new(d, q);
+                let centroid = |r: &mut Renderer| {
                     r.upload(&halves);
                     let v = view_of(w, h, zoom, center);
                     let n = 64u32;
@@ -862,8 +865,8 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                     // In the picture's pixels from the box's center.
                     ((s / m) - f64::from(n) / 2.0) / f64::from(zoom)
                 };
-                let whole = centroid(&big, &big_queue);
-                let reduced = centroid(&small, &small_queue);
+                let whole = centroid(&mut big);
+                let reduced = centroid(&mut small);
                 let what = format!(
                     "{w}x{h} k {k}, {} box {at}, zoom {zoom}",
                     if vertical { "column" } else { "row" }
@@ -879,8 +882,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
             }
             // The pick at the box's middle reads it bright, and just
             // past it dark.
-            let mut r = Renderer::new(&small, &small_queue);
-            r.upload(&halves);
+            small.upload(&halves);
             let (inside, past) = if vertical {
                 (
                     (lo as i64 + k as i64 / 2, h as i64 / 2),
@@ -892,7 +894,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                     (w as i64 / 2, lo as i64 + k as i64),
                 )
             };
-            let read = |(x, y): (i64, i64)| r.sample(x, y, 0).unwrap().expect("on it")[0];
+            let read = |(x, y): (i64, i64)| small.sample(x, y, 0).unwrap().expect("on it")[0];
             assert!(read(inside) > 0.8, "{w}x{h} box {at}: the pick inside");
             assert!(read(past) < 0.1, "{w}x{h} box {at}: the pick past it");
         }

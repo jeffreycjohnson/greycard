@@ -444,7 +444,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
     let sources = sources(raws);
     assert!(!sources.is_empty(), "no raws in {}", raws.display());
     let mut r = Rng(0x9e37_79b9_7f4a_7c15);
-    let mut db = empty_catalog(catalog, "1504001");
+    let db = empty_catalog(catalog, "1504001");
     db.execute_batch(
         "ALTER TABLE Adobe_images ADD COLUMN fileWidth;
          ALTER TABLE Adobe_images ADD COLUMN fileHeight;
@@ -457,12 +457,11 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
          INSERT INTO AgLibraryRootFolder VALUES (1, 'r', 'D:/Archive/', 'Archive', NULL);",
     )
     .unwrap();
-    let tx = db.transaction().unwrap();
     let keywords = 400;
     for k in 0..keywords {
         // A tree: ten tops, the rest under them.
         let parent = if k < 10 { None } else { Some(1000 + k % 10) };
-        tx.execute(
+        db.execute(
             "INSERT INTO AgLibraryKeyword VALUES (?1, 'k', ?2, ?3)",
             rusqlite::params![1000 + k, format!("word {k}"), parent],
         )
@@ -485,7 +484,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
             shoot % 28 + 1
         );
         folder_id += 1;
-        tx.execute(
+        db.execute(
             "INSERT INTO AgLibraryFolder VALUES (?1, 'f', NULL, ?2, 1)",
             rusqlite::params![folder_id, relative],
         )
@@ -505,7 +504,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
                 std::fs::hard_link(src, dir.join(format!("{base}.{ext}"))).unwrap();
             }
             let bytes = std::fs::metadata(src).unwrap().len();
-            tx.execute(
+            db.execute(
                 "INSERT INTO AgLibraryFile VALUES (?1, 'g', ?2, ?3, ?4, ?5)",
                 rusqlite::params![
                     file_id,
@@ -525,7 +524,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
                 }
                 let id = image_id;
                 let label = ["", "Red", "Green", "Blue", "Yellow"][r.below(5) as usize];
-                tx.execute(
+                db.execute(
                     "INSERT INTO Adobe_images (id_local, id_global, rootFile, masterImage, \
                      copyName, rating, pick, colorLabels, fileWidth, fileHeight, orientation, \
                      captureTime) VALUES (?1, 'i', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'AB', ?10)",
@@ -544,7 +543,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
                 )
                 .unwrap();
                 if r.chance(85) {
-                    tx.execute(
+                    db.execute(
                         "INSERT INTO Adobe_imageDevelopSettings (image, text, processVersion, \
                          hasDevelopAdjustmentsEx) VALUES (?1, ?2, '15.4', 1.0)",
                         rusqlite::params![id, develop(&mut r)],
@@ -553,7 +552,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
                 }
                 if c == 0 && r.chance(80) {
                     for _ in 0..1 + r.below(5) {
-                        tx.execute(
+                        db.execute(
                             "INSERT INTO AgLibraryKeywordImage (image, tag) VALUES (?1, ?2)",
                             rusqlite::params![id, 1000 + r.below(keywords as u64) as i64],
                         )
@@ -561,7 +560,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
                     }
                 }
                 if c == 0 && r.chance(10) {
-                    tx.execute(
+                    db.execute(
                         "INSERT INTO AgLibraryIPTC (image, caption) VALUES (?1, ?2)",
                         rusqlite::params![id, format!("caption {id}")],
                     )
@@ -576,13 +575,13 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
         while i + 3 <= in_folder.len() {
             if r.chance(4) {
                 let members = 2 + r.below(2) as usize;
-                tx.execute(
+                db.execute(
                     "INSERT INTO AgLibraryFolderStack VALUES (?1, 's', 1)",
                     [stack_id],
                 )
                 .unwrap();
                 for (p, image) in in_folder[i..i + members].iter().enumerate() {
-                    tx.execute(
+                    db.execute(
                         "INSERT INTO AgLibraryFolderStackImage (collapsed, image, position, \
                          stack) VALUES (1, ?1, ?2, ?3)",
                         rusqlite::params![image, format!("{}.0", p + 1), stack_id],
@@ -602,7 +601,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
     let collections = (n / 50).max(4);
     let mut cid = 1i64;
     for s in 0..collections / 10 + 1 {
-        tx.execute(
+        db.execute(
             "INSERT INTO AgLibraryCollection VALUES (?1, 'com.adobe.ag.library.group', ?2, \
              NULL, 0.0)",
             rusqlite::params![cid, format!("Set {s}")],
@@ -615,7 +614,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
     for c in 0..collections {
         let id = cid;
         cid += 1;
-        tx.execute(
+        db.execute(
             "INSERT INTO AgLibraryCollection VALUES (?1, 'com.adobe.ag.library.collection', \
              ?2, ?3, 0.0)",
             rusqlite::params![id, format!("Collection {c}"), 1 + (c as i64) % sets],
@@ -623,7 +622,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
         .unwrap();
         for _ in 0..10 + r.below(40) {
             position += 1;
-            tx.execute(
+            db.execute(
                 "INSERT INTO AgLibraryCollectionImage (collection, image, \
                  positionInCollection) VALUES (?1, ?2, ?3)",
                 rusqlite::params![
@@ -638,13 +637,13 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
     for k in 0..10 {
         let id = cid;
         cid += 1;
-        tx.execute(
+        db.execute(
             "INSERT INTO AgLibraryCollection VALUES (?1, \
              'com.adobe.ag.library.smart_collection', ?2, NULL, 0.0)",
             rusqlite::params![id, format!("Smart {k}")],
         )
         .unwrap();
-        tx.execute(
+        db.execute(
             "INSERT INTO AgLibraryCollectionContent (collection, content, owningModule) \
              VALUES (?1, ?2, 'ag.library.smart_collection')",
             rusqlite::params![
@@ -658,7 +657,6 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
         )
         .unwrap();
     }
-    tx.commit().unwrap();
 }
 
 /// The shim's counts so far, when the bench runs under it

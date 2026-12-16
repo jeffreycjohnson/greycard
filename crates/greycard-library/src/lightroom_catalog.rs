@@ -4493,12 +4493,36 @@ pub(crate) mod tests {
         out
     }
 
+    /// A catalog being written, in one transaction, committed when this
+    /// is dropped: a statement outside one is a commit of its own, each
+    /// a wait on the disk. Drop it before the catalog is read by path.
+    pub(crate) struct Building(Connection);
+
+    impl std::ops::Deref for Building {
+        type Target = Connection;
+
+        fn deref(&self) -> &Connection {
+            &self.0
+        }
+    }
+
+    impl Drop for Building {
+        fn drop(&mut self) {
+            let committed = self.0.execute_batch("COMMIT;");
+            // A second panic would hide the test's own.
+            if !std::thread::panicking() {
+                committed.expect("the test's catalog committed");
+            }
+        }
+    }
+
     /// A catalog of the tables the import reads, in their columns, at
-    /// `schema`, empty.
-    pub(crate) fn empty_catalog(path: &Path, schema: &str) -> Connection {
-        let db = Connection::open(path).unwrap();
+    /// `schema`, empty, and open to be written.
+    pub(crate) fn empty_catalog(path: &Path, schema: &str) -> Building {
+        let db = Building(Connection::open(path).unwrap());
         db.execute_batch(
-            "CREATE TABLE Adobe_variablesTable (id_local INTEGER PRIMARY KEY, name, value);
+            "BEGIN;
+             CREATE TABLE Adobe_variablesTable (id_local INTEGER PRIMARY KEY, name, value);
              CREATE TABLE AgLibraryRootFolder (id_local INTEGER PRIMARY KEY, id_global,
                  absolutePath, name, relativePathFromCatalog);
              CREATE TABLE AgLibraryFolder (id_local INTEGER PRIMARY KEY, id_global, parentId,

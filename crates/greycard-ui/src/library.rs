@@ -4616,6 +4616,11 @@ pub(crate) fn told(app: &App, told: Told) {
             // found rewritten is rewritten whether or not the window
             // is still there.
             crate::panel::collections::healed(&state, app, &report.rehashed);
+            crate::panel::time_shift::forget_changed(
+                &mut state.borrow_mut(),
+                app,
+                &report.changed_files,
+            );
             crate::panel::collections::report_landed(&mut state.borrow_mut(), app, &report);
             crate::panel::stacks::healed(&state, app, crate::stacks::Found::of(&report));
             crate::panel::carried::landed(&state, app, &report.sets);
@@ -4708,6 +4713,8 @@ pub(crate) fn told(app: &App, told: Told) {
             // A save's row moves no member unless the file under it was
             // rewritten: only then are the marks asked again.
             if !rehashed.is_empty() {
+                let changed: Vec<PathBuf> = rehashed.iter().map(|r| r.path.clone()).collect();
+                crate::panel::time_shift::forget_changed(&mut state.borrow_mut(), app, &changed);
                 crate::panel::collections::healed(&state, app, &rehashed);
                 crate::panel::collections::members_changed(&mut state.borrow_mut(), app);
                 crate::panel::stacks::healed(

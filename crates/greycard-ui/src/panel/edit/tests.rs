@@ -810,6 +810,64 @@ fn sections_made_open_with_the_rule_off_stay_open() {
     );
 }
 
+/// One section open at a time turned on with three of Develop's
+/// sections open: the last opened stays open and the others fold at
+/// once (issue 669); an opening after folds the rest, and turning the
+/// rule off folds nothing.
+#[test]
+fn turning_one_at_a_time_on_folds_all_but_the_last_opened() {
+    let (app, _state, _worker) = one_open_window(false, Vec::new());
+    // DETAIL opened last, between the others in the panel.
+    app.set_collapsed_light(false);
+    settled(&app);
+    app.set_collapsed_sharpen(false);
+    settled(&app);
+    app.set_collapsed_detail(false);
+    settled(&app);
+    assert_eq!(
+        open_folds(&app),
+        ["adjustments", "light", "detail", "sharpen"]
+    );
+    app.set_one_section(true);
+    settled(&app);
+    assert_eq!(open_folds(&app), ["adjustments", "detail"]);
+    click_header(&app, "LightSection");
+    assert_eq!(open_folds(&app), ["adjustments", "light"]);
+    app.set_one_section(false);
+    settled(&app);
+    assert_eq!(open_folds(&app), ["adjustments", "light"]);
+    app.set_collapsed_sharpen(false);
+    settled(&app);
+    assert_eq!(open_folds(&app), ["adjustments", "light", "sharpen"]);
+}
+
+/// The same, the rule turned on and a section opened while the grid
+/// covers the panel: as the grid closes, one section is left open.
+/// Here the panel's sections are unmade under the grid and made again
+/// in the panel's order, so the last in it, SHARPEN, is the one.
+#[test]
+fn one_at_a_time_turned_on_under_the_grid_folds_as_it_closes() {
+    let (app, _state, _worker) = one_open_window(false, Vec::new());
+    app.set_collapsed_light(false);
+    settled(&app);
+    app.set_collapsed_sharpen(false);
+    settled(&app);
+    app.set_grid_open(true);
+    settled(&app);
+    app.set_one_section(true);
+    settled(&app);
+    app.set_collapsed_detail(false);
+    settled(&app);
+    assert_eq!(
+        open_folds(&app),
+        ["adjustments", "light", "detail", "sharpen"],
+        "the grid over the panel folds nothing"
+    );
+    app.set_grid_open(false);
+    settled(&app);
+    assert_eq!(open_folds(&app), ["adjustments", "sharpen"]);
+}
+
 /// The sharpen's Threshold slider runs 0 to 200 percent in steps of
 /// one, RawTherapee's range, and shows a value at its top as such.
 #[test]

@@ -5,6 +5,102 @@ import { Theme } from "../theme.slint";
 import { NameTip, PanelButton, Segmented, ClipMark } from "../controls.slint";
 import { ScopeMark } from "../structs.slint";
 
+// Crisp vector graticule, skin-tone line, and Rec.709 75% targets and
+// rim labels drawn over the vectorscope trace bitmap at native display
+// resolution (following §804's wheel overlay pattern).
+component VectorOverlay inherits Rectangle {
+    property <float> w: self.width / 1px;
+    // Outer chroma ring radius as a fraction of the picture's side:
+    // `RADIUS / (WHEEL + 12)` = `104 / 220`.
+    property <float> r-outer: 104.0 / 220.0;
+
+    // Concentric chroma rings at 25% and 50% chroma.
+    Rectangle {
+        width: 2 * root.r-outer * parent.width + 1px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #ffffff28;
+    }
+    Rectangle {
+        width: root.r-outer * parent.width + 1px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #ffffff18;
+    }
+
+    // Crosshair axes (Cb horizontal, Cr vertical).
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.w;
+        viewbox-height: root.w;
+        stroke: #ffffff1a;
+        stroke-width: 1px;
+        MoveTo { x: (0.5 - root.r-outer) * root.w; y: 0.5 * root.w; }
+        LineTo { x: (0.5 + root.r-outer) * root.w; y: 0.5 * root.w; }
+        MoveTo { x: 0.5 * root.w; y: (0.5 - root.r-outer) * root.w; }
+        LineTo { x: 0.5 * root.w; y: (0.5 + root.r-outer) * root.w; }
+    }
+
+    // Skin-tone line (I axis, 123 degrees from +Cb).
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.w;
+        viewbox-height: root.w;
+        stroke: #c8825a99;
+        stroke-width: 1.25px;
+        MoveTo { x: 0.5 * root.w; y: 0.5 * root.w; }
+        LineTo { x: 0.242534 * root.w; y: 0.103537 * root.w; }
+    }
+
+    // Rec.709 75% saturation primary/secondary target boxes.
+    for t in [
+        { x: 0.4188, y: 0.1455, c: #ff5a5a },
+        { x: 0.7733, y: 0.1779, c: #e060e0 },
+        { x: 0.8545, y: 0.5325, c: #6a9cff },
+        { x: 0.5812, y: 0.8545, c: #4ad8d8 },
+        { x: 0.2267, y: 0.8221, c: #5ae05a },
+        { x: 0.1455, y: 0.4675, c: #e8d84a },
+    ]: Rectangle {
+        width: 5px;
+        height: 5px;
+        x: t.x * parent.width - self.width / 2;
+        y: t.y * parent.height - self.height / 2;
+        border-width: 1px;
+        border-color: t.c.with-alpha(0.75);
+        background: transparent;
+    }
+
+    // Rec.709 primary/secondary axis labels around the rim.
+    for lbl in [
+        { text: "R",  x: 0.401, y: 0.066, c: #ff6b6b },
+        { text: "Mg", x: 0.788, y: 0.161, c: #e678e6 },
+        { text: "B",  x: 0.943, y: 0.540, c: #78a8ff },
+        { text: "Cy", x: 0.599, y: 0.934, c: #5ae0e0 },
+        { text: "G",  x: 0.212, y: 0.839, c: #6ae06a },
+        { text: "Yl", x: 0.057, y: 0.460, c: #ede05a },
+    ]: Text {
+        text: lbl.text;
+        color: lbl.c.with-alpha(0.85);
+        font-size: 9px;
+        font-weight: Theme.weight-semibold;
+        x: lbl.x * parent.width - self.preferred-width / 2;
+        y: lbl.y * parent.height - self.preferred-height / 2;
+        accessible-role: none;
+    }
+}
+
 export component PanelHead inherits VerticalLayout {
     in-out property <bool> culling;
     in property <string> file-name;
@@ -242,6 +338,12 @@ export component PanelHead inherits VerticalLayout {
                     height: parent.height - 2px;
                     image-fit: fill;
                     image-rendering: smooth;
+                }
+                if root.scope == "Vector": VectorOverlay {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
                 }
                 // The color under the pointer in numbers, drawn before
                 // its marks so they lie over it: a mark at the top of

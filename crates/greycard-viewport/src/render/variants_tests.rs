@@ -115,6 +115,15 @@ fn cases() -> Vec<Case> {
         profile: true,
         ..case("profile curve", Edit::default(), F::PROFILE | F::GAMUT)
     });
+    cases.push(Case {
+        table: table(),
+        profile: true,
+        ..case(
+            "profile curve and a look table",
+            Edit::default(),
+            F::PROFILE | F::GAMUT | F::LOOK,
+        )
+    });
     let mut grain = Edit::default();
     grain.grain.amount = 1.2;
     grain.grain.size = 1.5;
@@ -254,7 +263,8 @@ fn drawn(renderer: &mut Renderer, build: VariantBuild, (w, h): (u32, u32), view:
 /// Each case's picture through its own variant is the full shader's
 /// to the bit, at a zoom under 1:1, at it, and past it: the variant of
 /// the parts the case runs, built, and the pipeline its draw went
-/// through.
+/// through; the full shader's where the backend gets that variant wrong
+/// (`variants::sound`).
 #[test]
 fn each_variant_draws_the_full_shaders_picture() {
     let Some((device, queue)) = device("the variants against the full shader") else {
@@ -271,13 +281,14 @@ fn each_variant_draws_the_full_shaders_picture() {
             let whole = drawn(&mut renderer, VariantBuild::Off, size, &view);
             let part = drawn(&mut renderer, VariantBuild::AtOnce, size, &view);
             let variants = renderer.variants.lock().unwrap();
+            let sound = super::variants::sound(device.adapter_info().backend, case.parts);
             assert_eq!(
                 variants.last,
-                Some((case.parts, true)),
+                Some((case.parts, sound)),
                 "{} at {zoom} drew through another pipeline",
                 case.name
             );
-            assert!(variants.holds(case.parts), "{}", case.name);
+            assert_eq!(variants.holds(case.parts), sound, "{}", case.name);
             drop(variants);
             super::variants::assert_the_same_picture(
                 &part,

@@ -162,15 +162,18 @@ export component Section inherits VerticalLayout {
     // folds that tab's sections here, which are not made to fold, and
     // MASK its mask's, made with it in any order.
     callback opened-alone();
+    // Each opening numbers the section anew, the rule on or off and
+    // the grid over the panel or not, so the last opened holds the
+    // highest number.
     function opened-under-the-rule() {
-        if (!root.collapsed && root.one-of-panel && Folds.one-open) {
-            if (root.fold-number == 0) {
-                Folds.count += 1;
-                root.fold-number = Folds.count;
+        if (!root.collapsed) {
+            Folds.count += 1;
+            root.fold-number = Folds.count;
+            if (root.one-of-panel && Folds.one-open) {
+                Folds.opener = root.fold-number;
+                Folds.opened += 1;
+                root.opened-alone();
             }
-            Folds.opener = root.fold-number;
-            Folds.opened += 1;
-            root.opened-alone();
         }
     }
     changed collapsed => { root.opened-under-the-rule(); }
@@ -179,10 +182,31 @@ export component Section inherits VerticalLayout {
     // header: a fold no section was made to hear, set while this one
     // was unmade, leaves no second section open.
     init => { root.opened-under-the-rule(); }
+    // The rule turned on: every open section of the panel puts its
+    // number forward, the highest (the last opened) is the opener, and
+    // the others fold, in whatever order the sections hear it.
+    // The grid lifted off the panel counts as the rule turning on: it
+    // may have turned on, or sections opened, while the grid hid them.
+    function put-forward() {
+        if (root.one-of-panel && Folds.one-open && !root.collapsed
+            && root.fold-number > Folds.opener) {
+            Folds.opener = root.fold-number;
+            Folds.opened += 1;
+        }
+    }
+    property <bool> one-open: Folds.one-open;
+    changed one-open => {
+        if (!Folds.one-open) {
+            Folds.opener = 0;
+        } else {
+            root.put-forward();
+        }
+    }
+    changed one-of-panel => { root.put-forward(); }
     property <int> fold-opened: Folds.opened;
     changed fold-opened => {
         if (root.one-of-panel && Folds.one-open && !root.collapsed
-            && Folds.opener != root.fold-number) {
+            && Folds.opener > root.fold-number) {
             root.collapsed = true;
         }
     }

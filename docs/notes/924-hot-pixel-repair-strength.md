@@ -1,4 +1,4 @@
-# Hot pixel repair strength
+# §924. Hot pixel repair strength
 
 The hot pixel repair (§229) is a choice in the Demosaic section, stored
 in the edit as `hot_pixels`: `off`, `normal` or `aggressive`.

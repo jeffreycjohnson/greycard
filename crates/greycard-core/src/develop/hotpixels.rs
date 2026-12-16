@@ -153,7 +153,7 @@ pub const DEFAULT_FLOOR: f32 = 4.0;
 /// the brightest neighbor left. A fixed defect of
 /// three greens in a row (x, x+2, x+3) on a 26 MP X-Trans body stands 8
 /// to 1,550 times its surroundings, a speck of texture with a bright
-/// cell beside it three (`hot-pixel-repair-strength.md`).
+/// cell beside it three (§924).
 pub const CLUSTER_RATIO: f32 = 5.0;
 /// The density of defects, repairs past the full `sigmas` a megapixel
 /// judged, up to which the gate stays at `sigmas`: above every frame measured
@@ -212,7 +212,7 @@ pub const OTHERS_SIGMAS: f32 = 3.0;
 /// more on the site beside it: 0.13 of its excess at the sharpest, a
 /// Gaussian of 0.4 photosites centered on one, and 0.12 for the
 /// lowest-sharing star of the frames measured in the notes
-/// (`hot-pixel-repair-strength.md`), where five of the six sites
+/// (§924), where five of the six sites
 /// spared below 0.08 sit at a sensor position repaired in other frames
 /// of the body.
 pub const OTHERS_SHARE: f32 = 0.08;
