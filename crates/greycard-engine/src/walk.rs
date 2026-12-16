@@ -5296,13 +5296,10 @@ mod tests {
     /// hands the finish a film's print. On a device the run before it
     /// is read back for it, in the viewport too, whose picture then
     /// comes in memory; a move of the film alone walks again from the
-    /// developed picture kept before it. Skipped without film data.
+    /// developed picture kept before it. On greycard-film's made pack.
     #[test]
     fn the_film_walks_as_its_stage_on_the_developed_picture() {
-        let Some(pack) = crate::film::pack() else {
-            eprintln!("skipped: no film data in the store");
-            return;
-        };
+        let pack = crate::film::use_made_pack();
         let input = Input::Raw(frame());
         let mut plain = edit();
         plain.lens.defringe = false;

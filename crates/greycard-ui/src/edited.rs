@@ -72,6 +72,35 @@ pub(crate) fn looks_moved(st: &mut crate::State) {
     }
 }
 
+/// The film's pack read (a download landed, `panel::film_data::landed`
+/// after `film::reload`; or the start's read answered after keys were
+/// made while it was out): a film keyed before as off, or as neither,
+/// keys otherwise now. Every frame held under a key has it read again
+/// (`Edited::film_moved`), the cells of those frames and of every
+/// edit carrying a film ask for their pictures again, the Original kept
+/// is let go, and the index's keys are made anew on the next pass.
+pub(crate) fn film_moved(st: &mut crate::State) {
+    let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) else {
+        return;
+    };
+    worker.edited().film_moved();
+    crate::panel::original::drop_picture(st);
+    let held: std::collections::HashSet<Key> = worker.edited().held_frames().into_iter().collect();
+    let again: Vec<usize> = (0..st.cells.len())
+        .filter(|&c| {
+            st.key_of(c).is_some_and(|k| held.contains(&k))
+                || st.line(c).is_some_and(|l| l.current().film.acts())
+        })
+        .collect();
+    tracing::info!("film: the pack read; {} frame(s) asked again", again.len());
+    for c in again {
+        ask_again(st, &worker, c);
+    }
+    if let Some(indexer) = &st.views.index {
+        indexer.keys_stale();
+    }
+}
+
 /// What the window is doing, as the reduced develops go by it: the frame
 /// open in the editor, or none while culling, in the grid (`grid`), or
 /// with no frame. Said on every report of the strip's or the grid's
@@ -458,6 +487,27 @@ mod tests {
     use greycard_engine::testing::edited::{mean, scratch};
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
+
+    /// A frame whose key was found before the film's pack was read (its
+    /// film keyed off then) is not left on that key: once the pack is
+    /// read (`film_moved`), its key is read again at the next look, so
+    /// its cell shows the film-on key's picture, not the old one.
+    #[test]
+    fn a_key_found_before_the_film_is_read_again_after_it() {
+        let app = crate::testing::window(1);
+        let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+        let frame = state.borrow().key_of(0).expect("a frame");
+        let edited = worker.edited();
+        assert!(edited.note(&frame, true, None, None));
+        edited.settle_key(&frame, "ab", 5, None);
+        assert_eq!(edited.shows(&frame), crate::edited_pictures::Shows::Edit(5));
+        film_moved(&mut state.borrow_mut());
+        assert_ne!(
+            edited.shows(&frame),
+            crate::edited_pictures::Shows::Edit(5),
+            "the key found before the pack still shown"
+        );
+    }
 
     /// A picture's mean, and the strip's drawn copy of it when the row
     /// has a cell: what frame `i` shows in the window.

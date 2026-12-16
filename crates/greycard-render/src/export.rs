@@ -1274,7 +1274,8 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     // or at its Size and kind for the masks alone where only a mask's
     // share lays it on; the finish scales it by the masks' shares at
     // each pixel (`finish::grain_share`).
-    let grain = finish::grain_drawn(&edit.grain, &locals).map(|(g, _)| g);
+    let grain =
+        finish::grain_drawn(&finish::picture_grain(edit, global.source), &locals).map(|(g, _)| g);
     let frame_at = |x: usize, y: usize| {
         let noise = grain.map(|g| g.at((x as f32 + 0.5) / iw, (y as f32 + 0.5) / ih, iw / ih));
         (stops(x, y), noise)

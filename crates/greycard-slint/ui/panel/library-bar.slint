@@ -1,0 +1,323 @@
+// Library's toolbar: one header row over the grid, the Loupe, Compare,
+// and the lightbox alike, with the filter tabs and saved filters on the
+// left, status text in the middle, and folder actions, sort, tile size,
+// and the view switch on the right. Open filter sections sit below it.
+
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
+import { Theme, MenuFit } from "../theme.slint";
+import { SortMenu } from "../structs.slint";
+import { PanelButton, SizeSlider } from "../controls.slint";
+import { FilterBar, FilterRoom, FilterTab, SortButton } from "filter.slint";
+import { FilterPresets } from "../widgets/filter-presets.slint";
+import { FilterState } from "../stores/filters.slint";
+import { ViewSwitch } from "../widgets/view-switch.slint";
+
+export component LibraryBar inherits Rectangle {
+    in property <string> view: "grid";
+    // The view switch's keys as bound now (`ViewSwitch.keys`).
+    in property <[string]> view-keys;
+    pure function cells-view() -> bool {
+        return root.view == "grid" || root.view == "lightbox";
+    }
+    callback view-asked(string);
+    in property <length> grid-cell;
+    in property <float> size-at;
+    in property <int> size-steps;
+    in property <length> size-least;
+    in property <length> size-most;
+    callback size-moved(float);
+    callback size-stepped(int);
+    in property <bool> queue-view;
+    in property <string> queue-line;
+    in property <bool> queue-running;
+    in property <bool> queue-can-run;
+    callback queue-run();
+    callback menu-done();
+    in property <bool> filter-bar: true;
+    in-out property <bool> filter-text-open;
+    in-out property <bool> filter-attribute-open;
+    in-out property <bool> filter-metadata-open;
+    callback filter-tabs-changed();
+    in property <SortMenu> sort-menu;
+    callback sort-picked(int);
+    callback sort-turned(bool);
+    in-out property <bool> sort-shown;
+    in property <string> import-line;
+    in property <string> status-line;
+    in property <string> sync-note;
+    callback sync-retry();
+    callback focus-keys();
+    in property <string> archive-text;
+    in property <[string]> archive-choices;
+    callback archive-pressed(int);
+    callback archive-all();
+    callback archive-rejects-all(string);
+    property <bool> archive-cut: root.archive-choices.length > MenuFit.rows(0);
+    property <bool> rejects-cut: root.archive-rejects-choices.length > MenuFit.rows(5);
+    in property <int> reject-count;
+    callback rejects-asked();
+    in property <int> back-count;
+    in property <string> back-to;
+    callback move-back();
+    callback delete-asked(string);
+    in property <[string]> archive-rejects-choices;
+    callback archive-rejects-asked(int);
+    // Computed upfront so the grid and viewport do not reflow twice.
+    out property <length> high: Theme.library-bar
+        + (root.filter-bar && !root.queue-view
+            ? FilterRoom.sections(root.filter-text-open, root.filter-attribute-open, root.filter-metadata-open)
+            : 0px);
+
+    height: root.high;
+    clip: true;
+    // Absorb wheel events over the toolbar so they never zoom the frame
+    // or scroll the grid underneath.
+    TouchArea {
+        scroll-event(e) => { return accept; }
+    }
+    background: Theme.surface;
+    Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.border; }
+    header := VerticalLayout {
+        // The row's room over and under it, the foot's line taken out:
+        // a pixel more over it when the two cannot be even.
+        padding-top: Math.ceil((Theme.library-bar - Theme.control-height - 1px) / 2px) * 1px;
+        padding-bottom: Math.floor((Theme.library-bar - Theme.control-height - 1px) / 2px) * 1px;
+        padding-left: Theme.space-4;
+        padding-right: Theme.space-4;
+        spacing: 0px;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            height: Theme.control-height;
+            if root.queue-view && root.queue-line != "": Text {
+                text: root.queue-running ? @tr("{}, running", root.queue-line) : root.queue-line;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.filter-bar && !root.queue-view: Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: Theme.control-height - 2px;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: Theme.base;
+                HorizontalLayout {
+                    padding: 2px;
+                    spacing: 2px;
+                    text-tab := FilterTab {
+                        // The Library filter's tab: the words looked for
+                        text: @tr("Text");
+                        open: root.filter-text-open;
+                        in-force: FilterState.text-in-force;
+                        clicked => {
+                            root.filter-text-open = !root.filter-text-open;
+                            root.filter-tabs-changed();
+                            root.focus-keys();
+                        }
+                    }
+                    attribute-tab := FilterTab {
+                        // The Library filter's tab: flags, stars, labels and the kind
+                        text: @tr("Attribute");
+                        open: root.filter-attribute-open;
+                        in-force: FilterState.attribute-in-force;
+                        clicked => {
+                            root.filter-attribute-open = !root.filter-attribute-open;
+                            root.filter-tabs-changed();
+                            root.focus-keys();
+                        }
+                    }
+                    metadata-tab := FilterTab {
+                        // The Library filter's tab: the columns of facets
+                        text: @tr("Metadata");
+                        open: root.filter-metadata-open;
+                        in-force: FilterState.metadata-in-force;
+                        clicked => {
+                            root.filter-metadata-open = !root.filter-metadata-open;
+                            root.filter-tabs-changed();
+                            root.focus-keys();
+                        }
+                    }
+                }
+            }
+            if root.filter-bar && !root.queue-view: FilterPresets {
+                horizontal-stretch: 0;
+                released => { root.focus-keys(); }
+            }
+            if root.filter-bar && !root.queue-view && FilterState.on: clear-button := PanelButton {
+                // Toolbar button: clear the active filter
+                words: @tr("Clear the filter");
+                icon: @image-url("../icons/x.svg");
+                width: Theme.control-height;
+                quiet: true;
+                clicked => {
+                    FilterState.cleared();
+                    root.focus-keys();
+                }
+            }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: Theme.space-3;
+                padding-left: Theme.space-2;
+                if root.import-line != "": import-line-text := Text {
+                    text: root.import-line;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                if root.import-line == "" && root.status-line != "" && root.cells-view(): status-line-text := Text {
+                    text: root.status-line;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                if root.import-line == "" && !(root.status-line != "" && root.cells-view()): Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+                if root.import-line == "" && root.sync-note != "": Text {
+                    accessible-role: button;
+                    accessible-action-default => { root.sync-retry(); }
+                    text: root.sync-note;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.sync-retry(); }
+                    }
+                }
+            }
+            if root.queue-view: queue-run-button := PanelButton {
+                text: @tr("Export the queue");
+                icon: @image-url("../icons/image-down.svg");
+                words: @tr("Export every queued set, in order");
+                enabled: root.queue-can-run;
+                clicked => { root.focus-keys(); root.queue-run(); }
+            }
+            if root.archive-text != "" && !root.queue-view: archive-button := PanelButton {
+                quiet: true;
+                width: Theme.control-height;
+                words: root.archive-text;
+                icon: @image-url("../icons/cloud.svg");
+                clicked => {
+                    root.focus-keys();
+                    if (root.archive-choices.length > 1) {
+                        archive-menu.open(0, self.height);
+                    } else {
+                        root.archive-pressed(0);
+                    }
+                }
+                archive-menu := PopMenu {
+                    for i in root.archive-cut ? MenuFit.rows(1) : root.archive-choices.length: PopItem {
+                        text: root.archive-choices[i];
+                        activated => { root.archive-pressed(i); root.menu-done(); }
+                    }
+                    if root.archive-cut: PopItem {
+                        text: @tr("All archives...");
+                        activated => { root.archive-all(); }
+                    }
+                }
+            }
+            if !root.queue-view: rejects-button := PanelButton {
+                quiet: true;
+                width: Theme.control-height;
+                words: root.reject-count == 0 ? @tr("Rejects")
+                    : @tr("{n} reject" | "{n} rejects" % root.reject-count);
+                icon: @image-url("../icons/ban.svg");
+                clicked => {
+                    root.focus-keys();
+                    rejects-menu.open(0, self.height);
+                }
+                rejects-menu := PopMenu {
+                    PopItem {
+                        text: root.reject-count == 0 ? @tr("No rejects to move")
+                            : @tr("Move {n} reject..." | "Move {n} rejects..." % root.reject-count);
+                        enabled: root.reject-count > 0;
+                        activated => { root.rejects-asked(); }
+                    }
+                    if root.back-count > 0: PopItem {
+                        text: root.back-count > 1
+                            ? @tr("Move {n} frame back to {}" | "Move {n} frames back to {}" % root.back-count, root.back-to)
+                            : @tr("Move back to {}", root.back-to);
+                        activated => { root.move-back(); root.menu-done(); }
+                    }
+                    PopLine { }
+                    PopItem {
+                        text: @tr("Delete rejects folder...");
+                        activated => { root.delete-asked("rejects"); }
+                    }
+                    if root.archive-rejects-choices.length > 0: PopLine { }
+                    for i in root.rejects-cut ? MenuFit.rows(6) : root.archive-rejects-choices.length: PopItem {
+                        text: root.archive-rejects-choices[i];
+                        activated => { root.archive-rejects-asked(i); }
+                    }
+                    if root.rejects-cut: PopItem {
+                        text: @tr("All archives...");
+                        activated => { root.archive-rejects-all(rejects-button.words); }
+                    }
+                }
+            }
+            if !root.queue-view: Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 1px;
+                height: 16px;
+                background: Theme.border;
+            }
+            if !root.queue-view: SortButton {
+                sort: root.sort-menu;
+                sort-shown <=> root.sort-shown;
+                picked(i) => { root.sort-picked(i); }
+                turned(d) => { root.sort-turned(d); }
+                released => { root.focus-keys(); }
+            }
+            // Hide the tile-size slider in narrow windows so ViewSwitch stays visible.
+            if root.cells-view() && root.width >= 580px: SizeSlider {
+                width: 96px;
+                label: @tr("Tile size");
+                words: @tr("Tile size");
+                value: root.size-at;
+                steps: root.size-steps;
+                shown: root.grid-cell / 1px;
+                least: root.size-least / 1px;
+                most: root.size-most / 1px;
+                moved(at) => { root.size-moved(at); }
+                stepped(by) => { root.size-stepped(by); }
+                released => { root.focus-keys(); }
+            }
+            if !root.queue-view && root.cells-view() && root.width >= 580px: Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 1px;
+                height: 16px;
+                background: Theme.border;
+            }
+            if !root.queue-view: view-switch := ViewSwitch {
+                view: root.view;
+                keys: root.view-keys;
+                picked(v) => {
+                    root.focus-keys();
+                    if (v != root.view) {
+                        root.view-asked(v);
+                    }
+                }
+            }
+        }
+        if root.filter-bar && !root.queue-view: FilterBar {
+            show-tabs: false;
+            takes-focus: true;
+            text-open <=> root.filter-text-open;
+            attribute-open <=> root.filter-attribute-open;
+            metadata-open <=> root.filter-metadata-open;
+            tabs-changed => { root.filter-tabs-changed(); }
+            released => { root.focus-keys(); }
+        }
+    }
+}

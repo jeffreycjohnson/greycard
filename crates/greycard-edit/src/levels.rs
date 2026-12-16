@@ -127,12 +127,21 @@ pub const LEVELS: &[Level] = &[
         name: "film",
         holds: |e| !e.film.is_default(),
     },
-    // 2026-12-14: the Mimizan demosaic chosen. A build at 21 reads the
-    // name as its default (`newer_loose`), develops the frame with
-    // Markesteijn on X-Trans or AMaZE+VNG4 on Bayer, and would write
-    // the default over it.
+    // 2026-12-13: the hot pixel repair off or aggressive. A build at 21
+    // runs the normal repair, which is another picture on a frame with
+    // defects, and would drop the choice.
     Level {
         level: 22,
+        name: "hot_pixels",
+        holds: |e| !e.hot_pixels.is_normal(),
+    },
+    // 2026-12-15: the Mimizan demosaic chosen. An earlier build reads the
+    // name as its default (`newer_loose`), develops the frame with
+    // Markesteijn on X-Trans or AMaZE+VNG4 on Bayer, and would write
+    // the default over it. 23 and 24 are promised (`PROMISED`, in the
+    // tests).
+    Level {
+        level: 25,
         name: "Demosaic::Mimizan",
         holds: |e| e.demosaic == crate::Demosaic::Mimizan,
     },
@@ -228,8 +237,15 @@ pub fn write_floor<'a>(edits: impl IntoIterator<Item = &'a Edit>) -> u32 {
 mod tests {
     use super::*;
 
+    /// Levels promised to pull requests not yet merged, which a later
+    /// level landed ahead of. This build would take a file at one for
+    /// its own, so a release waits for them or gives them up; each
+    /// leaves this list as it lands.
+    const PROMISED: &[u32] = &[23, 24];
+
     /// The levels run strictly up from the schema's next, by one, so
-    /// none is ever skipped or given twice, and the highest is known.
+    /// none is ever skipped, but for those promised, or given twice, and
+    /// the highest is known.
     #[test]
     fn the_levels_run_up_from_the_schema_s_next() {
         // A file level shares a state level only where the field landed
@@ -251,7 +267,9 @@ mod tests {
         let mut all: Vec<u32> = states.iter().chain(&files).copied().collect();
         all.sort_unstable();
         all.dedup();
-        let want: Vec<u32> = (VERSION + 1..=KNOWN).collect();
+        let want: Vec<u32> = (VERSION + 1..=KNOWN)
+            .filter(|l| !PROMISED.contains(l))
+            .collect();
         assert_eq!(all, want, "none skipped, the highest known");
         assert_eq!(write_floor(&[Edit::default()]), VERSION);
         let mut rough = Edit::default();
@@ -311,15 +329,15 @@ mod tests {
         assert_eq!(write_floor([&edit]), VERSION);
     }
 
-    /// The Mimizan demosaic holds level 22; every other choice holds
-    /// none, and a film beside it still 22.
+    /// The Mimizan demosaic holds level 25; every other choice holds
+    /// none, and a film beside it still 25.
     #[test]
-    fn the_mimizan_demosaic_holds_level_22() {
+    fn the_mimizan_demosaic_holds_level_25() {
         let mut edit = Edit::default();
         for d in crate::Demosaic::ALL {
             edit.demosaic = *d;
             let want = if *d == crate::Demosaic::Mimizan {
-                22
+                25
             } else {
                 VERSION
             };
@@ -327,8 +345,7 @@ mod tests {
         }
         edit.demosaic = crate::Demosaic::Mimizan;
         edit.film.enabled = true;
-        assert_eq!(write_floor([&edit]), 22);
-        assert_eq!(KNOWN, 22);
+        assert_eq!(write_floor([&edit]), 25);
     }
 
     /// An edit with a Depth shape, switched off or not, holds level 12,

@@ -247,6 +247,7 @@ impl Section {
             Section::LensBlur => onto.lens_blur = from.lens_blur.carried(),
             Section::Demosaic => {
                 onto.demosaic = from.demosaic;
+                onto.hot_pixels = from.hot_pixels;
                 onto.highlight_fill = from.highlight_fill.clone();
             }
             // A DCP lands with its look table (`Camera::take`).
@@ -314,7 +315,11 @@ impl Section {
             Section::Diffusion => a.effects.diffusion == b.effects.diffusion,
             // As `copy` lays it, the Focus each frame's own.
             Section::LensBlur => a.lens_blur.carried() == b.lens_blur.carried(),
-            Section::Demosaic => a.demosaic == b.demosaic && a.highlight_fill == b.highlight_fill,
+            Section::Demosaic => {
+                a.demosaic == b.demosaic
+                    && a.hot_pixels == b.hot_pixels
+                    && a.highlight_fill == b.highlight_fill
+            }
             // As `copy` would lay it (`Camera::take`).
             Section::Camera => b.camera.has(&a.camera),
             Section::Crop => a.geometry.same_crop(&b.geometry),

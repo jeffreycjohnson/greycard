@@ -31,26 +31,43 @@ decides whether the window comes forward or is only marked. A
 `greycard export`, and any run of the editor with flags, works on its
 own and leaves the window alone.
 
-## Filmstrip, grid and loupe
+## Library's views and the filmstrip
 
-- The **loupe** shows one frame large, for editing. The **filmstrip**
-  along the bottom holds the rest of the folder.
-- The **grid** fills the window with thumbnails, for browsing and
-  sorting a whole shoot.
-- The **lightbox** lays the frames out large and as edited on the
-  canvas, for judging a set side by side. Press **L**. See
+Library has four views, chosen by the switch at the end of its
+toolbar:
+
+- **Grid** fills the window with thumbnails, for browsing and sorting
+  a whole shoot. Press **G**.
+- **Loupe** shows one frame large, for culling. Press **E**.
+- **Compare** shows two to four frames side by side. Press **C**.
+- **Lightbox** lays the frames out large and as edited on the canvas,
+  for judging a set side by side. Press **L**. See
   [the lightbox](culling.md#the-lightbox).
 
-**Library** and **Develop** in the left module strip (or **Ctrl+1**
-and **Ctrl+2**) switch workspaces. In the grid, a double-click on a
-frame, **E**, **Enter**, or **G** opens Library's loupe (culling);
-**Esc** clears a multi-frame selection, or leaves Library's loupe back
-to the grid.
+The toolbar is over all four: the filter, the status line, the
+archive's button, the **Rejects** menu, **Sort**, the **Tile size**
+slider over the grid and the lightbox, and the view switch. The
+**filmstrip** along the bottom holds the rest of the folder. See
+[Culling mode](culling.md#culling-mode) for the Loupe and Compare.
 
-**G** switches between Library's grid and its culling loupe. **E** opens
-Library's loupe from the grid (or selects the Edit tool in Develop).
-**D** opens Develop from anywhere, and **I** opens and closes the Info
-sidebar (or Develop's Info tab).
+**Library** and **Develop** in the left module strip (or **Ctrl+1**
+and **Ctrl+2**) switch workspaces, and Library comes back to the view
+you left it in, or to the grid with
+[Back to Library](settings.md#back-to-library) set to **Grid**. In the
+grid, a double-click on a frame, **E**, **Enter**, or **G** opens the
+Loupe; **Esc** clears a multi-frame selection, or leaves the Loupe back
+to the grid.
+**Alt** (**Option** on a Mac) and a double-click in the grid open the
+frame in Develop instead, and
+[Double-click opens](settings.md#double-click-opens) can make that the
+plain double-click's.
+
+**G** switches between the grid and the Loupe. **E** opens the Loupe
+from the grid and from Compare (or selects the Edit tool in Develop). **D** opens
+Develop from anywhere, and **I** opens and closes Library's right
+panel (or Develop's Info tab). Beside the grid the right panel starts
+closed, and the first Loupe opens it; from then on the grid, the
+Loupe and Compare share it, open or closed as you last left it.
 
 In the grid:
 
@@ -64,7 +81,7 @@ In the grid:
 - The scroll bar down the right edge, and the one under the
   filmstrip, show where you are in the folder; drag either, or click
   its track to page.
-- The **Tile size** slider in the header, beside the size in pixels,
+- The **Tile size** slider in the toolbar, beside the size in pixels,
   sets the cell size anywhere from 96 to 512 px. **Ctrl+wheel**, or
   **+** and **−**, step it through six sizes, and the slider follows.
   On a narrow window the largest size is held to two frames across.
@@ -90,8 +107,8 @@ does.
 
 ### Thumbnails show the edit
 
-An edited frame shows its edit in the filmstrip, the grid, the cull
-view and compare, not the camera's JPEG. Reset a frame's edit and the
+An edited frame shows its edit in the filmstrip, the grid, the Loupe
+and Compare, not the camera's JPEG. Reset a frame's edit and the
 camera's picture comes back. To reset several at once, select them,
 right-click one and choose **Reset to Original**: each edited frame
 goes back to its Original in one step, which its history can undo.
@@ -188,9 +205,9 @@ first line is the root's full path.
 ## The folder tree
 
 When you are looking at a root, or a folder inside one, the left pane
-shows its folders under **FOLDERS**, in the grid and the loupe alike.
-Each view remembers whether you folded the section, so it can stay
-open in the grid and folded in the loupe.
+shows its folders under **FOLDERS**, in Library and Develop alike.
+Each remembers whether you folded the section, so it can stay open in
+Library and folded in Develop.
 
 - Click a folder to open its frames. Click its triangle to fold or
   unfold it without opening it.
@@ -266,10 +283,10 @@ the drive is back.
 ## The filter
 
 The filter narrows what the grid and the filmstrip show. It sits in
-the grid's header, and in the **CULLING** section while you cull. Its
-row reads **Filters**, then **Text**, **Attribute**, and **Metadata**,
-then the count, the saved filters, **Clear**, and **Sort**. Press
-**Ctrl+F** or **/** to type in it.
+Library's toolbar, over the grid, the Loupe, Compare, and the
+lightbox. Its header shows **Text**, **Attribute**, and **Metadata**,
+the saved filters, **Clear**, and **Sort**. Press **Ctrl+F** or **/**
+to type in it; from the Loupe, Compare, or Develop that opens the grid.
 
 - Click a name to turn its section on, and again to turn it off. Each
   is on or off by itself; on together, they lie top to bottom: the
@@ -277,10 +294,6 @@ then the count, the saved filters, **Clear**, and **Sort**. Press
   remembers which are on.
 - A section turned off keeps filtering. Its name shows a dot while it
   does, so a filter never hides behind one turned off.
-- In the **CULLING** section the same names sit under **Show**, with
-  the count and buttons on a row of their own. Its sections start off
-  each time, apart from the grid's, and stack: the Attribute groups a
-  line each, the Metadata columns one under another.
 
 The count says how many frames are shown, for example "120 of 640".
 **Clear** shows the whole folder again.
@@ -420,9 +433,8 @@ next time.
 
 **Sort**, the arrows at the end of the filter's row, sets the order of
 the grid, the filmstrip, culling and the lightbox. The arrows point
-the way the order runs, and the grid's header says what by beside the
-frame count ("8 frames · by capture time"), as the CULLING section
-does beside its count. Rest the pointer on the arrows for the whole
+the way the order runs, and the toolbar says what by beside the frame
+count ("8 frames · by capture time"). Rest the pointer on the arrows for the whole
 of it, as "Sort: Capture time, oldest first". The menu offers:
 
 - **Capture time**, from each frame's own date in its EXIF, moved by
@@ -720,7 +732,7 @@ greycard keeps the thumbnails it makes on disk, so a folder you open
 again, move or rename fills in at once. Frames under a root also get
 a **local preview**, a picture 2048 px on its long side, made in the
 background while the drive is there: for the frames you scroll past
-in the grid or the strip, and, while you cull in the Cull view or the
+in the grid or the strip, and, while you cull in the Loupe, Compare, or the
 lightbox, for the frames around the one you are on. It lets you cull
 an offline drive, and a shoot on a NAS without reading each raw over
 the network. An edited frame's pictures of its edit are kept in the

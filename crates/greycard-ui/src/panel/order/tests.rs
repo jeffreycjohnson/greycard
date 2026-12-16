@@ -640,7 +640,7 @@ fn develop_and_masks_share_one_order_and_their_six_sections() {
     );
 
     // A move on one tab is the other's too.
-    app.invoke_section_moved("develop".into(), 11, 0, 12);
+    app.invoke_section_moved("develop".into(), 10, 0, 11);
     let order = order_of(&app, "develop");
     assert_eq!(order[0], "tint");
     let on_masks: Vec<String> = named(&app).into_iter().map(|(n, _)| n).collect();
@@ -668,8 +668,9 @@ fn develop_and_masks_share_one_order_and_their_six_sections() {
 fn every_name_in_every_order_is_a_section() {
     let app = develop(1400.0);
     let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
-    // FILM shows only where its data is.
+    // FILM shows only where its data is, on a raw.
     app.set_film_available(true);
+    app.set_raw_input(true);
     let check = |app: &App, id: &str, view: &str, want: &[&str]| {
         settle(app);
         let held: Vec<String> = slots(app, id)
@@ -715,6 +716,7 @@ fn every_name_in_every_order_is_a_section() {
         ("Crop", "crop-stack", "crop"),
         ("Retouch", "retouch-stack", "retouch"),
         ("Effects", "effects-stack", "effects"),
+        ("Film", "film-stack", "film"),
     ] {
         app.set_panel_tab(tab.into());
         check(&app, id, view, first_of(view));
@@ -790,15 +792,11 @@ fn a_saved_order_from_before_the_effects_tab_loses_and_doubles_nothing() {
     let develop = order_of(&app, "develop");
     let effects = order_of(&app, "effects");
     assert_eq!(effects, names_of(first_of("effects")));
-    // Develop's as it was dragged, less what moved, and FILM, new since,
-    // after its first neighbor.
+    // Develop's as it was dragged, less what moved.
     let kept: Vec<String> = before
         .iter()
         .filter(|n| !["effects", "vignette", "lens-blur"].contains(&n.as_str()))
-        .flat_map(|n| {
-            let film = (n == "light").then(|| "film".to_string());
-            std::iter::once(n.clone()).chain(film)
-        })
+        .cloned()
         .collect();
     assert_eq!(develop, kept);
     // Every section once on its tab, and nothing lost.
@@ -1305,15 +1303,16 @@ fn new_mask_at_the_most_masks_leaves_no_reveal_waiting() {
     assert_eq!(app.get_panel_scroll(), 0.0, "no reveal waiting");
 }
 
-/// With no list on show (culling with no tree) there is no stack, so no
-/// gap is left for an empty one at the pane's foot.
+/// With no list on show (Develop over the export queue's view, which
+/// has none of its own) there is no stack, so no gap is left for an
+/// empty one at the pane's foot.
 #[test]
 fn no_list_on_show_leaves_no_stack() {
     let app = window(3);
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 1000.0));
     install(&app);
-    app.set_culling(true);
+    app.set_frozen(true);
     settle(&app);
     assert!(
         ElementHandle::find_by_element_id(&app, "App::left-stack")
@@ -1321,6 +1320,8 @@ fn no_list_on_show_leaves_no_stack() {
             .is_none(),
         "no stack with nothing in it"
     );
+    app.set_frozen(false);
+    app.set_culling(true);
     app.set_folder_tree_shown(true);
     settle(&app);
     assert!(element(&app, "FoldersSection").is_some());
@@ -2092,4 +2093,31 @@ fn capture_the_section_headers() {
             sized(h);
         }
     }
+}
+
+/// The Film tab has the FILM section alone, and Develop none: a saved
+/// Develop order from the first cut, FILM after Light, loses it there,
+/// and the Film tab starts with it whatever is saved for it.
+#[test]
+fn film_is_its_own_tab_s_and_leaves_a_saved_develop_order() {
+    let _scratch = Scratch::new("film-tab");
+    assert_eq!(first_of("film"), ["film"]);
+    assert!(!first_of("develop").contains(&"film"));
+    let mut cut: Vec<String> = names_of(first_of("develop"));
+    let light = cut.iter().position(|n| n == "light").unwrap();
+    cut.insert(light + 1, "film".into());
+    cut.swap(1, 2);
+    let file = BTreeMap::from([
+        ("develop".to_string(), cut.clone()),
+        ("film".to_string(), Vec::new()),
+    ]);
+    let app = window(1);
+    show(&app, &file);
+    let kept: Vec<String> = cut.iter().filter(|n| *n != "film").cloned().collect();
+    assert_eq!(order_of(&app, "develop"), kept);
+    assert_eq!(order_of(&app, "film"), names_of(&["film"]));
+    // Reconciled alone: dropped where it is not the view's, put first
+    // where the saved one lacks it.
+    assert_eq!(reconcile(first_of("develop"), &cut), kept);
+    assert_eq!(reconcile(first_of("film"), &[]), names_of(&["film"]));
 }

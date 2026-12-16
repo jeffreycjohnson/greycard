@@ -90,6 +90,8 @@ pub(crate) struct Sheets {
     /// The fetch of every model at once: what waits, what is coming,
     /// what failed, and the offer made once (`panel::models`).
     pub(crate) models: panel::models::FetchAll,
+    /// The film data's download (`panel::film_data`).
+    pub(crate) film: panel::film_data::FilmFetch,
     /// The save sheet's checks of sections, parts and masks, and the
     /// rows the sheet shows of them (`carry`).
     pub(crate) preset_checks: carry::Checks,

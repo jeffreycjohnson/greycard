@@ -11,6 +11,10 @@ struct Params {
     size: vec2<u32>,
     radius: u32,
     square: u32,
+    // Up to `band` (pace.rs), at its place in the host's struct.
+    skip: array<vec4<u32>, 5>,
+    skip2: vec2<u32>,
+    band: u32,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -54,7 +58,8 @@ fn load_line(i: u32, x0: i32, y: i32, w: i32) {
 }
 
 @compute @workgroup_size(256, 1, 1)
-fn box_rows(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+fn box_rows(@builtin(workgroup_id) raw: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let wid = vec3<u32>(raw.x, raw.y + p.band, raw.z);
     let w = i32(p.size.x);
     let y = i32(wid.y);
     let x0 = i32(wid.x * ROW_TILE);
@@ -83,7 +88,8 @@ fn load_column(i: u32, x0: i32, y0: i32, w: i32, h: i32) {
 }
 
 @compute @workgroup_size(COL_W, COL_H, 1)
-fn box_cols(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+fn box_cols(@builtin(workgroup_id) raw: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let wid = vec3<u32>(raw.x, raw.y + p.band, raw.z);
     let w = i32(p.size.x);
     let h = i32(p.size.y);
     let x0 = i32(wid.x * COL_W);

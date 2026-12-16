@@ -3559,15 +3559,15 @@ fn auto_light_sets_the_sliders_in_one_step() {
     assert_eq!(app.get_exposure(), light.exposure);
 }
 
-/// Auto is a button under the Light section's sliders, there for
-/// the picture and not for a mask, whose light it does not set.
+/// Auto is a button in the Light section's header, 12 px after the
+/// title, there for the picture and not for a mask, whose light it
+/// does not set: shown only while the section is open, and a click on
+/// it folds nothing, dimmed on a picture that is no raw or not.
 #[test]
-fn auto_light_is_a_button_under_the_light_sliders() {
+fn auto_light_is_a_button_in_the_light_header() {
     use greycard_edit::auto::MIDDLE;
     use i_slint_backend_testing::ElementHandle;
     let app = window(1);
-    // Tall enough that Auto, under the Light section's last slider
-    // and its highlight fill's switch, is in the panel's view.
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
@@ -3586,10 +3586,48 @@ fn auto_light_is_a_button_under_the_light_sliders() {
     let light = state.borrow().sidecars[0].current().light;
 
     // The white balance has an Auto of its own above: the Light
-    // section's is under its last slider.
-    let (blacks, _) = crate::testing::by_id(&app, "LightSection::blacks-slider");
-    let (at, size) = crate::testing::by_id(&app, "LightSection::auto-button");
-    assert!(at.y > blacks.y, "the Auto under the Blacks slider");
+    // section's is in its header, within the header's row, 12 px after
+    // the title and clear of the reset's room and the switch.
+    app.set_collapsed_light(false);
+    let auto_id = "Section::action-button";
+    // The slider first: each lookup scrolls the panel as it needs, and
+    // the header's two last, so the click below lands where they are.
+    let (exposure, _) = crate::testing::by_id(&app, "LightSection::exposure");
+    let (head, head_size) = crate::testing::header(&app, "LightSection");
+    let (at, size) = crate::testing::section_bounds(&app, "LightSection", auto_id);
+    assert!(
+        at.y >= head.y && at.y + size.height <= head.y + head_size.height,
+        "the Auto within the header"
+    );
+    assert!(head.y + head_size.height <= exposure.y, "above the sliders");
+    let switch = crate::testing::section_part(&app, "LightSection", "Section::header-switch")
+        .expect("the Light section's switch")
+        .absolute_position();
+    assert!(
+        at.x + size.width + 24.0 <= switch.x,
+        "the reset's room between Auto and the switch"
+    );
+    let title = crate::testing::section_part(&app, "LightSection", "Section::title-words")
+        .expect("the Light section's title");
+    let title_end = title.absolute_position().x + title.size().width;
+    assert!(
+        (at.x - title_end - 12.0).abs() < 1.0,
+        "12 px after the title: {title_end} {at:?}"
+    );
+    // Folded, the section has no Auto: it would change sliders out of
+    // sight. Each look brings the header into the panel's view first,
+    // as a lookup after a settle may not find the section otherwise.
+    app.set_collapsed_light(true);
+    crate::testing::settle(&app);
+    crate::testing::header(&app, "LightSection");
+    assert!(
+        crate::testing::section_part(&app, "LightSection", auto_id).is_none(),
+        "no Auto with Light folded"
+    );
+    app.set_collapsed_light(false);
+    crate::testing::settle(&app);
+    crate::testing::header(&app, "LightSection");
+    let (at, size) = crate::testing::section_bounds(&app, "LightSection", auto_id);
     let grid: Vec<[f32; 3]> = (0..4000)
         .map(|i| {
             let stops = MIDDLE - 3.0 + 4.0 * (i as f32 + 0.5) / 4000.0;
@@ -3603,6 +3641,19 @@ fn auto_light_is_a_button_under_the_light_sliders() {
     assert_ne!(auto, light, "the click moved the sliders");
     assert!((auto.exposure - 1.0).abs() < 0.05, "{auto:?}");
     assert_eq!(app.get_exposure(), auto.exposure);
+    assert!(!app.get_collapsed_light(), "the click folded nothing");
+
+    // A picture that is no raw: Auto dimmed, and a click on it neither
+    // moves the sliders nor falls through to the header's fold.
+    app.set_raw_input(false);
+    crate::testing::settle(&app);
+    crate::testing::header(&app, "LightSection");
+    let (at, size) = crate::testing::section_bounds(&app, "LightSection", auto_id);
+    let before = state.borrow().sidecars[0].current().light;
+    click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    wait();
+    assert!(!app.get_collapsed_light(), "the dimmed Auto folded nothing");
+    assert_eq!(state.borrow().sidecars[0].current().light, before);
 
     // A mask's Light section has no Auto, and its white balance
     // none either.
@@ -3617,7 +3668,7 @@ fn auto_light_is_a_button_under_the_light_sliders() {
         .expect("the panel's view")
         .absolute_position();
     assert!(blacks.x >= panel.x);
-    let autos = crate::testing::count_id(&app, "LightSection::auto-button")
+    let autos = crate::testing::count_id(&app, auto_id)
         + crate::testing::count_id(&app, "WhiteBalanceSection::auto-button");
     assert_eq!(autos, 0);
 }
@@ -4862,15 +4913,18 @@ fn library_and_loupe_switch_the_view_and_the_one_on_screen_is_pressed() {
     assert!(app.get_grid_open());
     assert_eq!(workspace_tab_on(&app, "library"), Some(true));
     // The lightbox has the whole window, the strips away: Ctrl+2
-    // leaves it for the frame in Develop, Ctrl+1 for the grid.
-    for (key, grid) in [("2", false), ("1", true)] {
-        app.invoke_lightbox_enter();
-        assert!(app.get_lightbox());
-        assert_eq!(app.get_edge_l(), 0.0, "no strip in the lightbox");
-        crate::testing::press_ctrl(&app, key);
-        assert!(!app.get_lightbox(), "Ctrl+{key}");
-        assert_eq!(app.get_grid_open(), grid, "Ctrl+{key}");
-    }
+    // leaves it for the frame in Develop. It is one of Library's
+    // views, so Ctrl+1 keeps it.
+    app.invoke_lightbox_enter();
+    assert!(app.get_lightbox());
+    assert_eq!(app.get_edge_l(), 0.0, "no strip in the lightbox");
+    crate::testing::press_ctrl(&app, "2");
+    assert!(!app.get_lightbox(), "Ctrl+2");
+    assert!(!app.get_grid_open(), "Ctrl+2");
+    app.invoke_lightbox_enter();
+    crate::testing::press_ctrl(&app, "1");
+    assert!(app.get_lightbox(), "Ctrl+1");
+    app.invoke_lightbox_leave();
     // And between the two, outside it.
     crate::testing::press_ctrl(&app, "2");
     assert!(!app.get_grid_open());

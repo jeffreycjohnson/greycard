@@ -149,9 +149,10 @@ fn the_fill_choices_run_where_their_models_are() {
     assert_eq!(unknown.default_choice(false), Best);
 }
 
-/// The remove makes a Fill drawn for it when its window fits and
-/// it can run; a bigger window is LaMa's; where it cannot run, the
-/// patch is left as it was; a patch drawn for LaMa stays LaMa's.
+/// The remove makes a Fill drawn for it when it can run, its window
+/// taken down however large, but a long thin stroke past four times its
+/// side is LaMa's; where it cannot run, the patch is left as it was; a
+/// patch drawn for LaMa stays LaMa's.
 #[test]
 fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
     let window = |width, height| Window {
@@ -162,8 +163,10 @@ fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
     };
     let gpu = [Provider::WebGpu, Provider::Cpu];
     let cpu = [Provider::Cpu];
+    // A wide hole's depth, which LaMa would see far coarser than its own.
+    const WIDE: f32 = 1000.0;
     let engine = |marked, have, providers: &[Provider], w| {
-        engine_for(marked, have, providers, w).map_err(|e| match e {
+        engine_for(marked, have, providers, w, WIDE).map_err(|e| match e {
             NoFill::Missing(m) => m.id,
             NoFill::NoGpu => "no GPU",
             NoFill::Failed(why) => panic!("{why}"),
@@ -189,22 +192,49 @@ fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
         engine(true, true, &gpu, window(4096, 300)),
         Ok(Engine::Remove)
     );
+    // Past four times, still the remove's, taken down further (the
+    // owner's 102 MP frame, and most of a 150 MP one).
     assert_eq!(
         engine(true, true, &gpu, window(5000, 5000)),
-        Ok(Engine::Lama)
+        Ok(Engine::Remove)
     );
     assert_eq!(
-        engine(true, true, &gpu, window(300, 4097)),
-        Ok(Engine::Lama)
+        engine(true, true, &gpu, window(6928, 4856)),
+        Ok(Engine::Remove)
     );
+    assert_eq!(
+        engine(true, true, &gpu, window(15000, 10000)),
+        Ok(Engine::Remove)
+    );
+    // A thin stroke there is LaMa's, as is one LaMa would see more
+    // than four times finer; up to four times it is the remove's.
+    let thin = |w| engine_for(true, true, &gpu, w, 15.0).ok();
+    assert_eq!(thin(window(300, 4097)), Some(Engine::Lama));
+    assert_eq!(thin(window(8064, 96)), Some(Engine::Lama));
+    assert_eq!(thin(window(4096, 96)), Some(Engine::Remove));
     assert_eq!(engine(true, true, &cpu, window(2000, 2000)), Err("no GPU"));
     assert_eq!(engine(true, true, &cpu, window(500, 500)), Err("no GPU"));
     assert_eq!(engine(true, false, &cpu, window(500, 500)), Err("no GPU"));
     assert_eq!(engine(true, false, &gpu, window(500, 500)), Err(REMOVE.id));
     assert_eq!(
+        engine_for(true, false, &cpu, window(5000, 500), 15.0).ok(),
+        Some(Engine::Lama)
+    );
+    // Past four times, where the remove cannot run, LaMa's as it was
+    // before the remove took such windows; up to four times, left.
+    assert_eq!(
         engine(true, false, &cpu, window(5000, 500)),
         Ok(Engine::Lama)
     );
+    assert_eq!(
+        engine(true, true, &cpu, window(5000, 500)),
+        Ok(Engine::Lama)
+    );
+    assert_eq!(
+        engine(true, false, &gpu, window(5000, 500)),
+        Ok(Engine::Lama)
+    );
+    assert_eq!(engine(true, false, &gpu, window(4096, 500)), Err(REMOVE.id));
     for providers in [&gpu[..], &cpu[..]] {
         assert_eq!(
             engine(false, true, providers, window(500, 500)),

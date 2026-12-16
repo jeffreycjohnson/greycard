@@ -21,6 +21,7 @@ pub(crate) mod edit_in;
 pub(crate) mod export_profiles;
 pub(crate) mod export_queue;
 pub(crate) mod film;
+pub(crate) mod film_data;
 pub(crate) mod filter_columns;
 pub(crate) mod filter_presets;
 pub(crate) mod go_to_folder;

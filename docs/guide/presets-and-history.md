@@ -290,7 +290,7 @@ balance on".
   A rating, flag, or label you gave this frame after the last step is
   undone first, and so is one that hid a frame and moved you to this
   one, as long as you have not left it since. Marks on other frames
-  are left for Cull and the library. Out of Cull
+  are left for Library. Out of Library's Loupe
   the **Undo** and **Redo** buttons step the edit alone.
 - **\\** (backslash) shows the frame as it was, its Original, under the
   edit's crop and at the same zoom, and the status line says

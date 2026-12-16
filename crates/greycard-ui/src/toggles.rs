@@ -24,6 +24,9 @@ mod bench_ui {
             in property <length> row-width: 300px;
             in property <bool> at-end;
             in property <length> column;
+            in property <length> end-room;
+            out property <length> room-x: t.room-x;
+            out property <bool> lit: t.lit;
             in-out property <bool> on;
             in property <bool> enabled: true;
             in property <string> tip;
@@ -47,6 +50,7 @@ mod bench_ui {
                 label: root.label;
                 switch-at-end: root.at-end;
                 column: root.column;
+                end-room: root.end-room;
                 enabled: root.enabled;
                 tip: root.tip;
                 checked <=> root.on;
@@ -286,6 +290,56 @@ fn at_the_end_the_label_sits_against_the_switch() {
     assert!(b.get_on(), "the label flips it");
 }
 
+/// At the edge with room kept for the owner's controls, the label
+/// goes to the row's left and the switch keeps its right; the room
+/// between is clear, a click there neither flipping it nor taking the
+/// keys, while the label and the switch each still flip it. A label
+/// too long for what is left is cut short of the room.
+#[test]
+fn room_kept_before_the_switch_is_the_owners() {
+    const ROOM: f32 = 150.0;
+    let b = bench("As shot", true);
+    b.set_end_room(ROOM);
+    let p = parts(&b);
+    assert_eq!(left(p.label), left(p.row), "{p:?}");
+    assert_eq!(right(p.switch), right(p.row), "{p:?}");
+    let room = ROW_X + b.get_room_x();
+    assert_eq!(room + ROOM + GAP, left(p.switch), "{p:?}");
+    assert!(right(p.label) + GAP <= room, "{p:?}");
+    assert_eq!(
+        (left(p.target), right(p.target)),
+        (left(p.label), right(p.label) + GAP)
+    );
+    // The switch lights under the pointer on its own target, as it
+    // does over the label; not over the room. Before any click, which
+    // would give it the keys and light it whatever the pointer does.
+    let hover = |x: f32| {
+        b.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: LogicalPosition::new(x, ROW_Y + ROW_H / 2.0),
+            });
+        b.get_lit()
+    };
+    assert!(!hover(room + ROOM / 2.0), "the room lights nothing");
+    assert!(hover(left(p.switch) + SWITCH / 2.0), "the switch lights");
+    assert!(!hover(room + ROOM / 2.0), "and goes out past it");
+    assert!(hover(left(p.label) + 4.0), "the label lights it");
+    for x in [room + 4.0, room + ROOM / 2.0, left(p.switch) - 4.0] {
+        click_at(&b, x);
+        assert!(!b.get_on(), "the room at {x}");
+        assert!(b.get_behind_focused(), "nor does it take the keys");
+    }
+    click_at(&b, left(p.label) + 4.0);
+    assert!(b.get_on(), "the label flips it");
+    click_at(&b, left(p.switch) + SWITCH / 2.0);
+    assert!(!b.get_on(), "the switch flips it");
+
+    b.set_label(LONG.into());
+    let p = parts(&b);
+    assert_eq!(left(p.label), left(p.row), "{p:?}");
+    assert_eq!(right(p.label) + GAP, room, "cut at the room: {p:?}");
+}
+
 /// A click on the label, the gap, or the switch flips it; one in the
 /// row's empty run past the switch does not.
 #[test]
@@ -309,7 +363,10 @@ fn only_the_label_the_gap_and_the_switch_flip_it() {
 }
 
 /// In the editor: As shot keeps its switch at the White balance row's
-/// right edge, the words against it, and a click there flips it; the
+/// right edge, the words at the row's left, and Auto and Neutral in
+/// between, clear of the switch by twice its gap; a click between
+/// Neutral and the switch flips nothing, and a click on the switch
+/// flips it; the
 /// left pane's With subfolders has its switch beside the words, and a
 /// click at the row's right edge leaves it be. A click on either row's
 /// empty run does not take the keys either: Space after it does not
@@ -321,12 +378,44 @@ fn the_editors_switches_sit_where_their_rows_ask() {
     app.set_collapsed_wb(false);
     let shot = crate::testing::toggle_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
     assert_eq!(right(shot.switch), right(shot.row), "{shot:?}");
-    assert_eq!(right(shot.label) + GAP, left(shot.switch), "{shot:?}");
+    assert_eq!(left(shot.label), left(shot.row), "{shot:?}");
+    let auto = crate::testing::by_id(&app, "WhiteBalanceSection::auto-button");
+    let neutral = crate::testing::by_id(&app, "WhiteBalanceSection::neutral-button");
+    let shot = crate::testing::toggle_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
+    for b in [auto, neutral] {
+        assert!(
+            b.0.y >= shot.row.0.y && b.0.y + b.1.height <= shot.row.0.y + shot.row.1.height,
+            "in the row: {b:?} {shot:?}"
+        );
+    }
+    assert!(right(shot.label) + GAP <= left(auto), "{shot:?} {auto:?}");
+    assert!(right(auto) <= left(neutral), "{auto:?} {neutral:?}");
+    assert!(
+        right(neutral) + 2.0 * GAP <= left(shot.switch),
+        "{neutral:?} {shot:?}"
+    );
     let was = app.get_as_shot();
-    click(&app, left(shot.row) + 6.0, middle_y(shot.row));
-    assert_eq!(app.get_as_shot(), was, "the row's empty left");
+    click(&app, right(neutral) + GAP, middle_y(shot.row));
+    assert_eq!(app.get_as_shot(), was, "between Neutral and the switch");
     press(&app, " ");
-    assert_eq!(app.get_as_shot(), was, "Space after the row's empty left");
+    assert_eq!(app.get_as_shot(), was, "Space after it");
+    // A click on Auto or on Neutral is theirs, never the switch's: each
+    // calls its own callback, counted here in place of the window's,
+    // and As shot stays as it was.
+    let autos = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = autos.clone();
+    app.on_wb_auto(move || counted.set(counted.get() + 1));
+    let picks = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = picks.clone();
+    app.on_pick_started(move |_| counted.set(counted.get() + 1));
+    click(&app, left(auto) + 12.0, middle_y(auto));
+    assert_eq!((autos.get(), app.get_as_shot()), (1, was), "Auto");
+    click(
+        &app,
+        left(neutral) + neutral.1.width / 2.0,
+        middle_y(neutral),
+    );
+    assert_eq!((picks.get(), app.get_as_shot()), (1, was), "Neutral");
 
     app.set_folder_tree_shown(true);
     let sub = crate::testing::toggle_by_id(&app, "FoldersSection::subfolders-toggle");
@@ -352,6 +441,34 @@ fn the_editors_switches_sit_where_their_rows_ask() {
     let was = was_sub;
     click(&app, left(sub.label) + 4.0, middle_y(sub.row));
     assert_eq!(app.get_folder_tree_subfolders(), !was, "the words");
+}
+
+/// In the editor: As shot's row keeps the whole of its label. At the
+/// default panel the dropper has its word; at the panel's least width
+/// it is the pipette alone, square, and still named Neutral, and the
+/// label is as wide as at the default: not cut.
+#[test]
+fn the_as_shot_row_keeps_its_label_at_the_least_width() {
+    let app = crate::testing::window(1);
+    app.set_panel_tab("Develop".into());
+    app.set_collapsed_wb(false);
+    let id = "WhiteBalanceSection::neutral-button";
+    let mut labels = Vec::new();
+    for least in [false, true] {
+        if least {
+            app.set_right_size(280.0);
+            crate::testing::settle(&app);
+            crate::testing::settle(&app);
+        }
+        let (_, size) = crate::testing::by_id(&app, id);
+        assert_eq!(size.width == size.height, least, "{size:?}");
+        assert_eq!(crate::testing::label_of(&app, id), "Neutral");
+        let shot = crate::testing::toggle_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
+        assert_eq!(left(shot.label), left(shot.row), "{shot:?}");
+        labels.push(shot.label.1.width);
+    }
+    assert!(labels[0] > 0.0, "{labels:?}");
+    assert_eq!(labels[0], labels[1], "the label whole at the least width");
 }
 
 /// In the editor: the switches of the sections that have sliders too,

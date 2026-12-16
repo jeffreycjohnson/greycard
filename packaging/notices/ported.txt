@@ -238,6 +238,14 @@ license written beside it there.
   Microsoft's CPU-only ONNX Runtime, on Windows ARM64 and on an x86-64
     processor the shipped runtime cannot run on: MIT License, its
     LICENSE kept beside it.
+  The film data, spektrafilm by Andrea Volpato
+    (https://github.com/andreavolpato/spektrafilm, src/spektrafilm/data
+    at commit 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc), fetched unmodified
+    from that commit when the user asks for it in Settings: its film and
+    paper profiles CC BY-SA 4.0, as its SPEKTRAFILM_LICENSE.txt states,
+    kept beside them; the spectral upsampling table, the KG3 heat filter
+    curve, and the neutral print filters carry no license of their own
+    and are taken under the repository's GPL-3.0-or-later.
 
 
 ================================================================================

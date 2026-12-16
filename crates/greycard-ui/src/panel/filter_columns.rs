@@ -293,10 +293,9 @@ fn metadata_in_force(st: &State) -> bool {
             .any(|(_, field)| filter::range_ends(&f.text, *field, &[]).2)
 }
 
-/// Whether a Metadata section is open, the grid's or the CULLING
-/// section's: the only places the columns are drawn.
+/// Whether the Metadata section is open in Library's toolbar.
 pub(crate) fn shown(app: &App) -> bool {
-    app.get_filter_metadata_open() || app.get_cull_filter_metadata_open()
+    app.get_filter_metadata_open()
 }
 
 /// The columns on the window: their rows, and the facets a column's

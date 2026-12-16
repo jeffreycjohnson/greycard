@@ -77,6 +77,16 @@ fn time_tokens_read_a_raws_fractional_capture_time() {
     greycard_render::testing::remove_dir_retry(&root);
 }
 
+fn go_with_sequence_path(o: &Options, path: &Path) -> Report {
+    run_with_sequence_path(
+        o,
+        &scan(&o.source).unwrap(),
+        &Job::default(),
+        |_| {},
+        Some(path.to_path_buf()),
+    )
+}
+
 /// Every file under `dir`, hidden ones included, links not followed.
 fn all(d: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -322,6 +332,49 @@ fn a_hasselblad_raw_is_a_frame_and_imports_with_its_companions() {
     greycard_render::testing::remove_dir_retry(&root);
 }
 
+/// An older Canon card: each `.CRW` is a frame that takes its JPEG and
+/// its XMP, and the import copies all three.
+#[test]
+fn a_canon_crw_is_a_frame_and_imports_with_its_companions() {
+    let root = dir("scan-crw");
+    let card = root.join("card/DCIM/100CANON");
+    let names = [
+        "CRW_0001.CRW",
+        "CRW_0001.JPG",
+        "CRW_0001.xmp",
+        "crw_0002.crw",
+    ];
+    for name in names {
+        write(&card.join(name), name.as_bytes());
+    }
+    let o = options(&root.join("card/DCIM"), &root.join("photos"));
+    let s = scan(&o.source).unwrap();
+    let at = |name: &str| card.join(name);
+    assert_eq!(
+        s.items,
+        vec![
+            Item {
+                file: at("CRW_0001.CRW"),
+                companions: vec![at("CRW_0001.JPG"), at("CRW_0001.xmp")],
+            },
+            Item {
+                file: at("crw_0002.crw"),
+                companions: vec![],
+            },
+        ]
+    );
+    assert!(s.left.is_empty(), "{:?}", s.left);
+    let r = go(&o);
+    assert_eq!(r.error, None);
+    assert_eq!((r.frames, r.files), (2, 4));
+    for name in names {
+        let got = std::fs::read(root.join("photos").join(name)).unwrap();
+        assert_eq!(got, name.as_bytes(), "{name}");
+    }
+    no_temporaries(&root);
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
 /// Every way an XMP is named finds its frame: the stem's raw for
 /// `X.xmp`, the raw it names whole in any case, the raw of a
 /// camera JPEG for darktable's `IMG.JPG.xmp`, a lone JPEG for its
@@ -451,6 +504,105 @@ fn an_import_copies_verifies_and_backs_up_and_a_second_is_already_there() {
 }
 
 #[test]
+fn date_sequence_continues_across_import_jobs_and_destinations() {
+    let root = dir("date-seq");
+    let first_card = root.join("first-card/DCIM");
+    let second_card = root.join("second-card/DCIM");
+    let first_file = first_card.join("IMG_0001.CR3");
+    let second_file = second_card.join("IMG_0002.CR3");
+    write(&first_file, b"first frame");
+    write(&second_file, b"second frame");
+
+    let captured = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    for file in [&first_file, &second_file] {
+        std::fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(captured))
+            .unwrap();
+    }
+
+    let sequence_file = root.join("counters.json");
+    let first_destination = root.join("first-destination");
+    let mut first = options(&first_card, &first_destination);
+    first.name = "{date}-{date-seq}".into();
+    let imported = go_with_sequence_path(&first, &sequence_file);
+    assert_eq!(
+        (imported.frames, imported.error.is_none()),
+        (1, true),
+        "{imported:?}"
+    );
+    assert!(
+        all(&first_destination)
+            .iter()
+            .any(|p| name_of(p).ends_with("-0001.CR3"))
+    );
+
+    let again = go_with_sequence_path(&first, &sequence_file);
+    assert_eq!((again.already, again.frames), (1, 0), "{again:?}");
+
+    let second_destination = root.join("second-destination");
+    let mut second = options(&second_card, &second_destination);
+    second.subfolder = "seq-{date-seq}".into();
+    let imported = go_with_sequence_path(&second, &sequence_file);
+    assert_eq!(
+        (imported.frames, imported.error.is_none()),
+        (1, true),
+        "{imported:?}"
+    );
+    assert!(all(&second_destination).iter().any(|p| {
+        p.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "seq-0002")
+    }));
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+#[test]
+fn date_sequence_numbers_only_new_frames_beside_total_and_is_untouched_without_it() {
+    let root = dir("date-seq-total");
+    let card = root.join("card/DCIM");
+    let dest = root.join("photos");
+    let captured = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    for (name, body) in [
+        ("01.CR3", &b"already"[..]),
+        ("02.CR3", b"new one"),
+        ("03.CR3", b"new two"),
+    ] {
+        let file = card.join(name);
+        write(&file, body);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(captured))
+            .unwrap();
+    }
+    write(&dest.join("old.CR3"), b"already");
+    let sequence_file = root.join("counters.json");
+
+    // Without the token, the counters are neither read nor made.
+    let mut plain = options(&card, &root.join("plain"));
+    plain.name = "{seq} of {total}".into();
+    let report = go_with_sequence_path(&plain, &sequence_file);
+    assert_eq!((report.frames, report.error), (3, None));
+    assert!(!sequence_file.exists());
+
+    // The frame already there takes no number, and `{total}` counts
+    // the two new ones as it does alone.
+    let mut o = options(&card, &dest);
+    o.name = "{seq} of {total} {date-seq}".into();
+    let report = go_with_sequence_path(&o, &sequence_file);
+    assert_eq!(report.error, None);
+    assert_eq!((report.frames, report.already), (2, 1));
+    for name in ["0002 of 2 0001.CR3", "0003 of 2 0002.CR3"] {
+        assert!(dest.join(name).is_file(), "{name}");
+    }
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+#[test]
 fn total_counts_new_frames_including_duplicates_on_the_card() {
     for verify in [false, true] {
         let root = dir(if verify { "total-verify" } else { "total-fast" });
@@ -502,6 +654,25 @@ fn total_uses_the_selected_duplicate_comparison_within_the_card() {
 }
 
 #[test]
+fn date_sequence_starts_over_for_a_different_capture_day() {
+    let root = dir("date-seq-days");
+    let path = root.join("counters.json");
+    let day = Day {
+        year: 2026,
+        month: 9,
+        day: 24,
+        hour: 0,
+        minute: 0,
+        second: 0,
+    };
+    let next_day = Day { day: 25, ..day };
+    assert_eq!(date_sequence_at(&path, day, true).unwrap(), 1);
+    assert_eq!(date_sequence_at(&path, day, true).unwrap(), 2);
+    assert_eq!(date_sequence_at(&path, next_day, true).unwrap(), 1);
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+#[test]
 fn total_excludes_a_frame_matching_an_earlier_companion() {
     let root = dir("total-companion");
     let card = root.join("card/DCIM");
@@ -516,6 +687,32 @@ fn total_excludes_a_frame_matching_an_earlier_companion() {
     assert_eq!((report.frames, report.already), (1, 1));
     assert!(dest.join("0001 of 1.CR3").is_file());
     assert!(dest.join("0001 of 1.JPG").is_file());
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+#[test]
+fn date_sequence_reservations_from_concurrent_jobs_do_not_overlap() {
+    let root = dir("date-seq-concurrent");
+    let path = root.join("counters.json");
+    let day = Day {
+        year: 2026,
+        month: 9,
+        day: 24,
+        hour: 0,
+        minute: 0,
+        second: 0,
+    };
+    let mut numbers = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..16)
+            .map(|_| scope.spawn(|| date_sequence_at(&path, day, true).unwrap()))
+            .collect();
+        jobs.into_iter()
+            .map(|job| job.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    numbers.sort_unstable();
+    assert_eq!(numbers, (1..=16).collect::<Vec<_>>());
+    assert_eq!(date_sequence_at(&path, day, false).unwrap(), 17);
     greycard_render::testing::remove_dir_retry(&root);
 }
 
@@ -560,6 +757,68 @@ fn total_preflight_can_stop_without_copying() {
     assert_eq!(report.frames, 0);
     assert!(all(&dest).is_empty());
     greycard_render::testing::remove_dir_retry(&root);
+}
+
+#[test]
+fn date_sequence_preview_does_not_reserve_and_bad_counters_are_not_replaced() {
+    let root = dir("date-seq-preview");
+    let path = root.join("counters.json");
+    let day = Day {
+        year: 2026,
+        month: 9,
+        day: 24,
+        hour: 0,
+        minute: 0,
+        second: 0,
+    };
+    assert_eq!(date_sequence_at(&path, day, false).unwrap(), 1);
+    assert!(!path.exists());
+    assert_eq!(date_sequence_at(&path, day, true).unwrap(), 1);
+    assert_eq!(date_sequence_at(&path, day, false).unwrap(), 2);
+    assert_eq!(date_sequence_at(&path, day, true).unwrap(), 2);
+    // Replaced whole, through no temporary file left beside it.
+    let mut names: Vec<String> = all(&root).iter().map(|p| name_of(p)).collect();
+    names.sort();
+    assert_eq!(names, ["counters.json", "counters.json.lock"]);
+    std::fs::write(&path, b"not JSON").unwrap();
+    assert!(date_sequence_at(&path, day, false).is_err());
+    assert!(date_sequence_at(&path, day, true).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"not JSON");
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// A counter file that will not read stops the import with a line in
+/// the user's words, the file and the parser's complaint left to the
+/// log.
+#[test]
+fn a_bad_counter_file_stops_the_import_in_plain_words() {
+    let root = dir("date-seq-bad");
+    let card = root.join("card/DCIM");
+    write(&card.join("IMG_0001.CR3"), b"frame");
+    let sequence_file = root.join("counters.json");
+    std::fs::write(&sequence_file, b"not JSON").unwrap();
+    let dest = root.join("photos");
+    let mut o = options(&card, &dest);
+    o.name = "{date}-{date-seq}".into();
+    let report = go_with_sequence_path(&o, &sequence_file);
+    let (_, why) = report.error.as_ref().expect("the import stopped");
+    assert_eq!(why, "the date sequence counter could not be read or saved");
+    assert_eq!(report.frames, 0);
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// The counters are kept in greycard's data folder as the library
+/// finds its own, `XDG_DATA_HOME` and all.
+#[test]
+fn the_counters_are_beside_the_library() {
+    let library = greycard_library::Library::user_path().expect("a data folder");
+    let counters = date_sequence_path().unwrap();
+    assert_eq!(
+        counters.parent().and_then(Path::parent),
+        library.parent(),
+        "{}",
+        counters.display()
+    );
 }
 
 #[test]
@@ -693,10 +952,11 @@ fn total_passes_over_an_unreadable_folder_in_the_destination() {
     greycard_render::testing::remove_dir_retry(&root);
 }
 
-/// A frame already there is known without its probe, which reads most
-/// raws whole: off a slow card that was most of a second a frame
-/// before a single new one was copied. The first run probes each new
-/// frame (the count sees it); the second, all of them there, none.
+/// A frame already there is known without its probe, which reads the
+/// raw's metadata (it once read most raws whole: off a slow card that
+/// was most of a second a frame before a single new one was copied).
+/// The first run probes each new frame; the second, all of them there,
+/// none.
 #[test]
 fn a_frame_already_there_is_not_probed() {
     let root = dir("unprobed");
@@ -705,16 +965,15 @@ fn a_frame_already_there_is_not_probed() {
     write(&card.join("P0000002.ORF"), &vec![4u8; 90_000]);
     let dest = root.join("dest");
     let o = options(&root.join("card/DCIM"), &dest);
-    greycard_core::decode::watch_maps_under(&card);
     let first = go(&o);
     assert_eq!((first.frames, first.error), (2, None));
-    let probed = greycard_core::decode::maps_under(&card);
+    let probed = probed_under(&card);
     assert_eq!(probed, 2, "each new frame probed once");
 
     let again = go(&o);
     assert_eq!((again.already, again.frames, again.error), (2, 0, None));
     assert_eq!(
-        greycard_core::decode::maps_under(&card) - probed,
+        probed_under(&card) - probed,
         0,
         "a frame already there probed"
     );
@@ -1073,6 +1332,25 @@ fn links_are_not_followed_in_either_walk() {
     std::os::unix::fs::symlink(&root, dest.join("loop")).unwrap();
     let r = go(&options(&card, &dest));
     assert_eq!((r.frames, r.already), (1, 0), "{r:?}");
+}
+
+/// Another program's package on the source (an Apple Photos library
+/// on a disk from a Mac) is not gone into, by the walk or the count; a
+/// source that is one is walked.
+#[test]
+fn a_package_on_the_source_is_not_walked() {
+    let root = dir("package");
+    let source = root.join("disk");
+    write(&source.join("2024/IMG_0001.CR3"), b"a raw");
+    let photos = source.join("Photos Library.photoslibrary");
+    write(&photos.join("originals/0/IMG_0002.CR3"), b"a raw");
+    let mut out = Vec::new();
+    walk(&source, &mut |p, _| out.push(p)).unwrap();
+    assert_eq!(out, [source.join("2024/IMG_0001.CR3")]);
+    assert_eq!(subfolders(&source), 1);
+    let mut out = Vec::new();
+    walk(&photos, &mut |p, _| out.push(p)).unwrap();
+    assert_eq!(out, [photos.join("originals/0/IMG_0002.CR3")]);
 }
 
 /// The preset is one named step in the sidecar where the Settings
@@ -2151,4 +2429,282 @@ fn a_temporary_is_never_apple_double_s_and_both_shapes_read() {
         crate::archive::TEMPORARY,
     ));
     assert!(backup.starts_with(".~_DSC1234.NEF."), "{backup}");
+}
+
+/// Writes `body` at `path`, its modification time noon of `day`
+/// (`YYYY-MM-DD`) on this computer's clock, as a camera stamps a frame.
+fn write_on(path: &Path, body: &[u8], day: &str) {
+    use chrono::TimeZone;
+    write(path, body);
+    let date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap();
+    let noon = chrono::Local
+        .from_local_datetime(&date.and_hms_opt(12, 0, 0).unwrap())
+        .earliest()
+        .unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(noon.into()))
+        .unwrap();
+}
+
+fn date(day: &str) -> chrono::NaiveDate {
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap()
+}
+
+/// The kinds and the days choose frames whole: a raw's JPEG stays on
+/// the card with Raws, the XMP written for that JPEG with it, the raw's
+/// own XMP goes; a pair is on its raw's day whatever its JPEG's says;
+/// and what the choice leaves is counted as left on the card.
+#[test]
+fn a_choice_takes_frames_by_kind_and_day_and_keeps_pairs_whole() {
+    let root = dir("choice");
+    let card = root.join("DCIM");
+    write_on(&card.join("IMG_0001.CR3"), b"raw1", "2026-03-01");
+    // Saved a day later than its raw: still the raw's day.
+    write_on(&card.join("IMG_0001.JPG"), b"jpg1", "2026-03-02");
+    write_on(&card.join("IMG_0001.CR3.xmp"), b"<x/>", "2026-03-01");
+    write_on(&card.join("IMG_0001.JPG.xmp"), b"<y/>", "2026-03-01");
+    write_on(&card.join("IMG_0002.JPG"), b"jpg2", "2026-03-01");
+    write_on(&card.join("IMG_0003.CR3"), b"raw3", "2026-03-02");
+    write_on(&card.join("MVI_0004.MP4"), b"mov", "2026-03-02");
+    let s = scan(&card).unwrap();
+    assert_eq!(s.items.len(), 3);
+    assert_eq!(
+        s.days(Kinds::All),
+        [(date("2026-03-01"), 2), (date("2026-03-02"), 1)]
+    );
+    assert_eq!(
+        s.days(Kinds::Raws),
+        [(date("2026-03-01"), 1), (date("2026-03-02"), 1)]
+    );
+
+    // All, every day: the scan as it was.
+    let all = s.chosen(&Choice::default());
+    assert_eq!(
+        (all.items.clone(), all.left.clone()),
+        (s.items.clone(), s.left.clone())
+    );
+
+    // Raws: the lone JPEG and the raw's JPEG (and its XMP) stay.
+    let raws = s.chosen(&Choice {
+        kinds: Kinds::Raws,
+        ..Choice::default()
+    });
+    assert_eq!(
+        raws.items,
+        vec![
+            Item {
+                file: card.join("IMG_0001.CR3"),
+                companions: vec![card.join("IMG_0001.CR3.xmp")],
+            },
+            Item {
+                file: card.join("IMG_0003.CR3"),
+                companions: vec![],
+            },
+        ]
+    );
+    assert_eq!(
+        raws.left,
+        vec![
+            card.join("IMG_0001.JPG"),
+            card.join("IMG_0001.JPG.xmp"),
+            card.join("IMG_0002.JPG"),
+            card.join("MVI_0004.MP4"),
+        ]
+    );
+    assert_eq!(raws.files(), 3);
+
+    // The second day left out: the pair goes whole, JPEG and all.
+    let first_day = s.chosen(&Choice {
+        kinds: Kinds::All,
+        days_out: [date("2026-03-02")].into_iter().collect(),
+    });
+    assert_eq!(
+        first_day
+            .items
+            .iter()
+            .map(|i| i.file.clone())
+            .collect::<Vec<_>>(),
+        [card.join("IMG_0001.CR3"), card.join("IMG_0002.JPG")]
+    );
+    assert_eq!(first_day.items[0].companions.len(), 3);
+    assert_eq!(
+        first_day.left,
+        vec![card.join("IMG_0003.CR3"), card.join("MVI_0004.MP4")]
+    );
+
+    // Both: one frame.
+    let both = s.chosen(&Choice {
+        kinds: Kinds::Raws,
+        days_out: [date("2026-03-01")].into_iter().collect(),
+    });
+    assert_eq!(both.items.len(), 1);
+    assert_eq!(both.items[0].file, card.join("IMG_0003.CR3"));
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// An import of a chosen scan copies only what it takes, and `{total}`
+/// and the duplicate check count only that: a frame left out is
+/// neither copied, counted new, nor counted as already there.
+#[test]
+fn the_total_and_the_duplicate_check_count_only_the_chosen_frames() {
+    let root = dir("choice-total");
+    let card = root.join("card/DCIM");
+    let dest = root.join("photos");
+    write_on(&card.join("a.CR3"), b"already", "2026-03-01");
+    write_on(&card.join("a.JPG"), b"jpeg a", "2026-03-01");
+    write_on(&card.join("b.CR3"), b"new b", "2026-03-02");
+    write_on(&card.join("c.JPG"), b"lone c", "2026-03-01");
+    write_on(&card.join("d.CR3"), b"new d", "2026-03-01");
+    write(&dest.join("old.CR3"), b"already");
+    let s = scan(&card).unwrap();
+    let mut o = options(&card, &dest);
+    o.name = "{name}-{total}".into();
+
+    // Raws of the first day: a is there, d is the one new frame; b
+    // (another day), a's JPEG and c (JPEGs) stay on the card.
+    let chosen = s.chosen(&Choice {
+        kinds: Kinds::Raws,
+        days_out: [date("2026-03-02")].into_iter().collect(),
+    });
+    let report = run(&o, &chosen, &Job::default(), |_| {});
+    assert_eq!(report.error, None);
+    assert_eq!((report.total, report.frames, report.already), (2, 1, 1));
+    assert!(dest.join("d-1.CR3").is_file());
+    for gone in [
+        "b-1.CR3", "b-2.CR3", "c-1.JPG", "c-2.JPG", "old.JPG", "a-1.JPG",
+    ] {
+        assert!(!dest.join(gone).exists(), "{gone}");
+    }
+
+    // The second day alone, every kind: b is new and alone in the total.
+    let chosen = s.chosen(&Choice {
+        kinds: Kinds::All,
+        days_out: [date("2026-03-01")].into_iter().collect(),
+    });
+    let report = run(&o, &chosen, &Job::default(), |_| {});
+    assert_eq!(report.error, None);
+    assert_eq!((report.total, report.frames, report.already), (1, 1, 0));
+    assert!(dest.join("b-1.CR3").is_file());
+    assert!(!dest.join("c-1.JPG").exists());
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// The day a frame is listed under at first is its file's time; read,
+/// it is the day its date folder gets, its EXIF's, and the choice and
+/// the import go by that one.
+#[test]
+fn a_frame_read_is_listed_under_its_date_folders_day() {
+    use greycard_library::fixture::{R5, write_frame_with_subseconds};
+    use std::time::SystemTime;
+    let root = dir("choice-exif");
+    let card = root.join("card");
+    let dest = root.join("dest");
+    std::fs::create_dir_all(&card).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    // Taken 2024-08-24, the file written a day later than any clock
+    // would have it: a copy made since.
+    let shot = card.join("a.tif");
+    write_frame_with_subseconds(&shot, &R5, 1, None);
+    let later = SystemTime::now() - Duration::from_secs(86_400);
+    std::fs::File::options()
+        .write(true)
+        .open(&shot)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(later))
+        .unwrap();
+    let taken = date("2024-08-24");
+    let mut s = scan(&card).unwrap();
+    assert_ne!(s.days(Kinds::All), [(taken, 1)]);
+    assert_eq!(s.undated(), std::slice::from_ref(&shot));
+    assert!(s.date_all(&|| false, |_, _, _| {}));
+    assert!(s.undated().is_empty());
+    assert_eq!(s.days(Kinds::All), [(taken, 1)]);
+    let mut o = options(&card, &dest);
+    o.subfolder = "{date}".into();
+    let left_out = s.chosen(&Choice {
+        kinds: Kinds::All,
+        days_out: [taken].into_iter().collect(),
+    });
+    assert!(left_out.items.is_empty());
+    let report = run(&o, &s.chosen(&Choice::default()), &Job::default(), |_| {});
+    assert_eq!((report.frames, report.error), (1, None));
+    assert!(dest.join("2024-08-24/a.tif").is_file());
+    // A stop ends the reading.
+    let mut again = scan(&card).unwrap();
+    assert!(!again.date_all(&|| true, |_, _, _| {}));
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// Raws whose EXIF day is not their files': the import reads the days
+/// the sheet had not, and a frame that moves into a day left out is not
+/// copied, the report saying how many the days left out. A frame read
+/// already is named from that read, not probed again.
+#[test]
+fn a_raw_moved_into_a_day_left_out_at_import_is_not_copied_and_said() {
+    use greycard_library::fixture::write_mosaic_dng_with_subseconds;
+    let root = dir("choice-raws");
+    let card = root.join("card");
+    let dest = root.join("dest");
+    std::fs::create_dir_all(&dest).unwrap();
+    // a and c read by the sheet; b, written on the 24th but shot on the
+    // 25th, not yet.
+    for (name, taken, written) in [
+        ("a.dng", "2024:08:24 12:00:00", "2024-08-24"),
+        ("b.dng", "2024:08:25 12:00:00", "2024-08-24"),
+        ("c.dng", "2024:08:25 12:00:00", "2024-08-25"),
+    ] {
+        let f = card.join(name);
+        std::fs::create_dir_all(&card).unwrap();
+        write_mosaic_dng_with_subseconds(&f, taken, "00");
+        let body = std::fs::read(&f).unwrap();
+        write_on(&f, &body, written);
+    }
+    let mut s = scan(&card).unwrap();
+    for name in ["a.dng", "c.dng"] {
+        let f = card.join(name);
+        s.take_read(&f, read_frame(&f));
+    }
+    assert_eq!(
+        s.days(Kinds::Raws),
+        [(date("2024-08-24"), 2), (date("2024-08-25"), 1)]
+    );
+    let choice = Choice {
+        kinds: Kinds::Raws,
+        days_out: [date("2024-08-25")].into_iter().collect(),
+    };
+    assert_eq!(s.chosen(&choice).items.len(), 2, "the count shown");
+    let mut o = options(&card, &dest);
+    o.subfolder = "{date}".into();
+    let before = probed_under(&card);
+    let mut lines = Vec::new();
+    let (taken, report) = run_chosen(&o, s, &choice, &Job::default(), |p| lines.push(p.line()));
+    assert_eq!(report.error, None);
+    assert_eq!(taken.items.len(), 1);
+    assert_eq!(report.frames, 1);
+    assert!(dest.join("2024-08-24/a.dng").is_file());
+    assert!(!dest.join("2024-08-24/b.dng").exists());
+    assert!(!dest.join("2024-08-25").exists());
+    assert_eq!(report.left_by_day, Some(2));
+    assert!(
+        report
+            .line(&dest)
+            .contains(", 2 frames left out by their days"),
+        "{}",
+        report.line(&dest)
+    );
+    // b read once, a not again.
+    assert_eq!(probed_under(&card) - before, 1);
+    // The day's reading is its own line, then the copy's.
+    assert_eq!(lines.first().map(String::as_str), Some("reading b.dng..."));
+    // Nothing moved, nothing said.
+    let mut s = scan(&card).unwrap();
+    assert!(s.date_all(&|| false, |_, _, _| {}));
+    let dest2 = root.join("dest2");
+    std::fs::create_dir_all(&dest2).unwrap();
+    let (_, report) = run_chosen(&options(&card, &dest2), s, &choice, &Job::default(), |_| {});
+    assert_eq!((report.frames, report.left_by_day), (1, None));
+    greycard_render::testing::remove_dir_retry(&root);
 }

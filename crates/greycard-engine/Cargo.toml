@@ -67,9 +67,11 @@ greycard-library = { path = "../greycard-library", features = ["fixtures"] }
 greycard-ai = { path = "../greycard-ai", features = ["testing"] }
 # The count of body lookups: the picker's rows look the body up once.
 greycard-lens = { path = "../greycard-lens", features = ["testing"] }
+# The film's made pack, which the film's tests hand the engine.
+greycard-film = { path = "../greycard-film", features = ["testing"] }
 
 [features]
 # The test helpers and the test hooks the window's tests share with
 # these: the worker for a test, the camera picture's reads, the
 # prefetch's quiet. Turned on by greycard-ui's dev-dependency only.
-testing = ["dep:dunce", "greycard-render/testing", "greycard-ai/testing"]
+testing = ["dep:dunce", "greycard-render/testing", "greycard-ai/testing", "greycard-film/testing"]

@@ -25,9 +25,9 @@
 //! Box-Muller ([`normals`]), so a seed makes the same fill each time
 //! and three seeds make three variations.
 //!
-//! A window past [`MAX`], up to [`FACTOR`] times it, is taken down to
-//! [`MAX`], run, and its fill brought back up ([`scaled`],
-//! [`Remove::remove_window`]).
+//! A window past [`MAX`], of any size, is taken down to [`MAX`], run,
+//! and its fill brought back up ([`scaled`], [`Remove::remove_window`]);
+//! which windows the remove takes is [`takes`]'s.
 //!
 //! The four-step remove is the same UNet with our LCM LoRA beside its
 //! weights, distilled from it at 1024 on the same empty prompt
@@ -87,7 +87,7 @@ mod seam;
 mod start;
 
 pub use middle::{Middle, evened};
-pub use scale::{FACTOR, factor_for, scaled, scaled_size};
+pub use scale::{FACTOR, factor_for, scaled, scaled_size, takes};
 pub use seam::{Gains, matched};
 pub use start::prefilled;
 
@@ -304,8 +304,7 @@ pub fn queued_up_to(machine: Option<Machine>) -> usize {
 }
 
 /// The square a window of `width` × `height` is run at, taken down to
-/// [`MAX`] past it ([`factor_for`]): `None` past [`FACTOR`] times
-/// [`MAX`] or for nothing.
+/// [`MAX`] past it ([`factor_for`]): `None` for nothing.
 pub fn run_size(width: usize, height: usize) -> Option<usize> {
     factor_for(width, height)?;
     size_for(width.min(MAX), height.min(MAX))
@@ -313,13 +312,20 @@ pub fn run_size(width: usize, height: usize) -> Option<usize> {
 
 /// The side a `width` × `height` window is taken down to for a run at
 /// a square of `side` at most ([`MAX`] past it): none where it runs as
-/// it is, and an error past [`FACTOR`] times `side` or for nothing.
+/// it is, and an error for nothing. At [`MAX`] a window of any size is
+/// taken down to it; below, by no more than [`FACTOR`], so a window past
+/// [`FACTOR`] times 512 runs at [`MAX`] alone.
 pub fn taken_to(width: usize, height: usize, side: usize) -> Result<Option<usize>> {
     let side = side.min(MAX);
     let long = width.max(height);
-    if width == 0 || height == 0 || long > FACTOR * side {
+    if width == 0 || height == 0 {
         return Err(Error::Shape(format!(
-            "remove wants a side of 1 to {}, got {width}x{height}",
+            "remove wants a window, got {width}x{height}"
+        )));
+    }
+    if side < MAX && long > FACTOR * side {
+        return Err(Error::Shape(format!(
+            "remove at {side} wants a side of 1 to {}, got {width}x{height}",
             FACTOR * side
         )));
     }
@@ -2224,8 +2230,8 @@ impl Remove {
         self.run(image, hole, &noise, Pipeline::Ours, told)
     }
 
-    /// [`Remove::remove`] for a window of a side up to [`FACTOR`] times
-    /// [`MAX`]: one past [`MAX`] is taken down until its longer side is
+    /// [`Remove::remove`] for a window of any size: one past [`MAX`] is
+    /// taken down until its longer side is
     /// [`MAX`], run, and its fill brought back up under the hole alone
     /// ([`scaled`]); the drift and correlation checks are the run's, at
     /// the size it ran at, and [`Times::factor`] says how far.
@@ -2248,8 +2254,8 @@ impl Remove {
     /// [`Remove::remove_window_told`] run at a square of `side` at most,
     /// one of [`SIZES`]: a window past it is taken down to it and its
     /// fill brought back up as one past [`MAX`] is ([`scaled`]), for a
-    /// card with the room for the smaller run alone, never by more than
-    /// [`FACTOR`] ([`taken_to`]). At [`MAX`] it is
+    /// card with the room for the smaller run alone ([`taken_to`]). At
+    /// [`MAX`] it is
     /// [`Remove::remove_window_told`].
     pub fn remove_window_at(
         &mut self,
@@ -2604,11 +2610,11 @@ fn file(name: &str) -> &'static File {
 mod tests {
     use super::*;
 
-    /// A window is taken down to the side it runs at when past it, at
-    /// most by [`FACTOR`]: past 2048 at 512 it is refused, as past 4096
-    /// at 1024; a side past [`MAX`] is [`MAX`].
+    /// A window is taken down to the side it runs at when past it: at
+    /// [`MAX`] however far, at 512 by [`FACTOR`] at most; a side past
+    /// [`MAX`] is [`MAX`].
     #[test]
-    fn a_window_is_taken_to_its_side_by_four_at_most() {
+    fn a_window_is_taken_to_its_side() {
         assert_eq!(taken_to(400, 300, 512).unwrap(), None);
         assert_eq!(taken_to(1000, 800, 512).unwrap(), Some(512));
         assert_eq!(taken_to(1000, 800, MAX).unwrap(), None);
@@ -2616,7 +2622,7 @@ mod tests {
         assert!(taken_to(800, 2049, 512).is_err());
         assert_eq!(taken_to(4096, 3000, MAX).unwrap(), Some(MAX));
         assert_eq!(taken_to(4096, 3000, 2 * MAX).unwrap(), Some(MAX));
-        assert!(taken_to(4097, 3000, MAX).is_err());
+        assert_eq!(taken_to(6928, 4856, MAX).unwrap(), Some(MAX));
         assert!(taken_to(0, 300, 512).is_err());
     }
 
@@ -2866,7 +2872,8 @@ mod tests {
         assert_eq!(run_size(300, 200), Some(512));
         assert_eq!(run_size(600, 200), Some(1024));
         assert_eq!(run_size(1800, 900), Some(1024));
-        assert_eq!(run_size(FACTOR * MAX + 1, 10), None);
+        assert_eq!(run_size(FACTOR * MAX + 1, 10), Some(1024));
+        assert_eq!(run_size(15000, 10000), Some(1024));
         assert_eq!(run_size(0, 10), None);
     }
 

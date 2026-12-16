@@ -40,10 +40,11 @@ const EPS: f32 = 1e-5;
 const EPS_SQ: f32 = 1e-10;
 
 /// True for a 2x2 pattern with green on one diagonal and red and blue on
-/// the other: the only layout RCD is defined for.
+/// the other, on a square grid (not staggered): the only layout RCD is
+/// defined for.
 pub fn is_bayer(pattern: &CfaPattern) -> bool {
     use CfaColor::Green;
-    if pattern.width != 2 || pattern.height != 2 || !pattern.is_rgb() {
+    if pattern.width != 2 || pattern.height != 2 || !pattern.is_rgb() || pattern.staggered {
         return false;
     }
     let c = |r, col| pattern.color_at(r, col);

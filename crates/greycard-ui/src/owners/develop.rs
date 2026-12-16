@@ -90,6 +90,11 @@ pub(crate) struct Develop {
     pub(crate) shown_white: Option<greycard_edit::WhiteShift>,
     /// Holds a develop back until the sliders rest.
     pub(crate) debounce: slint::Timer,
+    /// The last develop `edit::send_develop` sent and not yet answered,
+    /// by its generation, and whether a held slider has moved since: in
+    /// flight only while it is the generation waited on
+    /// (`edit::in_flight`).
+    pub(crate) live: Option<(u64, bool)>,
     /// Holds a sidecar write back until the sliders rest.
     pub(crate) save_timer: slint::Timer,
     /// The image the viewport shows, in pixels, for fit and zoom.

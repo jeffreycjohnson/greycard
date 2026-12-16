@@ -587,7 +587,10 @@ impl Film {
         };
         let add = |planes: &mut [Plane; 3], field: &Plane, white: [f64; 3]| {
             for (c, plane) in planes.iter_mut().enumerate() {
-                for (v, f) in plane.data.iter_mut().zip(&field.data) {
+                for (v, f) in crate::spatial::live(&mut plane.data)
+                    .iter_mut()
+                    .zip(&field.data)
+                {
                     *v += f * white[c] as f32;
                 }
             }
@@ -619,7 +622,7 @@ impl Film {
             Some((blur, amount)) => std::array::from_fn(|c| {
                 let b = blur.apply(&rgb[c], fw, fh, out, threads);
                 let mut o = rgb[c].crop(out);
-                for (v, bv) in o.data.iter_mut().zip(&b.data) {
+                for (v, bv) in crate::spatial::live(&mut o.data).iter_mut().zip(&b.data) {
                     *v += amount * (*v - bv);
                 }
                 o
@@ -648,6 +651,23 @@ impl Film {
         let (out, times) = self.render_rect_timed(img, rect, path, threads);
         log::debug!("film frame {}x{} at {rect:?}: {times:?}", img.w, img.h);
         out
+    }
+
+    /// [`Film::render_rect`] that stops once `stop` is raised: each
+    /// pass checks it before every row, so the render ends within a
+    /// row of each thread's after it goes up; none then, and the
+    /// picture it was making is dropped. Bit for bit
+    /// [`Film::render_rect`] when it is never raised.
+    pub fn render_rect_until(
+        &self,
+        img: &Image,
+        rect: Rect,
+        path: Path,
+        threads: usize,
+        stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Option<Image> {
+        let out = crate::spatial::until(stop, || self.render_rect(img, rect, path, threads));
+        (!stop.load(std::sync::atomic::Ordering::SeqCst)).then_some(out)
     }
 
     /// [`Film::render_rect`] and how long each stage took: exposing,
@@ -699,6 +719,9 @@ impl Film {
         // Printing and scanning.
         let rgb = self.scan_inner(&density, fw, fh, r5, path, threads, &mut lap);
         let mut out = Image::new(r5.w, r5.h);
+        if crate::spatial::stopped() {
+            return (out, times);
+        }
         for (i, px) in out.data.chunks_mut(3).enumerate() {
             for c in 0..3 {
                 px[c] = rgb[c].data[i];
@@ -780,7 +803,10 @@ fn halate(
                 let scattered = mix[c].apply(&raw[c], fw, fh, mid, threads);
                 let s = *s as f32;
                 let mut e = e0;
-                for (v, sc) in e.data.iter_mut().zip(&scattered.data) {
+                for (v, sc) in crate::spatial::live(&mut e.data)
+                    .iter_mut()
+                    .zip(&scattered.data)
+                {
                     *v = (1.0 - s) * *v + s * sc;
                 }
                 e
@@ -792,7 +818,7 @@ fn halate(
                 let blur = mix[c].apply(&e1, fw, fh, out, threads);
                 let a = a[c] as f32;
                 let mut e = e1.crop(out);
-                for (v, b) in e.data.iter_mut().zip(&blur.data) {
+                for (v, b) in crate::spatial::live(&mut e.data).iter_mut().zip(&blur.data) {
                     *v += a * b;
                     if *renorm {
                         *v /= 1.0 + a;
@@ -835,7 +861,10 @@ fn grainy(
         let mut sum = Plane::zeros(mid);
         for (sl, p) in particles.iter().enumerate() {
             let blurred = g.clouds[sl][c].apply(p, fw, fh, mid, threads);
-            for (s, v) in sum.data.iter_mut().zip(&blurred.data) {
+            for (s, v) in crate::spatial::live(&mut sum.data)
+                .iter_mut()
+                .zip(&blurred.data)
+            {
                 *s += v;
             }
         }
@@ -846,12 +875,15 @@ fn grainy(
                 Rng::keyed(key, x, y).lognormal(1.0, *sigma)
             });
             let field = blur.apply(&field, fw, fh, mid, threads);
-            for (s, f) in sum.data.iter_mut().zip(&field.data) {
+            for (s, f) in crate::spatial::live(&mut sum.data)
+                .iter_mut()
+                .zip(&field.data)
+            {
                 *s *= f;
             }
         }
         let dmin = g.density_min[c] as f32;
-        for s in sum.data.iter_mut() {
+        for s in crate::spatial::live(&mut sum.data).iter_mut() {
             *s -= dmin;
         }
         g.last.apply(&sum, fw, fh, out, threads)
@@ -930,6 +962,10 @@ fn map_pixels(
             }
         }
     });
+    // Stopped: the planes are not to be used, and not worth the copy.
+    if crate::spatial::stopped() {
+        return std::array::from_fn(|_| Plane::zeros(rect));
+    }
     std::array::from_fn(|c| Plane {
         rect,
         data: inter.data.iter().skip(c).step_by(3).copied().collect(),
@@ -1024,6 +1060,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A render never stopped is the render to the bit; one whose flag
+    /// goes up part way ends there, with nothing, every pass after the
+    /// raise skipping its rows; and the flag is the render's alone.
+    #[test]
+    fn a_render_stops_when_its_flag_goes_up() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let f = film(&defaults(30.0));
+        let img = scene(61, 45);
+        let rect = Rect::new(0, 0, 61, 45);
+        let whole = f.render_rect(&img, rect, Path::Table, 3);
+        let down = Arc::new(AtomicBool::new(false));
+        let out = f.render_rect_until(&img, rect, Path::Table, 3, &down);
+        assert_eq!(out.as_ref(), Some(&whole));
+        // Raised before it starts: nothing, and no row is run.
+        let up = Arc::new(AtomicBool::new(true));
+        assert!(
+            f.render_rect_until(&img, rect, Path::Table, 3, &up)
+                .is_none()
+        );
+        let rows = AtomicUsize::new(0);
+        let mut p = Plane::zeros(Rect::new(0, 0, 4, 64));
+        crate::spatial::until(&up, || {
+            crate::spatial::for_rows(&mut p, 4, |_, _| {
+                rows.fetch_add(1, Ordering::Relaxed);
+            })
+        });
+        assert_eq!(rows.load(Ordering::Relaxed), 0);
+        // Raised by a row part way: the rest of the pass is skipped,
+        // and so is every pass after it on the thread.
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut p = Plane::zeros(Rect::new(0, 0, 4, 64));
+        crate::spatial::until(&flag, || {
+            crate::spatial::for_rows(&mut p, 1, |y, _| {
+                rows.fetch_add(1, Ordering::Relaxed);
+                if y == 9 {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            });
+            crate::spatial::for_rows(&mut p, 2, |_, _| {
+                rows.fetch_add(1, Ordering::Relaxed);
+            });
+        });
+        assert_eq!(rows.load(Ordering::Relaxed), 10);
+        // Outside it, the thread's passes run whole again.
+        assert_eq!(f.render_rect(&img, rect, Path::Table, 3), whole);
     }
 
     #[test]

@@ -500,6 +500,27 @@ impl Worker {
                 .expect("spawning the lens fetch");
             return;
         }
+        if let Job::FetchFilm { stop } = job {
+            let deliver = self.deliver.clone();
+            std::thread::Builder::new()
+                .name("greycard film fetch".into())
+                .spawn(move || {
+                    let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        fetch_film(&stop, &*deliver)
+                    }));
+                    if let Err(payload) = held {
+                        deliver(Outcome::FilmFetchFailed {
+                            message: format!(
+                                "the fetch panicked: {}",
+                                panic_message(payload.as_ref())
+                            ),
+                            stopped: false,
+                        });
+                    }
+                })
+                .expect("spawning the film fetch");
+            return;
+        }
         if let Job::Thumbnail { index, frame } = job {
             if let Some(pool) = self.pool() {
                 pool.push(index, frame);
@@ -1525,6 +1546,28 @@ fn fetch_lenses(queue: &Arc<(Mutex<Queue>, Condvar)>, deliver: &dyn Fn(Outcome))
         }
         Err(e) => deliver(Outcome::LensesFetchFailed {
             message: e.to_string(),
+        }),
+    }
+}
+
+/// Fetch the film data, reporting as it comes; the pack is read once
+/// it is whole, so the develop has it from the next stage list on.
+fn fetch_film(stop: &Arc<std::sync::atomic::AtomicBool>, deliver: &dyn Fn(Outcome)) {
+    let mut last = Instant::now();
+    let result = crate::film_fetch::fetch(stop, |p| {
+        if p.done == 0 || p.done == p.total || last.elapsed().as_millis() > 200 {
+            last = Instant::now();
+            deliver(Outcome::FilmFetching {
+                done: p.done,
+                total: p.total,
+            });
+        }
+    });
+    match result {
+        Ok(()) => deliver(Outcome::FilmFetched),
+        Err(message) => deliver(Outcome::FilmFetchFailed {
+            stopped: stop.load(std::sync::atomic::Ordering::Relaxed),
+            message,
         }),
     }
 }

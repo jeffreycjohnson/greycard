@@ -1566,7 +1566,7 @@ mod tests {
             .dispatch_event(slint::platform::WindowEvent::PointerMoved {
                 position: slint::LogicalPosition::new(0.0, 0.0),
             });
-        let e = ElementHandle::find_by_element_id(&s.app, "GridSheet::queue-run-button").next()?;
+        let e = ElementHandle::find_by_element_id(&s.app, "LibraryBar::queue-run-button").next()?;
         let (at, size) = (e.absolute_position(), e.size());
         Some((at.x + size.width / 2.0, at.y + size.height / 2.0))
     }

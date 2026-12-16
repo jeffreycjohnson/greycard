@@ -44,8 +44,9 @@ pub fn kept(n: usize) -> String {
 /// Of the library crate, the catalog import, whose night-long write
 /// says how far it is, and the listing and the export record, which
 /// were the editor's and keep its lines.
-const OURS: [&str; 13] = [
+const OURS: [&str; 14] = [
     "greycard_ui",
+    "greycard_film",
     "greycard_core",
     "greycard_edit",
     "greycard_edit_io",
@@ -403,6 +404,10 @@ mod tests {
         tracing::debug!("a debug line");
         log::warn!(target: "some_library", "a library's warning");
         log::info!(target: "some_library", "a library's chatter");
+        // Our crates' lines through the `log` facade reach the file at
+        // info, as their `tracing` lines do: the film's among them.
+        log::info!(target: "greycard_engine::walk", "an engine log line");
+        log::info!(target: "greycard_film::store", "a film pack line");
         let worker = std::thread::Builder::new()
             .name("worker".into())
             .spawn(|| panic!("on purpose"))
@@ -424,6 +429,8 @@ mod tests {
         assert!(!now.contains("a debug line"), "{now:?}");
         assert!(now.contains("a library's warning"), "{now:?}");
         assert!(!now.contains("a library's chatter"), "{now:?}");
+        assert!(now.contains("an engine log line"), "{now:?}");
+        assert!(now.contains("a film pack line"), "{now:?}");
         assert!(now.contains("thread 'worker' panicked"), "{now:?}");
         assert!(now.contains("on purpose"), "{now:?}");
         assert!(now.contains("log.rs"), "the place: {now:?}");

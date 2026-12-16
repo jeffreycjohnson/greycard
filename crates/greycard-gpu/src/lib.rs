@@ -65,6 +65,7 @@ mod lens;
 mod lens_blur;
 mod local_contrast;
 mod memory;
+mod pace;
 mod plumbing;
 mod sharpen;
 mod transfer;
@@ -75,6 +76,7 @@ pub use film::FilmTables;
 pub use lens_blur::{Depth as LensBlurDepth, Planes as LensBlurPlanes};
 pub use local_contrast::KernelBuild;
 pub use memory::{Shortage, declined_for_room};
+pub use pace::PacedRun;
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
 
 #[derive(Debug, thiserror::Error)]
@@ -373,6 +375,18 @@ pub struct Context {
     /// The lens blur's pipelines, built on their first use as the
     /// defringe's are.
     lens_blur: OnceLock<std::result::Result<lens_blur::Pipelines, String>>,
+    /// The effects' measured speed, for their submissions' size.
+    effects_pace: pace::Learned,
+    /// The lens blur's measured speed, for its submissions' size.
+    lens_blur_pace: pace::Learned,
+    /// The film's, the dehaze's, and the local contrast's, as the
+    /// lens blur's.
+    film_pace: pace::Learned,
+    /// The slowest rate any paced kernel has shown, a kernel's first
+    /// submission sized from.
+    pace_seed: pace::Seed,
+    dehaze_pace: pace::Learned,
+    local_contrast_pace: pace::Learned,
     /// Whether a caller keeps the lens blur's planes between walks
     /// ([`Context::keeps_lens_blur_planes`]).
     lens_blur_keeps: AtomicBool,
@@ -510,6 +524,12 @@ impl Context {
             dehaze,
             effects: OnceLock::new(),
             lens_blur: OnceLock::new(),
+            effects_pace: pace::Learned::default(),
+            lens_blur_pace: pace::Learned::default(),
+            film_pace: pace::Learned::default(),
+            pace_seed: pace::Seed::default(),
+            dehaze_pace: pace::Learned::default(),
+            local_contrast_pace: pace::Learned::default(),
             lens_blur_keeps: AtomicBool::new(keep),
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),

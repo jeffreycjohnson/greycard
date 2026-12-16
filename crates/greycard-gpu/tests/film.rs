@@ -309,3 +309,80 @@ fn the_gpu_film_meets_the_reference_on_the_real_pack() {
         check(&ctx, name, &model);
     }
 }
+
+fn bits(v: &[f32]) -> Vec<u32> {
+    v.iter().map(|x| x.to_bits()).collect()
+}
+
+/// A picture of every input color, its dispatch cut into bands of one
+/// row of workgroups, each its own submission, is the dispatch left
+/// whole to the bit.
+#[test]
+fn banded_dispatches_are_the_whole_to_the_bit() {
+    let Some(ctx) = context() else { return };
+    let pack = greycard_film::testing::synthetic_pack_in_color();
+    let model = Model::new(&pack, "test_film", "test_paper", &Params::new()).unwrap();
+    let colors = inputs();
+    let (w, h) = (61, 150);
+    let mut image = WorkingImage::new(w, h);
+    for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        *px = colors[i % colors.len()];
+    }
+    let run = |rows: u32| {
+        ctx.film_rows_a_submission(Some(rows));
+        let _ = ctx.take_film_run();
+        let mut out = image.clone();
+        ctx.film_image(&mut out, &model).unwrap();
+        ctx.film_rows_a_submission(None);
+        (out, ctx.take_film_run().submits)
+    };
+    let (whole, whole_submits) = run(u32::MAX);
+    let (banded, submits) = run(1);
+    assert!(submits > whole_submits, "{submits} against {whole_submits}");
+    assert_eq!(bits(&banded.data), bits(&whole.data));
+}
+
+/// What pacing costs a fast card: a 6000 by 4000 frame, four times in
+/// one context with pacing as shipped (its rates start cold) and four
+/// in a fresh one with every dispatch whole, each run's wall time (with
+/// the read back), submissions, and waits printed. Run on the
+/// card: `cargo test --release -p greycard-gpu --test film pacing_cost
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn pacing_cost() {
+    let pack = greycard_film::testing::synthetic_pack_in_color();
+    let model = Model::new(&pack, "test_film", "test_paper", &Params::new()).unwrap();
+    let colors = inputs();
+    let (w, h) = (6000, 4000);
+    let mut image = WorkingImage::new(w, h);
+    for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        *px = colors[i % colors.len()];
+    }
+    for (mode, forced) in [("paced", None), ("whole", Some(u32::MAX))] {
+        let Some(ctx) = context() else {
+            return;
+        };
+        ctx.film_rows_a_submission(forced);
+        let uploaded = ctx.upload(&image).expect("uploads");
+        ctx.device()
+            .poll(greycard_gpu::wgpu::PollType::wait_indefinitely())
+            .expect("the upload lands");
+        let _ = ctx.take_film_run();
+        for round in 0..4 {
+            let t = std::time::Instant::now();
+            let tables = ctx.film_tables(&model).expect("tables");
+            let out = ctx.film(&uploaded, &tables).expect("runs");
+            let _ = ctx.download(&out).expect("reads back");
+            let run = ctx.take_film_run();
+            println!(
+                "{} {mode} run {round}: {:.0} ms, {} submissions, {} waits, the longest {:.0} ms",
+                ctx.name(),
+                t.elapsed().as_secs_f64() * 1e3,
+                run.submits,
+                run.waits,
+                run.longest.as_secs_f64() * 1e3
+            );
+        }
+    }
+}

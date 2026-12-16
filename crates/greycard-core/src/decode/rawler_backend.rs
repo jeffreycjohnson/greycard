@@ -1892,7 +1892,7 @@ pub(crate) fn iso_of(exif: &::rawler::exif::Exif) -> Option<u32> {
 pub fn frame_from_rawler(image: RawImage) -> Result<RawFrame> {
     let layout = match &image.photometric {
         _ if is_monochrome(&image) => SensorLayout::Monochrome,
-        RawPhotometricInterpretation::Cfa(config) => SensorLayout::Cfa(cfa_pattern(&config.cfa)?),
+        RawPhotometricInterpretation::Cfa(config) => SensorLayout::Cfa(config_pattern(config)?),
         _ => SensorLayout::Linear,
     };
 
@@ -2295,6 +2295,14 @@ fn xyz_to_camera(
         }
     }
     m
+}
+
+/// A mosaic's pattern and layout: [`cfa_pattern`], staggered when its
+/// photosites are (a DNG's `CFALayout` other than 1, a Super CCD RAF
+/// as rawler hands it out), which no demosaic of ours reads.
+fn config_pattern(config: &::rawler::rawimage::CFAConfig) -> Result<CfaPattern> {
+    let staggered = config.layout != ::rawler::cfa::CFALayout::Rectangular;
+    Ok(cfa_pattern(&config.cfa)?.with_stagger(staggered))
 }
 
 fn cfa_pattern(cfa: &CFA) -> Result<CfaPattern> {
@@ -2992,6 +3000,78 @@ mod tests {
             Some(WhiteLevel::new(vec![4000])),
             false,
         )
+    }
+
+    /// A 16x8 mosaic of the 4x2 RGBGBGRG a converter writes for a Super
+    /// CCD body, its photosites laid out as `layout` says, to be
+    /// written as a DNG.
+    fn a_super_ccd_mosaic(layout: ::rawler::cfa::CFALayout) -> RawImage {
+        use ::rawler::cfa::PlaneColor;
+        use ::rawler::decoders::Camera;
+        use ::rawler::pixarray::PixU16;
+        use ::rawler::rawimage::{BlackLevel, CFAConfig, WhiteLevel};
+
+        let (w, h) = (16usize, 8usize);
+        let data: Vec<u16> = (0..w * h).map(|i| 600 + (i as u16 * 37) % 900).collect();
+        let cfa = CFA::try_new_with_size("RGBGBGRG", 4, 2).unwrap();
+        let mut camera = Camera::new();
+        camera.make = "Test".into();
+        camera.model = "Super CCD".into();
+        camera.clean_make = camera.make.clone();
+        camera.clean_model = camera.model.clone();
+        camera.cfa = cfa.clone();
+        RawImage::new(
+            camera,
+            PixU16::new_with(data, w, h),
+            1,
+            [1.0, 1.0, 1.0, f32::NAN],
+            RawPhotometricInterpretation::Cfa(CFAConfig {
+                layout,
+                ..CFAConfig::new(&cfa, &PlaneColor::default())
+            }),
+            Some(BlackLevel::new(&[100u16], 1, 1, 1)),
+            Some(WhiteLevel::new(vec![4000])),
+            false,
+        )
+    }
+
+    /// A DNG whose photosites are staggered (`CFALayout` 2, the S100FS
+    /// DNG's) is a mosaic of no kind, in the decode's pattern and in
+    /// the index's read of its tags alike, and the develop refuses it
+    /// as such; the same pattern on a square grid is another RGB
+    /// mosaic, which the develop takes.
+    #[test]
+    fn a_staggered_dng_is_no_mosaic_of_ours() {
+        use ::rawler::cfa::CFALayout;
+        for (layout, want) in [
+            (CFALayout::Rectangular, Mosaic::OtherRgb),
+            (CFALayout::StaggeredA, Mosaic::Other),
+            (CFALayout::StaggeredC, Mosaic::Other),
+        ] {
+            let bytes = dng_bytes(&a_super_ccd_mosaic(layout), |_| {});
+            let frame = RawlerDecoder.decode_bytes(&bytes).unwrap();
+            let SensorLayout::Cfa(pattern) = &frame.layout else {
+                panic!("{layout:?}: a mosaic");
+            };
+            assert_eq!(pattern.staggered, layout != CFALayout::Rectangular);
+            assert_eq!(pattern.mosaic(), want, "{layout:?}");
+            let source = RawSource::new_from_slice(&bytes);
+            assert_eq!(dng_mosaic(&source).unwrap(), Some(want), "{layout:?}");
+            let developed = crate::develop::develop(&frame, &Default::default());
+            match want {
+                // Past the door: it stops only on the fixture's want of
+                // a color matrix.
+                Mosaic::OtherRgb => assert!(
+                    !matches!(developed, Err(Error::Unsupported(_))),
+                    "{developed:?}"
+                ),
+                _ => assert_eq!(
+                    developed.unwrap_err().to_string(),
+                    "unsupported: this build does not develop a 4x2 RGBGBGRG mosaic; \
+                     it demosaics 2x2 Bayer and 6x6 X-Trans",
+                ),
+            }
+        }
     }
 
     /// `raw` written as an uncompressed DNG through rawler's writer,
@@ -5181,6 +5261,96 @@ mod tests {
         }
     }
 
+    /// With `GREYCARD_TEST_RAWS` a folder of raws: each raw probed from
+    /// its pieces alone ([`probe_pieces_counted`]) against the whole
+    /// file's probe, required to agree, and the bytes and time of each
+    /// read printed by format, with the probe and stance read together
+    /// beside them. Ignored, since it wants the samples.
+    #[test]
+    #[ignore]
+    fn the_pieces_give_the_whole_files_probe_on_the_samples() {
+        let Some(dir) = std::env::var_os("GREYCARD_TEST_RAWS") else {
+            eprintln!("GREYCARD_TEST_RAWS names no folder; nothing measured");
+            return;
+        };
+        let mut raws = Vec::new();
+        let mut folders = vec![std::path::PathBuf::from(dir)];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                if path.is_dir() {
+                    folders.push(path);
+                } else if crate::decode::is_raw_path(&path) {
+                    raws.push(path);
+                }
+            }
+        }
+        raws.sort();
+        // Per format: files, bytes long, and for the whole probe, the
+        // pieces' probe, and the probe and stance together, bytes read
+        // and seconds.
+        type Row = (usize, u64, [(u64, f64); 3]);
+        let mut totals: std::collections::BTreeMap<String, Row> = Default::default();
+        for path in &raws {
+            let len = std::fs::metadata(path).unwrap().len();
+            let format = path
+                .extension()
+                .unwrap()
+                .to_string_lossy()
+                .to_ascii_uppercase();
+            let t = std::time::Instant::now();
+            let whole = probe_path(path);
+            let whole_s = t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            let pieces = probe_pieces_counted(path);
+            let pieces_s = t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            let together = probe_and_stance_counted(path);
+            let together_s = t.elapsed().as_secs_f64();
+            match (whole, pieces) {
+                (Ok(whole), Ok((probe, read))) => {
+                    assert_eq!(probe, whole, "{}", path.display());
+                    let row = totals.entry(format).or_default();
+                    row.0 += 1;
+                    row.1 += len;
+                    row.2[0].0 += len;
+                    row.2[0].1 += whole_s;
+                    row.2[1].0 += read;
+                    row.2[1].1 += pieces_s;
+                    if let Ok((_, _, r)) = together {
+                        row.2[2].0 += r;
+                    }
+                    row.2[2].1 += together_s;
+                }
+                (Err(_), Err(_)) => {}
+                (whole, pieces) => {
+                    panic!(
+                        "{}: {whole:?} whole, {pieces:?} from its pieces",
+                        path.display()
+                    )
+                }
+            }
+        }
+        for (format, (n, len, [whole, pieces, together])) in &totals {
+            let ms = |s: f64| 1000.0 * s / *n as f64;
+            let kb = |b: u64| b as f64 / 1e3 / *n as f64;
+            println!(
+                "{format}: {n} files, {:.0} KB a file; whole {:.0} KB {:.1} ms, \
+                 pieces {:.0} KB {:.1} ms, with stance {:.0} KB {:.1} ms",
+                kb(*len),
+                kb(whole.0),
+                ms(whole.1),
+                kb(pieces.0),
+                ms(pieces.1),
+                kb(together.0),
+                ms(together.1)
+            );
+        }
+    }
+
     /// With `GREYCARD_TEST_RAWS` a folder of raws: every raw in it and
     /// its subfolders probed from its ends and whole, the two required
     /// to agree, and the bytes each read printed, a file and a format
@@ -6178,7 +6348,7 @@ fn white_unguarded(path: &Path) -> Result<CameraWhite> {
 fn mosaic_of(image: &RawImage) -> Option<Mosaic> {
     match &image.photometric {
         RawPhotometricInterpretation::Cfa(config) => {
-            cfa_pattern(&config.cfa).ok().map(|p| p.mosaic())
+            config_pattern(config).ok().map(|p| p.mosaic())
         }
         _ => None,
     }
@@ -6506,6 +6676,15 @@ fn dng_mosaic(source: &RawSource) -> Result<Option<Mosaic>> {
     if dims.value.count() != 2 || pattern.value.count() > MAX_CFA * MAX_CFA {
         return Ok(Some(Mosaic::Other));
     }
+    // Staggered photosites (`CFALayout` other than 1) are no mosaic a
+    // demosaic of ours reads, whatever the pattern, as the decode's
+    // pattern says ([`config_pattern`]).
+    let layout = values(raw.get_entry(::rawler::tags::DngTag::CFALayout))
+        .and_then(|v| v.first().copied())
+        .unwrap_or(1);
+    if layout != 1 {
+        return Ok(Some(Mosaic::Other));
+    }
     let planes = raw
         .get_entry(::rawler::tags::DngTag::CFAPlaneColor)
         .filter(|e| e.value.count() <= 16);
@@ -6740,6 +6919,31 @@ pub fn probe_ends_path(path: &Path) -> Result<Probe> {
 /// [`probe_ends_path`] and how many bytes of the file it read.
 fn probe_ends_counted(path: &Path) -> Result<(Probe, u64)> {
     probe_ends_with(path, ends_of)
+}
+
+/// [`probe_path`] from the pieces of the file its metadata is in, as
+/// the index reads them ([`index_read_path`]), and how many bytes it
+/// read: the probe alone, no image described, so a DNG's samples are
+/// never decoded (rawler's DNG decoder reads them whatever the dummy
+/// flag says, and from the pieces they are zeros). A file the pieces do
+/// not suit, an error, or a panic falls to [`probe_ends_counted`], so
+/// the answer is the whole file's.
+pub fn probe_pieces_counted(path: &Path) -> Result<(Probe, u64)> {
+    not_raw(path)?;
+    let mut tried = 0;
+    match read_pieces(path, super::sparse::fetch_metadata) {
+        Ok(Some((buf, read))) => {
+            let source = buf.source().with_path(path);
+            match guarded(|| None, || probe_source(&source)) {
+                Ok(probe) => return Ok((probe, read)),
+                Err(e) => log::debug!("{}: from its pieces: {e}; read on", path.display()),
+            }
+            tried = read;
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("{}: its pieces: {e}; read on", path.display()),
+    }
+    probe_ends_counted(path).map(|(probe, read)| (probe, tried + read))
 }
 
 /// [`probe_ends_counted`] with the ends of the file to read given.

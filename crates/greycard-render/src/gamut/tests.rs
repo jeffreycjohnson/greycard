@@ -1361,3 +1361,69 @@ fn a_color_past_every_number_is_the_clamps() {
         }
     }
 }
+
+/// The floor of a shaped scene near 1e19 (Whites near its top on a
+/// bright frame, the viewport's sweep at seed 0x67726579 edit 966),
+/// where its squares and cubes overflow, is finite and is the floor of
+/// the same color a trillionth as bright, scaled back: past white the
+/// floor is at full strength, and its mix is linear.
+#[test]
+fn the_floor_holds_past_its_cubes_overflow() {
+    let white = 3.31;
+    for c in [
+        [0.0, 2.055_672e19, 0.0],
+        [2.2e8, 2.055_672e19, 0.0],
+        [3e19, 1e19, 2e18],
+        [1e30, 0.0, 1e29],
+    ] {
+        let got = floor(c, white);
+        let scaled = floor(c.map(|v| v * 1e-12), white).map(|v| v * 1e12);
+        let top = c[0].max(c[1]).max(c[2]);
+        assert!(
+            got.iter()
+                .zip(scaled)
+                .all(|(a, b)| a.is_finite() && (a - b).abs() <= 1e-5 * top),
+            "{c:?}: {got:?} against {scaled:?}"
+        );
+    }
+}
+
+/// A color of no Oklab lightness with a hue (a color curve's shift at
+/// black makes one, the sign of its lightness the cube roots'
+/// rounding) comes out as a color a hair over zero does, in every
+/// output and under every form of the op: black with no bound, its
+/// channels under zero taken in with one. It was passed through, so
+/// into Rec.2020 a black showed 15 levels of blue or none as the
+/// rounding fell (the viewport's sweep at seed 0x67726579 edit 1137).
+#[test]
+fn a_color_of_no_lightness_goes_where_a_hair_of_it_goes() {
+    let level = |v: f32| crate::finish::encode(v.clamp(0.0, 1.0)) * 255.0;
+    for space in [
+        Space::Rec2020,
+        Space::Srgb,
+        Space::DisplayP3,
+        Space::AdobeRgb,
+        Space::ProPhotoRgb,
+    ] {
+        for params in [Params::SCENE, Params::EDGE, Params::CUBE] {
+            let op = Op::for_output(&space.matrix(), params).unwrap();
+            for [a, b] in [[0.068, -0.12], [-0.1, 0.05], [0.2, 0.2], [-0.05, -0.15]] {
+                let under = op.apply(from_lab([-1e-5, a, b])).map(level);
+                let over = op.apply(from_lab([1e-5, a, b])).map(level);
+                assert!(
+                    under.iter().zip(over).all(|(u, o)| (u - o).abs() < 0.5),
+                    "{space:?} {params:?} {a} {b}: {under:?} against {over:?}"
+                );
+            }
+        }
+    }
+    // The sweep's own, at either side of zero: black into Rec.2020.
+    let op = Op::for_output(&Space::Rec2020.matrix(), Params::SCENE).unwrap();
+    for c in [
+        [0.000_362_351_4, -0.000_947_856_75, 0.005_115_426],
+        [0.000_362_396_24, -0.000_947_952_27, 0.005_115_509],
+    ] {
+        let black = op.apply(c);
+        assert!(black.iter().all(|v| level(*v) < 0.01), "{c:?}: {black:?}");
+    }
+}

@@ -72,10 +72,17 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Raw development: cameras, lenses, and image quality
 
-- [ ] A mosaic that is neither 2x2 Bayer nor X-Trans (a Fuji S1000FS
-      DNG's 4x2 RGBGBGRG) developed with the bilinear demosaic, the
-      Bayer-only steps skipped: it is read and then refused today
-      (issue 556)
+- [ ] A staggered mosaic (a Fuji S100FS's 4x2 RGBGBGRG, as a RAF
+      or a converted DNG) developed: a demosaic for the staggered
+      grid, and the file's `DefaultScale` read. It is refused today
+      (§912, issue 556)
+- [ ] A DNG's or a camera's `DefaultScale` applied: a picture size
+      apart from the mosaic's through the engine, and a resample
+      after the warp. A Nikon D1X and a Kodak DC120 develop stretched
+      without it (§912)
+- [ ] "the learned denoiser needs a Bayer or X-Trans mosaic" reaches
+      the status line untranslated, and the Noise section says
+      "learned: failed to run" where nothing failed (§912)
 - [ ] A JPEG's lens found from its own tags and shown with its
       corrections off, so an old camera's uncorrected JPEG is two
       clicks from corrected, not a search (issue 343)
@@ -123,6 +130,12 @@ Requests nobody has agreed to yet. A line here is not a promise.
       strength, or the maker's own table is the answer; ties to the
       next line. A tester asks for the strength, 0 to 100, in place
       of the switch (issue 222)
+- [ ] Raws rawler decodes that the library does not list: MRW, NRW,
+      KDC, DCR, ERF, MEF, MOS, and IIQ; each wants a sample first
+      (issue 637, whose CRW is taken)
+- [ ] The original Olympus E-M5's ORFs refused with "Couldn't find a
+      decoder for make OLYMPUS" in a tester's log; wants a sample
+      (pixls 61420, 2026-12-10)
 
 ### Masks, fill, and models
 
@@ -190,9 +203,14 @@ Requests nobody has agreed to yet. A line here is not a promise.
       its space (issue 378)
 - [ ] A Cancel for a model download under way, which today cannot be
       stopped once started (issue 378)
+- [ ] A toggle that keeps every shape's handles and the repairs' pins off the picture until turned back on; Esc hides the chosen Linear or Radial's for now (an email, 2026-12-13)
 
 ### Develop tools and film
 
+- [ ] Presets compared before applying: two or four applied side by
+      side for a moment, or a before/after split for one (issue 419)
+- [ ] A Reset that keeps the crop, straighten, and other geometry,
+      as Capture One's Reset Except Composition (issue 667)
 - [ ] The film's folded table for OkLCh into sRGB: ΔE up to 1.7
       between nodes at 33³ on the compression's creases, 0.27 at
       65³ (§886). Before that path is offered, a larger table for
@@ -231,10 +249,13 @@ Requests nobody has agreed to yet. A line here is not a promise.
       it sits on the crop
 - [ ] Sample points kept on the picture: a click pins a point, one or
       several, and its values follow every edit, in a unit the user
-      picks (percent, 8-bit sRGB, lightness), as RawTherapee's
+      picks (percent, 8-bit sRGB, lightness, Lab), with the sample
+      size settable, the pointer's readout too, as RawTherapee's
       lockable color picker has them. The histogram's readout follows
       the pointer only today. Asked for to set a grey wall to a known
-      value when photographing artwork (issue 277)
+      value when photographing artwork (issue 277); and to read skin
+      and the brightest parts against one another, several points at
+      once (issue 353)
 - [ ] A scale beside the perspective sliders to bring back what was
       pushed out, as darktable has, and the empty corners of a crop
       past the edge kept transparent for a pixel editor (§844;
@@ -350,9 +371,30 @@ Requests nobody has agreed to yet. A line here is not a promise.
       selected frames (issue 106)
 - [ ] A strength for a preset, 0 to 100, taking each slider it carries
       part way from the frame's value (issue 222)
+- [ ] Perspective from four lines at once, both axes in one guide, or
+      detected lines with a choice of vertical, horizontal, or full
+      (issue 630)
+- [ ] While cropping at Free, the crop's current ratio shown and the
+      nearest common one named, and more named ratios in the Aspect
+      list, such as the golden ratio (discussion 588)
+- [ ] The negative conversion moved into the Film tab as a section
+      of its own, named for what it does, once PR 627 is merged
+- [ ] Every Heal and Clone spot shown on the picture at once, by an
+      eye toggle, to find one among twenty without clicking down the
+      list (discussion 385, 2026-12-07)
+- [ ] Retouching in greycard itself, frequency separation and skin
+      retouching among it (issue 346); far out, Edit in covers it
+      meanwhile
 
 ### Library, sidecars, culling, and search
 
+- [ ] Compare on Developed at 1:1 from the raw's own develop, where
+      every tile shows the camera JPEG today, for checking focus on
+      bursts (issues 643 and 654)
+- [ ] Hierarchical keywords, the rest (issue 505): parents that only
+      organize, left out of exports (Lightroom's ~); aliases written
+      with a keyword; a grid of the recently applied; a rename
+      carried to every file and its sidecar, on a prompt
 - [ ] digiKam's pick labels (accepted, pending, rejected) read as
       flags, and its color labels and keyword tree
       (`digiKam:TagsList`, `lr:hierarchicalSubject`) read and
@@ -404,10 +446,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       position given to a frame by hand, and a position copied from a
       frame that has one to frames that do not. Low priority; asked
       again 2026-10-19 (issue 30)
-- [ ] Compare on the developed picture and on chosen frames: today
-      it is the camera JPEG's alone and takes the frames that follow
-      the open one; a tester wants the selected frames side by side
-      as edited (email)
 - [ ] A slideshow of the grid's frames with a plain cross-fade (a
       tester, email)
 - [ ] A click that zooms to 1:1 in Cull's loupe and compare, as it
@@ -512,14 +550,41 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the same click to clear, and beside them pick and reject as
       buttons, for whoever does not use the keys; in the grid too
       (issue 123, 2026-11-12)
-- [ ] A choice of file types in the Import sheet, such as raws only, so
-      JPEGs or other kinds can be left out of a copy (discussion 59)
-- [ ] Hierarchical keywords from the slash paths: a tree view of
-      keywords, a place to rename and move them, and a filter on a
-      parent keyword that finds its children (issue 505)
 - [ ] A record of the frames ever imported, so a frame deleted from
       disk is not copied again from the same card, behind a switch on
-      the Import sheet (issue 539)
+      the Import sheet (issues 539 and 645)
+- [ ] Eject the card from greycard, perhaps a checkbox in the Import
+      sheet that ejects it after a finished import (issue 622)
+- [ ] In Cull, a setting for the plain wheel to step to the next or
+      previous frame, Ctrl+wheel to zoom (issue 635)
+- [ ] A right-click menu on a folder in the tree, with New folder
+      making a subfolder on disk (issue 636; a PR was offered)
+- [ ] Local previews and thumbnails of a whole folder made ahead of
+      time, with an estimate first and a job with Stop, for culling a
+      NAS shoot offline (issue 639; a PR was offered)
+- [ ] Choosing single frames for an import by hand, from thumbnails
+      on the Import sheet (§923; issue 645)
+- [ ] `--import` flags for the kinds and days an import takes (§923)
+- [ ] A collection that holds other collections as well as frames of
+      its own, a tree as folders are (discussion 598)
+- [ ] The window opened before the startup folder is read, and a
+      sleeping drive waited for in the background with a banner
+      (issue 565; the launch's look is bounded since issue 641)
+- [ ] Keys that nudge exposure in 0.1 EV steps from the Loupe and Cull,
+      for quick fixes while culling, as Lightroom does with + and -
+      (issue 566)
+- [ ] A folder renamed from its row under FOLDERS, with its frames,
+      sidecars, and catalog rows carried along (issue 99)
+- [ ] A GPS position written into a frame's XMP sidecar by another tool
+      (GeoSetter, digiKam) read and carried into exports, as the
+      camera's own GPS is (issue 574)
+- [ ] The filters editable from Cull and the Loupe, not only from the
+      Library grid (discussion 602)
+- [ ] The focus score shown as a number for a frame, beside the Sort menu's Focus (an email, 2026-12-13)
+- [ ] A smart collection's filter edited in place, not saved again as a second collection of the same name (an email, 2026-12-13)
+- [ ] A folder opened from the disk outside any root showing a tile
+      for a folder whose frames are only further down, which today
+      has none (issue 440)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -538,6 +603,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Export and interop with other apps
 
+- [ ] Edit in... in the frame menu before any app is set, choosing
+      it adding one on the spot (issue 593)
 - [ ] Lightroom catalogs older than Classic 15.2 imported, Lightroom
       6's first; today any schema but the two tested is refused,
       and it waits on a catalog to read (issue 613)
@@ -573,9 +640,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       import's names, the camera's model alone, and the file's date
       chosen over the capture date (issue 382; the camera's number
       is `{num}`, §876)
-- [ ] A counter in an import's names that starts again at each
-      capture day and is kept between imports, so two cameras' frames
-      of one day never share a name (issue 382, 2026-12-06)
+- [ ] A running counter in an import's names, 0001 to 9999 and round
+      again, kept between imports and across days, beside
+      `{date-seq}`'s per-day one (issue 382, 2026-12-12)
 - [ ] The export's Folder row offers the frame's own folder again
       once a folder was chosen (issues 389, 343)
 - [ ] A DNG that carries the edit to another program (issue 352)
@@ -622,6 +689,16 @@ Requests nobody has agreed to yet. A line here is not a promise.
       is back (issue 208)
 - [ ] `greycard export --filter`: an unreadable filter's error names
       `--filter`, and the refused term is quoted (§884)
+- [ ] A short-side size in the export beside Long edge, for 1080p and
+      2160p (pixls 61420, 2026-12-14)
+- [ ] Edit in with the unedited original as a second layer, as
+      PhotoLab's export to Affinity does (issue 593)
+- [ ] An export preset that keeps its Folder too, by a choice in the preset (an email, 2026-12-13)
+- [ ] A help button by the export's Name listing its tokens with examples, as the import menu's hint does (an email, 2026-12-13)
+- [ ] A Publish to module in the left sidebar for web services,
+      Immich and Flickr among them, after the post-export command
+      (discussion 292, issue 265); no service logins in settings
+      until it is designed
 
 ### Speed and memory
 
@@ -693,6 +770,22 @@ Requests nobody has agreed to yet. A line here is not a promise.
       user manager runs, and plainly where none does, so an
       out-of-memory kill ends greycard and not the desktop's shell
       (issue 450)
+- [ ] The file chooser's starting folder left out when it is a
+      Flatpak document path the host cannot see (issue 287; a PR was
+      offered)
+- [ ] Horizontal stripes for a picture on Intel Iris Xe under DX12
+      with a 2021 driver; waits on the reporter's log (issue 628)
+- [ ] Windows on ARM: start on DX12 on a Qualcomm Adreno, whose Vulkan driver seems to hang at the window's setup (an email, 2026-12-12), with DXC shipped in the ARM package or the FXC-safe shaders
+- [ ] A launch that finds the running instance not answering starts anyway, and a window setup that hangs counts as a death of the graphics card's start (an email, 2026-12-12)
+- [ ] A Vulkan device whose driver reports conformance 0.0.0.0
+      (Asahi's on an M1) is hidden by wgpu, and
+      `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1` lets it through:
+      decide whether greycard allows such a device itself, falling
+      back if it fails (issue 381)
+- [ ] On panvk (Mali-G610, RK3588) the start waits about two minutes
+      after the GPU is picked, likely the viewport's pipelines
+      compiled with no pipeline cache; a surface reconfigure and a
+      GPU readback also timed out there (issue 381)
 
 ### The interface
 
@@ -873,6 +966,21 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A clearer name for the Lens section's From the file, which
       reads as the raw's own corrections (issue 189). The owner's
       wording
+- [ ] The actions searchable by name, to run one without hunting
+      through the window, with or beside the Mac's menu bar (issue 647)
+- [ ] Why V does nothing in Cull on Developed told to the user; new
+      words (issue 643)
+- [ ] A key and a button that switch the canvas between the chosen
+      color and White, for checking an edit against a white page
+      (issue 569)
+- [ ] Cull as a mode of its own beside Library and Loupe, with the
+      grid's double-click opening whichever the user picks (discussion
+      602; PR 638 reworks this)
+- [ ] A text label under each icon on the left and right strips
+      (discussion 602)
+- [ ] A shorter top bar (discussion 602; PR 638 cuts it to 40 px)
+- [ ] A neutral grey accent, or a theme with one, so no blue sits at
+      the edge of view while editing (discussion 385, 2026-12-07)
 
 ## Leftovers
 
@@ -916,6 +1024,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       panorama's frames register 1% off), which a wider scale range
       would cure; no pair rejected by the fit itself; the
       point-sampled resize in the search aliases a 40 MP JPEG
+- [ ] The parity sweep past 2000 edits still fails at four of the default seed's first 5000 (2029, 4331, 4771, 4946; 4 to 24 levels, all under color curves, grading, and locals, two of them blacks with a green cast on the CPU), older than the gamut edges' fix; and the op's seam where all three cones are at or under zero remains
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -1056,9 +1165,20 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       the frame (§846)
 - [ ] A GoPro's fisheye has no lensfun profile, so a GPR opens
       uncorrected (§846)
+- [ ] A Canon CRW has no date, ISO, shutter, or embedded preview here: rawler's CRW decoder reads no EXIF and no preview from the CIFF heap (tag 0x2007 holds a JPEG), so such frames sort after dated ones and their thumbnails are developed; upstream to rawler. `gpr` is in none of the packaging or desktop file lists
+- [ ] The Aggressive hot pixel repair dims a small, sharp, strongly
+      colored light on Bayer (other colors at a tenth or less of the
+      lit one, blur under about 1.5 photosites): its rule for a
+      defect's bleed cannot tell the two apart. Measured on made
+      lights, not yet on real frames (PR 609)
 
 ### Masks, fill, and models
 
+- [ ] The remove's fill of a window past 4096 is softer than its
+      surround, made at 1024 and enlarged five to seven times: the
+      remove in tiles, or a detail pass over the enlarged fill (§916)
+- [ ] The reduced develop may show LaMa's kept fill until the full
+      develop has remade it by the remove (§916)
 - [ ] The models folder's move, what is left (§833): a kept file
       judged by more than its size; the old copies swept after a
       crash between the settings write and the deletes; a Cancel on
@@ -1106,25 +1226,28 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Develop tools and film
 
-- [ ] The Film section before a release (§911): the grey match and
-      the pack's read off the window's thread (`panel/film.rs`
-      `base_for`, `stages::same_develop` from `develops_alike`),
-      neither waiting on the models' lock, and a failed match kept
-- [ ] The film's render stopped by a newer edit, and kept off the
-      reduced pool or given a cheap proxy there: a grid picture of
-      a film frame is a whole print today (§911)
-- [ ] A film carried by a preset to a machine with no pack: shown
-      or flagged, and the develop's key told of the pack, so a pack
-      installed later is not hidden by a cached picture (§911)
-- [ ] `film-acting` in the panel follows the stage: a JPEG carrying
-      a film, or a pair whose match failed, shows the Look as
-      superseded while it still renders (§911)
-- [ ] The film's tests that need the pack pass over themselves in
-      CI unseen; run them on the made pack. The section's spoken
-      names and its keyboard walk are untested, and it has no guide
-      text. Untested with masks, soft proof, and HDR output (§911)
+- [ ] The film data's download (§915): the Settings line, if open
+      while the start's read of the pack is under way, keeps
+      Download off until it is shown again
+- [ ] The film data's download (§915): a pack whose files pass but
+      which does not read, as with a profile added by hand, fails at
+      every click with no way out but the folder
+- [ ] The film data's download (§915): refused where the cache
+      folder takes no file lock, while a model's goes ahead unlocked
+- [ ] A film carried by a preset or a paste to a machine that
+      cannot print it is not shown or flagged in the panel; it
+      wants words (§917)
+- [ ] The library index's stored develop key takes the film as
+      written, so on a machine with no pack a row read from the
+      index alone misses until its sidecar is read (§917)
+- [ ] The film is untested with masks, soft proof, and HDR output,
+      and has no chapter in the guide beyond the tab's line (§917)
 - [ ] A base missing from a preset or a hand-written sidecar is
       matched at each develop and not written back (§911)
+- [ ] The film's keys: a key salted in the instant between the
+      start's read answering and the flag's set misses the re-read
+      until the reducer re-keys it; and `Store::use_for_tests` has
+      no caller (§917)
 - [ ] The film on the GPU, what §909 left: the spatial passes
       (halation, diffusion, grain, glare, unsharp mask), the unfolded
       path for an encoded output with glare, and the tables held by
@@ -1175,6 +1298,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       share at once (issue 615)
 - [ ] "isn't reachable" is said of a root whose pass was only set
       aside as slow; it wants words of its own (issue 615)
+- [ ] After a pick on a share (issues 615, 648): a picture file
+      (TIFF, JPEG, HEIF) still keeps the picture before, as its local
+      preview is not asked; an offline frame's open starts no
+      stand-in; the Navigator keeps its last image while the view is
+      empty; the strip's thumbnail is not used as a stand-in; a
+      hidden row waits empty though its picture is held
 - [ ] A sidecar deleted by hand on a share, of a frame the index
       has one on record for, is refused until a pass clears the
       row, a marks-only frame now among them; a pass takes a
@@ -1278,6 +1407,21 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] Clear history, what is left (§760): on every selected frame;
       and a copy that synced between a clear and its Undo keeps the
       steps cleared (discussion 167)
+- [ ] The undo's develop test on a raw under a film is untested (the
+      outcome hangs on the film pack's state), and the neighbors'
+      `same_base` in the browser is another hand-kept list: `lift`,
+      `own_render`, and the display curve are not compared (issue 634)
+- [ ] A share that answers the launch's look and then hangs in the
+      listing still holds the start; the launch's listing off the
+      main thread, as a folder opened later is (issue 641)
+- [ ] A root that is another program's package, or lies in one, is absorbed by a parent root added later: its rows are forgotten or go stale by the order of things, and no walk reaches it again; refuse the absorbing (needs words), and the same staleness holds for a frame opened by hand in a package (§920)
+
+- [ ] Compare on Developed, never-edited tiles (§921): a raw with a
+      Lightroom XMP not yet taken shows our default, not Lightroom's
+      edit; a change of the lens default leaves the tiles on the
+      camera JPEG until the next step; and stepping through
+      thousands of them can push edited frames' kept pictures out of
+      the cache
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -1348,6 +1492,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Speed and memory
 
+- [ ] On Metal one viewport variant (look table, profile curve, and
+      gamut together) draws through the full shader, at the speed
+      before variants; unmeasured. The cause reads as Metal's fast
+      math, which wgpu 30 cannot turn off: ask wgpu for the switch,
+      then drop the bypass (issue 620, PR 657)
 - [ ] The sooner prefetch counts its 0.2 s wait from a quick small
       frame's develop, short for a much larger neighbor (§903)
 - [ ] A sidecar of many snapshots or versions still costs a whole
@@ -1402,8 +1551,20 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       correction's were, with captured models re-read per pixel; the
       lens gain (§165) says they are the next place to look
 
+- [ ] The lens blur's longest submission on an integrated card is a
+      third of a second against the quarter aimed at (§922): its
+      strips mix kernels whose cost varies with the picture; a rate
+      by kernel and size did not help
+- [ ] A log of GPU submissions that names the ones over half a
+      second and the unfinished ones at a loss, to say which pass a
+      lost device was in (issue 434)
+
 ### Platforms, packaging, and code health
 
+- [ ] Tests leave their scratch folders in the temp folder: the
+      import tests one each a run, and the fill's past-the-cap tests
+      28 MB each, which on a tmpfs is memory until the next boot.
+      End them with `remove_scratch`, as the index tests do
 - [ ] On one Windows PC `dxcompiler.dll` sat beside the editor and
       FXC still compiled the shaders; nothing in the log says which
       compiler loaded or why DXC did not (issue 600)
@@ -1499,9 +1660,28 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The indexer's serve loop holds seven pieces of state for
       passes put by, walks kept, and looks owed: one record a job
       if a fourth lifecycle comes (issue 231's reviews)
+- [ ] The FXC guard trusts a counted loop whatever its step or size:
+      a step that is not constant, a body that moves the counter, or
+      a count FXC gives up on for size all pass, and a dynamic read of
+      a vector component is not looked at. The two shaders' fix is
+      unproven until a Windows machine without DXC runs the GPU tests
+      (issue 600)
+- [ ] A launch into a hung editor waits about 25 s before it opens
+      its own window, and that window does not listen for launches,
+      so each later launch waits again
+- [ ] The export queue between two editors: the last writer wins and
+      a set queued in both runs twice; a merge needs a lasting id an
+      entry and a claim on each while it runs
+- [ ] Fixed-name temporary files two editors could cross, in
+      `panel/filter_presets.rs`, `ai/rasters.rs`, `ai/depth.rs`, and
+      `greycard-ai/src/cache.rs`; the export queue's is per process
 
 ### The interface
 
+- [ ] One section open at a time, turned on (issue 669): after a tab
+      switch or a restart the section kept is the last in the panel,
+      not the last opened, and a tab shown later can fold the one
+      kept through its shared sections
 - [ ] The Navigator's zooms (§913): Fill is no mode. Space, Z, and a
       click on the picture go back to Fit with Fill chosen, and a
       resize or full screen at Fill overwrites the custom level
@@ -1513,6 +1693,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       its menu, 6% reading 6.3% and 66% reading 66.7%
 - [ ] The Navigator's zooms (§913): the chevron menus do not open
       from the keyboard, and `zoom-text` is computed and never shown
+- [ ] The As shot row at the panel's least width cuts its label in
+      French, Dutch, and Brazilian Portuguese now that Auto and
+      Neutral share the row; the tooltip has the words. Shorter
+      translations, or a slimmer Auto
+- [ ] A dimmed Auto in the Light header takes the header's hover
+      tint away under the pointer
 - [ ] In-window menus (§907): the test of a pick under an open submenu
       checks only that the menus shut, not the flag
 - [ ] In-window menus (§907): a parent menu's row lights only after the

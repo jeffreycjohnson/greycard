@@ -2277,9 +2277,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // A develop slider let go: the rest that records its drag starts
     // over from the release.
     {
-        let state = state.clone();
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
         app.global::<crate::SliderHold>().on_released(move || {
-            crate::panel::edit::slider_released(&mut state.borrow_mut());
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::edit::slider_released(&mut state.borrow_mut(), &app, &worker);
+            }
         });
     }
     // A change the shader handles: redraw, and remember it.
@@ -2303,7 +2305,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // tone sliders, the output sharpen, a mask's look): the
             // preview is redrawn on the card at every move, and the
             // worker's background work stands aside for it.
-            crate::panel::edit::moving(&worker);
+            crate::panel::edit::moving(&worker, crate::panel::drag::Shown::Next);
             crate::panel::mask::look_edited(&mut st, &app);
             crate::panel::look_preview::panel_moved(&st, &app);
             // A mask's Detail that needs a plane the develop has not

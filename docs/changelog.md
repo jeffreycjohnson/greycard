@@ -7,6 +7,9 @@ design note behind it.
 
 ### Interface
 
+- Turning on **One section open at a time** folds all but the section opened last, where it folded nothing until another opened (issue 669).
+- The vectorscope's graticule and skin tone line are drawn as crisp lines, and it gains the six Rec.709 75% targets with their letters. Thanks to @fmontagut (PR 651)!
+- Opening a file while the running editor is hung or still starting opens it in a new window after a wait, where the launch was swallowed.
 - Dropdowns and right-click menus are drawn inside the window in greycard's own style, the same on Linux, macOS, and Windows
   ([§907](https://github.com/jessolmstead/greycard/blob/master/docs/notes/907-menus-drawn-in-the-window.md)).
 - The zoom controls sit in the Navigator as Fit, Fill, and a level, zoom changes glide, and the Navigator shows its preview in Cull
@@ -41,9 +44,16 @@ design note behind it.
 - Stepping through a shoot, the next frame's prefetch begins sooner after each step, so a steady walk waits less
   ([§903](https://github.com/jessolmstead/greycard/blob/master/docs/notes/903-the-next-frame-of-a-walk-begun-sooner.md)).
 - The Masks and Retouch dots on Develop's tool strip no longer show another frame's state after a visit to Cull or an undo.
+- Light's Auto sits in the section's header, and White balance's Auto and Neutral sit in the As shot row, so each section is a row shorter.
 
 ### Develop
 
+- The Demosaic section gets a **Hot pixels** choice for each photo: Off, Normal, or Aggressive, which also repairs clusters. Thanks to @jeffreycjohnson (PR 609, [§924](https://github.com/jessolmstead/greycard/blob/master/docs/notes/924-hot-pixel-repair-strength.md))!
+- Clarity, Structure, Dehaze, and the film send their GPU work in short pieces, so a weak integrated card is less likely to reset under a large frame
+  ([§922](https://github.com/jessolmstead/greycard/blob/master/docs/notes/922-gpu-work-paced-by-one-rule.md)).
+- Canon CRW raws, such as the EOS D60's, are listed and opened; they carry no date or ISO yet (issue 637).
+- A raw whose red, green, and blue mosaic is neither Bayer nor X-Trans opens through the bilinear demosaic, where its grid is rectangular (issue 556)
+  ([§912](https://github.com/jessolmstead/greycard/blob/master/docs/notes/912-another-rgb-mosaic-through-bilinear.md)).
 - In crop mode a drag outside the frame turns the picture, Shift for fine steps; the Draw tool or Alt still draws a new crop (issue 607)
   ([§908](https://github.com/jessolmstead/greycard/blob/master/docs/notes/908-the-picture-turned-by-a-drag-outside-the-crop.md)).
 - On Windows the editor starts where Direct3D falls back to its older shader compiler, where it quit at launch (issue 600)
@@ -64,16 +74,29 @@ design note behind it.
   [§877](https://github.com/jessolmstead/greycard/blob/master/docs/notes/877-lens-blur-on-the-gpu.md)).
 - Bloom, Halation, and Diffusion are new effects: a lens's glow, a film's red fringe, and a mist filter's veil
   ([§874](https://github.com/jessolmstead/greycard/blob/master/docs/notes/874-bloom-halation-and-diffusion.md)).
+- Develop has a Film tab (Shift+F): a negative and the paper it is printed on, from spektrafilm's data, downloaded on request in Settings
+  ([§917](https://github.com/jessolmstead/greycard/blob/master/docs/notes/917-the-film-tab-and-the-first-cuts-leftovers.md)).
+- A Best fill wider than 4,096 pixels, as on a 100 MP frame, is made by the generative remove where it gave blurred blocks before
+  ([§916](https://github.com/jessolmstead/greycard/blob/master/docs/notes/916-the-remove-for-a-window-of-any-size.md)).
 - On integrated graphics that share the machine's memory, the generative remove keeps to half of it and no longer runs the machine out
   ([§871](https://github.com/jessolmstead/greycard/blob/master/docs/notes/871-the-generative-remove-on-any-unified-memory.md)).
 - Moving a mask's Opacity no longer switches Show mask off; the mask's other sliders still do (issue 471).
 - In a build with `nikon-he`, a Nikon High Efficiency raw is decoded by the curve its own file states, and about ten times quicker
   ([§867](https://github.com/jessolmstead/greycard/blob/master/docs/notes/867-nikon-high-efficiency-by-the-streams-own-curve.md)).
+- A held Clarity, Texture, Dehaze, or other developed slider now updates the picture as it moves, not only once it rests. Thanks to @haecksenwerk (PR 632,
+  [§918](https://github.com/jessolmstead/greycard/blob/master/docs/notes/918-the-develop-follows-a-held-slider.md))!
+- Under a camera profile's tone curve, a pixel that should be black no longer draws white on some Radeon cards. Thanks to @Ragua1 (PR 655, issue 640)!
+- Under a camera profile's tone curve, Whites near +2 no longer overflows into white or black patches; it stops just short. Thanks to @Ragua1 (PR 644, issue 640)!
+- The view and the export agree again at two edges: Whites near its top on a very bright frame, and a black with a hue under a color curve or a look table, which now stays black.
 
 ### Library
 
-- Stack bursts groups an Olympus or OM System focus bracket by the camera's shot number, whatever the time between its frames (issue 585)
-  ([§910](https://github.com/jessolmstead/greycard/blob/master/docs/notes/910-focus-brackets-in-stack-bursts.md)).
+- A capture time rewritten by another program shows at once in the info line, Time shift, and dated moves, without a restart. Thanks to @alanqchen (PR 671)!
+- The Import sheet can take raws only, and lists the card's capture days with a box each, so one day's shoot can be copied alone (issue 645)
+  ([§923](https://github.com/jessolmstead/greycard/blob/master/docs/notes/923-an-import-takes-the-kinds-and-days-chosen.md)).
+- Grid, Loupe, Compare, and the lightbox share one toolbar; Compare shows developed pictures and the selected frames, and **C** opens it with the open frame pinned.
+  Thanks to @alanqchen (PR 638, [§921](https://github.com/jessolmstead/greycard/blob/master/docs/notes/921-one-toolbar-for-the-library-views.md))!
+- Stack bursts groups an Olympus or OM System focus bracket by the camera's shot number, whatever the time between its frames (issue 585). Thanks to @lemerv (PR 592, [§910](https://github.com/jessolmstead/greycard/blob/master/docs/notes/910-focus-brackets-in-stack-bursts.md))!
 - A photo whose sidecar holds only a rating, flag, label, or keywords is left alone while that sidecar is out of reach, and the status line says so in a few words.
 - An index pass that cannot look at a sidecar keeps the photo's edits, exports, versions, and marks on record, where it cleared them.
 - On a network share that answers very slowly, the grid shows the indexed photos, where it stayed empty and said the folder was not reachable (issue 615).
@@ -100,6 +123,12 @@ design note behind it.
   ([§860](https://github.com/jessolmstead/greycard/blob/master/docs/notes/860-a-folder-walked-on-request-and-a-stuck-share-left-behind.md)).
 - A network share that comes back after a read on it hung is scanned afresh, where it waited for a restart
   ([§860](https://github.com/jessolmstead/greycard/blob/master/docs/notes/860-a-folder-walked-on-request-and-a-stuck-share-left-behind.md)).
+- The start no longer hangs for minutes when the last file is on a network share that is gone; after three seconds greycard opens without it (issue 641).
+- The library no longer walks into an Apple Photos, Aperture, Lightroom, iMovie, or Final Cut package, and forgets the frames it once found there (issue 642,
+  [§920](https://github.com/jessolmstead/greycard/blob/master/docs/notes/920-another-programs-package-is-not-walked.md)).
+- A new import naming token, `{date-seq}`, numbers frames within their capture date and carries on across imports, so names stay unique. Thanks to @edbaak (PR 590,
+  [§919](https://github.com/jessolmstead/greycard/blob/master/docs/notes/919-persistent-date-sequences-for-import-names.md))!
+- On a network share, a picked frame shows its own preview at once, or an empty view, never another frame's picture (issues 615, 648).
 
 ### Camera match
 
@@ -111,6 +140,7 @@ design note behind it.
   ([§890](https://github.com/jessolmstead/greycard/blob/master/docs/notes/890-camera-match-applies-a-frames-capture-lift.md)).
 - A Fujifilm frame shot with Color, Color Chrome Effect, or Color Chrome FX Blue set no longer counts toward a camera match; fit a Fujifilm look again
   ([§879](https://github.com/jessolmstead/greycard/blob/master/docs/notes/879-fujifilm-color-settings-are-not-fixed.md)).
+- The Camera match's Fit button counts only the checked groups a run will fit, not those it skips (PR 570).
 
 ### Export
 

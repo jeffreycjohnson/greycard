@@ -1288,16 +1288,20 @@ fn the_tool_strips_dots_follow_the_panel() {
     let mut edit = Edit::default();
     edit.geometry.angle = 3.0;
     let (app, _state) = open_with(edit);
-    assert_eq!(dots(&app), [false, true, false, false, false]);
+    assert_eq!(dots(&app), [false, true, false, false, false, false]);
     app.set_exposure(0.5);
     app.invoke_view_changed();
-    assert_eq!(dots(&app), [true, true, false, false, false]);
+    assert_eq!(dots(&app), [true, true, false, false, false, false]);
     // A move on the Effects tab lights its dot alone.
     app.set_halation_amount(0.3);
     app.invoke_develop_changed();
-    assert_eq!(dots(&app), [true, true, false, false, true]);
+    assert_eq!(dots(&app), [true, true, false, false, true, false]);
+    // The film switched on lights the Film tab's.
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert_eq!(dots(&app), [true, true, false, false, true, true]);
     app.invoke_select(1);
-    assert_eq!(dots(&app), [false; 5]);
+    assert_eq!(dots(&app), [false; 6]);
 }
 
 /// An edit with a mask and a retouch patch, and nothing else.
@@ -1338,7 +1342,7 @@ fn the_tool_strips_dots_are_the_frames_after_a_visit_to_cull() {
     use slint::Model;
     let dots = |app: &App| app.get_develop_tool_dots().iter().collect::<Vec<_>>();
     let (app, state) = open_with(masked_and_retouched());
-    let lit = [false, false, true, true, false];
+    let lit = [false, false, true, true, false, false];
     assert_eq!(dots(&app), lit);
     press(&app, "g");
     assert!(app.get_grid_open());
@@ -1365,10 +1369,10 @@ fn the_tool_strips_dots_follow_an_undo_and_a_redo() {
     let (state, _worker) = state_for(&app, folder(2));
     state.borrow_mut().sidecars[0].record(masked_and_retouched());
     app.invoke_select(0);
-    let lit = [false, false, true, true, false];
+    let lit = [false, false, true, true, false, false];
     assert_eq!(dots(&app), lit);
     app.invoke_undo();
-    assert_eq!(dots(&app), [false; 5]);
+    assert_eq!(dots(&app), [false; 6]);
     app.invoke_redo();
     assert_eq!(dots(&app), lit);
 }

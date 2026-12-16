@@ -916,6 +916,216 @@ fn from_the_models_depth_the_blur_matches_the_reference() {
     check("from the model's depth", &image, &q, &focus, &cpu, &gpu);
 }
 
+/// The lens blur's dispatches cut into bands of one row of workgroups,
+/// each its own submission, give the planes and the picture of the
+/// dispatches left whole to the bit: from the model's depth (the
+/// upsample) with Boost's crowd, whole and by strips.
+#[test]
+fn banded_dispatches_are_the_whole_to_the_bit() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h, qw, qh) = (301usize, 203usize, 43usize, 29usize);
+    let image = scene(w, h, 23);
+    let low: Vec<f32> = (0..qw * qh)
+        .map(|i| {
+            let (x, y) = ((i % qw) * w / qw, (i / qw) * h / qh);
+            depth(w, h)[y * w + x]
+        })
+        .collect();
+    let (focus, blur) = settings(w, h, 100.0, 0.6);
+    let depth = || LensBlurDepth::Low {
+        q: &low,
+        size: (qw, qh),
+        params: EdgeParams::default(),
+    };
+    let run = |rows: u32, strips: Option<usize>| {
+        ctx.lens_blur_rows_a_submission(Some(rows));
+        let _ = ctx.take_lens_blur_run();
+        let uploaded = ctx.upload(&image).unwrap();
+        let planes = ctx
+            .lens_blur_prepare(&uploaded, &image, depth(), &focus)
+            .unwrap();
+        let kept = ctx.lens_blur_planes(&planes).unwrap();
+        let out = ctx
+            .lens_blur_apply(&uploaded, &planes, &blur, strips.unwrap_or(h))
+            .unwrap();
+        ctx.lens_blur_rows_a_submission(None);
+        (kept, out, ctx.take_lens_blur_run().submits)
+    };
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let flat = |v: &[[f32; 4]]| v.iter().flatten().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let (whole_planes, whole, whole_submits) = run(u32::MAX, None);
+    for strips in [None, Some(50)] {
+        let (planes, banded, submits) = run(1, strips);
+        assert!(
+            submits > whole_submits,
+            "{submits} submissions banded, {whole_submits} whole"
+        );
+        assert_eq!(flat(&planes.0), flat(&whole_planes.0), "the background");
+        assert_eq!(flat(&planes.1), flat(&whole_planes.1), "under the front");
+        assert_eq!(
+            bits(&planes.2),
+            bits(&whole_planes.2),
+            "the circle of confusion"
+        );
+        assert_eq!(
+            bits(&banded.data),
+            bits(&whole.data),
+            "by strips {strips:?}"
+        );
+    }
+}
+
+/// A large frame (8000 by 6000) as the engine runs it, from a 504 px
+/// depth, by its 12 MP strips: the paced submissions, none waited for
+/// longer than [`PACED_LONGEST`], where a dispatch over the whole frame
+/// runs for seconds on lavapipe. Slow on lavapipe (minutes): `cargo
+/// test -p greycard-gpu --test lens_blur a_large_frame -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore]
+fn a_large_frame_is_paced() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (8000usize, 6000usize);
+    let image = scene(w, h, 9);
+    let (qw, qh) = (504, 504 * h / w);
+    let low: Vec<f32> = (0..qw * qh)
+        .map(|i| {
+            let (x, y) = ((i % qw) as f32 / qw as f32, (i / qw) as f32 / qh as f32);
+            if (x - 0.45).powi(2) + (y - 0.5).powi(2) < 0.04 {
+                0.6
+            } else {
+                0.15 + 0.75 * y
+            }
+        })
+        .collect();
+    let (focus, blur) = settings(w, h, 100.0, 0.25);
+    let uploaded = ctx.upload(&image).expect("uploads");
+    for round in 0..2 {
+        let t = std::time::Instant::now();
+        let planes = ctx
+            .lens_blur_prepare(
+                &uploaded,
+                &image,
+                LensBlurDepth::Low {
+                    q: &low,
+                    size: (qw, qh),
+                    params: EdgeParams::default(),
+                },
+                &focus,
+            )
+            .expect("prepares");
+        let _ = ctx
+            .lens_blur_apply(&uploaded, &planes, &blur, 12_000_000 / w)
+            .expect("blurs");
+        let run = ctx.take_lens_blur_run();
+        println!(
+            "{} on {}: round {round} in {:.1} s, {} submissions, the longest {:.0} ms",
+            format_args!("{w}x{h}"),
+            ctx.name(),
+            t.elapsed().as_secs_f64(),
+            run.submits,
+            run.longest.as_secs_f64() * 1e3
+        );
+        assert!(run.submits > 1, "{run:?}");
+        assert!(run.longest <= PACED_LONGEST, "{run:?}");
+    }
+    // For the record, each dispatch whole, alone in its submission.
+    ctx.lens_blur_rows_a_submission(Some(u32::MAX));
+    let planes = ctx
+        .lens_blur_prepare(
+            &uploaded,
+            &image,
+            LensBlurDepth::Low {
+                q: &low,
+                size: (qw, qh),
+                params: EdgeParams::default(),
+            },
+            &focus,
+        )
+        .expect("prepares");
+    let _ = ctx
+        .lens_blur_apply(&uploaded, &planes, &blur, 12_000_000 / w)
+        .expect("blurs");
+    ctx.lens_blur_rows_a_submission(None);
+    println!(
+        "each dispatch whole: the longest {:.0} ms",
+        ctx.take_lens_blur_run().longest.as_secs_f64() * 1e3
+    );
+}
+
+/// What pacing costs a fast card: a 6000 by 4000 frame as the engine
+/// runs it, four times in one context with pacing as shipped (its
+/// rates start cold) and four in a fresh one with every dispatch whole,
+/// each run's wall time, submissions, and waits printed. Run on the
+/// card: `cargo test --release -p greycard-gpu --test lens_blur
+/// pacing_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn pacing_cost() {
+    let (w, h) = (6000usize, 4000usize);
+    let image = scene(w, h, 9);
+    let (qw, qh) = (504, 504 * h / w);
+    let low: Vec<f32> = (0..qw * qh)
+        .map(|i| {
+            let (x, y) = ((i % qw) as f32 / qw as f32, (i / qw) as f32 / qh as f32);
+            if (x - 0.45).powi(2) + (y - 0.5).powi(2) < 0.04 {
+                0.6
+            } else {
+                0.15 + 0.75 * y
+            }
+        })
+        .collect();
+    let (focus, blur) = settings(w, h, 100.0, 0.25);
+    for (mode, forced) in [("paced", None), ("whole", Some(u32::MAX))] {
+        let Some(ctx) = context() else {
+            return;
+        };
+        ctx.lens_blur_rows_a_submission(forced);
+        let uploaded = ctx.upload(&image).expect("uploads");
+        ctx.device()
+            .poll(greycard_gpu::wgpu::PollType::wait_indefinitely())
+            .expect("the upload lands");
+        let _ = ctx.take_lens_blur_run();
+        for round in 0..4 {
+            let t = std::time::Instant::now();
+            let planes = ctx
+                .lens_blur_prepare(
+                    &uploaded,
+                    &image,
+                    LensBlurDepth::Low {
+                        q: &low,
+                        size: (qw, qh),
+                        params: EdgeParams::default(),
+                    },
+                    &focus,
+                )
+                .expect("prepares");
+            let _ = ctx
+                .lens_blur_apply(&uploaded, &planes, &blur, 12_000_000 / w)
+                .expect("blurs");
+            let run = ctx.take_lens_blur_run();
+            println!(
+                "{} {mode} run {round}: {:.0} ms, {} submissions, {} waits, the longest {:.0} ms",
+                ctx.name(),
+                t.elapsed().as_secs_f64() * 1e3,
+                run.submits,
+                run.waits,
+                run.longest.as_secs_f64() * 1e3
+            );
+        }
+    }
+}
+
+/// The longest a paced submission may be waited for in the large
+/// frames' tests: eight times [`greycard_gpu::SUBMIT_BUDGET`], room for
+/// a machine whose load changes between a submission measured and the
+/// next, where a whole dispatch of the frame takes seconds on lavapipe.
+const PACED_LONGEST: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The stage's time on whatever device the environment gives, at 24,
 /// 45, and 100 MP (`GREYCARD_LENS_BLUR_MP=24,45` picks some): the
 /// prepare (the upsample from a 504 px depth included) and the blur at

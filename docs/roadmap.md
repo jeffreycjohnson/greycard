@@ -30,9 +30,15 @@ and Diffusion, and a Lens blur by the picture's depth.
       saved filter.", "Save current filter...", and "Picked"
 - [ ] "Keep the zoom between frames", the setting's name, signed
       off (§902)
-- [ ] The Film section's words signed off (§911): "FILM",
-      "Negative", "Paper", and "Film" in a preset's and the
-      history's lines
+- [ ] The Film tab's words and key signed off (§911, §917): "FILM",
+      "Film stock" (chosen 2026-12-14, in place of "Negative"), "Paper", "Film" on the tool strip and in a
+      preset's and the history's lines, Shift+F, and the Keys
+      line "Film: the negative and the paper it is printed on, and
+      back"
+- [ ] The film data's words in Settings signed off (§915): "Film and
+      paper stocks for the Film section, from {host}", "Profiles
+      {profiles}; the rest under the repository's {rest}", and the
+      Jobs row's "Downloading film data"
 - [ ] The Navigator's zoom words signed off (§913): "FIT", "FILL",
       and "Fill" in the level's menu
 - [ ] The `{total}` token's words signed off (§914): "checking the
@@ -42,11 +48,29 @@ and Diffusion, and a Lens blur by the picture's depth.
       the import again", "the source changed after checking; start
       the import again", and "the duplicate check changed; start the
       import again"
+- [ ] The Library toolbar's and VIEW section's words signed off (§921):
+      "VIEW", "Picture", "Side by side" (used twice), "Pinned", "Tile
+      size", "Double-click opens", "Back to Library", "Last view",
+      and "Pin this photo on the left" and "swap the pinned photo",
+      where the rest of the window says frames
+- [ ] The Import sheet's choices' words signed off (§923): "All
+      files", "Raws only", "Days", "{day}, {n} frames", "no raws
+      here", "reading the capture days; the counts are checked when
+      import starts", and the report's ", {n} frames left out by
+      their days"
+- [ ] The hot pixel repair's words signed off (§924): "Hot pixels",
+      "Off", "Normal", "Aggressive", and the four tooltips, the first "Leave
+      hot and dead photosites as shot"
+- [ ] The vectorscope's target letters signed off (PR 651): "R", "Mg",
+      "B", "Cy", "G", "Yl"
 - [ ] The lost-GPU banner's words signed off: the two messages, the
       button, its tooltip, and Dismiss (§887)
 - [ ] The filter's reasons for a bad value signed off: "iso wants a
       number, not "high" (value 2 of 3)" and "a rating is 0 to 5
       stars, not "9"", which the status bar shows after "filter:"
+- [ ] Hierarchical keywords from the slash paths: a tree view of
+      keywords, a place to rename and move them, and a filter on a
+      parent keyword that finds its children (issue 505)
 
 ## Planned
 
@@ -174,10 +198,6 @@ What we mean to build, in no order within a theme.
       stand-in's 0.77 under-read; a gain and votes on the sites were
       both measured and not kept); a GPU version if the CPU's 0.65 s
       becomes what a develop waits on
-- [ ] A per-photo switch for the hot pixel repair in the edit schema,
-      since a misfire (a colored point light one site across on busy
-      texture) has no escape in the editor; only the CLI turns it off
-      (§229)
 - [ ] A tool for a broad out-of-focus color cast: §61's lavender bokeh
       discs, which the defringe cannot reach because the cast is wider
       than any local mean it takes (§74)
@@ -392,17 +412,18 @@ What we mean to build, in no order within a theme.
       and a trial on real frames ran (2026-12-13: it reads as
       film; the ochre yellow-greens and Crystal Archive's cyan
       blacks are upstream's own). A first cut of the section and its
-      stage is in (§911), and the per-pixel model's GPU twin (§909);
-      next the section's leftovers on the backlog and the GPU's
-      spatial passes.
+      stage is in (§911), the per-pixel model's GPU twin (§909), and
+      the Film tab with the first cut's leftovers paid (§917); next
+      the GPU's spatial passes and the engine's use of the twin.
       Decided 2026-12-13: the print exposure counts from a match
       of mid grey to our display's, not upstream's meter, and Pro
       400H prints on Portra Endura by default; an edit records its
       paper and exposure base from the first change. Our wide blurs leave
       upstream's at 24 pixels, decided 2026-12-13: the same look
       at every size over the last percent toward upstream. The
-      download waits
-      on the author's word on three files' licenses
+      data downloads on request from Settings (§915); the author
+      was asked on 2026-12-13 to confirm the three unlabelled
+      files' license
 - [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
       who saw light and dark dots, not crystals, at a high Amount and
       Size). Measured against flat-field scans of four stocks: ours
@@ -878,11 +899,10 @@ What we mean to build, in no order within a theme.
 - [ ] Split symbols kept for each release, so a stripped build's
       backtrace can be named (review, 2026-11-11; the read-only tokens
       and SHA256SUMS are §657)
-- [ ] The ARM64 Linux leg's first run: by hand from master before
-      a tag; then a tester's word on a Raspberry Pi 5 (Vulkan on
-      v3dv, its largest texture, the runtime's processor floor);
-      a time limit on tentative legs once the expression is linted
-      (issue 236)
+- [ ] ARM64 Linux, shipped since 0.14.0 and no longer tentative: a
+      tester's word on a Raspberry Pi 5 (Vulkan on v3dv, its largest
+      texture, the runtime's processor floor); a time limit on
+      tentative legs once the expression is linted (issue 236)
 - [ ] SignPath's padded version check changed for a version that is
       not six characters long (1.0.0), in `packaging/signpath` and in
       SignPath's copies (§732)

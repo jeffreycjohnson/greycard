@@ -72,6 +72,7 @@
 				<string>public.camera-raw-image</string>
 				<string>com.canon.cr2-raw-image</string>
 				<string>com.canon.cr3-raw-image</string>
+				<string>com.canon.crw-raw-image</string>
 				<string>com.nikon.raw-image</string>
 				<string>com.sony.arw-raw-image</string>
 				<string>com.fuji.raw-image</string>

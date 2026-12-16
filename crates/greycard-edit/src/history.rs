@@ -236,6 +236,16 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.demosaic != a.demosaic {
         out.push("Demosaic".to_string());
     }
+    if b.hot_pixels != a.hot_pixels {
+        out.push(
+            match a.hot_pixels {
+                crate::HotPixels::Off => "Hot pixels off",
+                crate::HotPixels::Normal => "Hot pixels normal",
+                crate::HotPixels::Aggressive => "Hot pixels aggressive",
+            }
+            .to_string(),
+        );
+    }
     if b.highlight_fill.is_some() != a.highlight_fill.is_some() {
         out.push(switched("Highlight fill", a.highlight_fill.is_some()));
     } else if b.highlight_fill != a.highlight_fill {

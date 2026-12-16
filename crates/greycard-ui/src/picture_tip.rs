@@ -170,7 +170,7 @@ mod tests {
             .iter()
             // Below the header, which may name the frame too; the
             // topmost, the grid's over the strip's under it.
-            .filter(|p| p.1 > 100.0)
+            .filter(|p| p.1 > crate::testing::TOP_BAR + crate::testing::LIBRARY_BAR)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .expect("the grid's cell");
         rest(&app, (name.0, name.1 - 40.0));

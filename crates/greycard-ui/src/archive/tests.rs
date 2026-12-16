@@ -1098,7 +1098,7 @@ fn a_newer_build_s_sidecar_on_either_side_holds_the_pair() {
     let mut ours = Sidecar::default();
     ours.meta.rating = 2;
     ours.save(&mine).unwrap();
-    let newer = r#"{"floors": {"read": 10, "write": 23}, "meta": {"rating": 4}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 26}, "meta": {"rating": 4}}"#;
     std::fs::write(Sidecar::path_for(&theirs), newer).unwrap();
     for (a, b) in [(&mine, &theirs), (&theirs, &mine)] {
         let (sends, held, join) = compare_sidecars(a, b);
@@ -1369,6 +1369,23 @@ fn a_walk_leaves_the_archive_out() {
     write_frame(&nas.join("z.tif"), &R6, 2);
     let (frames, _) = walk(&top, false, std::slice::from_ref(&nas), &|| {}, &|| false);
     assert_eq!(frames, [top.join("a.tif")]);
+    greycard_render::testing::remove_dir_retry(&dir);
+}
+
+/// Another program's package below the folder (Lightroom's previews)
+/// is not gone into; a folder that is one is walked.
+#[test]
+fn a_walk_leaves_packages_out() {
+    let dir = scratch("walk-package");
+    let top = dir.join("top");
+    let previews = top.join("Catalog Smart Previews.lrdata");
+    std::fs::create_dir_all(&previews).unwrap();
+    write_frame(&top.join("a.tif"), &R5, 1);
+    write_frame(&previews.join("p.tif"), &R6, 2);
+    let (frames, _) = walk(&top, false, &[], &|| {}, &|| false);
+    assert_eq!(frames, [top.join("a.tif")]);
+    let (frames, _) = walk(&previews, false, &[], &|| {}, &|| false);
+    assert_eq!(frames, [previews.join("p.tif")]);
     greycard_render::testing::remove_dir_retry(&dir);
 }
 

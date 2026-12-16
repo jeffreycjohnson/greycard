@@ -291,6 +291,26 @@ impl Facts {
             && !self.file_corrects().chromatic_aberration
     }
 
+    /// Whether the develop has a hot pixel repair to set on this frame,
+    /// as `balanced_samples` decides: an RGB Bayer or X-Trans mosaic,
+    /// or a monochrome sensor's plane that no merge of ours made. A
+    /// rendered picture, a linear raw, a merge, and any other mosaic do
+    /// not: the window greys the choice on them, its setting kept.
+    pub fn repairs_hot_pixels(&self) -> bool {
+        match &self.input {
+            InputKind::Raw {
+                pattern: Some(p), ..
+            } => p.is_rgb() && greycard_core::develop::hotpixels::repairs(p),
+            InputKind::Raw {
+                pattern: None,
+                merged,
+                monochrome,
+                ..
+            } => *monochrome && !*merged,
+            _ => false,
+        }
+    }
+
     /// Why the frame takes no learned highlight fill (notes §719 §7),
     /// for the log; none when it takes it: a 2x2 Bayer mosaic of the
     /// camera's own. A rendered picture, a raw with no mosaic (a linear
@@ -1628,8 +1648,16 @@ pub fn stages(
     // After the Detail section and the dehaze, which work on the scene,
     // and before the sharpen, as a filter's or a lens's spread is in
     // the light the sensor records; not what the models see.
+    // The film's stage, resolved here, where its halation decides ours:
+    // a print with its own halation takes our Halation's place, as its
+    // grain takes our Grain's in the finish (§878).
+    let film = film(edit, facts, &mut s);
+    let mut effects = edit.effects;
+    if film.as_ref().is_some_and(|f| f.halation) {
+        effects.halation.enabled = false;
+    }
     s.op_if(
-        edit.effects
+        effects
             .options(effects_stops(edit, facts))
             .map(Stage::Effects),
     );
@@ -1659,7 +1687,7 @@ pub fn stages(
     // the Exposure, which it spends, walks again from the kept picture.
     // Off, or without the data or a stock, the list is the one without
     // it.
-    if let Some(stage) = film(edit, facts, &mut s) {
+    if let Some(stage) = film {
         s.op(Stage::Film(stage));
     }
     s.op(Stage::Finish(match purpose {
@@ -1689,7 +1717,7 @@ fn film(edit: &Edit, facts: &Facts, s: &mut Steps) -> Option<crate::film::FilmSt
     match crate::film::stage(&edit.film, effects_stops(edit, facts))? {
         Ok(stage) => Some(stage),
         Err(why) => {
-            log::info!("film: {why}");
+            tracing::info!("film: {why}");
             s.skip(
                 "the film",
                 Skip::Unavailable("its data, or a stock it names, is not here"),
@@ -2501,6 +2529,22 @@ mod tests {
             }
             f
         };
+        // The hot pixel repair's frames, on the same cases.
+        for (what, facts, repairs) in [
+            ("Bayer", raw(0), true),
+            ("X-Trans", xtrans(), true),
+            ("linear", linear(), false),
+            ("monochrome", monochrome(), true),
+            ("quad", quad(), false),
+            ("picture", picture(0), false),
+        ] {
+            assert_eq!(facts.repairs_hot_pixels(), repairs, "{what}");
+        }
+        let mut merged_plane = monochrome();
+        if let InputKind::Raw { merged, .. } = &mut merged_plane.input {
+            *merged = true;
+        }
+        assert!(!merged_plane.repairs_hot_pixels(), "a merged plane");
         let cases: [(&str, Facts, &str); 6] = [
             (
                 "X-Trans",
@@ -2656,16 +2700,21 @@ mod tests {
         let mut on = off.clone();
         on.film.enabled = true;
         let film = |s: &Step| matches!(s, Step::Op(Stage::Film(_)));
-        let Some(_) = crate::film::pack() else {
-            // No film data: the list is the plain one, and says why.
-            let list = stages(&on, &Purpose::Viewport, &raw(0), None);
-            assert_eq!(
-                list.steps,
-                stages(&plain, &Purpose::Viewport, &raw(0), None).steps
-            );
-            assert!(list.skipped.iter().any(|(what, _)| *what == "the film"));
-            return;
-        };
+        // A stock the film data lacks, as with no data at all: the list
+        // is the plain one, and says why.
+        crate::film::use_made_pack();
+        let mut lacking = on.clone();
+        lacking.film.negative = "agfa_vista_200".into();
+        let list = stages(&lacking, &Purpose::Viewport, &raw(0), None);
+        assert_eq!(
+            list.steps,
+            stages(&plain, &Purpose::Viewport, &raw(0), None).steps
+        );
+        assert!(list.skipped.iter().any(|(what, _)| *what == "the film"));
+        assert!(crate::film::stage_from(None, &on.film, 0.0).is_err());
+        // The made pack's stocks.
+        on.film.negative = "test_film".into();
+        on.film.paper = "test_paper".into();
         for p in [Purpose::Viewport, export(), Purpose::Reduced] {
             let steps = stages(&on, &p, &raw(0), None).steps;
             let at = steps.iter().position(film).expect("the film is a step");
@@ -2693,6 +2742,27 @@ mod tests {
         let mut brighter = on.clone();
         brighter.light.exposure += 1.0;
         assert_eq!(stops(&brighter), stops(&on) + 1.0);
+        // The film's halation stands in for ours while its switch is
+        // on; off, ours runs again, as it does with no film.
+        let halation = |e: &Edit| {
+            stages(e, &Purpose::Viewport, &raw(0), None)
+                .ops()
+                .find_map(|s| match s {
+                    Stage::Effects(o) => Some(o.halation.is_some()),
+                    _ => None,
+                })
+                .unwrap_or(false)
+        };
+        let mut glowing = on.clone();
+        glowing.effects.halation.enabled = true;
+        glowing.effects.halation.amount = 0.4;
+        assert!(glowing.film.halation);
+        assert!(!halation(&glowing), "the film's stands in");
+        glowing.film.halation = false;
+        assert!(halation(&glowing));
+        glowing.film.halation = true;
+        glowing.film.enabled = false;
+        assert!(halation(&glowing), "no film, ours");
     }
 
     /// With one on, the step sits after the dehaze and before the
@@ -3908,6 +3978,44 @@ mod tests {
     /// a mask's amount, but which bands the masks ask for is the
     /// develop's, as are the demosaic and the Detail section. A mask's
     /// refined edge is neither, nor a learned shape added to a mask.
+    /// Compared without waiting (the window's way), a film stage that
+    /// cannot be made so is no answer: two edits of one pair whose match
+    /// is not found yet, the Exposure alone apart, or a film on and off
+    /// before the pack's read answers, are never taken as alike.
+    #[test]
+    fn a_film_unresolved_without_waiting_is_not_alike() {
+        let pack = crate::film::made_pack();
+        let facts = raw(0);
+        let mut a = Edit::default();
+        a.film.enabled = true;
+        // A pair no test matches: the slide printed on the film.
+        a.film.negative = "test_slide".into();
+        a.film.paper = "test_film".into();
+        let mut b = a.clone();
+        b.film.exposure = 1.0;
+        let alike =
+            |a: &Edit, b: &Edit| crate::film::without_waiting(|| same_develop(a, b, &facts, None));
+        crate::film::with_read(Some(Some(pack.clone())), || {
+            assert!(crate::film::base_known(&pack, "test_slide", "test_film").is_none());
+            assert_eq!(alike(&a, &b), None, "no match yet: no answer");
+            assert_eq!(alike(&a, &a), None);
+        });
+        let mut off = a.clone();
+        off.film.enabled = false;
+        crate::film::with_read(None, || {
+            assert_eq!(alike(&a, &off), None, "the read still out");
+            // Neither acting: the film asks nothing of the read.
+            assert_eq!(alike(&off, &off), Some(true));
+        });
+        // With a base recorded, the stages are made and compared.
+        a.film.base = Some(0.0);
+        b.film.base = Some(0.0);
+        crate::film::with_read(Some(Some(pack)), || {
+            assert_eq!(alike(&a, &b), Some(false));
+            assert_eq!(alike(&a, &a), Some(true));
+        });
+    }
+
     #[test]
     fn same_develop_reads_the_lists_to_the_finish() {
         let facts = raw(0);

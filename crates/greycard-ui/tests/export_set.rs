@@ -40,6 +40,9 @@ fn samples() -> Option<Vec<PathBuf>> {
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| RAWS.contains(&extension(p).as_str()))
+        // Not a Canon CRW: rawler's CRW decoder reads none of its EXIF
+        // (a gap upstream), so its export has none to carry.
+        .filter(|p| extension(p) != "crw")
         .collect();
     raws.sort();
     let preferred = dir.join("5M0A3976.CR3");

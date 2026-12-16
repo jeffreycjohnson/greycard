@@ -1,0 +1,114 @@
+// Library's VIEW section: how the Loupe and Compare display frames, in
+// the right panel above METADATA. Controls which picture is on screen
+// (Camera JPEG or Developed), how many frames Compare shows side by
+// side, and whether a rating, flag, or label moves on.
+
+import { Theme, LabelColumn } from "../theme.slint";
+import { Section } from "../kit/section.slint";
+import { Segmented } from "../kit/segmented.slint";
+import { Toggle } from "../kit/toggle.slint";
+import { PanelButton } from "../kit/button.slint";
+
+export component ViewSection inherits Section {
+    in property <bool> developed;
+    in property <int> compare: 1;
+    in-out property <bool> collapsed-view;
+    callback picture-asked(bool);
+    callback compare-changed(int);
+    in property <bool> frame-kept;
+    callback keep-asked();
+    in-out property <bool> move-on;
+    callback move-on-changed();
+    callback focus-keys();
+
+    // Library's right panel: how the Loupe and Compare show the frames
+    title: @tr("VIEW");
+    icon: @image-url("../icons/eye.svg");
+    collapsed <=> root.collapsed-view;
+    spacing: Theme.space-2;
+
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        picture-words := Text {
+            accessible-role: none;
+            // VIEW: which picture is on screen, the camera's or the developed one
+            text: @tr("Picture");
+            width: LabelColumn.width;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        picture-choice := Segmented {
+            horizontal-stretch: 1;
+            // The panel's Tab is the window's: no stop here.
+            tab-stop: false;
+            name: picture-words.text;
+            options: ["camera", "developed"];
+            // VIEW's picture: the camera's own JPEG; the frame as greycard develops it
+            labels: [@tr("Camera JPEG"), @tr("Developed")];
+            equal-width: true;
+            // The host switches, then says which is on screen.
+            picks: false;
+            current: root.developed ? "developed" : "camera";
+            selected(v) => {
+                root.focus-keys();
+                if ((v == "developed") != root.developed) { root.picture-asked(v == "developed"); }
+            }
+        }
+    }
+    if root.compare > 1: HorizontalLayout {
+        spacing: Theme.space-2;
+        count-words := Text {
+            accessible-role: none;
+            // VIEW: how many frames Compare shows side by side
+            text: @tr("Side by side");
+            width: LabelColumn.width;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        count-choice := Segmented {
+            horizontal-stretch: 1;
+            tab-stop: false;
+            name: count-words.text;
+            // Three is only shown while Compare versions is active.
+            options: root.compare == 3 ? ["2", "3", "4"] : ["2", "4"];
+            equal-width: true;
+            picks: false;
+            current: root.compare;
+            selected(v) => { root.focus-keys(); root.compare-changed(v.to-float()); }
+        }
+        // Match the Segmented row frame so the lit pin button stays the same height.
+        Rectangle {
+            width: Theme.input-height;
+            height: Theme.input-height;
+            border-radius: Theme.radius-md;
+            background: Theme.base;
+            border-width: 1px;
+            border-color: Theme.border;
+            keep-button := PanelButton {
+                x: 3px;
+                y: 3px;
+                width: parent.width - 6px;
+                height: parent.height - 6px;
+                border-radius: Theme.radius-sm;
+                icon: @image-url("../icons/pin.svg");
+                words: @tr("Pin this photo on the left");
+                primary: root.frame-kept;
+                // Unlit, clear as the options not chosen are.
+                quiet: !root.frame-kept;
+                // A toggle to a screen reader, said on while a frame is kept.
+                accessible-checkable: true;
+                accessible-checked: root.frame-kept;
+                clicked => { root.focus-keys(); root.keep-asked(); }
+            }
+        }
+    }
+    // One press instead of two while culling: the key and then the
+    // arrow. The same setting as the Settings sheet's switch.
+    move-on-toggle := Toggle {
+        label: @tr("Move on after a rating, flag or label");
+        checked <=> root.move-on;
+        toggled => { root.move-on-changed(); root.focus-keys(); }
+    }
+}

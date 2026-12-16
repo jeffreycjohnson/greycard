@@ -4337,9 +4337,9 @@ fn a_root_added_under_the_windows_pass_walks_its_whole_tree() {
     crate::testing::remove_dir_retry(&dir);
 }
 
-/// The facets are counted only while a Metadata section is open, the
-/// grid's or the CULLING section's, and opening one counts them: shut,
-/// a filter shown again leaves the columns as they were.
+/// The facets are counted only while the Metadata section is open in
+/// Library's toolbar, and opening it counts them: shut, a filter shown
+/// again leaves the columns as they were.
 #[test]
 fn the_columns_are_counted_only_while_a_metadata_section_is_open() {
     use slint::Model;
@@ -4350,17 +4350,14 @@ fn the_columns_are_counted_only_while_a_metadata_section_is_open() {
     crate::panel::cull::show_filter(&st, &app);
     assert_eq!(columns(), 0, "shut: nothing counted");
     assert!(!crate::panel::filter_columns::shown(&app));
-    app.set_cull_filter_metadata_open(true);
+    app.set_filter_metadata_open(true);
     assert!(crate::panel::filter_columns::shown(&app));
     crate::panel::cull::show_filter(&st, &app);
     assert_eq!(
         columns(),
         st.views.filter_columns.len(),
-        "the CULLING section's open"
+        "Metadata section open"
     );
-    app.set_cull_filter_metadata_open(false);
-    app.set_filter_metadata_open(true);
-    assert!(crate::panel::filter_columns::shown(&app));
     drop(st);
     crate::testing::remove_dir_retry(&dir);
 }

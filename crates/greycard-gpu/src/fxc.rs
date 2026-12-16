@@ -12,10 +12,20 @@
 //! index no loop's counter, or the loop not one it unrolls) an error
 //! (X3500, X3511) and no pipeline (issue 600: the viewport's gamut op).
 //!
+//! Unrolling the loop around such a write unrolls every loop around
+//! that one too, and FXC inlines every function, so a loop around a
+//! call reaches the writes in the function called. A loop to a bound
+//! it cannot count it unrolls until the code is too large, and gives
+//! up: X3511, "unable to unroll loop ... (46 iterations)" (issue 600's
+//! second round: Lens blur's `pp_frame`, whose 2x2 loops to
+//! `min(y0 + 2, h)` call a premultiply that writes components, and
+//! Markesteijn's `output`, whose loop to `ndir` holds one).
+//!
 //! We hold every shader to having no nested write of the kind, in or
-//! out of a loop, and no component write outside a loop that counts
-//! from a constant to a constant. The variable is a function's, a
-//! private one, or one a pointer argument points to.
+//! out of a loop, and no component write but inside loops that all
+//! count from a constant to a constant, those around the calls that
+//! reach it included. The variable is a function's, a private one, or
+//! one a pointer argument points to.
 
 use wgpu::naga;
 
@@ -39,51 +49,118 @@ pub struct Write {
     /// constant (a `for` whose start and bound are literals or
     /// constants), so FXC can unroll it.
     pub constant_bound: bool,
+    /// Every loop around it so counts, so FXC can unroll them all.
+    pub every_bound: bool,
+    /// Where this is a call, not the write: the function called, which
+    /// writes components (or calls one that does) and so is unrolled
+    /// with the loops around the call. Its line is the call's.
+    pub through: Option<String>,
 }
 
 /// Every write through a non-constant index into an array, a vector,
 /// or a matrix in a function's or a private variable, in `source`,
-/// which must parse.
+/// which must parse; and every call in a loop to a function that
+/// writes a component or calls one that does ([`Write::through`]).
 pub fn dynamic_array_writes(source: &str) -> Vec<Write> {
     let module = naga::front::wgsl::parse_str(source)
         .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
-    let mut out = Vec::new();
-    let functions = module
+    let functions: Vec<(Option<naga::Handle<naga::Function>>, &naga::Function)> = module
         .functions
         .iter()
-        .map(|(_, f)| f)
-        .chain(module.entry_points.iter().map(|e| &e.function));
-    for function in functions {
+        .map(|(h, f)| (Some(h), f))
+        .chain(module.entry_points.iter().map(|e| (None, &e.function)))
+        .collect();
+    let mut out = Vec::new();
+    let mut calls = Vec::new();
+    for &(handle, function) in &functions {
         let mut walk = Walk {
             module: &module,
             function,
+            handle,
             source,
             loops: Vec::new(),
             out: &mut out,
+            calls: &mut calls,
         };
         walk.block(&function.body);
+    }
+    // The functions FXC unrolls around: those with a component write,
+    // and those that call one, to a fixed point.
+    let name =
+        |h: naga::Handle<naga::Function>| module.functions[h].name.clone().unwrap_or_default();
+    let mut unrolled: Vec<_> = module
+        .functions
+        .iter()
+        .filter(|(_, f)| {
+            out.iter()
+                .any(|w| w.component && f.name.as_ref() == Some(&w.function))
+        })
+        .map(|(h, _)| h)
+        .collect();
+    loop {
+        let more: Vec<_> = calls
+            .iter()
+            .filter(|c| unrolled.contains(&c.callee))
+            .filter_map(|c| c.caller)
+            .filter(|h| !unrolled.contains(h))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        unrolled.extend(more);
+    }
+    for call in calls {
+        if unrolled.contains(&call.callee) && !call.loops.is_empty() {
+            out.push(Write {
+                function: call.function,
+                line: call.line,
+                nested: false,
+                component: false,
+                in_loop: true,
+                constant_bound: call.loops.last().copied().unwrap_or(false),
+                every_bound: call.loops.iter().all(|&b| b),
+                through: Some(name(call.callee)),
+            });
+        }
     }
     out
 }
 
 /// The writes in `source` FXC cannot compile: every
-/// [`Write::nested`], and a [`Write::component`] outside a loop with
-/// a [`Write::constant_bound`].
+/// [`Write::nested`], and a [`Write::component`] or a call
+/// [`Write::through`] one not inside loops that are all
+/// [`Write::every_bound`].
 pub fn unaddressable_writes(source: &str) -> Vec<Write> {
     dynamic_array_writes(source)
         .into_iter()
-        .filter(|w| w.nested || (w.component && !(w.in_loop && w.constant_bound)))
+        .filter(|w| {
+            w.nested || ((w.component || w.through.is_some()) && !(w.in_loop && w.every_bound))
+        })
         .collect()
+}
+
+/// A call, as found.
+struct Call {
+    /// The calling function's name, and its handle (none for an entry
+    /// point).
+    function: String,
+    caller: Option<naga::Handle<naga::Function>>,
+    callee: naga::Handle<naga::Function>,
+    line: u32,
+    /// For each loop around the call, whether it has a constant bound.
+    loops: Vec<bool>,
 }
 
 struct Walk<'a> {
     module: &'a naga::Module,
     function: &'a naga::Function,
+    handle: Option<naga::Handle<naga::Function>>,
     source: &'a str,
     /// For each loop around the statement, whether it has a constant
     /// bound.
     loops: Vec<bool>,
     out: &'a mut Vec<Write>,
+    calls: &'a mut Vec<Call>,
 }
 
 impl Walk<'_> {
@@ -127,9 +204,18 @@ impl Walk<'_> {
                             component,
                             in_loop: !self.loops.is_empty(),
                             constant_bound: self.loops.last().copied().unwrap_or(false),
+                            every_bound: self.loops.iter().all(|&b| b),
+                            through: None,
                         });
                     }
                 }
+                S::Call { function, .. } => self.calls.push(Call {
+                    function: self.function.name.clone().unwrap_or_default(),
+                    caller: self.handle,
+                    callee: *function,
+                    line: span.location(self.source).line_number,
+                    loops: self.loops.clone(),
+                }),
                 _ => {}
             }
         }
@@ -362,6 +448,68 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         // Through a pointer argument.
         assert!(at(3).expect("(*p)[k]").component && flagged(3));
         assert_eq!(bad.len(), 4, "{found:?}");
+    }
+
+    /// The two shapes FXC refused in issue 600's second round, and
+    /// their rewrites: Lens blur's `pp_frame`, a loop to `min(y0 + 2,
+    /// h)` around a call that reaches a component write, and
+    /// Markesteijn's `output`, a component write in a counted loop in
+    /// one to a uniform.
+    const AROUND: &str = "
+@group(0) @binding(0) var<storage, read_write> out: array<f32>;
+@group(0) @binding(1) var<uniform> n: vec4<i32>;
+fn premultiply(v: vec4<f32>, a: f32) -> vec4<f32> {
+    var o = vec4<f32>(0.0);
+    for (var c = 0; c < 4; c += 1) {
+        o[c] = v[c] * a;
+    }
+    return o;
+}
+fn fill(x: i32) -> vec4<f32> {
+    return premultiply(vec4<f32>(f32(x)), 0.5);
+}
+@compute @workgroup_size(1)
+fn frame(@builtin(global_invocation_id) id: vec3<u32>) {
+    let y0 = 2 * i32(id.y);
+    var s = vec4<f32>(0.0);
+    for (var yy = y0; yy < min(y0 + 2, n.x); yy += 1) {
+        s += fill(yy);
+    }
+    for (var dy = 0; dy < 2; dy += 1) {
+        if y0 + dy < n.x { s += fill(y0 + dy); }
+    }
+    var avg = vec3<f32>(0.0);
+    for (var d = 0; d < n.y; d++) {
+        for (var c = 0; c < 3; c++) {
+            avg[c] = avg[c] + 1.0;
+        }
+    }
+    out[0] = s.x + avg.x;
+}
+";
+
+    #[test]
+    fn every_loop_around_a_component_write_must_count() {
+        let found = dynamic_array_writes(AROUND);
+        let at = |line| found.iter().find(|w| w.line == line).cloned();
+        let bad = unaddressable_writes(AROUND);
+        let flagged = |line| bad.iter().any(|w| w.line == line);
+        // The write itself, in its own counted loop.
+        let own = at(7).expect("o[c]");
+        assert!(own.component && own.every_bound && !flagged(7), "{own:?}");
+        // A call outside any loop is no unrolling.
+        assert!(at(12).is_none(), "{found:?}");
+        // A call to a loop's variable bound reaches the write through
+        // another function: `pp_frame` as it was.
+        let call = at(19).expect("fill(yy)");
+        assert_eq!(call.through.as_deref(), Some("fill"));
+        assert!(!call.every_bound && flagged(19), "{call:?}");
+        // The same in a counted loop, the bound a test inside.
+        assert!(at(22).expect("fill(y0 + dy)").every_bound && !flagged(22));
+        // A counted loop in one to a uniform: `output` as it was.
+        let inner = at(27).expect("avg[c]");
+        assert!(inner.constant_bound && !inner.every_bound && flagged(27));
+        assert_eq!(bad.len(), 2, "{bad:?}");
     }
 
     /// Every module this crate builds, as it builds it, by the files it

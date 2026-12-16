@@ -63,7 +63,7 @@ key.
 | `halation` | `effects.halation` |
 | `diffusion` | `effects.diffusion` |
 | `lens-blur` | `lens_blur` |
-| `demosaic` | `demosaic` and `highlight_fill` |
+| `demosaic` | `demosaic`, `hot_pixels` and `highlight_fill` |
 | `camera` | `camera` |
 | `adjustments` (Masks) | `adjustments` |
 
@@ -177,7 +177,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `lens_blur.focus` | `null` (Auto) | 0.01 to 1 |
 | `lens_blur.shape` | `round` | `round` |
 | `film.exposure` | `0` | -3 to 3 stops |
-| `demosaic`, `highlight_fill` | `amaze-vng4`, `null` | Demosaic choices are listed below; fill names a model version |
+| `demosaic`, `hot_pixels`, `highlight_fill` | `amaze-vng4`, `normal`, `null` | Demosaic and hot pixel choices are listed below; fill names a model version |
 | `camera.profile` | `embedded` | `embedded` or a DCP name |
 
 `enabled` defaults to `true` for Light, Color, Curves, Mixer, Grading,
@@ -238,6 +238,7 @@ with; this build renders it using its own current rendering.
 | `lens_blur` | `enabled`, `amount`, `focus`, `range`, `boost`, and `shape`: a shallow depth of field from the frame's depth. `amount` is the deepest blur behind the focus, as a share of the largest; `focus` is the disparity in focus, from near `1` toward infinity at `0`, or `null` for Auto, found on the frame when it is developed; `range` is the relative defocus still in focus; `boost` is how far a lone light is raised before the blur. `shape` is `round`, the only shape so far. A preset does not carry `focus`: applying one sets the frame's focus to Auto. |
 | `film` | `enabled`, `negative`, `paper`, `base`, `exposure`, `halation`, and `grain`: a film simulation, a negative printed on a paper, in the display curve's place. `negative` and `paper` are stock ids of the film data (`kodak_portra_400`, `kodak_portra_endura`); a stock the film data lacks renders the frame without the film and is kept as written. `base` is the print exposure, in stops, that lands mid grey where the display curve puts it, recorded when the pair was chosen; `null` matches it when the frame is developed. `exposure` is the print's brightness on top of it, in stops. `halation` and `grain` are switches. |
 | `demosaic` | `amaze-vng4`, `rcd-vng4`, `amaze`, `rcd`, `vng4`, `bilinear`, `markesteijn-1`, `markesteijn-3`, or `mimizan`. The frame's mosaic determines which methods can run. |
+| `hot_pixels` | `off`, `normal`, or `aggressive`: how hard the hot pixel repair looks. `normal` takes a photosite far out from its own color's neighbors when the other colors round it sit at their background; `aggressive` also lowers the threshold on a frame dense with defects (a long exposure), takes a defect that bleeds slightly into the next photosite, and takes a defect of several photosites of one color. Left out at `normal`. |
 | `highlight_fill` | A learned highlight-fill version name, or `null` when off. |
 
 ## Local adjustments
@@ -535,7 +536,7 @@ denoising, and frame metadata are not preset controls.
 | `curves` | `blue`, `blue_yellow`, `enabled`, `green`, `parametric`, `red`, `red_green`, `rgb` |
 | `curves.parametric` | `darks`, `highlights`, `lights`, `shadows`, `splits` |
 | `detail` | `clarity`, `dehaze`, `enabled`, `output_sharpen`, `output_sharpen_radius`, `output_sharpen_threshold`, `sharpen`, `structure`, `texture` |
-| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `grading`, `grain`, `highlight_fill`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
+| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `grading`, `grain`, `highlight_fill`, `hot_pixels`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
 | `effects` | `bloom`, `diffusion`, `halation` |
 | `effects.bloom` | `amount`, `enabled`, `radius`, `threshold` |
 | `effects.diffusion` | `amount`, `enabled`, `radius` |

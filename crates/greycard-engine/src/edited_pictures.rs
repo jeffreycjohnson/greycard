@@ -323,6 +323,12 @@ pub struct Edited {
     /// not known here counts as not kept, and the reduced develop notes
     /// it again without a decode where its map is still not made.
     undepthed: Mutex<HashMap<(String, u64), DepthWait>>,
+    /// The frames a view shows developed whether or not they hold an
+    /// edit (Compare on Developed's tiles), each with what a raw with no
+    /// sidecar starts with by the window's settings: one with no edit
+    /// shows the pictures of the edit the one-frame view opens it with
+    /// ([`Edited::shows_tile`]), its thumbnail the camera's all the same.
+    tiles: Mutex<HashMap<Key, greycard_edit_io::on_disk::Fresh>>,
 }
 
 /// What the reduced develop's pictures wait on when they are made
@@ -568,6 +574,7 @@ impl Edited {
             dirs: Mutex::new(None),
             made_under: Mutex::new(String::new()),
             undepthed: Mutex::new(HashMap::new()),
+            tiles: Mutex::new(HashMap::new()),
         };
         *this.made_under.lock().expect("made under") = this.under_now();
         // The index makes its keys with the same name.
@@ -750,6 +757,15 @@ impl Edited {
         true
     }
 
+    /// The film's pack read, or read again after a download: a film
+    /// keyed before as off, or as neither while the read was out
+    /// (`film::keyed`), keys otherwise now, so every frame held under a
+    /// key has it read again when it is next looked up, as after
+    /// [`Edited::files_moved`].
+    pub fn film_moved(&self) {
+        self.read_all_again();
+    }
+
     /// The frames held as edited.
     pub fn held_frames(&self) -> Vec<Key> {
         self.wants().keys().cloned().collect()
@@ -767,6 +783,11 @@ impl Edited {
     /// the develop reads now, the file's camera frame taken in as the
     /// index takes it (`greycard_edit::key::framed_key`).
     pub fn key_of(&self, path: &Path, edit: &Edit) -> u64 {
+        // A film that acts in the edit is keyed by the pack's read, which
+        // this thread (never the window's) waits for; nothing else does.
+        if edit.film.acts() {
+            crate::film::pack();
+        }
         self.key_under(edit, path, camera_of(path))
     }
 
@@ -785,6 +806,11 @@ impl Edited {
         camera: Option<greycard_core::raw::CameraFrame>,
     ) -> u64 {
         let lenses = self.lenses();
+        // The film keyed as it acts here: a film carried to a machine
+        // with no pack keys as the picture made without it, and one
+        // keyed before the pack's read answers keys as neither.
+        let (keyed, unread) = crate::film::keyed(edit);
+        let edit = &*keyed;
         let key = match &*self.dirs.lock().expect("key dirs") {
             Some((looks, profiles)) => greycard_edit_io::key::develop_key_in(
                 edit,
@@ -793,6 +819,15 @@ impl Edited {
                 lenses.as_deref(),
             ),
             None => greycard_edit_io::key::develop_key(edit, lenses.as_deref()),
+        };
+        let key = match unread {
+            Some(salt) => {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (key, salt, "film unread").hash(&mut h);
+                h.finish()
+            }
+            None => key,
         };
         Self::framed(key, edit, path, camera)
     }
@@ -1034,6 +1069,59 @@ impl Edited {
                 now.unread()
             }
         }
+    }
+
+    /// The frames a view shows developed, with or without an edit, in
+    /// place of those it showed: Compare on Developed's tiles, or none.
+    pub fn set_tiles(
+        &self,
+        tiles: impl IntoIterator<Item = (Key, greycard_edit_io::on_disk::Fresh)>,
+    ) {
+        *self.tiles.lock().expect("developed tiles") = tiles.into_iter().collect();
+    }
+
+    /// What a raw with no sidecar starts with, for a frame shown
+    /// developed with or without an edit ([`Edited::set_tiles`]); none
+    /// for any other.
+    pub fn tile_fresh(&self, frame: &Key) -> Option<greycard_edit_io::on_disk::Fresh> {
+        self.tiles
+            .lock()
+            .expect("developed tiles")
+            .get(frame)
+            .copied()
+    }
+
+    /// What `frame` shows where it is shown developed whether or not it
+    /// holds an edit (a tile of Compare on Developed): what it
+    /// [`shows`](Edited::shows), and for a frame with no edit the
+    /// pictures of the edit the one-frame view opens it with
+    /// ([`opening_edit`]), under that edit's key, the camera's until they
+    /// are kept. Its sidecar read here, so off the window's thread; a
+    /// frame not shown so is [`Edited::shows`]'s.
+    pub fn shows_tile(&self, frame: &Key) -> Shows {
+        let shows = self.shows(frame);
+        match (shows, self.tile_fresh(frame)) {
+            (Shows::Camera, Some(fresh)) => opening_edit(frame, fresh)
+                .map_or(Shows::Camera, |(edit, _)| {
+                    Shows::Edit(self.key_of(&frame.path, &edit))
+                }),
+            _ => shows,
+        }
+    }
+
+    /// The key of the pictures a tile with no edit wants made, when they
+    /// are not all kept: a frame shown developed with or without an edit
+    /// ([`Edited::shows_tile`]) that holds none, with a cache to keep
+    /// them in. None for any other frame, whose thumbnail says.
+    pub fn tile_behind(&self, frame: &Key) -> Option<u64> {
+        if !self.cache_on() || self.holds(frame) || self.tile_fresh(frame).is_none() {
+            return None;
+        }
+        let Shows::Edit(key) = self.shows_tile(frame) else {
+            return None;
+        };
+        let hash = greycard_library::hash_file(&frame.path).ok()?;
+        (!self.all_kept(&hash, key)).then_some(key)
     }
 
     /// What a frame whose file and sidecar are out of reach shows: the
@@ -1515,6 +1603,38 @@ fn read_key(frame: &Key, iso: Iso, key_of: impl Fn(&Edit) -> u64) -> Read {
         return Read::Default;
     }
     Read::Key(key_of(line.current()))
+}
+
+/// The edit the one-frame view opens `frame` with, and its turn: its
+/// line as the window reads its sidecar (`greycard_edit_io::on_disk`'s
+/// load, the XMP beside it included and its lift taken), a raw with no
+/// sidecar starting as `fresh` says, the window's settings. Nothing is
+/// written: a frame only shown keeps no sidecar. None when there is a
+/// sidecar and it cannot be read, or it holds no such version.
+pub fn opening_edit(frame: &Key, fresh: greycard_edit_io::on_disk::Fresh) -> Option<(Edit, u8)> {
+    let (sidecar, trouble) = read_line(frame, fresh);
+    if let Some(greycard_edit_io::on_disk::Trouble::Unreadable(_)) = trouble {
+        return None;
+    }
+    let line = sidecar.line(frame.version())?;
+    Some((line.current().clone(), sidecar.turn))
+}
+
+/// `frame`'s sidecar as the window reads it, a raw with none starting as
+/// `fresh` says: what the reduced develop and [`opening_edit`] read.
+pub fn read_line(
+    frame: &Key,
+    fresh: greycard_edit_io::on_disk::Fresh,
+) -> (
+    greycard_edit::Sidecar,
+    Option<greycard_edit_io::on_disk::Trouble>,
+) {
+    greycard_edit_io::on_disk::read_edit_fresh(
+        &frame.path,
+        fresh,
+        greycard_edit_io::on_disk::frame_shape,
+        greycard_edit_io::on_disk::Lift::Read,
+    )
 }
 
 /// Whether `edit` is an edit of the frame at `path`, by the rule the
@@ -2056,6 +2176,47 @@ pub mod tests {
         let headroom = greycard_edit::key::headroom_key(own, true);
         assert_eq!(edited.key_known(cr3, &edit), headroom);
         assert_eq!(edited.key_of(cr3, &edit), headroom);
+    }
+
+    /// A film on with no pack keys as the edit with the film off, and
+    /// once the pack is read with its stocks, as a key of its own; before
+    /// the read answers, as neither.
+    #[test]
+    fn a_film_keys_as_it_acts_here() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let pack = crate::film::made_pack();
+        let mut on = Edit::default();
+        on.film.enabled = true;
+        on.film.negative = "test_film".into();
+        on.film.paper = "test_paper".into();
+        let mut off = on.clone();
+        off.film.enabled = false;
+        let nef = Path::new("not-there/a.NEF");
+        let key = |e: &Edit| edited.key_known(nef, e);
+        let off_key = crate::film::with_read(Some(None), || key(&off));
+        let no_pack = crate::film::with_read(Some(None), || key(&on));
+        assert_eq!(no_pack, off_key, "no pack: the picture without the film");
+        let with_pack = crate::film::with_read(Some(Some(pack)), || key(&on));
+        assert_ne!(with_pack, off_key, "the pack: a key of its own");
+        let unread = crate::film::with_read(None, || key(&on));
+        assert!(unread != off_key && unread != with_pack, "unread: neither");
+    }
+
+    /// The film's pack read again: a key found is read again when the
+    /// frame is next looked up, as after a look moved.
+    #[test]
+    fn the_film_moved_reads_every_key_again() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let path = &Key::file("/x/IMG_0001.CR3");
+        assert!(edited.note(path, true, None, None));
+        edited.settle_key(path, "ab", 5, None);
+        assert_eq!(edited.shows(path), Shows::Edit(5));
+        edited.film_moved();
+        assert_eq!(
+            edited.shows(path),
+            Shows::Newest,
+            "read again, from a sidecar that is not there"
+        );
     }
 
     /// A DNG's pictures are keyed with the DNG decode's version, as its

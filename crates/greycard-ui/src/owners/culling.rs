@@ -14,7 +14,7 @@ pub(crate) struct Culling {
     /// Culling mode (notes §80), while it is on.
     pub(crate) cull: Option<Cull>,
     /// Whether a culling key moves the selection on to the next
-    /// frame: the CULLING section's switch, `settings.cull_move_on`.
+    /// frame: the Move on switch, `settings.cull_move_on`.
     pub(crate) cull_move_on: bool,
     /// The Loupe's mode, Cull or Develop: the one it comes back in from
     /// Library, kept in the settings (`settings.loupe_cull`). Every way
@@ -25,7 +25,7 @@ pub(crate) struct Culling {
     /// camera's JPEG (`settings.cull_developed`).
     pub(crate) show_developed: bool,
     /// Cull drawn developed, while it is on: the develop view's own
-    /// path (each frame opens and develops), with the CULLING section
+    /// path (each frame opens and develops), with VIEW and METADATA
     /// in place of the edit panel and the culling keys' rules. Holds
     /// the panel's tab to give back on the way out. Never on while
     /// `cull` is.

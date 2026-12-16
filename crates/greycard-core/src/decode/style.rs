@@ -303,7 +303,8 @@ impl CameraStyle {
 
     /// The rendering settings of the raw at `path`. `None` for a TIFF
     /// raw whose maker is not one of [`Maker`]'s named ones or is a Ricoh
-    /// that is not a GR, and for a file that is neither a CR3, a RAF nor TIFF-based. An error is a
+    /// that is not a GR, and for a file that is neither a CR3, a RAF nor
+    /// TIFF-based (a Canon CRW among them). An error is a
     /// file that could not be read, a CR3, RAF, NEF, ARW, RW2, ORF, M11
     /// DNG, or Ricoh GR DNG whose boxes or maker note are damaged, or a
     /// file that
@@ -400,6 +401,11 @@ pub(crate) fn read_stream(mut file: impl Read + Seek) -> Result<Option<CameraSty
     }
     if head.starts_with(RAF_MAGIC) {
         return fujifilm_raf(file).map(Some);
+    }
+    // A Canon CRW is a CIFF heap behind an `II` head, no TIFF: a maker
+    // not read, never a damaged one.
+    if head.get(6..14) == Some(&b"HEAPCCDR"[..]) {
+        return Ok(None);
     }
     if head.starts_with(b"II") || head.starts_with(b"MM") {
         let mut tiff = Tiff::new(file)?;
@@ -4867,6 +4873,17 @@ pub(crate) mod tests {
     fn a_file_that_is_no_raw_has_no_style() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         assert_eq!(CameraStyle::read(&path).unwrap(), None);
+    }
+
+    /// A Canon CRW begins `II` as a TIFF does but is a CIFF heap: no
+    /// style, and no error the index would warn of on every one.
+    #[test]
+    fn a_crw_has_no_style_and_no_error() {
+        let mut crw = b"II\x1a\0\0\0HEAPCCDR\x01\0\x02\0".to_vec();
+        crw.resize(64, 0);
+        assert_eq!(read_stream(Cursor::new(&crw)).unwrap(), None);
+        // A head too short to say is read as before.
+        assert!(read_stream(Cursor::new(b"II\x1a\0\0\0HEAP")).is_err());
     }
 
     #[test]

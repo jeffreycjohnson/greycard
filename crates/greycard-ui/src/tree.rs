@@ -343,16 +343,17 @@ fn loose_for(st: &State) -> Option<&Path> {
     st.views.library.roots.root_of(dir).is_none().then_some(dir)
 }
 
-/// The folders in `dir`, as tiles have them: each that is not hidden
-/// and not a link and has frames directly in it, by name as the tree
-/// sorts them, counted by those frames. What is further down is not
-/// walked, since the folder may be on a share; a folder with frames
-/// only further down has no tile, since Open folder would find nothing
-/// in it to open. Off the window's thread.
+/// The folders in `dir`, as tiles have them: each that is not hidden,
+/// not another program's package, and not a link, and has frames
+/// directly in it, by name as the tree sorts them, counted by those
+/// frames. What is further down is not walked, since the folder may be
+/// on a share; a folder with frames only further down has no tile,
+/// since Open folder would find nothing in it to open. Off the window's
+/// thread.
 fn loose_nodes(dir: &Path, apart: bool) -> std::io::Result<Vec<Node>> {
     let mut nodes: Vec<((String, OsString), Node)> = Vec::new();
     for entry in std::fs::read_dir(dir)?.flatten() {
-        if entry.file_name().to_string_lossy().starts_with('.')
+        if greycard_core::decode::is_passed_over(Path::new(&entry.file_name()))
             || !entry.file_type().is_ok_and(|t| t.is_dir())
         {
             continue;

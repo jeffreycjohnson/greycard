@@ -3,7 +3,9 @@
 The **Develop** tab holds the edits for the whole picture. This
 chapter goes through it top to bottom, then the **Effects** tab under
 it in the right tool strip, which holds the vignette, the grain, and
-the ways light spreads (see [The Effects tab](#the-effects-tab)). For
+the ways light spreads (see [The Effects tab](#the-effects-tab)). After
+Effects, a raw has a **Film** tab (**Shift+F**) once the film data is
+downloaded: a film negative printed on a paper. For
 edits to part of the picture, see [Masks](masks.md). For presets and undo, see
 [Presets, history and several frames](presets-and-history.md).
 
@@ -729,6 +731,26 @@ another only if you see a problem in fine detail:
 When a learned denoiser is on, it does the demosaic itself and this
 choice has no effect.
 
+### Hot pixels
+
+The row under the method chooses how hard greycard looks for sensor
+sites stuck bright or dark and replaces them from their neighbors:
+
+- **Normal**, the default, replaces a site far out from its own
+  color's neighbors when the colors round it are not lit, so stars,
+  glints and catchlights stay. A stuck pixel on busy texture may be
+  missed.
+- **Aggressive** is for long exposures and warm sensors, whose
+  defects are many and faint. Where a frame has many sure defects it
+  also takes the weaker ones, a defect whose glow lights the site
+  beside it, and defects a few sites long. On a daylight frame it
+  changes little, but it may take a speck of noise in deep shadow.
+- **Off** leaves every site as shot.
+
+The row is greyed on a raw with no repair to set: a linear DNG, a
+merge, or a sensor layout greycard does not read. The choice is kept
+for when it is carried to another frame.
+
 ### Fujifilm X-Trans
 
 Fujifilm's X-series cameras (other than the GFX) use an X-Trans
@@ -751,8 +773,8 @@ says so; the same goes the other way round.
 
 **Auto radius** in **SHARPEN** measures its radius on an X-Trans raw as
 on any other. Both denoisers and the hot pixel repair work as on any
-raw. The chromatic aberration
-correction runs too, but takes out less of a fringe than on other
+raw, and the **Hot pixels** row offers the same choices. The
+chromatic aberration correction runs too, but takes out less of a fringe than on other
 raws for now, and little of a blue one.
 
 ## The Effects tab
@@ -847,11 +869,9 @@ goes back to Auto on each frame.
 
 ## What happens without a control
 
-Two repairs run on every raw. Neither has a setting:
+One repair runs on every raw and has no setting. (The hot pixel
+repair has one: see [Hot pixels](#hot-pixels).)
 
-- **Hot pixels.** A sensor site stuck bright or dark is replaced from
-  its neighbors. Only a site lit in one color counts, so stars, glints
-  and catchlights stay. A stuck pixel on busy texture may be missed.
 - **Clipped highlights.** Where one or two color channels clipped,
   greycard rebuilds them from the channels that did not. A blown
   highlight then keeps a natural color instead of taking a cast.
