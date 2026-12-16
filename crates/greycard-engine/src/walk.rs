@@ -115,7 +115,12 @@ pub fn plan(steps: &Steps, purpose: &Purpose, lent: bool) -> Vec<Place> {
 fn places(steps: &Steps, shader: bool, in_memory: bool, runs: bool) -> Vec<Place> {
     let stand_in = steps.ops().find_map(|s| match s {
         Stage::Prepare(p) => Some(
-            Stage::Demosaic(p.settings.demosaic, p.settings.dual_contrast).in_memory_on_device(),
+            Stage::Demosaic(
+                p.settings.demosaic,
+                p.settings.dual_contrast,
+                p.settings.false_color,
+            )
+            .in_memory_on_device(),
         ),
         _ => None,
     });
@@ -125,7 +130,7 @@ fn places(steps: &Steps, shader: bool, in_memory: bool, runs: bool) -> Vec<Place
         .map(|step| match step {
             Step::Op(Stage::Finish(crate::stages::Finish::Shader)) if shader => Place::Gpu,
             Step::Op(stage) if in_memory && stage.in_memory_on_device() => Place::Gpu,
-            Step::Op(Stage::Learned(_)) if in_memory && stand_in == Some(true) => Place::Gpu,
+            Step::Op(Stage::Learned(..)) if in_memory && stand_in == Some(true) => Place::Gpu,
             Step::Op(stage) if runs && stage.device() => Place::Gpu,
             _ => Place::Cpu,
         })
@@ -1687,7 +1692,7 @@ fn walk_held(
     }
     let mut stood_in = None;
     let learned = steps.ops().find_map(|s| match s {
-        Stage::Learned(model) => Some(*model),
+        Stage::Learned(model, _) => Some(*model),
         _ => None,
     });
     if let Some(model) = learned
@@ -1877,7 +1882,7 @@ impl<T> Hold for UntilFilled<'_, T> {
                 | Stage::CaApply(_)
                 | Stage::Demosaic(..)
                 | Stage::Bin(_)
-                | Stage::Learned(_)
+                | Stage::Learned(..)
                 | Stage::Denoise(_)
                 | Stage::HighlightFill(_)
         );
@@ -2320,7 +2325,7 @@ fn attempt(
                     .push((stage.name(), started.elapsed().as_secs_f64()));
                 i += 1;
             }
-            Step::Op(stage) if plan[i] == Place::Gpu && !matches!(stage, Stage::Learned(_)) => {
+            Step::Op(stage) if plan[i] == Place::Gpu && !matches!(stage, Stage::Learned(..)) => {
                 let end = run_end(steps, plan, i);
                 let ctx = gpu.as_ref().expect("a plan on the device has a context");
                 let inline = matches!(
@@ -2446,7 +2451,7 @@ fn attempt(
                 // demosaic it stands in for.
                 let mut lent = gpu
                     .as_ref()
-                    .filter(|_| matches!(stage, Stage::Learned(_)) && plan[i] == Place::Gpu)
+                    .filter(|_| matches!(stage, Stage::Learned(..)) && plan[i] == Place::Gpu)
                     .map(Lent::new);
                 cpu_op(
                     stage,
@@ -2625,7 +2630,8 @@ thread_local! {
 
 /// `method`'s device version on `prepared`'s mosaic, the dual's
 /// threshold as the reference's demosaic takes it (the measured
-/// noise's, through the gains); [`greycard_gpu::Error::Unsupported`]
+/// noise's, through the gains), and the false color suppression
+/// `settings` asks for after it; [`greycard_gpu::Error::Unsupported`]
 /// for a method with none, or a frame with no mosaic.
 fn demosaic_on_device(
     ctx: &greycard_gpu::Context,
@@ -2641,7 +2647,7 @@ fn demosaic_on_device(
     let (samples, w, h) = (&prepared.samples, prepared.width, prepared.height);
     let contrast =
         || core_develop::dual_contrast(settings, prepared.noise.as_ref(), prepared.gains);
-    match method {
+    let mut rgb = match method {
         DemosaicMethod::Rcd => ctx.demosaic_rcd(samples, w, h, pattern),
         DemosaicMethod::Vng4 => ctx.demosaic_vng4(samples, w, h, pattern),
         DemosaicMethod::Amaze => ctx.demosaic_amaze(samples, w, h, pattern),
@@ -2657,7 +2663,13 @@ fn demosaic_on_device(
             "{} has no device version",
             m.name()
         ))),
-    }
+    }?;
+    // The reference's own pass on what the device gave back, as
+    // `demosaic_prepared` runs it after the CPU's demosaic, so the two
+    // places give the same picture
+    // (docs/notes/false-color-suppression-after-the-demosaic.md).
+    core_develop::false_color::suppress_false_color(&mut rgb, w, h, settings.false_color);
+    Ok(rgb)
 }
 
 /// The device lent to a CPU stage for a part of its work, and what
@@ -2866,12 +2878,13 @@ fn cpu_op(
             prepared.chromatic_aberration = Some(fit.0.stats);
             walked.ca = Some(fit.0.stats);
         }
-        Stage::Demosaic(..) => {
+        Stage::Demosaic(_, _, false_color) => {
             let Buf::Mosaic(prepared) = take(&mut st.buf) else {
                 unreachable!("the demosaic is the mosaic's")
             };
             let settings = DevelopSettings {
                 denoise: None,
+                false_color: *false_color,
                 ..st.settings.clone()
             };
             let (rgb, _, _) = demosaic_prepared(&prepared, &settings).map_err(failed)?;
@@ -2904,7 +2917,7 @@ fn cpu_op(
                 rgb,
             };
         }
-        Stage::Learned(model) => {
+        Stage::Learned(model, false_color) => {
             let Input::Raw(frame) = input else {
                 unreachable!("the learned denoiser is a raw's")
             };
@@ -2926,7 +2939,11 @@ fn cpu_op(
             // The network is the demosaic: the one the edit chose gave
             // way to nothing.
             st.meta.gave_way = None;
-            let plain = plain_for_pair(lent, &prepared, &st.settings).map_err(failed)?;
+            let settings = DevelopSettings {
+                false_color: *false_color,
+                ..st.settings.clone()
+            };
+            let plain = plain_for_pair(lent, &prepared, &settings).map_err(failed)?;
             st.buf = Buf::CameraPair {
                 prepared,
                 network,
@@ -3294,21 +3311,39 @@ fn device_run(
             places.push(Place::Gpu);
             return Ok(());
         }
-        Step::Op(Stage::Demosaic(method, _)) => {
+        Step::Op(Stage::Demosaic(method, _, false_color)) => {
             let Buf::Mosaic(prepared) = &st.buf else {
                 unreachable!("the demosaic is the mosaic's")
             };
             let started = Instant::now();
-            let rgb = demosaic_on_device(ctx, *method, prepared, &st.settings)?;
+            // The false color after, on the CPU, timed apart: the GPU's
+            // time is the demosaic's alone.
+            let settings = DevelopSettings {
+                false_color: 0,
+                ..st.settings.clone()
+            };
+            let mut rgb = demosaic_on_device(ctx, *method, prepared, &settings)?;
+            walked
+                .seconds
+                .push(("demosaic on the GPU", started.elapsed().as_secs_f64()));
+            if *false_color > 0 {
+                let started = Instant::now();
+                core_develop::false_color::suppress_false_color(
+                    &mut rgb,
+                    prepared.width,
+                    prepared.height,
+                    *false_color,
+                );
+                walked
+                    .seconds
+                    .push(("false color", started.elapsed().as_secs_f64()));
+            }
             let Buf::Mosaic(prepared) =
                 std::mem::replace(&mut st.buf, Buf::Working(Arc::new(WorkingImage::new(0, 0))))
             else {
                 unreachable!("checked above")
             };
             st.buf = Buf::Camera { prepared, rgb };
-            walked
-                .seconds
-                .push(("demosaic on the GPU", started.elapsed().as_secs_f64()));
             places.push(Place::Gpu);
             return Ok(());
         }
@@ -4091,7 +4126,33 @@ mod tests {
     fn a_walk_on_the_cpu_is_the_stages_run_by_hand() {
         // Past the CA's smallest side, with an aberration for it to
         // correct, so its half of the split is held too.
-        walks_as_by_hand(frame_of(640, 480, [1.004, 0.996]));
+        walks_as_by_hand(frame_of(640, 480, [1.004, 0.996]), edit());
+    }
+
+    /// The false color suppression runs in the demosaic's stage as the
+    /// engine's develop runs it, between the demosaic and the denoise.
+    #[test]
+    fn a_walk_with_false_color_is_the_stages_run_by_hand() {
+        let raw = frame_of(640, 480, [1.004, 0.996]);
+        let mut steps = edit();
+        steps.false_color = 2;
+        walks_as_by_hand(raw.clone(), steps.clone());
+        let walk = |edit: &Edit| {
+            let input = Input::Raw(raw.clone());
+            picture(&walk_cpu(
+                edit,
+                &Purpose::Viewport,
+                &input,
+                0,
+                &mut Kept::new(),
+            ))
+            .data
+            .clone()
+        };
+        assert!(
+            walk(&steps) != walk(&edit()),
+            "the steps change the picture"
+        );
     }
 
     /// A frame with light over its white walks as the core develops
@@ -4099,7 +4160,7 @@ mod tests {
     /// (`Prepared::ca_reference`), on the CPU.
     #[test]
     fn a_frame_with_headroom_walks_as_by_hand() {
-        walks_as_by_hand(headroom_frame());
+        walks_as_by_hand(headroom_frame(), edit());
         let settings = edit().settings(&greycard_edit_io::Stores::user());
         let prepared =
             core_develop::prepare_before_ca(&headroom_frame(), &settings, false).unwrap();
@@ -4125,8 +4186,7 @@ mod tests {
         Arc::new(raw)
     }
 
-    fn walks_as_by_hand(raw: Arc<RawFrame>) {
-        let edit = edit();
+    fn walks_as_by_hand(raw: Arc<RawFrame>, edit: Edit) {
         let walked = walk_cpu(
             &edit,
             &Purpose::Viewport,
@@ -6446,7 +6506,7 @@ mod tests {
             let i = steps
                 .steps
                 .iter()
-                .position(|s| matches!(s, Step::Op(Stage::Learned(_))))
+                .position(|s| matches!(s, Step::Op(Stage::Learned(..))))
                 .expect("a learned step");
             let places = plan(&steps, &Purpose::Viewport, true);
             assert_eq!(places[i], Place::Gpu);

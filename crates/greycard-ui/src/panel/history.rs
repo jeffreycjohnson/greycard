@@ -611,6 +611,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
     a.white_balance == b.white_balance
         && a.noise == b.noise
         && a.demosaic == b.demosaic
+        && a.false_color == b.false_color
         && a.highlight_fill == b.highlight_fill
         && a.camera == b.camera
         && a.lens == b.lens

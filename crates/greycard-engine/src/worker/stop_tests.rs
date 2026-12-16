@@ -304,7 +304,7 @@ struct InsideAt {
 
 impl crate::walk::Hold for InsideAt {
     fn give_way_inside(&self, stage: &Stage) -> bool {
-        assert!(matches!(stage, Stage::Learned(_)));
+        assert!(matches!(stage, Stage::Learned(..)));
         self.asks.set(self.asks.get() + 1);
         self.asks.get() >= self.at
     }
@@ -320,7 +320,7 @@ fn the_learned_denoiser_stopped_between_tiles_gives_way() {
     let mut edit = Edit::default();
     edit.noise.learned = greycard_edit::Learned::Best;
     let (steps, plan) = window_steps(&edit, &input.walked().facts(0), None, false);
-    assert!(steps.ops().any(|s| matches!(s, Stage::Learned(_))));
+    assert!(steps.ops().any(|s| matches!(s, Stage::Learned(..))));
     let walk = |at: usize, models: &mut Tiles| {
         let mut kept = crate::walk::Kept::new();
         let hold = InsideAt {

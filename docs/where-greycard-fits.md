@@ -123,7 +123,8 @@ Built, as of 0.14.0:
   matrix to the monitor profile, soft proofing, AgX as a second
   display curve. RCD, AMaZE, and dual demosaic, on the GPU where
   there is one, Markesteijn for X-Trans with the profiled denoise,
-  hot pixel repair, and chromatic aberration correction on it too.
+  hot pixel repair, and chromatic aberration correction on it too,
+  and false color suppression after any of them.
   Highlight reconstruction, chromatic aberration and defringe, DCP
   profiles, a profiled denoiser, on the GPU too, and a learned one,
   for Bayer and X-Trans, on Core ML on Apple silicon, deconvolution

@@ -12,10 +12,10 @@ use greycard_edit::{Edit, Placement, Preset, Section, meta};
 use crate::testing::{remove_scratch, state_for, window};
 use crate::{App, Shared};
 
-/// A sidecar a build at schema 22 wrote: floors read 10, write 22, a
-/// state at 22 with a field this build does not know, a rating, the
+/// A sidecar a build at schema 23 wrote: floors read 10, write 23, a
+/// state at 23 with a field this build does not know, a rating, the
 /// reject flag, and a turn.
-const NEWER: &str = r#"{"floors": {"read": 10, "write": 22}, "current": {"version": 22, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#;
+const NEWER: &str = r#"{"floors": {"read": 10, "write": 23}, "current": {"version": 23, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#;
 
 const WORDS: &str = "Read-only: made with a newer greycard";
 

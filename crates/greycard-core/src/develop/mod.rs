@@ -17,6 +17,7 @@ pub mod denoise;
 pub mod depth_edge;
 pub mod dual;
 pub mod effects;
+pub mod false_color;
 pub mod foreground;
 pub mod gain_map;
 pub mod gain_table;
@@ -85,6 +86,12 @@ pub struct DevelopSettings {
     pub chromatic_aberration: Option<ca::CaOptions>,
     /// The contrast threshold of the dual demosaics; ignored by the others.
     pub dual_contrast: dual::DualContrast,
+    /// Steps of false color suppression after the demosaic, up to
+    /// [`false_color::MAX_STEPS`]; 0, the default, leaves the demosaic
+    /// as it is. Only a demosaic at the full size runs it, as
+    /// RawTherapee has it: a bin does not, and of a learned pair only
+    /// the plain half does.
+    pub false_color: u8,
     /// Profiled noise reduction after the demosaic, from a noise model
     /// measured on the frame; `None` leaves the noise.
     pub denoise: Option<denoise::DenoiseOptions>,
@@ -128,6 +135,7 @@ impl Default for DevelopSettings {
             segments: segments::SegmentOptions::default(),
             chromatic_aberration: Some(ca::CaOptions::default()),
             dual_contrast: dual::DualContrast::default(),
+            false_color: 0,
             denoise: None,
             hot_pixels: Some(hotpixels::HotPixelOptions::default()),
             orientation: None,
@@ -945,14 +953,18 @@ pub fn demosaic_prepared(
 )> {
     let (width, height) = (prepared.width, prepared.height);
     let (mut rgb, dual_stats) = match &prepared.pattern {
-        Some(pattern) => demosaic_cfa_with(
-            &prepared.samples,
-            width,
-            height,
-            pattern,
-            prepared.demosaic,
-            dual_contrast(settings, prepared.noise.as_ref(), prepared.gains),
-        )?,
+        Some(pattern) => {
+            let (mut rgb, stats) = demosaic_cfa_with(
+                &prepared.samples,
+                width,
+                height,
+                pattern,
+                prepared.demosaic,
+                dual_contrast(settings, prepared.noise.as_ref(), prepared.gains),
+            )?;
+            false_color::suppress_false_color(&mut rgb, width, height, settings.false_color);
+            (rgb, stats)
+        }
         None => (prepared.samples.clone(), None),
     };
     let denoise_stats = match (&settings.denoise, prepared.noise_model()) {
@@ -1097,7 +1109,7 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
     )?;
     let mut rgb = match &pattern {
         Some(pattern) => {
-            demosaic_cfa_with(
+            let mut rgb = demosaic_cfa_with(
                 &samples,
                 width,
                 height,
@@ -1105,7 +1117,9 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
                 settings.demosaic,
                 dual_contrast(settings, noise.as_ref(), gains),
             )?
-            .0
+            .0;
+            false_color::suppress_false_color(&mut rgb, width, height, settings.false_color);
+            rgb
         }
         None => samples,
     };

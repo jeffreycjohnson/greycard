@@ -127,6 +127,14 @@ pub const LEVELS: &[Level] = &[
         name: "film",
         holds: |e| !e.film.is_default(),
     },
+    // 2026-12-14: a step or more of false color suppression after the
+    // demosaic. A build at 21 draws the frame without it and would drop
+    // it.
+    Level {
+        level: 22,
+        name: "false_color",
+        holds: |e| e.false_color > 0,
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -299,6 +307,19 @@ mod tests {
         edit.film.enabled = false;
         assert_eq!(write_floor([&edit]), 21);
         edit.film = Default::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+    }
+
+    /// A step of false color suppression holds level 22; none holds
+    /// nothing.
+    #[test]
+    fn false_color_holds_level_22() {
+        let mut edit = Edit::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.false_color = 2;
+        assert_eq!(write_floor([&edit]), 22);
+        assert!((LEVELS[11].holds)(&edit));
+        edit.false_color = 0;
         assert_eq!(write_floor([&edit]), VERSION);
     }
 

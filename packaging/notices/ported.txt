@@ -25,6 +25,8 @@ From RawTherapee (https://rawtherapee.com), GPL-3.0-or-later:
     Coffin's dcraw.
   X-Trans demosaic (xtrans_demosaic.cc): Frank Markesteijn's algorithm
     from Dave Coffin's dcraw, adapted by Ingo Weyrich.
+  False color suppression (rawimagesource.cc, rawimagesource_i.h):
+    Gabor Horvath; its loop and medians Ingo Weyrich and Flössie.
 
 From darktable (https://www.darktable.org), GPL-3.0-or-later,
 copyright the darktable developers:

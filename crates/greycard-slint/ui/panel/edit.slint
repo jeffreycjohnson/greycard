@@ -1295,8 +1295,12 @@ export component DemosaicSection inherits Section {
     in property <[string]> demosaics;
     // Why the menu rests (the raw's mosaic not read yet), or "".
     in property <string> menu-hint;
+    // Steps of false color suppression after the demosaic, 0 (off) to
+    // 5, RawTherapee's chroma median.
+    in-out property <float> false-color;
     // A pick from the menu: the window stores it in the edit.
     callback picked(string);
+    callback develop-changed();
 
     title: @tr("DEMOSAIC");
     icon: @image-url("../icons/grid-2x2.svg");
@@ -1310,6 +1314,18 @@ export component DemosaicSection inherits Section {
         enabled: root.menu-hint == "";
         current <=> root.demosaic;
         selected(v) => { root.picked(v); }
+    }
+    if root.raw-input: false-color-slider := EditSlider {
+        label: @tr("False color");
+        enabled: root.menu-hint == "";
+        minimum: 0;
+        maximum: 5;
+        default: 0;
+        step: 1;
+        steps: Steps.whole;
+        value <=> root.false-color;
+        text: root.false-color < 0.5 ? @tr("Off") : round(root.false-color) + "";
+        changed(v) => { root.develop-changed(); }
     }
     if !root.raw-input: Text {
         text: root.source-note;

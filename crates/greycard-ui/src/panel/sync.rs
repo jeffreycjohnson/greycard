@@ -344,9 +344,11 @@ pub(crate) fn demosaic_fits(preset: &Preset, mosaic: Option<Mosaic>) -> bool {
         || mosaic.is_none_or(|m| preset.edit.demosaic.method().takes_kind(m))
 }
 
-/// `preset` as it reaches frame `file`, for its demosaic: itself, or
-/// with Demosaic taken out, and `true`, when the frame's mosaic does
-/// not take the method ([`demosaic_fits`]).
+/// `preset` as it reaches frame `file`, for its demosaic: itself, or,
+/// and `true`, with the frame's own method in place of one its mosaic
+/// does not take ([`demosaic_fits`]): the method is left off, and the
+/// rest of the section (the false color, the highlight fill) still
+/// lands.
 pub(crate) fn preset_for_mosaic(st: &mut State, preset: &Preset, file: usize) -> (Preset, bool) {
     if !needs_mosaic(preset) {
         return (preset.clone(), false);
@@ -355,10 +357,18 @@ pub(crate) fn preset_for_mosaic(st: &mut State, preset: &Preset, file: usize) ->
     if demosaic_fits(preset, mosaic) {
         (preset.clone(), false)
     } else {
-        let mut without = preset.clone();
-        without.sections.retain(|s| *s != Section::Demosaic);
-        (without, true)
+        (with_own_method(st, preset, file), true)
     }
+}
+
+/// `preset` with frame `file`'s own demosaic method, so its Demosaic
+/// section lays everything but the method.
+fn with_own_method(st: &State, preset: &Preset, file: usize) -> Preset {
+    let mut own = preset.clone();
+    if let Some(line) = st.line(file) {
+        own.edit.demosaic = line.current().demosaic;
+    }
+    own
 }
 
 /// `edit` as a source of a sync, a copy or a preset made on a frame of
@@ -569,6 +579,13 @@ fn lay_shifted_over_targets(
                     let shot = whites.get(&c).copied().flatten();
                     Some(shifted(preset, s, &current, shot))
                 });
+                // A method the frame's mosaic does not take is left off
+                // as its own; the rest of the section still lands.
+                let own = match own {
+                    Some(own) if demosaic_off.contains(&c) => Some(with_own_method(st, &own, c)),
+                    None if demosaic_off.contains(&c) => Some(with_own_method(st, preset, c)),
+                    own => own,
+                };
                 let shot = whites.get(&c).copied().flatten();
                 let preset = &preset_for_target(st, own.as_ref().unwrap_or(preset), c, shot);
                 let preset = &crop_for(st, preset, c, None);
@@ -578,26 +595,24 @@ fn lay_shifted_over_targets(
             })
             .collect()
     };
-    // Each target with the sections it cannot take left out: the
-    // camera profile for another body, the demosaic for another mosaic.
-    let without = |camera: bool, demosaic: bool| {
+    // Each target with the camera profile left off where it was made
+    // for another body; a method of another mosaic is left off in the
+    // lay, frame by frame.
+    let without = |camera: bool| {
         let mut p = preset.clone();
-        p.sections
-            .retain(|s| !(camera && *s == Section::Camera || demosaic && *s == Section::Demosaic));
+        p.sections.retain(|s| !(camera && *s == Section::Camera));
         p
     };
     let mut moved = Vec::new();
     for camera in [false, true] {
-        for demosaic in [false, true] {
-            let cells: Vec<usize> = fits
-                .iter()
-                .chain(&left_off)
-                .copied()
-                .filter(|f| left_off.contains(f) == camera && demosaic_off.contains(f) == demosaic)
-                .collect();
-            if !cells.is_empty() {
-                moved.extend(lay(st, &cells, &without(camera, demosaic)));
-            }
+        let cells: Vec<usize> = fits
+            .iter()
+            .chain(&left_off)
+            .copied()
+            .filter(|f| left_off.contains(f) == camera)
+            .collect();
+        if !cells.is_empty() {
+            moved.extend(lay(st, &cells, &without(camera)));
         }
     }
     moved.sort_unstable();
@@ -2054,6 +2069,11 @@ fn lay_paste(
         current_left_off = left_off;
         current_demosaic_off = demosaic_off;
         let edit = read_edit(app, &st.develop.edit, st.develop.target);
+        // The method left off is the panel's own, as it is shown.
+        let mut fits = fits;
+        if demosaic_off {
+            fits.edit.demosaic = edit.demosaic;
+        }
         let fits = crop_for(st, &fits, c, Some(&edit));
         let applied = crate::clipboard::laid(&fits, pasted.learned_from, &edit);
         if applied != edit {

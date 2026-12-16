@@ -690,6 +690,10 @@ impl Sharpen {
     }
 }
 
+/// The most steps of false color suppression the Demosaic section
+/// offers ([`crate::Edit::false_color`]), as RawTherapee's slider has it.
+pub const FALSE_COLOR_STEPS: u8 = greycard_core::develop::false_color::MAX_STEPS;
+
 /// The demosaic, by the engine's names.
 ///
 /// What is stored is what was chosen, for whatever frame it was chosen

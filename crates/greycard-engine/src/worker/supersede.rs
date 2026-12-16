@@ -127,7 +127,7 @@ impl<'a> Superseded<'a> {
             vec![Place::Cpu; plan.len()]
         };
         let mut lists = vec![(steps, plan)];
-        if lists[0].0.ops().any(|s| matches!(s, Stage::Learned(_))) {
+        if lists[0].0.ops().any(|s| matches!(s, Stage::Learned(..))) {
             let (s, p) = &lists[0];
             lists.push((s.without_learned(), crate::walk::replan(s, p)));
         }

@@ -103,6 +103,13 @@ pub struct Edit {
     pub film: Film,
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub demosaic: Demosaic,
+    /// Steps of false color suppression after the demosaic, 0 to
+    /// [`crate::FALSE_COLOR_STEPS`] (RawTherapee's "False color
+    /// suppression steps"); a larger number develops as that many. In the
+    /// Demosaic section. Left out of a sidecar at 0, so every sidecar
+    /// and develop key written before it is unchanged.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub false_color: u8,
     /// The learned highlight fill, by the name of the version the edit
     /// was made with (`"hl-1"`); absent, off. A name and not an enum,
     /// so a sidecar naming a version this build lacks still reads,
@@ -626,6 +633,10 @@ impl Edit {
 }
 
 /// The process of a state written with none: every one before schema 10.
+fn is_zero(steps: &u8) -> bool {
+    *steps == 0
+}
+
 fn first_process() -> u32 {
     1
 }
@@ -692,6 +703,7 @@ impl Default for Edit {
             film: Film::default(),
             adjustments: Vec::new(),
             demosaic: Demosaic::default(),
+            false_color: 0,
             highlight_fill: None,
             camera: Camera::default(),
             retouch: retouch::Retouch::default(),
@@ -728,6 +740,7 @@ impl Edit {
             profile: self.camera.profile(loader),
             profile_look: self.camera.applies_look_table(),
             demosaic: self.demosaic.method(),
+            false_color: self.false_color.min(crate::FALSE_COLOR_STEPS),
             denoise: self.noise.profiled_runs().then(|| DenoiseOptions {
                 strength: Strength::Fixed(self.noise.strength),
                 ..Default::default()
@@ -1253,6 +1266,26 @@ mod tests {
         assert_eq!(merged, want);
         // Nothing moved: the frame's edit as it was.
         assert_eq!(overlay_changes(&before, &before, &frame).unwrap(), frame);
+    }
+
+    /// False color suppression is left out of the file at none, written
+    /// and read back when set, and reaches the engine held to the most
+    /// steps the section offers.
+    #[test]
+    fn the_false_color_is_written_only_when_set_and_held_to_its_range() {
+        let e = Edit::default();
+        assert!(!e.to_json().contains("false_color"));
+        assert_eq!(e.settings(&crate::NoStores).false_color, 0);
+        let mut set = e.clone();
+        set.false_color = 3;
+        let back = Edit::from_json(&set.to_json()).unwrap();
+        assert_eq!(back.false_color, 3);
+        assert_eq!(back.settings(&crate::NoStores).false_color, 3);
+        set.false_color = 40;
+        assert_eq!(
+            set.settings(&crate::NoStores).false_color,
+            crate::FALSE_COLOR_STEPS
+        );
     }
 
     /// The highlight fill's switch reached in culling goes over each

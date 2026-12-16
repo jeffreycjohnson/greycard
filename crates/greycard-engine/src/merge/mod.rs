@@ -517,7 +517,7 @@ fn walk_loaded(
     if let Some(crate::walk::NoLearned::Short(why)) = &walked.meta.stood_in {
         bail!("{name}: {why}, and nothing was made");
     }
-    let learned = steps.ops().any(|s| matches!(s, Stage::Learned(_)));
+    let learned = steps.ops().any(|s| matches!(s, Stage::Learned(..)));
     // The card's refusal at the load (the plan did not skip it) is said
     // as the plan's skip is, the merge's note, not a stood-down warning.
     let refused_off_card = walked

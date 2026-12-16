@@ -150,6 +150,10 @@ pub(crate) struct DevelopArgs {
     /// flattest-tile search), or a number in RawTherapee's percent
     #[arg(long, default_value = "auto")]
     dual_contrast: String,
+    /// Steps of false color suppression after the demosaic, 0 (off) to
+    /// 5: RawTherapee's chroma median
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=5))]
+    false_color: u8,
     /// Profiled noise reduction, from noise measured on the frame
     #[arg(long)]
     denoise: bool,
@@ -271,6 +275,7 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         dehaze,
         dehaze_map,
         dual_contrast,
+        false_color,
         denoise,
         denoise_strength,
         denoise_chroma,
@@ -389,6 +394,7 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
             })?;
             DualContrast::Fixed(percent / 100.0)
         },
+        false_color,
         denoise: denoise.then_some(DenoiseOptions {
             strength: denoise_strength,
             chroma: denoise_chroma,

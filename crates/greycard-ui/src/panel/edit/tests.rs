@@ -104,6 +104,29 @@ fn the_learned_chroma_slider_has_one_name_and_carries_the_field() {
     assert_eq!(read.noise.learned_chroma_strength, 0.65);
 }
 
+/// The Demosaic section's False color slider shows the edit's steps
+/// and writes the ones it is moved to; a count past the range shows
+/// as the most and is kept by a read that moved nothing.
+#[test]
+fn the_false_color_slider_carries_its_steps() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let mut edit = state.borrow().develop.edit.clone();
+    assert_eq!(edit.false_color, 0);
+    edit.false_color = 2;
+    show_edit(&state.borrow(), &edit, &app, Some(0));
+    assert_eq!(app.get_false_color(), 2.0);
+    app.set_false_color(3.0);
+    assert_eq!(read_edit(&app, &edit, Some(0)).false_color, 3);
+    app.set_false_color(0.0);
+    assert_eq!(read_edit(&app, &edit, Some(0)).false_color, 0);
+    edit.false_color = 9;
+    show_edit(&state.borrow(), &edit, &app, Some(0));
+    assert_eq!(app.get_false_color(), 5.0);
+    assert_eq!(read_edit(&app, &edit, Some(0)).false_color, 9);
+}
+
 /// The Detail section's widest band has one name on both sides:
 /// the Slint's slider reads its global, the history and the copy
 /// sheet the edit crate's constant. And its slider reads and

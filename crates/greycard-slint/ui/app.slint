@@ -2630,6 +2630,8 @@ export component App inherits Window {
     in-out property <string> demosaic-stored: "amaze-vng4";
     // Why the menu rests while the open raw's mosaic is not known, or "".
     in property <string> demosaic-hint: "";
+    // Steps of false color suppression after the demosaic, 0 to 5.
+    in-out property <float> false-color: 0;
     // The learned highlight fill's switch, and whether the open frame
     // takes the fill: one that does not greys the switch.
     in-out property <bool> highlight-fill: false;
@@ -5943,7 +5945,9 @@ export component App inherits Window {
                                     demosaic <=> root.demosaic;
                                     demosaics: root.demosaics;
                                     menu-hint: root.demosaic-hint;
+                                    false-color <=> root.false-color;
                                     picked(v) => { root.demosaic-picked(v); }
+                                    develop-changed => { root.develop-changed(); }
                                 }
                             }
                         }

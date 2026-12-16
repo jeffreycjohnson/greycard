@@ -729,6 +729,14 @@ another only if you see a problem in fine detail:
 When a learned denoiser is on, it does the demosaic itself and this
 choice has no effect.
 
+**False color**, under the method, takes out the colored specks and
+fringes a demosaic can leave in fine detail, such as fabric, hair, or
+distant foliage, by smoothing the color while keeping the detail.
+It is Off by default. Each step from 1 to 5 smooths a little more,
+and too many can bleed color across small edges. Look at 1:1 to judge
+it. The grid's pictures of frames not open leave it out, except for a
+raw small enough to need no shrinking.
+
 ### Fujifilm X-Trans
 
 Fujifilm's X-series cameras (other than the GFX) use an X-Trans

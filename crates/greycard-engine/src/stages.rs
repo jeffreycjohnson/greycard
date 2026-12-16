@@ -469,6 +469,9 @@ impl PartialEq for PrepareOptions {
             segments,
             chromatic_aberration,
             dual_contrast,
+            // The demosaic's alone: keyed in its stage, so a step
+            // changed leaves the prepared mosaic kept.
+            false_color: _,
             denoise,
             hot_pixels,
             orientation,
@@ -540,14 +543,18 @@ pub enum Stage {
     CaFit(CaOptions),
     /// The CA by a fit another frame made.
     CaApply(CaFitRef),
-    /// Mosaic to camera RGB.
-    Demosaic(DemosaicMethod, DualContrast),
+    /// Mosaic to camera RGB, and the steps of false color suppression
+    /// after it (`DevelopSettings::false_color`).
+    Demosaic(DemosaicMethod, DualContrast, u8),
     /// Mosaic to camera RGB at a bin's fraction, in place of the
     /// demosaic.
     Bin(usize),
     /// Mosaic to the network's camera RGB and the plain demosaic's
     /// beside it.
-    Learned(&'static greycard_ai::Model),
+    /// With the steps of false color suppression the plain half takes
+    /// (`DevelopSettings::false_color`), so a changed count is another
+    /// pair and not the one kept.
+    Learned(&'static greycard_ai::Model, u8),
     /// The profiled denoise, on camera RGB.
     Denoise(DenoiseOptions),
     /// The learned highlight fill (notes §719 §1a), on camera RGB before
@@ -760,7 +767,7 @@ impl Stage {
                     | DemosaicMethod::AmazeVng4
                     | DemosaicMethod::Markesteijn1
                     | DemosaicMethod::Markesteijn3,
-                _
+                ..
             )
         )
     }
@@ -792,7 +799,7 @@ impl Stage {
             | Stage::CaApply(_)
             | Stage::Demosaic(..)
             | Stage::Bin(_)
-            | Stage::Learned(_)
+            | Stage::Learned(..)
             | Stage::Denoise(_)
             // Before the turn, in the mosaic's own frame.
             | Stage::HighlightFill(_)
@@ -817,7 +824,7 @@ impl Stage {
             Stage::Ca(_) | Stage::CaFit(_) | Stage::CaApply(_) => "CA",
             Stage::Demosaic(..) => "demosaic",
             Stage::Bin(_) => "bin",
-            Stage::Learned(_) => "learned denoiser",
+            Stage::Learned(..) => "learned denoiser",
             Stage::Denoise(_) => "denoise",
             Stage::HighlightFill(_) => "highlight fill",
             Stage::HighlightStandIn(_) => "highlight fill's stand-in",
@@ -1134,13 +1141,14 @@ impl Steps {
                     clip: p.clip,
                     ca_follows: p.ca_follows,
                 }))),
-                Step::Op(Stage::Learned(_)) => {
+                Step::Op(Stage::Learned(..)) => {
                     let Some(Stage::Prepare(p)) = self.ops().next() else {
                         unreachable!("a learned denoiser follows a prepare");
                     };
                     out.op(Stage::Demosaic(
                         p.settings.demosaic,
                         p.settings.dual_contrast,
+                        p.settings.false_color,
                     ));
                 }
                 Step::Keep(Keep::Pair) | Step::Op(Stage::Blend { .. }) => {}
@@ -1432,7 +1440,7 @@ pub fn stages(
             s.op_if(ca.map(Stage::Ca));
             match (bin, learned) {
                 (b, _) if b > 1 && pattern.is_some() => s.op(Stage::Bin(b)),
-                (_, Some(model)) => s.op(Stage::Learned(model)),
+                (_, Some(model)) => s.op(Stage::Learned(model, settings.false_color)),
                 // The method the mosaic takes, as the prepare resolves
                 // it: where it runs is decided by what it is.
                 _ => s.op(Stage::Demosaic(
@@ -1440,6 +1448,7 @@ pub fn stages(
                         .as_ref()
                         .map_or(settings.demosaic, |p| settings.demosaic.for_mosaic(p)),
                     settings.dual_contrast,
+                    settings.false_color,
                 )),
             }
             s.op_if(
@@ -1840,17 +1849,22 @@ fn merge_input(edit: &Edit, merge: &MergeInput, facts: &Facts) -> Steps {
         // The tier the merge names, as the frame's mosaic has it, as a
         // develop takes it: an X-Trans frame runs the tier's X-Trans
         // network.
-        Some(model) if bayer || xtrans => {
-            s.op(Stage::Learned(greycard_ai::for_mosaic(model, xtrans)))
-        }
+        Some(model) if bayer || xtrans => s.op(Stage::Learned(
+            greycard_ai::for_mosaic(model, xtrans),
+            settings.false_color,
+        )),
         Some(_) => s.skip(
             LEARNED_DENOISER,
             Skip::Unavailable("the learned denoiser needs a 2x2 Bayer mosaic"),
         ),
         None => {}
     }
-    if !matches!(s.ops().last(), Some(Stage::Learned(_))) {
-        s.op(Stage::Demosaic(settings.demosaic, settings.dual_contrast));
+    if !matches!(s.ops().last(), Some(Stage::Learned(..))) {
+        s.op(Stage::Demosaic(
+            settings.demosaic,
+            settings.dual_contrast,
+            settings.false_color,
+        ));
     }
     s.op_if(warp.clone().map(Stage::Warp));
     if !merge.lens.is_empty() {
@@ -2434,7 +2448,10 @@ mod tests {
                         .unwrap();
                     assert!(matches!(
                         ops[i - 1],
-                        Stage::Demosaic(..) | Stage::Bin(_) | Stage::Denoise(_) | Stage::Learned(_)
+                        Stage::Demosaic(..)
+                            | Stage::Bin(_)
+                            | Stage::Denoise(_)
+                            | Stage::Learned(..)
                     ));
                     assert!(matches!(
                         ops[i + 1],
@@ -2892,8 +2909,22 @@ mod tests {
         assert_eq!(on, Place::Gpu, "Markesteijn has a device version");
         assert!(matches!(
             stage,
-            Step::Op(Stage::Demosaic(DemosaicMethod::Markesteijn3, _))
+            Step::Op(Stage::Demosaic(DemosaicMethod::Markesteijn3, ..))
         ));
+        // The false color steps ride in the demosaic's stage, its key,
+        // and leave where it runs as it was.
+        let steps = Edit {
+            false_color: 2,
+            ..Edit::default()
+        };
+        let (on, stage) = place(&steps, &Purpose::Viewport, &xtrans(), true).unwrap();
+        assert_eq!(on, Place::Gpu);
+        assert!(matches!(
+            stage,
+            Step::Op(Stage::Demosaic(DemosaicMethod::Markesteijn3, _, 2))
+        ));
+        let (_, none) = place(&Edit::default(), &Purpose::Viewport, &xtrans(), true).unwrap();
+        assert_ne!(stage, none, "another stage, so another picture kept");
     }
 
     /// An export lent a device runs there every stage with a device
@@ -3485,7 +3516,7 @@ mod tests {
                 for purpose in [Purpose::Viewport, export(), merge] {
                     let off = stages(&edit, &purpose, &raw(0), None);
                     assert!(
-                        !off.ops().any(|o| matches!(o, Stage::Learned(_))),
+                        !off.ops().any(|o| matches!(o, Stage::Learned(..))),
                         "{asked:?} asked, {recorded:?} on record"
                     );
                     assert_eq!(
@@ -3510,12 +3541,20 @@ mod tests {
         let on = stages(&edit, &Purpose::Viewport, &raw(0), None);
         assert!(
             on.ops()
-                .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_BEST))
+                .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_BEST, 0))
         );
         let x = stages(&edit, &Purpose::Viewport, &xtrans(), None);
         assert!(
             x.ops()
-                .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_XTRANS_BEST))
+                .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_XTRANS_BEST, 0))
+        );
+        // The plain half's false color is the pair's: another count is
+        // another stage, so the pair kept at the old one is not resumed.
+        edit.false_color = 2;
+        let x = stages(&edit, &Purpose::Viewport, &xtrans(), None);
+        assert!(
+            x.ops()
+                .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_XTRANS_BEST, 2))
         );
         crate::ai::set_test_off_card(None);
     }
@@ -3564,7 +3603,7 @@ mod tests {
 
         // The reduced develop has no learned denoiser, and says so.
         let reduced = stages(&edit, &Purpose::Reduced, &raw(0), None);
-        assert!(!reduced.ops().any(|o| matches!(o, Stage::Learned(_))));
+        assert!(!reduced.ops().any(|o| matches!(o, Stage::Learned(..))));
         assert!(reduced.skipped.contains(&(LEARNED_DENOISER, Skip::Reduced)));
         assert_eq!(needs(&edit, &Purpose::Reduced).denoiser, None);
 
@@ -3585,7 +3624,7 @@ mod tests {
             );
             assert!(
                 x.ops()
-                    .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_XTRANS_BEST))
+                    .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_XTRANS_BEST, 0))
             );
             assert!(x.skipped.is_empty(), "{:?}", x.skipped);
             let Some(Stage::Prepare(p)) = x.ops().next() else {
@@ -3595,9 +3634,9 @@ mod tests {
             // Without its model, the engine's own path stands in: the
             // mosaic's own demosaic and the profiled denoise.
             let stand_in = x.without_learned();
-            assert!(!stand_in.ops().any(|o| matches!(o, Stage::Learned(_))));
+            assert!(!stand_in.ops().any(|o| matches!(o, Stage::Learned(..))));
             let method = stand_in.ops().find_map(|o| match o {
-                Stage::Demosaic(m, _) => Some(*m),
+                Stage::Demosaic(m, ..) => Some(*m),
                 _ => None,
             });
             assert_eq!(method, Some(DemosaicMethod::Markesteijn3));
@@ -3671,11 +3710,11 @@ mod tests {
             assert_eq!(names(&x), ["prepare", "CA", "learned denoiser"]);
             assert!(
                 x.ops()
-                    .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_XTRANS_BALANCED))
+                    .any(|o| *o == Stage::Learned(&greycard_ai::DENOISE_XTRANS_BALANCED, 0))
             );
             assert!(x.skipped.is_empty(), "{:?}", x.skipped);
             let b = stages(&edit, &merge(None, false, Some(named)), &raw(0), None);
-            assert!(b.ops().any(|o| *o == Stage::Learned(model)));
+            assert!(b.ops().any(|o| *o == Stage::Learned(model, 0)));
         }
         // On a card the denoiser lost, either mosaic is skipped for the
         // card, and demosaiced.
@@ -3762,7 +3801,7 @@ mod tests {
         let mut learned = everything();
         learned.noise.learned = greycard_edit::Learned::Best;
         let s = stages(&learned, &Purpose::Viewport, &linear(false), None);
-        assert!(!s.ops().any(|o| matches!(o, Stage::Learned(_))));
+        assert!(!s.ops().any(|o| matches!(o, Stage::Learned(..))));
         assert!(matches!(
             s.skipped[..],
             [(LEARNED_DENOISER, Skip::Unavailable(_))]
@@ -3794,14 +3833,14 @@ mod tests {
         let mut learned = everything();
         learned.noise.learned = greycard_edit::Learned::Best;
         let s = stages(&learned, &Purpose::Viewport, &facts, None);
-        assert!(!s.ops().any(|o| matches!(o, Stage::Learned(_))));
+        assert!(!s.ops().any(|o| matches!(o, Stage::Learned(..))));
         assert!(s.skipped.contains(&(
             LEARNED_DENOISER,
             Skip::Unavailable("the learned denoiser needs a Bayer or X-Trans mosaic")
         )));
         assert!(
             s.ops()
-                .any(|o| matches!(o, Stage::Demosaic(DemosaicMethod::Bilinear, _))),
+                .any(|o| matches!(o, Stage::Demosaic(DemosaicMethod::Bilinear, ..))),
             "{:?}",
             s.steps
         );

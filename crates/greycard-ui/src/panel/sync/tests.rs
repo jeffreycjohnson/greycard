@@ -890,7 +890,8 @@ fn a_sync_carries_the_exposure_s_zero_with_the_exposure() {
 /// frames of a mosaic that takes it: an X-Trans frame's stored
 /// Bayer choice, never picked there, travels as Markesteijn's three
 /// passes and is left off a Bayer frame; a Bayer frame's RCD is left
-/// off an X-Trans one.
+/// off an X-Trans one. The rest of the section, the false color,
+/// goes to every frame, whatever its method.
 #[test]
 fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     use greycard_core::raw::Mosaic;
@@ -899,6 +900,7 @@ fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
     {
         let mut e = state.borrow_mut().sidecars[0].current().clone();
         e.demosaic = greycard_edit::Demosaic::Amaze;
+        e.false_color = 3;
         state.borrow_mut().sidecars[0].record(e);
     }
     open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
@@ -930,6 +932,8 @@ fn a_demosaic_syncs_as_it_runs_and_only_to_its_own_mosaic() {
             greycard_edit::Demosaic::Markesteijn3
         );
         assert_eq!(st.sidecars[2].current().demosaic, Edit::default().demosaic);
+        assert_eq!(st.sidecars[1].current().false_color, 3);
+        assert_eq!(st.sidecars[2].current().false_color, 3);
         assert!(
             profile_left_off_words(&st, &synced)
                 .ends_with("; the demosaic left off IMG_0002.CR3 (a method of another mosaic)")

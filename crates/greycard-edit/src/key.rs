@@ -149,6 +149,13 @@ pub const ASPECT_FRAME: &str = "aspect-frame-1";
 /// kept here. 1: the first, 2026-11-19.
 pub const HIGHLIGHT_FILL: &str = "highlight-fill-1";
 
+/// The false color suppression after the demosaic, by version: taken
+/// into the key of an edit with a step or more of it
+/// ([`Edit::false_color`]), so the pictures kept of such an edit are
+/// made again when the op changes, and those of every other edit are
+/// kept. 1: RawTherapee's chroma median, ported, 2026-12-14.
+pub const FALSE_COLOR: &str = "false-color-1";
+
 /// The crop in force at a size other than the source's, by version:
 /// taken into the key of an edit whose crop could come out otherwise
 /// there ([`crate::geometry::Geometry::crop_depends_on_size`]), so the
@@ -466,6 +473,11 @@ impl Edit {
             hasher.update(&(HIGHLIGHT_FILL.len() as u64).to_le_bytes());
             hasher.update(HIGHLIGHT_FILL.as_bytes());
         }
+        if self.false_color > 0 {
+            hasher.update(b"false color\0");
+            hasher.update(&(FALSE_COLOR.len() as u64).to_le_bytes());
+            hasher.update(FALSE_COLOR.as_bytes());
+        }
         if let Some(look_read) = look_read.filter(|_| !self.look_lut.lut.is_none()) {
             hasher.update(b"look read\0");
             hasher.update(&(look_read.len() as u64).to_le_bytes());
@@ -720,6 +732,25 @@ mod tests {
             "and the fill's version is not"
         );
         edit.highlight_fill = None;
+        assert_eq!(key(&edit, None), off, "and off again");
+    }
+
+    /// False color suppression keys an edit with a step of it, each
+    /// count its own picture, and carries its op's version; at none the
+    /// key is the one written before it.
+    #[test]
+    fn the_false_color_is_keyed_only_where_it_acts() {
+        let mut edit = Edit::default();
+        edit.light.exposure = 0.5;
+        let off = key(&edit, None);
+        assert_eq!(off, key_before_the_aspect_frame(&edit), "off, as before");
+        edit.false_color = 1;
+        let one = key(&edit, None);
+        assert_ne!(one, off);
+        assert_ne!(one, key_before_the_aspect_frame(&edit), "the op's version");
+        edit.false_color = 2;
+        assert_ne!(key(&edit, None), one, "two steps are another picture");
+        edit.false_color = 0;
         assert_eq!(key(&edit, None), off, "and off again");
     }
 

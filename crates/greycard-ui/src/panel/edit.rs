@@ -735,6 +735,16 @@ pub(crate) fn read_demosaic(app: &App) -> Demosaic {
     Demosaic::from_name(app.get_demosaic_stored().as_str()).unwrap_or_default()
 }
 
+/// The false color steps as the slider holds them, over `base`'s: its
+/// whole steps, but `base`'s own where the slider shows what it
+/// develops as, so a hand-written count past the range is kept by a
+/// read that moved nothing.
+fn read_false_color(shown: f32, base: u8) -> u8 {
+    let max = greycard_edit::FALSE_COLOR_STEPS;
+    let shown = shown.round().clamp(0.0, f32::from(max)) as u8;
+    if shown == base.min(max) { base } else { shown }
+}
+
 /// The highlight fill as the switch leaves it: off, none; on, the
 /// version `base` names when it names one (a version this build lacks
 /// among them, kept as it is), and otherwise this build's newest. The
@@ -966,6 +976,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.sharpen.auto_threshold = app.get_sharpen_auto_threshold();
     edit.sharpen.threshold = app.get_sharpen_threshold();
     edit.demosaic = read_demosaic(app);
+    edit.false_color = read_false_color(app.get_false_color(), base.false_color);
     edit.highlight_fill = read_highlight_fill(app, base);
     // Global, as the black and white is: the curve under every look.
     edit.display_curve = greycard_edit::DisplayCurve::from_name(app.get_display_curve().as_str())
@@ -1314,6 +1325,9 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_sharpen_auto_threshold(edit.sharpen.auto_threshold);
     app.set_sharpen_threshold(edit.sharpen.threshold);
     show_demosaic(st.open_mosaic(), edit.demosaic, app);
+    app.set_false_color(f32::from(
+        edit.false_color.min(greycard_edit::FALSE_COLOR_STEPS),
+    ));
     app.set_highlight_fill(edit.highlight_fill.is_some());
     app.set_display_curve(edit.display_curve.name().into());
     // The list and its warning follow the choice, so an undo or a

@@ -236,6 +236,9 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.demosaic != a.demosaic {
         out.push("Demosaic".to_string());
     }
+    if b.false_color != a.false_color {
+        out.push("False color".to_string());
+    }
     if b.highlight_fill.is_some() != a.highlight_fill.is_some() {
         out.push(switched("Highlight fill", a.highlight_fill.is_some()));
     } else if b.highlight_fill != a.highlight_fill {
