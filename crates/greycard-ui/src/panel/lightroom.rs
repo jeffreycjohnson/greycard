@@ -1145,8 +1145,11 @@ mod tests {
             std::fs::write(shots.join(n), format!("not a raw, {n}")).unwrap();
         }
         let db = rusqlite::Connection::open(&path).unwrap();
+        // One transaction: a statement outside one is a commit of its
+        // own, each a wait on the disk.
         db.execute_batch(
-            "CREATE TABLE Adobe_variablesTable (id_local INTEGER PRIMARY KEY, name, value);
+            "BEGIN;
+             CREATE TABLE Adobe_variablesTable (id_local INTEGER PRIMARY KEY, name, value);
              INSERT INTO Adobe_variablesTable (name, value) VALUES ('Adobe_DBVersion', '1504001');
              CREATE TABLE AgLibraryRootFolder (id_local INTEGER PRIMARY KEY, id_global,
                  absolutePath, name, relativePathFromCatalog);
@@ -1186,7 +1189,8 @@ mod tests {
                  'Album', NULL, 0.0);
              INSERT INTO AgLibraryCollectionImage VALUES (1, 1, 100, 'a');
              INSERT INTO AgLibraryCollectionImage VALUES (2, 1, 101, 'b');
-             INSERT INTO AgLibraryCollectionImage VALUES (3, 2, 100, 'a');",
+             INSERT INTO AgLibraryCollectionImage VALUES (3, 2, 100, 'a');
+             COMMIT;",
         )
         .unwrap();
         path
@@ -1564,11 +1568,13 @@ mod tests {
         write_frame(&shots.join("b.tif"), &R6, 2);
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute_batch(
-            "UPDATE AgLibraryFile SET baseName = 'a', extension = 'tif' WHERE id_local = 10;
+            "BEGIN;
+             UPDATE AgLibraryFile SET baseName = 'a', extension = 'tif' WHERE id_local = 10;
              UPDATE AgLibraryFile SET baseName = 'b', extension = 'tif' WHERE id_local = 11;
              UPDATE Adobe_imageDevelopSettings SET text =
                  's = { Exposure2012 = 0.5, CropLeft = 0.25, CropRight = 0.75, CropAngle = 1 }'
-                 WHERE image = 100;",
+                 WHERE image = 100;
+             COMMIT;",
         )
         .unwrap();
         path

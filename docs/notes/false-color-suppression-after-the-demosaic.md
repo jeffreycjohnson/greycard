@@ -68,7 +68,7 @@ section. Now it keeps that frame's own method and still lays the rest
 of the section, the false color and the highlight fill, because both
 work on either mosaic. At 0 it is
 left out of the sidecar, so no edit or develop key written before it
-moves. Set, it raises the file's write floor to level 22 and keys the
+moves. Set, it raises the file's write floor to level 23 and keys the
 op's version (`key::FALSE_COLOR`). A larger count, from a hand-written
 file, develops as 5 and is kept as written. The slider sits under the
 method in DEMOSAIC, and `greycard develop` takes `--false-color N`.

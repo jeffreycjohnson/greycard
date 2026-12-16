@@ -94,6 +94,13 @@
 "Gray Gamma 2.2"
 "AgX"
 "B/Y"
+# Vectorscope Rec.709 primary/secondary marks.
+"R"
+"Mg"
+"B"
+"Cy"
+"G"
+"Yl"
 
 # A typeface, by its name: the paths' face before the system's own is set.
 "Menlo"

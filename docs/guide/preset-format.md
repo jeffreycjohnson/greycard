@@ -63,7 +63,7 @@ key.
 | `halation` | `effects.halation` |
 | `diffusion` | `effects.diffusion` |
 | `lens-blur` | `lens_blur` |
-| `demosaic` | `demosaic`, `false_color` and `highlight_fill` |
+| `demosaic` | `demosaic`, `false_color`, `hot_pixels` and `highlight_fill` |
 | `camera` | `camera` |
 | `adjustments` (Masks) | `adjustments` |
 
@@ -177,7 +177,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `lens_blur.focus` | `null` (Auto) | 0.01 to 1 |
 | `lens_blur.shape` | `round` | `round` |
 | `film.exposure` | `0` | -3 to 3 stops |
-| `demosaic`, `false_color`, `highlight_fill` | `amaze-vng4`, `0`, `null` | Demosaic choices are listed below; false color is a step count; fill names a model version |
+| `demosaic`, `false_color`, `hot_pixels`, `highlight_fill` | `amaze-vng4`, `0`, `normal`, `null` | Demosaic and hot pixel choices are listed below; false color is a step count; fill names a model version |
 | `camera.profile` | `embedded` | `embedded` or a DCP name |
 
 `enabled` defaults to `true` for Light, Color, Curves, Mixer, Grading,
@@ -239,6 +239,7 @@ with; this build renders it using its own current rendering.
 | `film` | `enabled`, `negative`, `paper`, `base`, `exposure`, `halation`, and `grain`: a film simulation, a negative printed on a paper, in the display curve's place. `negative` and `paper` are stock ids of the film data (`kodak_portra_400`, `kodak_portra_endura`); a stock the film data lacks renders the frame without the film and is kept as written. `base` is the print exposure, in stops, that lands mid grey where the display curve puts it, recorded when the pair was chosen; `null` matches it when the frame is developed. `exposure` is the print's brightness on top of it, in stops. `halation` and `grain` are switches. |
 | `demosaic` | `amaze-vng4`, `rcd-vng4`, `amaze`, `rcd`, `vng4`, `bilinear`, `markesteijn-1`, or `markesteijn-3`. The frame's mosaic determines which methods can run. |
 | `false_color` | Steps of false color suppression after the demosaic, `0` (off) to `5`; left out at `0`. |
+| `hot_pixels` | `off`, `normal`, or `aggressive`: how hard the hot pixel repair looks. `normal` takes a photosite far out from its own color's neighbors when the other colors round it sit at their background; `aggressive` also lowers the threshold on a frame dense with defects (a long exposure), takes a defect that bleeds slightly into the next photosite, and takes a defect of several photosites of one color. Left out at `normal`. |
 | `highlight_fill` | A learned highlight-fill version name, or `null` when off. |
 
 ## Local adjustments
@@ -536,7 +537,7 @@ denoising, and frame metadata are not preset controls.
 | `curves` | `blue`, `blue_yellow`, `enabled`, `green`, `parametric`, `red`, `red_green`, `rgb` |
 | `curves.parametric` | `darks`, `highlights`, `lights`, `shadows`, `splits` |
 | `detail` | `clarity`, `dehaze`, `enabled`, `output_sharpen`, `output_sharpen_radius`, `output_sharpen_threshold`, `sharpen`, `structure`, `texture` |
-| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `false_color`, `film`, `grading`, `grain`, `highlight_fill`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
+| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `false_color`, `film`, `grading`, `grain`, `highlight_fill`, `hot_pixels`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
 | `effects` | `bloom`, `diffusion`, `halation` |
 | `effects.bloom` | `amount`, `enabled`, `radius`, `threshold` |
 | `effects.diffusion` | `amount`, `enabled`, `radius` |

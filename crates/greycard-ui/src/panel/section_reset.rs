@@ -137,6 +137,7 @@ pub(crate) fn reset_section(
         "demosaic" => {
             edit.demosaic = original.demosaic;
             edit.false_color = original.false_color;
+            edit.hot_pixels = original.hot_pixels;
             edit.highlight_fill = original.highlight_fill.clone();
         }
         "crop" => {
@@ -225,6 +226,7 @@ pub(crate) fn section_at_reset(
         "demosaic" => {
             edit.demosaic == original.demosaic
                 && edit.false_color == original.false_color
+                && edit.hot_pixels == original.hot_pixels
                 && edit.highlight_fill == original.highlight_fill
         }
         "crop" => {

@@ -2590,6 +2590,98 @@ fn a_capture_of_an_empty_view_ends() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Rewriting a file on disk drops its cached capture time without
+/// touching other files, and refreshes the info line if that file is
+/// currently selected.
+#[test]
+fn a_changed_file_has_its_camera_time_asked_again() {
+    use crate::panel::time_shift::{camera_time_kept, forget_changed, seed, show_shot_time};
+    use greycard_library::fixture::Frame;
+    let dir = scratch("changed-times");
+    let folder = dir.join("photos");
+    std::fs::create_dir_all(&folder).unwrap();
+    let a = folder.join("a.tif");
+    let b = folder.join("b.tif");
+    write_frame(
+        &a,
+        &Frame {
+            taken: "2026:04:25 10:00:00",
+            ..R5
+        },
+        0,
+    );
+    write_frame(
+        &b,
+        &Frame {
+            taken: "2026:04:25 11:00:00",
+            ..R5
+        },
+        1,
+    );
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_folder(&folder, &mut |_| {}).unwrap();
+
+    let files = vec![a.clone(), b.clone()];
+    let app = window(2);
+    let (state, _worker) = state_for(&app, files);
+    let mut st = state.borrow_mut();
+    st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+    crate::library::refresh_ids(&mut st);
+    seed(&mut st, 0, "2026-04-25 10:00:00".into());
+    st.current = Some(1);
+    show_shot_time(&mut st, &app);
+    assert_eq!(app.get_shot_time(), "2026-04-25 11:00:00");
+    assert_eq!(app.get_shot_when(), "Apr 25, 11:00");
+
+    // An empty change list leaves cached entries intact.
+    forget_changed(&mut st, &app, &[]);
+    assert_eq!(
+        camera_time_kept(&st, 1).as_deref(),
+        Some("2026-04-25 11:00:00")
+    );
+
+    // Rewrite b.tif with a new capture time and different size so the
+    // indexer sees it changed.
+    write_frame(
+        &b,
+        &Frame {
+            taken: "2026:01:01 09:30:00",
+            model: "EOS R5 Mark II",
+            ..R5
+        },
+        1,
+    );
+    let report = writer.index_folder(&folder, &mut |_| {}).unwrap();
+    assert_eq!(report.changed, 1);
+
+    // When b.tif is selected, forget_changed evicts the old entry and
+    // refreshes the info line from the updated index row.
+    forget_changed(&mut st, &app, &report.changed_files);
+    assert_eq!(app.get_shot_time(), "2026-01-01 09:30:00");
+    assert_eq!(app.get_shot_when(), "Jan 1, 09:30");
+    assert_eq!(
+        camera_time_kept(&st, 0).as_deref(),
+        Some("2026-04-25 10:00:00")
+    );
+
+    // When another file is selected, b.tif's cached entry is dropped
+    // without disturbing the selected file.
+    st.current = Some(0);
+    forget_changed(&mut st, &app, &report.changed_files);
+    assert_eq!(camera_time_kept(&st, 1), None);
+    assert_eq!(
+        camera_time_kept(&st, 0).as_deref(),
+        Some("2026-04-25 10:00:00")
+    );
+
+    st.views.index_reader = None;
+    drop(st);
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// M2: a pass that found one file changed asks for that file's
 /// picture again, and no other under the root.
 #[test]

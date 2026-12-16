@@ -1247,3 +1247,81 @@ fn specialized_kernels_match_generic_fallback_to_the_bit() {
         assert_eq!(differ, 0, "{what}: {differ} samples differ");
     }
 }
+
+fn bits(v: &[f32]) -> Vec<u32> {
+    v.iter().map(|x| x.to_bits()).collect()
+}
+
+/// The local contrast's dispatches cut into bands of one row of
+/// workgroups (a row of pixels for the row passes, a tile's rows for
+/// the others), each its own submission, give the picture of the
+/// dispatches left whole to the bit: through the exact filters,
+/// Clarity's grid, and Structure's own grid.
+#[test]
+fn banded_dispatches_are_the_whole_to_the_bit() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    // Structure's step-16 grid at 3101x800 is 50 rows, four rows of
+    // workgroups, so its passes split too.
+    for (w, h) in [(523usize, 389usize), (2601, 301), (3101, 800)] {
+        let image = scene(w, h);
+        let options = all(0.5, -0.7, 0.9);
+        let run = |rows: u32| {
+            ctx.local_contrast_rows_a_submission(Some(rows));
+            let _ = ctx.take_local_contrast_run();
+            let mut out = image.clone();
+            ctx.local_contrast_image(&mut out, &options, 4.0)
+                .expect("runs");
+            ctx.local_contrast_rows_a_submission(None);
+            (out, ctx.take_local_contrast_run().submits)
+        };
+        let (whole, whole_submits) = run(u32::MAX);
+        let (banded, submits) = run(1);
+        assert!(
+            submits > whole_submits,
+            "{w}x{h}: {submits} against {whole_submits}"
+        );
+        assert_eq!(bits(&banded.data), bits(&whole.data), "{w}x{h}");
+    }
+    assert!(radii(2601, 301).1 >= COARSE_FROM_RADIUS);
+    assert!(structure_radius(3101, 800) >= STRUCTURE_COARSE_FROM_RADIUS);
+}
+
+/// What pacing costs a fast card: a 6000 by 4000 frame, four times in
+/// one context with pacing as shipped (its rates start cold) and four
+/// in a fresh one with every dispatch whole, each run's wall time (with
+/// the read back), submissions, and waits printed. Run on the
+/// card: `cargo test --release -p greycard-gpu --test local_contrast pacing_cost
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn pacing_cost() {
+    let image = scene(6000, 4000);
+    let options = all(0.5, 0.5, 0.5);
+    for (mode, forced) in [("paced", None), ("whole", Some(u32::MAX))] {
+        let Some(ctx) = context() else {
+            return;
+        };
+        ctx.local_contrast_rows_a_submission(forced);
+        let uploaded = ctx.upload(&image).expect("uploads");
+        ctx.device()
+            .poll(greycard_gpu::wgpu::PollType::wait_indefinitely())
+            .expect("the upload lands");
+        let _ = ctx.take_local_contrast_run();
+        for round in 0..4 {
+            let t = std::time::Instant::now();
+            let (out, _) = ctx.local_contrast(&uploaded, &options, 4.0).expect("runs");
+            let _ = ctx.download(&out).expect("reads back");
+            let run = ctx.take_local_contrast_run();
+            println!(
+                "{} {mode} run {round}: {:.0} ms, {} submissions, {} waits, the longest {:.0} ms",
+                ctx.name(),
+                t.elapsed().as_secs_f64() * 1e3,
+                run.submits,
+                run.waits,
+                run.longest.as_secs_f64() * 1e3
+            );
+        }
+    }
+}

@@ -127,11 +127,19 @@ pub const LEVELS: &[Level] = &[
         name: "film",
         holds: |e| !e.film.is_default(),
     },
-    // 2026-12-14: a step or more of false color suppression after the
-    // demosaic. A build at 21 draws the frame without it and would drop
-    // it.
+    // 2026-12-13: the hot pixel repair off or aggressive. A build at 21
+    // runs the normal repair, which is another picture on a frame with
+    // defects, and would drop the choice.
     Level {
         level: 22,
+        name: "hot_pixels",
+        holds: |e| !e.hot_pixels.is_normal(),
+    },
+    // 2026-12-14: a step or more of false color suppression after the
+    // demosaic. A build at 22 draws the frame without it and would drop
+    // it.
+    Level {
+        level: 23,
         name: "false_color",
         holds: |e| e.false_color > 0,
     },
@@ -310,15 +318,15 @@ mod tests {
         assert_eq!(write_floor([&edit]), VERSION);
     }
 
-    /// A step of false color suppression holds level 22; none holds
+    /// A step of false color suppression holds level 23; none holds
     /// nothing.
     #[test]
-    fn false_color_holds_level_22() {
+    fn false_color_holds_level_23() {
         let mut edit = Edit::default();
         assert_eq!(write_floor([&edit]), VERSION);
         edit.false_color = 2;
-        assert_eq!(write_floor([&edit]), 22);
-        assert!((LEVELS[11].holds)(&edit));
+        assert_eq!(write_floor([&edit]), 23);
+        assert!((LEVELS[12].holds)(&edit));
         edit.false_color = 0;
         assert_eq!(write_floor([&edit]), VERSION);
     }

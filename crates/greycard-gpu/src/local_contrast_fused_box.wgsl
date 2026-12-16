@@ -12,6 +12,10 @@ struct Params {
     size: vec2<u32>,
     radius: u32,
     square: u32,
+    // Up to `band` (pace.rs), at its place in the host's struct.
+    skip: array<vec4<u32>, 5>,
+    skip2: vec2<u32>,
+    band: u32,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -76,7 +80,8 @@ fn box_out(o: u32, x0: i32, y0: i32) {
 }
 
 @compute @workgroup_size(256, 1, 1)
-fn box_mean(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+fn box_mean(@builtin(workgroup_id) raw: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let wid = vec3<u32>(raw.x, raw.y + p.band, raw.z);
     let x0 = i32(wid.x * PW);
     let y0 = i32(wid.y * PH);
     let t = lid.x;

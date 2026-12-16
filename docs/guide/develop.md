@@ -739,6 +739,26 @@ and too many can bleed color across small edges. Look at 1:1 to judge
 it. The grid's pictures of frames not open leave it out, except for a
 raw small enough to need no shrinking.
 
+### Hot pixels
+
+The row under False color chooses how hard greycard looks for sensor
+sites stuck bright or dark and replaces them from their neighbors:
+
+- **Normal**, the default, replaces a site far out from its own
+  color's neighbors when the colors round it are not lit, so stars,
+  glints and catchlights stay. A stuck pixel on busy texture may be
+  missed.
+- **Aggressive** is for long exposures and warm sensors, whose
+  defects are many and faint. Where a frame has many sure defects it
+  also takes the weaker ones, a defect whose glow lights the site
+  beside it, and defects a few sites long. On a daylight frame it
+  changes little, but it may take a speck of noise in deep shadow.
+- **Off** leaves every site as shot.
+
+The row is greyed on a raw with no repair to set: a linear DNG, a
+merge, or a sensor layout greycard does not read. The choice is kept
+for when it is carried to another frame.
+
 ### Fujifilm X-Trans
 
 Fujifilm's X-series cameras (other than the GFX) use an X-Trans
@@ -756,8 +776,8 @@ says so; the same goes the other way round.
 
 **Auto radius** in **SHARPEN** measures its radius on an X-Trans raw as
 on any other. Both denoisers and the hot pixel repair work as on any
-raw. The chromatic aberration
-correction runs too, but takes out less of a fringe than on other
+raw, and the **Hot pixels** row offers the same choices. The
+chromatic aberration correction runs too, but takes out less of a fringe than on other
 raws for now, and little of a blue one.
 
 ## The Effects tab
@@ -852,11 +872,9 @@ goes back to Auto on each frame.
 
 ## What happens without a control
 
-Two repairs run on every raw. Neither has a setting:
+One repair runs on every raw and has no setting. (The hot pixel
+repair has one: see [Hot pixels](#hot-pixels).)
 
-- **Hot pixels.** A sensor site stuck bright or dark is replaced from
-  its neighbors. Only a site lit in one color counts, so stars, glints
-  and catchlights stay. A stuck pixel on busy texture may be missed.
 - **Clipped highlights.** Where one or two color channels clipped,
   greycard rebuilds them from the channels that did not. A blown
   highlight then keeps a natural color instead of taking a cast.

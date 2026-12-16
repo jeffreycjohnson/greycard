@@ -771,6 +771,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             let takes = highlight_fill_takes(frame.as_deref());
             st.develop.fill_takes = Some(takes);
             app.set_highlight_fill_takes(takes);
+            // The hot pixel choice stands down where the develop has no
+            // repair to set (a linear file, a merge, another mosaic),
+            // its setting kept.
+            app.set_hot_pixels_takes(
+                frame.as_ref().is_some_and(|f| {
+                    greycard_engine::stages::Facts::raw(f, 0).repairs_hot_pixels()
+                }),
+            );
             st.develop.frame = frame.zip(profile);
             crate::panel::color::learn_monochrome(&mut st, app);
             // The camera the file names, and what the profile

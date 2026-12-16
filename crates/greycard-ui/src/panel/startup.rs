@@ -16,7 +16,7 @@ use crate::panel::browser::{
     grid_filled, open_folder, rebuild_browser, row_of, show_thumb, time_select,
 };
 use crate::panel::color::{preview_white, white_key};
-use crate::panel::cull::{cull_frame, develop_landed, show_filter, standing_in};
+use crate::panel::cull::{cull_frame, develop_landed, show_filter};
 use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, save_edit, show_folds, time_moves};
@@ -3564,7 +3564,9 @@ pub(crate) fn land_pending(st: &mut State, app: &App) -> Landing {
         picture_up(&mut st.develop, landed);
         crate::panel::original::went_up(st, landed);
     }
-    let loupe = st.culling.cull.is_some() || standing_in(st).is_some();
+    // A pick on a share with nothing of its own in hand draws empty,
+    // through the loupe, rather than the develop of the frame before.
+    let loupe = crate::panel::cull::loupe_draws(st);
     if !loupe && let Some(landed) = &pending {
         let (w, h) = (landed.image.width(), landed.image.height());
         st.develop.source_size = (w, h);

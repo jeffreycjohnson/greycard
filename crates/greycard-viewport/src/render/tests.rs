@@ -4935,6 +4935,13 @@ fn the_wide_mean_held_draws_what_the_mean_worked_out_draws() {
     let white = [[1.08, 0.02, 0.0], [0.0, 1.0, 0.0], [0.0, 0.03, 0.9]];
     let whole = ((0.0, 0.0), (w as f32, h as f32));
     let crop = ((13.0, 7.0), (120.0, 80.0));
+    // One renderer of each kind, put to every case: building one
+    // compiles the shader, seconds on a software GPU. Each upload lets
+    // go of the mean held, so every case draws its own.
+    let mut held = settled(Renderer::new(&device, &queue));
+    let mut never = wide_mean_variant(&device, &queue, true);
+    let mut unread = wide_mean_variant(&device, &queue, false);
+    let most_side = held.most_side;
     for (name, edit) in [
         ("black and white", &bw),
         ("a hue slider", &shifted),
@@ -4965,23 +4972,25 @@ fn the_wide_mean_held_draws_what_the_mean_worked_out_draws() {
                 v.matrix = [[-1.0, 0.0], [0.0, 1.0]];
             }
             let shoot = |renderer: &mut Renderer| {
-                if reduced > 1 {
-                    renderer.most_side = (w as u32).div_ceil(reduced);
-                }
+                renderer.most_side = if reduced > 1 {
+                    (w as u32).div_ceil(reduced)
+                } else {
+                    most_side
+                };
                 renderer.upload(&halves);
                 assert_eq!(renderer.reduced_by(), reduced, "{draw}");
                 wide_shot(renderer, &v)
             };
-            let mut held = settled(Renderer::new(&device, &queue));
+            let drawn = held.wide_mean.draws;
             let shown = shoot(&mut held);
-            assert_eq!(held.wide_mean.draws, 1, "{name}, {draw}");
-            let worked = shoot(&mut wide_mean_variant(&device, &queue, true));
+            assert_eq!(held.wide_mean.draws, drawn + 1, "{name}, {draw}");
+            let worked = shoot(&mut never);
             variants::assert_the_same_picture(
                 &shown,
                 &worked,
                 &format!("{name}, {draw}: the mean held against the mean worked out"),
             );
-            let nothing = shoot(&mut wide_mean_variant(&device, &queue, false));
+            let nothing = shoot(&mut unread);
             assert!(nothing != worked, "{name}, {draw}: the texture is not read");
         }
     }
@@ -5480,6 +5489,93 @@ fn the_shaders_hue_and_stretch_hold_at_their_ends() {
             (g[1] - stretch).abs() <= 1e-4 * stretch,
             "stretch of ({a}, {b}): {} against {stretch}",
             g[1]
+        );
+    }
+}
+
+/// The camera profile's curve in the shader takes a NaN to black, as
+/// `ProfileTone::apply` and `ToneCurve::at` do on the CPU. The NaN is
+/// made where #640 found it, in the matrix into ProPhoto: a scene
+/// pixel past f32's range on both sides, `inf - inf` in each row. The
+/// range is passed by a scale read at run time: a NaN the probe made
+/// in a branch of its own did not reach the matrix on the card. On an
+/// RX 7800 XT under Vulkan the clip compared the NaN over zero, and it
+/// came out white.
+#[test]
+fn the_profile_curve_takes_a_nan_to_black_on_the_gpu() {
+    use greycard_core::tone_curve::ToneCurve;
+    use greycard_render::profile_tone::ProfileTone;
+    let Some((device, queue)) = device("the profile curve's NaN check") else {
+        return;
+    };
+    let wgsl = include_str!("../viewport.wgsl");
+    let curve = std::sync::Arc::new(ToneCurve::new(&[[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]]).unwrap());
+    let tone = ProfileTone::new(curve.clone(), None);
+    let (to, from) = ProfileTone::matrices();
+    let row = |r: &[f32; 3]| format!("vec4<f32>({:e}, {:e}, {:e}, 0.0), ", r[0], r[1], r[2]);
+    let rows: String = to.iter().chain(from.iter()).map(row).collect();
+    let table: String = curve.table().iter().map(|v| format!("{v:e}, ")).collect();
+    // A scene pixel and the scale it is taken by, each; the curve is
+    // read at its red and green summed. The first is infinite with
+    // both signs, and NaN in every channel into ProPhoto and in the
+    // sum; the second is infinite.
+    let cases: [([f32; 3], f32); 5] = [
+        ([3e38, -3e38, 3e38], 4.0),
+        ([3e38, 3e38, 3e38], 4.0),
+        ([0.18, 0.18, 0.18], 1.0),
+        ([0.4, 0.1, 0.02], 1.0),
+        ([3.0, 0.5, 0.0], 1.0),
+    ];
+    let scene = |(c, k): &([f32; 3], f32)| c.map(|v| v * k);
+    let nan = scene(&cases[0]);
+    for r in to {
+        let terms = [r[0] * nan[0], r[1] * nan[1], r[2] * nan[2]];
+        assert!(
+            terms.contains(&f32::INFINITY) && terms.contains(&f32::NEG_INFINITY),
+            "the first case is NaN into ProPhoto in any order: {terms:?}"
+        );
+    }
+    let inputs: String = cases
+        .iter()
+        .map(|(c, _)| format!("vec3<f32>({:e}, {:e}, {:e}), ", c[0], c[1], c[2]))
+        .collect();
+    let scales: String = cases.iter().map(|(_, k)| format!("{k:e}, ")).collect();
+    let source = format!(
+        "struct ProbeParams {{\n    pro_in0: vec4<f32>,\n    pro_in1: vec4<f32>,\n    \
+         pro_in2: vec4<f32>,\n    pro_out0: vec4<f32>,\n    pro_out1: vec4<f32>,\n    \
+         pro_out2: vec4<f32>,\n    profile: vec4<f32>,\n}}\n\
+         const p = ProbeParams({rows}vec4<f32>({gain:e}, 0.0, 0.0, 0.0));\n\
+         var<private> profile_curve: array<f32, {len}> = array<f32, {len}>({table});\n\
+         {}{}\
+         fn probe(i: u32) -> vec4<f32> {{\n    \
+         var cases = array<vec3<f32>, {n}>({inputs});\n    \
+         var scales = array<f32, {n}>({scales});\n    \
+         let s = cases[min(i, {last}u)] * scales[min(i, {last}u)];\n    \
+         return vec4<f32>(tone_profile(s), profile_curve_at(s.x + s.y));\n}}\n",
+        wgsl_fn(wgsl, "profile_curve_at"),
+        wgsl_fn(wgsl, "tone_profile"),
+        gain = tone.gain(),
+        len = curve.table().len(),
+        n = cases.len(),
+        last = cases.len() - 1,
+    );
+    let got = wgsl_probe(&device, &queue, &source, cases.len() as u32);
+    for (case, g) in cases.iter().zip(&got) {
+        let s = scene(case);
+        let want = tone.apply(s);
+        let at = curve.at(s[0] + s[1]);
+        for k in 0..3 {
+            assert!(
+                (g[k] - want[k]).abs() <= 1e-5,
+                "profile curve of {s:?}: {:?} against {want:?}",
+                &g[..3]
+            );
+        }
+        assert!(
+            (g[3] - at).abs() <= 1e-5,
+            "the curve at {}: {} against {at}",
+            s[0] + s[1],
+            g[3]
         );
     }
 }
@@ -7211,6 +7307,18 @@ fn both_sides_with(
     edit: &greycard_edit::Edit,
     planes: Option<&Arc<greycard_render::detail::DetailPlanes>>,
 ) -> (Vec<u8>, Vec<u8>) {
+    both_sides_on(&mut Renderer::new(device, queue), image, edit, planes)
+}
+
+/// [`both_sides_with`] on a renderer the caller keeps, for a test of
+/// many edits: building one compiles the shader, seconds on a software
+/// GPU.
+fn both_sides_on(
+    renderer: &mut Renderer,
+    image: &WorkingImage,
+    edit: &greycard_edit::Edit,
+    planes: Option<&Arc<greycard_render::detail::DetailPlanes>>,
+) -> (Vec<u8>, Vec<u8>) {
     let (w, h) = (image.width, image.height);
     let shift = greycard_render::testing::white_shift();
     let locals: Vec<Local> = edit
@@ -7218,7 +7326,6 @@ fn both_sides_with(
         .iter()
         .map(|a| Local::of(a, vec![None; a.mask.components.len()], Some(&shift)))
         .collect();
-    let mut renderer = Renderer::new(device, queue);
     renderer.upload(&Halves::from_image(image, None));
     renderer.set_detail(planes);
     let bands = planes.map(|p| p.to_image());
@@ -7619,13 +7726,13 @@ fn a_masks_sharpen_on_both_sides() {
         .expect("planes")
         .with_sharpen(delta),
     );
-    let (bare, _) = both_sides_with(
-        &device,
-        &queue,
-        &image,
-        &greycard_edit::Edit::default(),
-        None,
-    );
+    let mut renderer = Renderer::new(&device, &queue);
+    let mut sides =
+        |edit: &greycard_edit::Edit,
+         planes: Option<&Arc<greycard_render::detail::DetailPlanes>>| {
+            both_sides_on(&mut renderer, &image, edit, planes)
+        };
+    let (bare, _) = sides(&greycard_edit::Edit::default(), None);
     for (planes, texture) in [(&alone, 0.0), (&with_bands, -0.7)] {
         for amount in [-1.0, 1.0, -0.4] {
             let look = Look {
@@ -7638,7 +7745,7 @@ fn a_masks_sharpen_on_both_sides() {
             };
             let mut edit = greycard_edit::Edit::default();
             edit.adjustments.push(everywhere(look));
-            let (cpu, gpu) = both_sides_with(&device, &queue, &image, &edit, Some(planes));
+            let (cpu, gpu) = sides(&edit, Some(planes));
             assert!(cpu != bare, "the Sharpen at {amount} did nothing");
             let worst = cpu.iter().zip(&gpu).map(|(a, b)| a.abs_diff(*b)).max();
             assert!(
@@ -7646,8 +7753,8 @@ fn a_masks_sharpen_on_both_sides() {
                 "{amount} with Texture {texture}: {worst:?}"
             );
             edit.adjustments[0].look.detail.enabled = false;
-            let (off, off_gpu) = both_sides_with(&device, &queue, &image, &edit, Some(planes));
-            let (none, none_gpu) = both_sides_with(&device, &queue, &image, &edit, None);
+            let (off, off_gpu) = sides(&edit, Some(planes));
+            let (none, none_gpu) = sides(&edit, None);
             assert_eq!(off, none);
             assert_eq!(off_gpu, none_gpu);
         }
@@ -7664,8 +7771,8 @@ fn a_masks_sharpen_on_both_sides() {
             },
             ..Default::default()
         }));
-        let (cpu, gpu) = both_sides_with(&device, &queue, &image, &edit, Some(&unsharpened));
-        let (none, none_gpu) = both_sides_with(&device, &queue, &image, &edit, None);
+        let (cpu, gpu) = sides(&edit, Some(&unsharpened));
+        let (none, none_gpu) = sides(&edit, None);
         if amount < 0.0 {
             assert_eq!(cpu, none);
             assert_eq!(gpu, none_gpu);
@@ -8728,6 +8835,7 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         demosaic: _,
         // The develop's, before the finish.
         false_color: _,
+        hot_pixels: _,
         // The develop's, before the finish.
         highlight_fill: _,
         camera,

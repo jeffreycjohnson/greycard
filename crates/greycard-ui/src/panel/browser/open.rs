@@ -487,6 +487,10 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
         st.develop.edit = edit;
         st.views.panel_stand_in = Some(path.clone());
         show_history(st, app);
+        // The frame's own picture stands in from now, not when its
+        // sidecar lands: on a slow share that read is long, and the
+        // frame before's picture would stay up under this one's name.
+        crate::panel::cull::start_placeholder(st, app, i);
     }
     app.set_selected(row);
     show_file_name(st, app, Some(&path));
@@ -566,6 +570,7 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     // fill or without by its own kind.
     st.develop.fill_takes = None;
     app.set_highlight_fill_takes(true);
+    app.set_hot_pixels_takes(true);
     let offline = !crate::rows::is_loaded(st, i);
     // The session's first open, whichever way it goes, is the one
     // the command line's mask, patch and zoom are for. A first file
@@ -692,6 +697,8 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     // cells were made has nothing to open, and the list follows.
     let Some(line) = st.line(i) else {
         tracing::warn!("{}: no such version to open", file_name(&file));
+        // Nor any wait for it: a pick's would stand over the view.
+        drop_placeholder(st, app);
         return;
     };
     let mut edit = queued.unwrap_or_else(|| line.current().clone());
@@ -796,8 +803,11 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     st.develop.neighbors_sent = Some(NeighborsSent::of(st, i, st.develop.generation));
     // The frame's own camera JPEG, to stand in for that
     // develop: after the job, so the decode that matters
-    // most is under way first.
-    start_placeholder(st, app, i);
+    // most is under way first. A pick's picture already up from
+    // while its sidecar was read stays, and the view on it.
+    if !crate::panel::cull::keep_wait(st, i, st.develop.generation) {
+        start_placeholder(st, app, i);
+    }
     // Its neighbors' pictures come as the strip or the grid follows it
     // there and says what it shows.
     show_set(st, app);

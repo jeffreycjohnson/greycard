@@ -9,8 +9,8 @@
 use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     BOOL, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
@@ -41,7 +41,8 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use super::{
-    ANSWER_WAIT, Address, Claim, Claimed, Instance, Launch, READ_WAIT, Served, hand, serve_one,
+    ANSWER_WAIT, Ack, Address, Claim, Claimed, Instance, Launch, READ_WAIT, Served, Take,
+    accepting, hand, serve_one,
 };
 
 pub(super) fn user(key: &str) -> Option<Address> {
@@ -238,7 +239,7 @@ fn make_pipe(address: &Address, first: bool) -> io::Result<OwnedHandle> {
 /// An overlapped pipe handle read and written with an end to every
 /// wait: an operation still out at the deadline is canceled and is a
 /// timeout.
-struct Io {
+pub(super) struct Io {
     handle: OwnedHandle,
     event: OwnedHandle,
     deadline: Instant,
@@ -384,12 +385,11 @@ pub(super) fn claim(address: &Address, launch: &Launch) -> Claimed {
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => match make_pipe(address, true) {
                 Ok(pipe) => {
+                    let left = Arc::<AtomicBool>::default();
                     return done(Claim::Instance(Instance {
-                        pipe,
+                        launches: listen(pipe, address.clone(), left.clone()),
                         address: address.clone(),
-                        removal: Served {
-                            left: Arc::default(),
-                        },
+                        removal: Served { left },
                     }));
                 }
                 // Another launch made it first: connect to it.
@@ -480,23 +480,38 @@ fn connect(io: &Io, left: &AtomicBool) -> Connected {
     }
 }
 
+/// A launch as accepted.
+pub(super) type Stream = Io;
+
+/// Accept on a thread of its own from now on (`accept`), each launch
+/// sent on with the moment it connected.
+fn listen(
+    first: OwnedHandle,
+    address: Address,
+    left: Arc<AtomicBool>,
+) -> mpsc::Receiver<(Stream, Instant)> {
+    let (send, launches) = mpsc::channel();
+    accepting(move || accept(first, &address, &left, &send));
+    launches
+}
+
 /// Each instance waits for a launch; once one connects the next is
 /// made before this one is read, so there is always one to connect to
 /// and the name is never free for another to take. A launch gone
 /// before it was listened to (ERROR_NO_DATA) leaves its instance
 /// unusable: a fresh one takes its place, made before it closes.
-pub(super) fn serve(
+fn accept(
     first: OwnedHandle,
     address: &Address,
     left: &AtomicBool,
-    take: impl Fn(Launch) -> bool,
+    send: &mpsc::Sender<(Stream, Instant)>,
 ) {
     let mut current = Some(first);
     while let Some(pipe) = current.take() {
         if left.load(Ordering::SeqCst) {
             return;
         }
-        let mut io = match Io::new(pipe, READ_WAIT) {
+        let io = match Io::new(pipe, READ_WAIT) {
             Ok(io) => io,
             Err(e) => {
                 tracing::warn!("the instance pipe cannot wait: {e}; no launch is heard");
@@ -521,6 +536,7 @@ pub(super) fn serve(
                 continue;
             }
         }
+        let since = Instant::now();
         current = match make_pipe(address, false) {
             Ok(next) => Some(next),
             Err(e) => {
@@ -528,16 +544,31 @@ pub(super) fn serve(
                 None
             }
         };
-        io.deadline = Instant::now() + READ_WAIT;
-        // An answer read before the handle closes: wait for the launch
-        // to hang up, as it does once it has read it, and no longer
-        // than a read's time for one that never does. Unanswered, it
-        // is let go at once.
-        if serve_one(&mut io, left, &take) {
-            io.deadline = Instant::now() + READ_WAIT;
-            let mut rest = [0u8; 64];
-            while matches!(io.read(&mut rest), Ok(n) if n > 0) {}
+        if send.send((io, since)).is_err() {
+            return;
         }
+    }
+}
+
+/// One launch served, on a thread of its own, its wait from `since`.
+pub(super) fn serve_launch(
+    mut io: Stream,
+    since: Instant,
+    left: &Arc<AtomicBool>,
+    take: &Take<impl Fn(Launch, Ack) -> bool>,
+) {
+    io.deadline = Instant::now() + READ_WAIT;
+    // The window's wait spent the read's deadline: the answer has one
+    // of its own.
+    let rearm = |io: &mut Io| io.deadline = Instant::now() + READ_WAIT;
+    // An answer read before the handle closes: wait for the launch to
+    // hang up, as it does once it has read it, and no longer than a
+    // read's time for one that never does. Unanswered, it is let go at
+    // once.
+    if serve_one(&mut io, since, left, take, rearm) {
+        io.deadline = Instant::now() + READ_WAIT;
+        let mut rest = [0u8; 64];
+        while matches!(io.read(&mut rest), Ok(n) if n > 0) {}
     }
 }
 

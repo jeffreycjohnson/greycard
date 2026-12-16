@@ -918,6 +918,9 @@ pub struct ImportChoices {
     pub backup: String,
     /// The develop preset by name, empty for none.
     pub preset: String,
+    /// Which files it takes, by `import::Kinds`'s key: "All" or
+    /// "Raws".
+    pub kinds: String,
 }
 
 impl Default for ImportChoices {
@@ -928,6 +931,7 @@ impl Default for ImportChoices {
             name: "{name}".into(),
             backup: String::new(),
             preset: String::new(),
+            kinds: crate::import::Kinds::ALL.into(),
         }
     }
 }
@@ -1670,6 +1674,7 @@ mod tests {
                 name: "{date}-{seq}".into(),
                 backup: "/mnt/backup".into(),
                 preset: "Faded film".into(),
+                kinds: "Raws".into(),
             },
             filter: crate::filter::Saved {
                 stars: 3,

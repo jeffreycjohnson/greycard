@@ -198,6 +198,11 @@ impl Uniforms {
         (slot * SLOT) as u32
     }
 
+    /// Whether every slot is written.
+    pub(crate) fn is_full(&self) -> bool {
+        self.next.get() >= self.capacity
+    }
+
     /// Write from the first slot again, for a run that waits for each
     /// submission before it writes the next's.
     pub(crate) fn rewind(&self) {

@@ -41,6 +41,9 @@ struct Params {
     // taps in `taps`.
     parts: array<vec4<u32>, 3>,
     offsets: array<vec4<u32>, 3>,
+    // A band of the dispatch's rows (pace.rs): its first invocation
+    // row.
+    band: vec4<u32>,
 }
 
 // A full-size coordinate's two grid indices and the weight of the
@@ -62,6 +65,11 @@ struct Tap {
 // The apply's outputs: the viewport's half floats, or full floats.
 @group(0) @binding(5) var out_half: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var out_full: texture_storage_2d_array<r32float, write>;
+
+// An invocation of a band where it sits in the whole dispatch.
+fn banded(gid: vec3<u32>) -> vec3<u32> {
+    return vec3<u32>(gid.x, gid.y + p.band.x, gid.z);
+}
 
 fn pixel(at: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(
@@ -164,7 +172,8 @@ fn bloom_light(spread: vec3<f32>) -> vec3<f32> {
 // ---- The block sums of one part: one invocation a block.
 
 @compute @workgroup_size(16, 16, 1)
-fn block_sums(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn block_sums(@builtin(global_invocation_id) at: vec3<u32>) {
+    let gid = banded(at);
     if gid.x >= p.grid.x || gid.y >= p.grid.y {
         return;
     }
@@ -237,7 +246,8 @@ fn spread_at(at: vec2<u32>) -> vec3<f32> {
 
 // Into the viewport's texture, the alpha zero: no mask to paint.
 @compute @workgroup_size(16, 16, 1)
-fn apply_half(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn apply_half(@builtin(global_invocation_id) at: vec3<u32>) {
+    let gid = banded(at);
     if gid.x >= p.size.x || gid.y >= p.size.y {
         return;
     }
@@ -246,7 +256,8 @@ fn apply_half(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // Into full floats for the sharpen or a read back.
 @compute @workgroup_size(16, 16, 1)
-fn apply_full(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn apply_full(@builtin(global_invocation_id) at: vec3<u32>) {
+    let gid = banded(at);
     if gid.x >= p.size.x || gid.y >= p.size.y {
         return;
     }

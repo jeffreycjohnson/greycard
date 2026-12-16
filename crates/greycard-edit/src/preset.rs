@@ -248,6 +248,7 @@ impl Section {
             Section::Demosaic => {
                 onto.demosaic = from.demosaic;
                 onto.false_color = from.false_color;
+                onto.hot_pixels = from.hot_pixels;
                 onto.highlight_fill = from.highlight_fill.clone();
             }
             // A DCP lands with its look table (`Camera::take`).
@@ -318,6 +319,7 @@ impl Section {
             Section::Demosaic => {
                 a.demosaic == b.demosaic
                     && a.false_color == b.false_color
+                    && a.hot_pixels == b.hot_pixels
                     && a.highlight_fill == b.highlight_fill
             }
             // As `copy` would lay it (`Camera::take`).

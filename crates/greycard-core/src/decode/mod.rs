@@ -309,6 +309,13 @@ fn read_onto(r: &mut dyn std::io::Read, buf: &mut Vec<u8>, beat: &dyn Fn()) -> s
     }
 }
 
+/// [`probe_path`] from the pieces of the file its metadata is in, the
+/// same answer for a few hundred KB of a raw, and the bytes read; see
+/// `rawler_backend::probe_pieces_counted`.
+pub fn probe_pieces_counted(path: impl AsRef<Path>) -> Result<(Probe, u64)> {
+    rawler_backend::probe_pieces_counted(path.as_ref())
+}
+
 /// What the library's index reads of a raw, its probe, its kind of
 /// mosaic, and its maker's style, from the pieces of the file they are
 /// in; see `rawler_backend::index_read_path`.

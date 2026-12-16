@@ -398,16 +398,35 @@ fn donor_note(plan: &Plan, chosen: &[bool]) -> String {
     }
 }
 
-/// The Fit button's words, and the line under it: the groups checked
-/// are counted, the ones read only for a borrow are said, and when
-/// none is checked the reason it is off. `donors` is how many groups
-/// not checked are developed anyway because a checked one borrows from
-/// them.
-pub(crate) fn fit_label(checked: usize, have_groups: bool, donors: usize) -> (String, String) {
-    match (checked, have_groups) {
-        (0, true) => (tr!("Fit"), tr!("No group is checked.")),
-        (0, false) => (tr!("Fit"), String::new()),
-        (n, _) => {
+/// How many checked groups the run plans to fit or borrow for, by the
+/// plan the run itself follows: one it fits or borrows for. A checked
+/// group the plan skips (under [`fit::MIN_FRAMES`] with nothing to
+/// borrow, all from one folder, or a table left alone) is not counted;
+/// its line says why.
+fn fitting(plans: &[Plan], chosen: &[bool]) -> usize {
+    plans
+        .iter()
+        .zip(chosen)
+        .filter(|(p, c)| **c && matches!(p, Plan::Fit { .. } | Plan::Borrow { .. }))
+        .count()
+}
+
+/// The Fit button's words, and the line under it: the groups that will
+/// be fitted are counted ([`fitting`]), the ones read only for a borrow
+/// are said, and when none is checked the reason it is off. When groups
+/// are checked and none of them will be fitted, the button is off as at
+/// none, and the group lines say why. `donors` is how many groups not
+/// checked are developed anyway because a checked one borrows from them.
+pub(crate) fn fit_label(
+    checked: usize,
+    fitted: usize,
+    have_groups: bool,
+    donors: usize,
+) -> (String, String) {
+    match (fitted, checked, have_groups) {
+        (0, 0, true) => (tr!("Fit"), tr!("No group is checked.")),
+        (0, _, _) => (tr!("Fit"), String::new()),
+        (n, _, _) => {
             let note = if donors > 0 {
                 tr!("Also reads {n} unchecked group to borrow from."
                     | "Also reads {n} unchecked groups to borrow from." % donors)
@@ -510,12 +529,12 @@ fn show(st: &State, app: &App) {
                 })
                 .collect();
             app.set_match_groups(ModelRc::new(VecModel::from(rows)));
-            // Any checked group: one that will be skipped is still
-            // reported, and a run is how the user finds out which
-            // frames register.
-            let n = chosen.iter().filter(|c| **c).count();
+            // Only the checked groups the plan fits or borrows for: one
+            // it skips is said on its line, not promised on the button.
+            let checked = chosen.iter().filter(|c| **c).count();
+            let n = fitting(&plans, &chosen);
             let donors = plans.iter().filter(|p| matches!(p, Plan::Donor)).count();
-            let (label, note) = fit_label(n, !groups.is_empty(), donors);
+            let (label, note) = fit_label(checked, n, !groups.is_empty(), donors);
             app.set_match_fit_label(label.into());
             app.set_match_fit_note(if sheet.done {
                 done_note().into()
@@ -1540,16 +1559,69 @@ mod tests {
 
     #[test]
     fn the_button_counts_the_groups_checked_and_says_why_it_is_off() {
-        assert_eq!(fit_label(3, true, 0).0, "Fit 3 groups");
-        assert_eq!(fit_label(3, true, 0).1, "");
-        let (label, note) = fit_label(2, true, 1);
+        assert_eq!(fit_label(3, 3, true, 0).0, "Fit 3 groups");
+        assert_eq!(fit_label(3, 3, true, 0).1, "");
+        let (label, note) = fit_label(2, 2, true, 1);
         assert_eq!(label, "Fit 2 groups");
         assert!(note.starts_with("Also reads 1 unchecked group"), "{note}");
-        assert_eq!(fit_label(1, true, 0).0, "Fit 1 group");
-        let (label, note) = fit_label(0, true, 0);
+        assert_eq!(fit_label(1, 1, true, 0).0, "Fit 1 group");
+        // Checked groups the run skips are not counted.
+        assert_eq!(fit_label(3, 1, true, 0).0, "Fit 1 group");
+        let (label, note) = fit_label(0, 0, true, 0);
         assert_eq!(label, "Fit");
         assert!(note.contains("No group is checked"), "{note}");
-        assert_eq!(fit_label(0, false, 0), ("Fit".to_string(), String::new()));
+        assert_eq!(
+            fit_label(0, 0, false, 0),
+            ("Fit".to_string(), String::new())
+        );
+        // Checked, none to fit: off, and not "none checked".
+        assert_eq!(fit_label(2, 0, true, 0), ("Fit".to_string(), String::new()));
+    }
+
+    /// A checked group under the frames a fit needs, with no body of
+    /// its style to borrow from, is skipped by the run, so the button
+    /// does not count it; with only such groups checked it is off.
+    #[test]
+    fn the_button_counts_only_the_groups_the_run_fits() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let small = |camera: &str, style: &str| {
+            let mut g = group(camera, &["a", "b"], MIN_FRAMES - 1, MIN_FRAMES - 1);
+            g.style = style.into();
+            g
+        };
+        let sheet = |groups: Vec<Group>| Sheet {
+            survey: Some(Survey {
+                groups,
+                unread: 0,
+                no_style: 0,
+            }),
+            curve: greycard_edit::DisplayCurve::Channels,
+            ..Default::default()
+        };
+        // One that fits, two too small with nobody of their style to
+        // borrow from.
+        state.borrow_mut().camera_match = sheet(vec![
+            group("Canon EOS R6m2", &["a", "b"], 30, 30),
+            small("Canon EOS R5m2", "Canon Standard"),
+            small("Canon EOS R8", "Canon Neutral"),
+        ]);
+        show(&state.borrow(), &app);
+        assert!(app.get_match_groups().iter().all(|g| g.checked));
+        assert_eq!(app.get_match_fit_label(), "Fit 1 group");
+        assert!(app.get_match_can_fit());
+        // Only the small ones: nothing to fit, so off as at none.
+        state.borrow_mut().camera_match = sheet(vec![
+            small("Canon EOS R5m2", "Canon Standard"),
+            small("Canon EOS R8", "Canon Neutral"),
+        ]);
+        show(&state.borrow(), &app);
+        assert!(app.get_match_groups().iter().all(|g| g.checked));
+        assert_eq!(app.get_match_fit_label(), "Fit");
+        assert!(!app.get_match_can_fit());
+        assert_eq!(app.get_match_fit_note(), "");
+        let rows: Vec<_> = app.get_match_groups().iter().collect();
+        assert!(rows[0].text.contains("skipped"), "{}", rows[0].text);
     }
 
     #[test]

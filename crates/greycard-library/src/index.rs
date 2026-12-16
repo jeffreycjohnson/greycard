@@ -12535,6 +12535,7 @@ pub(crate) mod tests {
     #[test]
     fn a_row_sums_up_a_turned_frame_as_the_editor_reads_it() {
         use greycard_edit::Edit;
+        let _held = lens_name_held();
         let mut s = Sidecar::default();
         let mut e = Edit::default();
         e.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.2, 0.3, 0.4]));
@@ -13186,6 +13187,7 @@ pub(crate) mod tests {
     /// engine's does, and for no other raw; its versions' keys too.
     #[test]
     fn a_cr3_rows_key_takes_the_headroom_in() {
+        let _held = lens_name_held();
         let mut sidecar = greycard_edit::Sidecar::default();
         {
             let mut e = sidecar.current().clone();
@@ -13211,6 +13213,7 @@ pub(crate) mod tests {
     /// the engine's does, and for a CR3 or a RAF not.
     #[test]
     fn a_dng_rows_key_takes_the_dng_decode_in() {
+        let _held = lens_name_held();
         let mut sidecar = greycard_edit::Sidecar::default();
         {
             let mut e = sidecar.current().clone();
@@ -14133,6 +14136,7 @@ pub(crate) mod tests {
     /// the `.gcd` but the time it was written.
     #[test]
     fn a_take_over_a_share_writes_what_a_local_take_does() {
+        let _held = lens_name_held();
         let near = scratch("lightroom-near");
         let far = scratch("lightroom-far");
         let shoot = lightroom_shoot(&near, 6);

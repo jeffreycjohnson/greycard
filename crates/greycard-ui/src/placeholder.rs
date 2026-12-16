@@ -60,6 +60,11 @@ pub struct Wait {
     /// screen stays until the next picture is in hand, which is the
     /// rule the developed picture has always followed.
     pub showing: Option<usize>,
+    /// The frame's local preview is asked and not answered yet: on a
+    /// network mount the picture before stays meanwhile, and the view
+    /// goes empty only once that ask comes back with nothing
+    /// (`cull::waits_bare`).
+    pub local: bool,
 }
 
 impl Wait {
@@ -71,6 +76,7 @@ impl Wait {
             generation,
             stage: Stage::Asked,
             showing,
+            local: false,
         }
     }
 
@@ -84,6 +90,7 @@ impl Wait {
             generation,
             stage: Stage::Ready,
             showing: Some(cell),
+            local: false,
         }
     }
 
@@ -96,6 +103,7 @@ impl Wait {
             generation,
             stage: Stage::Shown,
             showing: Some(cell),
+            local: false,
         }
     }
 

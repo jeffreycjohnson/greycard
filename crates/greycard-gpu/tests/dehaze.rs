@@ -836,3 +836,85 @@ fn the_gpu_dehaze_is_the_reference_over_random_settings() {
         drift.0, drift.1
     );
 }
+
+fn bits(v: &[f32]) -> Vec<u32> {
+    v.iter().map(|x| x.to_bits()).collect()
+}
+
+/// The dehaze's dispatches cut into bands of one row of workgroups,
+/// each its own submission, give the picture and the stats of the
+/// dispatches left whole to the bit: at factor one and at two, the
+/// block sums over more than one row of workgroups.
+#[test]
+fn banded_dispatches_are_the_whole_to_the_bit() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    for (w, h) in [(256, 160), (1601, 801)] {
+        let image = hazy(w, h, [0.95, 0.85, 0.70], 3);
+        let options = DehazeOptions { amount: 0.7 };
+        let run = |rows: u32| {
+            ctx.dehaze_rows_a_submission(Some(rows));
+            let _ = ctx.take_dehaze_run();
+            let mut out = image.clone();
+            let stats = ctx.dehaze_image(&mut out, &options).expect("runs");
+            ctx.dehaze_rows_a_submission(None);
+            (out, format!("{stats:?}"), ctx.take_dehaze_run().submits)
+        };
+        let (whole, whole_stats, whole_submits) = run(u32::MAX);
+        let (banded, stats, submits) = run(1);
+        assert!(
+            submits > whole_submits,
+            "{w}x{h}: {submits} against {whole_submits}"
+        );
+        assert_eq!(stats, whole_stats, "{w}x{h}: the stats");
+        assert_eq!(
+            bits(&banded.data),
+            bits(&whole.data),
+            "{w}x{h}: the picture"
+        );
+    }
+}
+
+/// What pacing costs a fast card: a 6000 by 4000 frame, four times in
+/// one context with pacing as shipped (its rates start cold) and four
+/// in a fresh one with every dispatch whole, each run's wall time (with
+/// the read back), submissions, and waits printed. The fit between the halves is the CPU's in both. Run on the
+/// card: `cargo test --release -p greycard-gpu --test dehaze pacing_cost
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn pacing_cost() {
+    let image = hazy(6000, 4000, [0.95, 0.85, 0.70], 9);
+    let options = DehazeOptions { amount: 0.7 };
+    for (mode, forced) in [("paced", None), ("whole", Some(u32::MAX))] {
+        let Some(ctx) = context() else {
+            return;
+        };
+        ctx.dehaze_rows_a_submission(forced);
+        let uploaded = ctx.upload(&image).expect("uploads");
+        ctx.device()
+            .poll(greycard_gpu::wgpu::PollType::wait_indefinitely())
+            .expect("the upload lands");
+        let _ = ctx.take_dehaze_run();
+        for round in 0..4 {
+            let t = std::time::Instant::now();
+            let model = ctx
+                .dehaze_reduced(&uploaded)
+                .expect("sums")
+                .model(&options)
+                .expect("a model");
+            let (out, _) = ctx.dehaze(&uploaded, &model).expect("runs");
+            let _ = ctx.download(&out).expect("reads back");
+            let run = ctx.take_dehaze_run();
+            println!(
+                "{} {mode} run {round}: {:.0} ms, {} submissions, {} waits, the longest {:.0} ms",
+                ctx.name(),
+                t.elapsed().as_secs_f64() * 1e3,
+                run.submits,
+                run.waits,
+                run.longest.as_secs_f64() * 1e3
+            );
+        }
+    }
+}

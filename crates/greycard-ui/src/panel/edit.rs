@@ -1066,6 +1066,8 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.sharpen.threshold = app.get_sharpen_threshold();
     edit.demosaic = read_demosaic(app);
     edit.false_color = read_false_color(app.get_false_color(), base.false_color);
+    edit.hot_pixels =
+        greycard_edit::HotPixels::from_name(app.get_hot_pixels().as_str()).unwrap_or_default();
     edit.highlight_fill = read_highlight_fill(app, base);
     // Global, as the black and white is: the curve under every look.
     edit.display_curve = greycard_edit::DisplayCurve::from_name(app.get_display_curve().as_str())
@@ -1417,6 +1419,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_false_color(f32::from(
         edit.false_color.min(greycard_edit::FALSE_COLOR_STEPS),
     ));
+    app.set_hot_pixels(edit.hot_pixels.name().into());
     app.set_highlight_fill(edit.highlight_fill.is_some());
     app.set_display_curve(edit.display_curve.name().into());
     // The list and its warning follow the choice, so an undo or a

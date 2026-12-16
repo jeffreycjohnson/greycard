@@ -85,7 +85,7 @@ use self::{
 };
 pub(crate) use self::{
     checks::{answer_of, answers, answers_of},
-    kept_up::{ask_owed, background_done, folders_passed, placed},
+    kept_up::{ask_owed, background_done, changed_among, folders_passed, placed},
     pane::{
         add_and_open, edit_roots, one_root_named, recount, root_name, said, show, taken_from_file,
     },

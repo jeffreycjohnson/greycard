@@ -240,9 +240,9 @@ fn a_socket_nobody_listens_on_is_removed_and_bound() {
     assert_eq!(mode & 0o777, 0o600);
     // A launch now reaches it.
     let (tx, rx) = mpsc::channel();
-    let mut served = instance.serve(move |l| {
+    let mut served = instance.serve(move |l, ack| {
         tx.send(l.paths).unwrap();
-        true
+        ack.taken()
     });
     assert!(matches!(
         address.claim(&Launch::default()).claim,
@@ -273,7 +273,7 @@ fn leaving_spares_a_socket_another_editor_put_there() {
     let Claim::Instance(instance) = address.claim(&Launch::default()).claim else {
         panic!("not the instance");
     };
-    let mut served = instance.serve(|_| true);
+    let mut served = instance.serve(|_, ack| ack.taken());
     // Removed under it and bound again by another.
     std::fs::remove_file(&address.socket).unwrap();
     let other = std::os::unix::net::UnixListener::bind(&address.socket).unwrap();
@@ -290,9 +290,9 @@ fn the_editor_takes_each_launch_in_turn_and_says_who_it_is() {
         panic!("not the instance");
     };
     let (tx, rx) = mpsc::channel();
-    let served = instance.serve(move |l| {
+    let served = instance.serve(move |l, ack| {
         tx.send(l).unwrap();
-        true
+        ack.taken()
     });
     let first = launch(&["/photos/a.CR3"]);
     let second = Launch {
@@ -321,7 +321,7 @@ fn a_closing_editor_or_a_window_gone_answers_nothing() {
     let Claim::Instance(instance) = address.claim(&Launch::default()).claim else {
         panic!("not the instance");
     };
-    let mut served = instance.serve(|l| l.paths.is_empty());
+    let mut served = instance.serve(|l, ack| l.paths.is_empty() && ack.taken());
     // The window says no: no answer.
     assert!(matches!(
         address.claim(&launch(&["/photos/a.CR3"])).claim,
@@ -346,7 +346,9 @@ fn launches_at_once_make_one_editor() {
             .map(|_| {
                 s.spawn(|| match address.claim(&Launch::default()).claim {
                     // Served at once, as the window serves it.
-                    Claim::Instance(instance) => (false, Some(instance.serve(|_| true))),
+                    Claim::Instance(instance) => {
+                        (false, Some(instance.serve(|_, ack| ack.taken())))
+                    }
                     Claim::Handed(_) => (true, None),
                     Claim::Alone(e) => panic!("alone: {e}"),
                 })
@@ -358,5 +360,180 @@ fn launches_at_once_make_one_editor() {
     let handed = claims.iter().filter(|(h, _)| *h).count();
     assert_eq!((instances, handed), (1, 3));
     drop(claims);
+    done(dir);
+}
+
+/// An editor whose start hangs (a share that does not answer) after it
+/// serves: its listener takes the launch into the window's queue, but
+/// the window's loop never runs it. The launch is not told the editor
+/// has its paths; it opens a window of its own, and the window, if it
+/// comes back, skips what it was let go of. A window slow but alive
+/// still takes them.
+#[test]
+fn a_window_that_never_takes_the_paths_lets_the_launch_go() {
+    let (address, dir) = address("stuck");
+    let Claim::Instance(instance) = address.claim(&Launch::default()).claim else {
+        panic!("not the instance");
+    };
+    let queued = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let queue = queued.clone();
+    let served = instance.serve(move |l, ack| {
+        if l.paths.is_empty() {
+            // Queued, and the loop stuck: never run.
+            queue.lock().unwrap().push(ack);
+        } else {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                ack.taken();
+            });
+        }
+        true
+    });
+    let since = std::time::Instant::now();
+    let claimed = address.claim(&Launch::default()).claim;
+    assert!(
+        matches!(claimed, Claim::Alone(_)),
+        "handed to a stuck window"
+    );
+    assert!(since.elapsed() < ANSWER_WAIT + Duration::from_secs(1));
+    let stuck = queued.lock().unwrap().pop().expect("queued");
+    assert!(
+        !stuck.taken(),
+        "a launch let go is opened by the window too"
+    );
+    assert!(matches!(
+        address.claim(&launch(&["/photos/a.CR3"])).claim,
+        Claim::Handed(_)
+    ));
+    drop(served);
+    done(dir);
+}
+
+/// An editor whose start hangs before it serves holds the address and
+/// never answers: the launch waits its while and opens its own window.
+#[test]
+fn an_editor_that_never_serves_lets_the_launch_go() {
+    let (address, dir) = address("unserved");
+    let Claim::Instance(held) = address.claim(&Launch::default()).claim else {
+        panic!("not the instance");
+    };
+    assert!(matches!(
+        address.claim(&launch(&["/photos/a.CR3"])).claim,
+        Claim::Alone(_)
+    ));
+    drop(held);
+    done(dir);
+}
+
+/// Two launches while the window's loop is stuck past the take's wait:
+/// the second's wait is its own, not begun when the first is let go,
+/// so it is let go before it gives up, and the loop, back late, opens
+/// neither. A launch that opened its own window never has its paths
+/// opened in the stuck one too.
+#[test]
+fn a_launch_behind_another_is_let_go_in_its_own_time() {
+    let (address, dir) = address("behind");
+    let Claim::Instance(instance) = address.claim(&Launch::default()).claim else {
+        panic!("not the instance");
+    };
+    // The loop: stuck until past both launches' own waits, then runs
+    // what was queued, saying which it opened.
+    let (queue, queued) = mpsc::channel::<(Launch, Ack)>();
+    let looping = std::thread::spawn(move || {
+        std::thread::sleep(ANSWER_WAIT + Duration::from_millis(900));
+        queued
+            .try_iter()
+            .filter_map(|(l, ack)| ack.taken().then_some(l.paths))
+            .collect::<Vec<_>>()
+    });
+    let queue = std::sync::Mutex::new(queue);
+    let served = instance.serve(move |l, ack| queue.lock().unwrap().send((l, ack)).is_ok());
+    let (first, second) = std::thread::scope(|s| {
+        let first = s.spawn(|| address.claim(&launch(&["/photos/a.CR3"])).claim);
+        std::thread::sleep(Duration::from_millis(300));
+        let second = s.spawn(|| address.claim(&launch(&["/photos/b.CR3"])).claim);
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    drop(served);
+    let opened = looping.join().unwrap();
+    let alone = |c: &Claim| matches!(c, Claim::Alone(_));
+    assert!(alone(&first) && alone(&second), "a stuck window answered");
+    assert!(opened.is_empty(), "opened in both windows: {opened:?}");
+    done(dir);
+}
+
+/// A launch that reaches the window as it closes is not taken: the
+/// window would not open it, and the launch opens its own.
+#[test]
+fn a_launch_reaching_a_closing_window_is_not_taken() {
+    let (address, dir) = address("closing");
+    let Claim::Instance(instance) = address.claim(&Launch::default()).claim else {
+        panic!("not the instance");
+    };
+    let (queue, queued) = mpsc::channel::<Ack>();
+    let queue = std::sync::Mutex::new(queue);
+    let mut served = instance.serve(move |_, ack| queue.lock().unwrap().send(ack).is_ok());
+    let claim = std::thread::spawn({
+        let address = address.clone();
+        move || address.claim(&Launch::default()).claim
+    });
+    let ack = queued.recv_timeout(ANSWER_WAIT).unwrap();
+    served.leave();
+    assert!(!ack.taken(), "taken by a closing window");
+    assert!(matches!(claim.join().unwrap(), Claim::Alone(_)));
+    done(dir);
+}
+
+/// A launch that connects while the start is slow, before the window
+/// listens, waits from when it came: past the take's time it is let
+/// go without the window being asked, so its paths do not open in the
+/// running window as well as in the one it opens of its own.
+#[test]
+fn a_launch_waiting_past_the_take_before_serving_is_let_go() {
+    let (address, dir) = address("slow-start");
+    let Claim::Instance(instance) = address.claim(&Launch::default()).claim else {
+        panic!("not the instance");
+    };
+    let claim = std::thread::spawn({
+        let address = address.clone();
+        move || address.claim(&launch(&["/photos/a.CR3"])).claim
+    });
+    // The start, slow past the take's wait though not the launch's.
+    std::thread::sleep(TAKE_WAIT + Duration::from_millis(300));
+    let (tx, rx) = mpsc::channel();
+    let served = instance.serve(move |l, ack| {
+        tx.send(l.paths).unwrap();
+        ack.taken()
+    });
+    assert!(matches!(claim.join().unwrap(), Claim::Alone(_)));
+    assert!(
+        rx.try_recv().is_err(),
+        "the running window was asked to open it too"
+    );
+    drop(served);
+    done(dir);
+}
+
+/// A launch that connects shortly before the window listens, inside
+/// the take's wait, is taken as one after it is.
+#[test]
+fn a_launch_shortly_before_serving_is_taken() {
+    let (address, dir) = address("soon");
+    let Claim::Instance(instance) = address.claim(&Launch::default()).claim else {
+        panic!("not the instance");
+    };
+    let claim = std::thread::spawn({
+        let address = address.clone();
+        move || address.claim(&launch(&["/photos/a.CR3"])).claim
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let (tx, rx) = mpsc::channel();
+    let served = instance.serve(move |l, ack| {
+        tx.send(l.paths).unwrap();
+        ack.taken()
+    });
+    assert!(matches!(claim.join().unwrap(), Claim::Handed(_)));
+    assert_eq!(rx.try_recv().unwrap(), vec![PathBuf::from("/photos/a.CR3")]);
+    drop(served);
     done(dir);
 }

@@ -35,6 +35,9 @@ struct Params {
     // paper's), then by channel.
     curve_at: array<vec4<u32>, 3>,
     curve_len: array<vec4<u32>, 3>,
+    // A band of the dispatch's rows (pace.rs): x its first invocation
+    // row.
+    band: vec4<u32>,
 }
 
 const COUPLERS: u32 = 1u;
@@ -326,7 +329,8 @@ fn render(scene: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(16, 16)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = vec3<u32>(gid.x, gid.y + p.band.x, gid.z);
     let size = textureDimensions(pic);
     if id.x >= size.x || id.y >= size.y {
         return;

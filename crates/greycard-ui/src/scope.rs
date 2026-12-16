@@ -253,35 +253,12 @@ fn waveform(px: &mut [slint::Rgb8Pixel], w: usize, h: usize, bins: &[u32], parad
     }
 }
 
-/// Chroma on a Cb/Cr wheel, colored by where it lands, over a
-/// graticule with the skin-tone line.
+/// Chroma on a Cb/Cr wheel, colored by where it lands. The graticule,
+/// skin-tone line, and Rec.709 targets are drawn as crisp vector
+/// overlays in `panel/scopes.slint` (`VectorOverlay`), so this pass
+/// only renders the dynamic trace.
 fn vector(px: &mut [slint::Rgb8Pixel], w: usize, h: usize, bins: &[u32]) {
     let (cx, cy) = ((w - 1) as f32 / 2.0, (h - 1) as f32 / 2.0);
-    let mut mark = |x: f32, y: f32, rgb: [u8; 3]| {
-        add_at(px, w, h, x.round() as isize, y.round() as isize, rgb);
-    };
-    // The graticule: rings at a quarter and a half of chroma, the
-    // axes, and the skin-tone line at 123 degrees from +Cb.
-    for &(r, tone) in &[(RADIUS / 2.0, 0x0au8), (RADIUS, 0x16u8)] {
-        let steps = (r * 8.0) as usize + 8;
-        for i in 0..steps {
-            let a = i as f32 / steps as f32 * std::f32::consts::TAU;
-            mark(cx + r * a.cos(), cy - r * a.sin(), [tone; 3]);
-        }
-    }
-    let mut i = 0;
-    while i < RADIUS as usize {
-        let d = i as f32;
-        for (x, y) in [(cx + d, cy), (cx - d, cy), (cx, cy + d), (cx, cy - d)] {
-            mark(x, y, [0x0e; 3]);
-        }
-        i += 3;
-    }
-    let skin = 123.0f32.to_radians();
-    for i in 0..RADIUS as usize {
-        let d = i as f32;
-        mark(cx + d * skin.cos(), cy - d * skin.sin(), [0x40, 0x2a, 0x1e]);
-    }
     // The trace. One cell is one pixel, so nothing falls between.
     let wheel = &bins[HIST..];
     let peak = wheel.iter().copied().max().unwrap_or(1).max(1) as f32;

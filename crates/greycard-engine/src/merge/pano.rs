@@ -237,11 +237,13 @@ pub fn edit_for_pano(reference: &Edit) -> Edit {
 }
 
 /// Whether frames walked under edit `a` and under edit `b` come out
-/// alike for a panorama: the same demosaic, camera profile, lens
-/// section, and learned denoiser. What else an edit holds, a merge's
-/// walk does not read.
+/// alike for a panorama: the same demosaic, hot pixel repair, false
+/// color suppression, camera profile, lens section, and learned
+/// denoiser. What else an edit holds, a merge's walk does not read.
 pub fn walks_alike(a: &Edit, b: &Edit) -> bool {
     a.demosaic == b.demosaic
+        && a.hot_pixels == b.hot_pixels
+        && a.false_color == b.false_color
         && a.camera == b.camera
         && a.lens == b.lens
         && a.noise.tier() == b.noise.tier()
@@ -2169,8 +2171,8 @@ mod tests {
     }
 
     /// Two frames walked alike for a panorama: the look apart, only the
-    /// demosaic, the camera profile, the lens section, and the learned
-    /// tier tell them apart.
+    /// demosaic, the false color, the camera profile, the lens section,
+    /// and the learned tier tell them apart.
     #[test]
     fn edits_walk_alike_but_for_what_the_walk_reads() {
         let a = Edit::default();
@@ -2184,6 +2186,9 @@ mod tests {
         let mut d = a.clone();
         d.lens.enabled = !d.lens.enabled;
         assert!(!walks_alike(&a, &d));
+        let mut e = a.clone();
+        e.false_color = 2;
+        assert!(!walks_alike(&a, &e));
     }
 
     /// The frames a measurement runs on: `GREYCARD_PANO_FRAMES`, paths

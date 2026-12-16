@@ -2737,6 +2737,10 @@ export component App inherits Window {
         root.demosaic-stored = v;
         root.develop-changed();
     }
+    // The hot pixel repair: "off", "normal" or "aggressive", and whether
+    // the open frame has a repair to set: one that does not greys the row.
+    in-out property <string> hot-pixels: "normal";
+    in property <bool> hot-pixels-takes: true;
     // The camera profile: what the edit stores ("embedded" or a DCP's
     // path under the profile directory), the rows of what the
     // directory holds, a word on the directory, and a warning when the
@@ -3364,6 +3368,18 @@ export component App inherits Window {
     in property <string> import-place-note: "";
     in property <[Fact]> import-place-facts;
     changed import-mode => { root.import-pattern-changed(); }
+    // Which files of the card Copy takes ("All" or "Raws", kept with
+    // the sheet's other choices), and the card's days, each a box,
+    // its name the date, checked unless left out.
+    in-out property <string> import-kinds: "All";
+    in property <[MatchGroup]> import-days;
+    callback import-kinds-changed();
+    // The sheet put away, however (Cancel, Escape, the backdrop, an
+    // import begun): the reading of its card's days stops. Called
+    // from `changed import-open`, with the keys' focus.
+    callback import-sheet-closed();
+    callback import-day-toggled(int);
+    changed import-kinds => { root.import-kinds-changed(); }
     // The Lightroom catalog import: a catalog chosen, its roots and
     // its set asked, the dry run's summary shown with the rest under
     // Details, then written on a thread of its own, its progress under
@@ -4018,6 +4034,7 @@ export component App inherits Window {
         if (root.rt-open || !root.sheet-open()) { keys.focus(); }
     }
     changed import-open => {
+        if (!root.import-open) { root.import-sheet-closed(); }
         if (root.import-open || !root.sheet-open()) { keys.focus(); }
     }
     changed match-open => {
@@ -6015,6 +6032,9 @@ export component App inherits Window {
                                     false-color <=> root.false-color;
                                     picked(v) => { root.demosaic-picked(v); }
                                     develop-changed => { root.develop-changed(); }
+                                    hot-pixels <=> root.hot-pixels;
+                                    hot-pixels-takes: root.hot-pixels-takes;
+                                    hot-pixels-picked(v) => { root.develop-changed(); }
                                 }
                             }
                         }
@@ -8020,6 +8040,9 @@ export component App inherits Window {
         import-place: root.import-place;
         import-place-note: root.import-place-note;
         import-place-facts: root.import-place-facts;
+        import-kinds <=> root.import-kinds;
+        import-days: root.import-days;
+        import-day-toggled(i) => { root.import-day-toggled(i); }
         import-choose(w) => { root.import-choose(w); }
         import-backup-cleared => { root.import-backup-cleared(); }
         import-started => { root.import-started(); }
