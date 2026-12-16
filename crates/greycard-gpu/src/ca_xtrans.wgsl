@@ -27,6 +27,10 @@ struct Params {
     // The width of the edge band whose sites have reads of their own.
     reach: u32,
     pad0: u32,
+    // The guards' floor under green's change, squared: `a * level + b`
+    // (the reference's `Floor`).
+    floor: vec2<f32>,
+    pad1: vec2<u32>,
     // The color (0 red, 1 green, 2 blue) at each site of the 6x6
     // period, row-major, four to a vector.
     colors: array<vec4<u32>, 9>,
@@ -246,7 +250,9 @@ fn band_index(y: i32, x: i32) -> u32 {
 
 // The reference's resample at every site: red and blue by the color
 // differences their read takes round the point their light came from,
-// with the reference's guards, kept at or above zero; green carried.
+// with the reference's guards, the first widened and the overshoot's
+// narrowed by how much green changes there, kept at or above zero;
+// green carried.
 @compute @workgroup_size(16, 16, 1)
 fn correct(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gid.x >= p.size.x || gid.y >= p.size.y {
@@ -302,11 +308,23 @@ fn correct(@builtin(global_invocation_id) gid: vec3<u32>) {
             num += tw[i] * td[i];
         }
         var intv = num / total;
+        // How much green changes between here and the shifted points,
+        // by the read's positive part: a correction is also taken where
+        // it grows the color difference by less than that.
+        var change = 0.0;
+        var weight = 0.0;
+        for (var i = 0u; i < n; i++) {
+            let pw = max(tw[i], 0.0);
+            change += pw * abs(g0 - tg[i]);
+            weight += pw;
+        }
+        // Less what noise alone reads there: on flat green the guards
+        // are the reference's, however noisy it is.
+        let quiet = sqrt(max(p.floor.x * max(g0, 0.0) + p.floor.y, 0.0));
+        change = max(change / max(weight, 1e-12) - quiet, 0.0);
         let rbint = g0 - intv;
         if abs(rbint - here) < 0.25 * (rbint + here) {
-            if abs(old) > abs(intv) {
-                v = rbint;
-            }
+            v = toward(here, rbint, taken(old, intv, change));
         } else {
             // Weight by how far green at the shifted points is from
             // green here.
@@ -318,16 +336,46 @@ fn correct(@builtin(global_invocation_id) gid: vec3<u32>) {
                 wden += pw;
             }
             intv = wnum / wden;
-            if abs(old) > abs(intv) {
-                v = g0 - intv;
-            }
+            v = toward(here, g0 - intv, taken(old, intv, change));
         }
-        // Overshot the correction: desaturate instead.
-        if old * intv < 0.0 {
-            v = g0 - 0.5 * (old + intv);
-        }
+        // Overshot the correction by more than green changes there:
+        // desaturate instead, over the same ramp.
+        v = toward(v, g0 - 0.5 * (old + intv), desaturated(old, intv, change));
     }
     textureStore(next, at, vec4<f32>(max(v, 0.0), 0.0, 0.0, 0.0));
+}
+
+// How much of a correction the resample takes: all where it lessens
+// the color difference, or grows it by less than green changes there,
+// none from twice that, a ramp between (the reference's `taken`).
+fn taken(old: f32, intv: f32, change: f32) -> f32 {
+    let grows = abs(intv) - abs(old);
+    if grows < change {
+        return 1.0;
+    }
+    return clamp((2.0 * change - grows) / max(change, 1e-12), 0.0, 1.0);
+}
+
+// How far the resample desaturates an overshoot: none where the color
+// difference keeps its sign or crosses zero by no more than green
+// changes there, all from twice that, a ramp between (`desaturated`).
+fn desaturated(old: f32, intv: f32, change: f32) -> f32 {
+    if old * intv >= 0.0 {
+        return 0.0;
+    }
+    return clamp((abs(intv) - change) / max(change, 1e-12), 0.0, 1.0);
+}
+
+// `start` moved `share` of the way to `end`, each exactly at the ends
+// (the reference's `toward`).
+fn toward(start: f32, end: f32, share: f32) -> f32 {
+    if share >= 1.0 {
+        return end;
+    }
+    if share <= 0.0 {
+        return start;
+    }
+    return start + share * (end - start);
 }
 
 // The reference's `shift_factor`: the old value over the new, within

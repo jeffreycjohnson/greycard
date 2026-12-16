@@ -2841,12 +2841,13 @@ fn cpu_op(
                 unreachable!("the CA is the mosaic's")
             };
             let pattern = prepared.pattern.as_ref().expect("a CA is a mosaic's");
-            let (samples, fit) = ca::fit_ca(
+            let (samples, fit) = ca::fit_ca_knowing(
                 &prepared.samples,
                 prepared.width,
                 prepared.height,
                 pattern,
                 options,
+                prepared.noise_model().as_ref(),
             )
             .map_err(failed)?;
             prepared.samples = samples;
@@ -3274,27 +3275,21 @@ fn device_run(
             // A frame with headroom is measured on the mosaic it makes
             // without it, and corrected by that fit. The reference is
             // let go only once the device has corrected: a device that
-            // declines or fails leaves it for the CPU's run.
-            let (samples, stats) = match prepared.ca_reference.as_ref() {
-                Some(reference) => {
-                    let measured = reference.mosaic(&prepared.samples);
-                    ctx.correct_ca_measured_on(
-                        &prepared.samples,
-                        &measured,
-                        prepared.width,
-                        prepared.height,
-                        &pattern,
-                        options,
-                    )?
-                }
-                None => ctx.correct_ca(
-                    &prepared.samples,
-                    prepared.width,
-                    prepared.height,
-                    &pattern,
-                    options,
-                )?,
-            };
+            // declines or fails leaves it for the CPU's run. An X-Trans
+            // frame's guards read the noise the prepare measured.
+            let measured = prepared
+                .ca_reference
+                .as_ref()
+                .map(|r| r.mosaic(&prepared.samples));
+            let (samples, stats) = ctx.correct_ca_knowing(
+                &prepared.samples,
+                measured.as_deref(),
+                prepared.width,
+                prepared.height,
+                &pattern,
+                options,
+                prepared.noise_model().as_ref(),
+            )?;
             prepared.samples = samples;
             prepared.ca_reference = None;
             prepared.chromatic_aberration = Some(stats);

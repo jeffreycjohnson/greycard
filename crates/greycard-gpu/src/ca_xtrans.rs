@@ -12,7 +12,7 @@
 //! Bayer mosaic, then the Bayer correction's own green and votes
 //! (`ca.wgsl`) on that mosaic, which is what the reference does with
 //! its own Bayer measure. The votes are read back and the reference's
-//! `fit_votes` decides on them, as the Bayer port does. The resample
+//! `fit_votes` decides on them and fits the lens's shift to them. The resample
 //! then runs on the device with what the CPU makes from the fit by the
 //! reference's own code: each tile's shift, each tile's reads (a read
 //! for each site of the period, its weights solved in double), and the
@@ -31,7 +31,8 @@
 
 use bytemuck::Zeroable;
 use greycard_core::develop::ca::{self as reference, BlockVote, CaOptions, CaStats, Fit};
-use greycard_core::develop::ca_xtrans::{MAX_TAPS, READ_REACH, Read, Reads};
+use greycard_core::develop::ca_xtrans::{self as xtrans, MAX_TAPS, READ_REACH, Read, Reads};
+use greycard_core::develop::noise::NoiseModel;
 use greycard_core::develop::sites::interpolation;
 use greycard_core::raw::CfaPattern;
 use rayon::prelude::*;
@@ -51,10 +52,14 @@ struct Params {
     cells: [u32; 2],
     reach: u32,
     _pad: u32,
+    /// The guards' floor under green's change, squared: `a * level +
+    /// b` (`ca_xtrans::Floor`).
+    floor: [f32; 2],
+    _pad2: [u32; 2],
     colors: [[u32; 4]; 9],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 176);
+const _: () = assert!(std::mem::size_of::<Params>() == 192);
 
 /// A weighted read of the mosaic, as the shader reads it.
 #[repr(C)]
@@ -337,7 +342,7 @@ impl Work {
     }
 
     /// The shader's uniform.
-    fn params(&self, pattern: &CfaPattern) -> Params {
+    fn params(&self, pattern: &CfaPattern, floor: &xtrans::Floor) -> Params {
         let mut colors = [[0u32; 4]; 9];
         for k in 0..36 {
             colors[k / 4][k % 4] = pattern
@@ -351,6 +356,8 @@ impl Work {
             cells: self.cells,
             reach: READ_REACH as u32,
             _pad: 0,
+            floor: [floor.a, floor.b],
+            _pad2: [0; 2],
             colors,
         }
     }
@@ -390,6 +397,7 @@ impl Context {
         (width, height): (usize, usize),
         pattern: &CfaPattern,
         options: &CaOptions,
+        noise: Option<&NoiseModel>,
     ) -> Result<(Vec<f32>, CaStats)> {
         let n = width * height;
         if samples.len() != n || follow.is_some_and(|f| f.len() != n) {
@@ -404,7 +412,7 @@ impl Context {
         let (w, h) = self.ca_fits(width, height)?;
         let p = self.ca_xtrans_pipelines()?;
         self.scoped("correcting chromatic aberration", || {
-            self.correct_ca_xtrans_unscoped(p, samples, follow, (w, h), pattern, options)
+            self.correct_ca_xtrans_unscoped(p, samples, follow, (w, h), pattern, options, noise)
         })
     }
 
@@ -440,7 +448,10 @@ impl Context {
             let work = Work::new(self, w, h, pattern);
             self.upload_mosaic(&work.original, samples, w, h)?;
             let uniforms = Uniforms::new(&self.device, "ca x-trans params", 2);
-            let slot = uniforms.push(&self.queue, &work.params(pattern));
+            let slot = uniforms.push(
+                &self.queue,
+                &work.params(pattern, &xtrans::Floor::default()),
+            );
             let bind = self.xtrans_group(p, &work, &uniforms, &work.original, &work.planes[0]);
             self.xtrans_votes(p, &work, &bind, &uniforms, slot, 0)
         })
@@ -560,6 +571,7 @@ impl Context {
     /// The passes on `samples`, and when `follow` is given, each
     /// pass's fit resampled onto it too and the factors multiplying
     /// it: the result is then `follow` corrected.
+    #[allow(clippy::too_many_arguments)]
     fn correct_ca_xtrans_unscoped(
         &self,
         p: &Pipelines,
@@ -568,6 +580,7 @@ impl Context {
         (w, h): (u32, u32),
         pattern: &CfaPattern,
         options: &CaOptions,
+        noise: Option<&NoiseModel>,
     ) -> Result<(Vec<f32>, CaStats)> {
         let work = &Work::new(self, w, h, pattern);
         self.upload_mosaic(&work.original, samples, w, h)?;
@@ -582,9 +595,11 @@ impl Context {
         // The shader's uniform once, the measure's a pass, the blur's
         // two.
         let uniforms = Uniforms::new(&self.device, "ca x-trans params", 3 + iterations as u64);
-        let slot = uniforms.push(&self.queue, &work.params(pattern));
+        // The guards' floor, from the noise where it is known, else
+        // measured on the mosaic, as the reference takes it.
+        let floor = xtrans::Floor::of(noise, samples, w as usize, h as usize, pattern);
+        let slot = uniforms.push(&self.queue, &work.params(pattern, &floor));
         let reads = Reads::new(pattern);
-        let tiles = work.tiles;
 
         let mut stats = CaStats::default();
         let mut current: Option<usize> = None;
@@ -593,7 +608,7 @@ impl Context {
             let next_i = current.map_or(0, |i| 1 - i);
             let bind = self.xtrans_group(p, work, &uniforms, cur, &work.planes[next_i]);
             let votes = self.xtrans_votes(p, work, &bind, &uniforms, slot, next_i)?;
-            let fit = match reference::fit_votes(&votes, tiles[1] as usize, tiles[0] as usize) {
+            let fit = match xtrans::fit_votes(&votes, w as usize, h as usize) {
                 Ok(fit) => fit,
                 Err(no) => {
                     stats.corrected = false;
@@ -693,7 +708,8 @@ mod tests {
         assert_eq!(offset_of!(Params, tiles), 8);
         assert_eq!(offset_of!(Params, cells), 16);
         assert_eq!(offset_of!(Params, reach), 24);
-        assert_eq!(offset_of!(Params, colors), 32);
+        assert_eq!(offset_of!(Params, floor), 32);
+        assert_eq!(offset_of!(Params, colors), 48);
         assert_eq!(offset_of!(Estimate, taps), 4);
         assert_eq!(offset_of!(ReadTaps, taps), 4);
         assert_eq!(std::mem::size_of::<Tap>(), 12);

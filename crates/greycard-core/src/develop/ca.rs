@@ -157,6 +157,10 @@ pub struct CaFit {
     /// cells on Bayer, 3x3 on X-Trans), blurred; none when the
     /// avoidance did not run.
     pub(super) factors: Option<[Vec<f32>; 2]>,
+    /// On X-Trans, how much green changes from noise alone, measured on
+    /// the fit's frame, which the resample's guards discount; none on
+    /// Bayer.
+    pub(super) floor: super::ca_xtrans::Floor,
     /// What the fit's frame measured.
     pub stats: CaStats,
 }
@@ -169,9 +173,28 @@ impl CaFit {
             pattern: pattern.clone(),
             passes: Vec::new(),
             factors: None,
+            floor: super::ca_xtrans::Floor::default(),
             stats: CaStats::default(),
         }
     }
+}
+
+/// [`fit_ca`] on a mosaic whose `noise` is known, in its own units
+/// (`Prepared::noise_model`): an X-Trans correction takes its guards'
+/// floor from it rather than measure the noise again
+/// ([`super::ca_xtrans::fit_ca_knowing`]). Bayer's reads none.
+pub fn fit_ca_knowing(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    options: &CaOptions,
+    noise: Option<&super::noise::NoiseModel>,
+) -> Result<(Vec<f32>, CaFit)> {
+    if pattern.is_xtrans() {
+        return super::ca_xtrans::fit_ca_knowing(samples, width, height, pattern, options, noise);
+    }
+    fit_ca(samples, width, height, pattern, options)
 }
 
 /// [`correct_ca`], with the fit that made the correction:
@@ -1103,6 +1126,10 @@ pub struct Fit {
     /// implementation wants to see this margin beside its vote
     /// differences.
     pub gate_margin: f64,
+    /// On X-Trans, the lens's shift fitted to the votes
+    /// ([`super::ca_xtrans::Radial`]), which the shifts are read from
+    /// in the polynomial's place; none on Bayer.
+    pub(super) radial: Option<super::ca_xtrans::Radial>,
 }
 
 impl Fit {
@@ -1111,6 +1138,9 @@ impl Fit {
     /// index along each axis plus one. Shared.
     #[allow(clippy::needless_range_loop)]
     pub fn shift_at(&self, v: usize, h: usize) -> [[f64; 2]; 2] {
+        if let Some(radial) = &self.radial {
+            return radial.at_tile(v, h);
+        }
         let mut out = [[0.0f64; 2]; 2];
         for c in 0..2 {
             for dir in 0..2 {
@@ -1128,6 +1158,22 @@ impl Fit {
             }
         }
         out
+    }
+
+    /// The largest shift magnitude, red then blue, over the blocks of a
+    /// grid `down` tiles by `across`.
+    pub(super) fn largest_shift(&self, down: usize, across: usize) -> [f32; 2] {
+        let mut max_shift = [0.0f32; 2];
+        for v in 1..=down {
+            for h in 1..=across {
+                let s = self.shift_at(v, h);
+                for c in 0..2 {
+                    let mag = (s[c][0] * s[c][0] + s[c][1] * s[c][1]).sqrt() as f32;
+                    max_shift[c] = max_shift[c].max(mag);
+                }
+            }
+        }
+        max_shift
     }
 }
 
@@ -1298,18 +1344,9 @@ pub fn fit_votes(
         blocks,
         max_shift: [0.0; 2],
         gate_margin,
+        radial: None,
     };
-    let mut max_shift = [0.0f32; 2];
-    for v in 1..vblsz - 1 {
-        for h in 1..hblsz - 1 {
-            let s = fit.shift_at(v, h);
-            for c in 0..2 {
-                let mag = (s[c][0] * s[c][0] + s[c][1] * s[c][1]).sqrt() as f32;
-                max_shift[c] = max_shift[c].max(mag);
-            }
-        }
-    }
-    fit.max_shift = max_shift;
+    fit.max_shift = fit.largest_shift(tiles_down, tiles_across);
     Ok(fit)
 }
 
@@ -1732,7 +1769,7 @@ fn box_blur_line(src: &[f32], dst: &mut [f32], stride: usize, n: usize, radius: 
 }
 
 /// Gaussian elimination with partial pivoting; `None` if singular.
-fn solve(n: usize, m: &mut [f64], b: &mut [f64]) -> Option<Vec<f64>> {
+pub(super) fn solve(n: usize, m: &mut [f64], b: &mut [f64]) -> Option<Vec<f64>> {
     for k in 0..n.saturating_sub(1) {
         let mut max = m[k * n + k].abs();
         let mut pivot = k;

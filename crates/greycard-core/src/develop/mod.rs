@@ -888,12 +888,17 @@ pub fn correct_prepared_ca(
         return Err(Error::Unsupported("a CA correction of no mosaic".into()));
     };
     let (w, h) = (prepared.width, prepared.height);
+    // The noise the prepare measured, which the X-Trans correction's
+    // guards read rather than measure again. The reference differs from
+    // the samples only where they clipped, so it is the same noise.
+    let noise = prepared.noise_model();
     match prepared.ca_reference.take() {
         Some(reference) => {
             let measured = reference.mosaic(&prepared.samples);
             drop(reference);
             if pattern.is_xtrans() {
-                let (_, fit) = ca::fit_ca(&measured, w, h, &pattern, options)?;
+                let (_, fit) =
+                    ca::fit_ca_knowing(&measured, w, h, &pattern, options, noise.as_ref())?;
                 prepared.samples = ca::apply_ca(&prepared.samples, w, h, &pattern, &fit)?;
                 return Ok(fit.stats);
             }
@@ -903,9 +908,10 @@ pub fn correct_prepared_ca(
             Ok(stats)
         }
         None => {
-            let (corrected, s) = ca::correct_ca(&prepared.samples, w, h, &pattern, options)?;
+            let (corrected, fit) =
+                ca::fit_ca_knowing(&prepared.samples, w, h, &pattern, options, noise.as_ref())?;
             prepared.samples = corrected;
-            Ok(s)
+            Ok(fit.stats)
         }
     }
 }

@@ -85,7 +85,10 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// 8: Texture's wider epsilon and soft knee, by the engine's recipes
 /// (0x800f and 0x8010), as at 3: the Detail section is past the masks'
 /// tap.
-pub const PROCESS_KEYED: u32 = 8;
+/// 9: the X-Trans CA's shift fitted as a lens and its guards widened
+/// above green's noise, by the engine's recipes (0x8011 and 0x8012), as
+/// at 7.
+pub const PROCESS_KEYED: u32 = 9;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the

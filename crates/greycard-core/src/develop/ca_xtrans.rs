@@ -23,8 +23,8 @@
 //! copyright (c) 2018 Ingo Weyrich for the iterated correction and the
 //! color-shift avoidance. Theirs, through [`super::ca`] unchanged: the
 //! tiles, each tile's vote for a shift of red and of blue against green,
-//! the median and the gate over the votes, the polynomial fit of the
-//! shift over the frame, the iterations, the guards of the resample
+//! the median and the gate over the votes, which decide whether there
+//! is a shift to correct, the iterations, the guards of the resample
 //! (take a correction only where it lessens the color difference, weigh
 //! the color differences by how like the green is where the plain mean
 //! strays, desaturate an overshoot), and the color-shift avoidance's
@@ -44,6 +44,11 @@
 //!   stand-in mosaic samples the 6x6 period at only some of its phases,
 //!   so those offsets would not cancel: they would be measured as
 //!   aberration.
+//! - **The fit**, once the reference's gate has found a shift to
+//!   correct, is the lens's ([`Radial`]): a translation and a radial
+//!   magnification, four coefficients a color, fitted robustly to the
+//!   tiles' votes, in place of the reference's polynomial, which
+//!   followed the votes the picture biased in the corners.
 //! - **The resample** works on the X-Trans sites. The reference takes,
 //!   at each red or blue site, green at the point the fitted shift says
 //!   the site's light came from, the color difference there, and
@@ -68,6 +73,20 @@
 //!   shift; the reference's tile buffers take a site near a seam by the
 //!   shift of the tile being corrected, so the two part by the
 //!   difference between neighboring tiles' shifts there.
+//!   The guard that takes a correction only where it lessens the color
+//!   difference also takes one that grows it by less than green changes
+//!   between the site and the shifted points (their mean, by the read's
+//!   positive part): a real shift moves the difference about as much as
+//!   the picture moves there, a defocused light's color does not follow
+//!   green. The reference's guard alone refuses near half the sites,
+//!   and on X-Trans, whose read is softer than Bayer's, it held the
+//!   correction short of Bayer's. The guard that desaturates an
+//!   overshoot (the difference crossing zero) does so only where it
+//!   crosses by at least that much: a real shift carries it across by
+//!   about as much as green changes, and halving those left a fringe on
+//!   each flank of an edge. Both fade over a ramp from that change to
+//!   twice it rather than switch, so a last-bit difference in their
+//!   inputs moves a sample by about as much, not by the change.
 //! - **The color-shift avoidance** gathers its factors on a grid of 3x3
 //!   cells, the X-Trans counterpart of the reference's 2x2 (every 3x3
 //!   holds red and blue), each cell's factor the mean of its sites',
@@ -77,17 +96,82 @@
 //! The GPU's correction (`greycard_gpu`'s `ca_xtrans.wgsl`) runs the
 //! same stages and takes from here what it does not make itself: the
 //! tiles' reads ([`Reads`]), whose weights are solved in double, and
-//! the fit.
+//! the fit ([`fit_votes`]).
 
 use rayon::prelude::*;
 
 use super::ca::{
-    BlockVote, CaFit, CaOptions, CaStats, EPS, Fit, MIN_SIDE, SHIFT_BLUR_SIGMA, STEP, fit_votes,
-    gaussian_blur_approx, measure_votes, origins, shift_factor,
+    BlockVote, CaFit, CaOptions, CaStats, EPS, Fit, MIN_SIDE, NoFit, SHIFT_BLUR_SIGMA, SHIFT_LIMIT,
+    STEP, gaussian_blur_approx, measure_votes, origins, shift_factor, solve,
 };
+use super::noise::{NoiseModel, estimate_noise};
 use super::sites::{Phases, Tap, interpolation, planar_weights_kernel};
 use crate::error::{Error, Result};
 use crate::raw::CfaPattern;
+
+/// How much the resample's measure of green's change, between a site
+/// and the points its read takes, reads from noise alone, in standard
+/// deviations of the mosaic's green there: the measure is a mean of
+/// absolute differences, so it is never zero in a noisy green. On a
+/// flat, noisy mosaic with a shift of half a pixel to two forced on it,
+/// the widened guards depart from the reference's at 11% to 23% of the
+/// sites with no floor, 1% at half a sigma, 0.01% at one and none
+/// from 1.25.
+const FLOOR_SIGMAS: f32 = 1.25;
+
+/// The floor under green's change that the resample's guards discount:
+/// [`FLOOR_SIGMAS`] standard deviations of the mosaic's green, a
+/// straight line in level as the noise model's variance is, so that
+/// at high ISO the guards fall back to the reference's on flat green
+/// instead of taking nearly everything. Squared: `a * level + b`.
+/// Zero where the noise could not be measured. Shared.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Floor {
+    /// Per unit of green's level.
+    pub a: f32,
+    /// At zero level.
+    pub b: f32,
+}
+
+impl Floor {
+    /// The floor for a mosaic of this noise: green's line scaled by
+    /// [`FLOOR_SIGMAS`] squared.
+    pub fn of_noise(model: &NoiseModel) -> Self {
+        let k = FLOOR_SIGMAS * FLOOR_SIGMAS;
+        Self {
+            a: k * model.a[1].max(0.0),
+            b: k * model.b[1].max(0.0),
+        }
+    }
+
+    /// The floor for `samples`, an X-Trans mosaic: from its `noise` where
+    /// that is known, else measured ([`Floor::measure`]).
+    pub fn of(
+        noise: Option<&NoiseModel>,
+        samples: &[f32],
+        width: usize,
+        height: usize,
+        pattern: &CfaPattern,
+    ) -> Self {
+        noise.map_or_else(
+            || Self::measure(samples, width, height, pattern),
+            Self::of_noise,
+        )
+    }
+
+    /// The floor for `samples`, an X-Trans mosaic, from the noise
+    /// measured on it ([`estimate_noise`]); zero where it measures none.
+    pub fn measure(samples: &[f32], width: usize, height: usize, pattern: &CfaPattern) -> Self {
+        estimate_noise(samples, width, height, pattern)
+            .map(|estimate| Self::of_noise(&estimate.model))
+            .unwrap_or_default()
+    }
+
+    /// The floor at green's `level`.
+    fn at(&self, level: f32) -> f32 {
+        (self.a * level.max(0.0) + self.b).max(0.0).sqrt()
+    }
+}
 
 /// Correct lateral CA in a white-balanced X-Trans mosaic. Returns the
 /// corrected mosaic (green untouched) and what was measured, as
@@ -103,13 +187,28 @@ pub fn correct_ca(
 }
 
 /// [`correct_ca`], with the fit that made the correction, as
-/// [`super::ca::fit_ca`] has it for Bayer.
+/// [`super::ca::fit_ca`] has it for Bayer. The guards' floor is
+/// measured on `samples`.
 pub fn fit_ca(
     samples: &[f32],
     width: usize,
     height: usize,
     pattern: &CfaPattern,
     options: &CaOptions,
+) -> Result<(Vec<f32>, CaFit)> {
+    fit_ca_knowing(samples, width, height, pattern, options, None)
+}
+
+/// [`fit_ca`] on a mosaic whose `noise` is known, in its own units
+/// (the prepare's, `Prepared::noise_model`): the guards' floor is
+/// taken from it rather than measured again. With none, measured.
+pub fn fit_ca_knowing(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    options: &CaOptions,
+    noise: Option<&NoiseModel>,
 ) -> Result<(Vec<f32>, CaFit)> {
     check(samples, width, height, pattern)?;
     let mut current = samples.to_vec();
@@ -120,13 +219,13 @@ pub fn fit_ca(
     let table = interpolation(pattern);
     let reads = Reads::new(pattern);
     let bayer = CfaPattern::rggb();
-    let (down, across) = (origins(height).len(), origins(width).len());
+    fit.floor = Floor::of(noise, samples, width, height, pattern);
     for it in 0..options.iterations.max(1) {
         let (green, standin) = planes(&current, width, height, pattern, &table);
         let votes = measure_votes(&standin, width, height, &bayer)?;
         drop(standin);
         let stats = &mut fit.stats;
-        let made = match fit_votes(&votes, down, across) {
+        let made = match fit_votes(&votes, width, height) {
             Ok(made) => made,
             Err(no) => {
                 stats.corrected = false;
@@ -141,7 +240,7 @@ pub fn fit_ca(
         stats.corrected = true;
         stats.blocks = made.blocks;
         stats.order = made.order;
-        current = resample(&current, &green, width, height, &reads, &made);
+        current = resample(&current, &green, width, height, &reads, &made, &fit.floor);
         fit.passes.push(made);
     }
     if options.avoid_color_shift && fit.stats.corrected {
@@ -171,7 +270,7 @@ pub fn apply_ca(
     let reads = Reads::new(pattern);
     for pass in &fit.passes {
         let green = green_plane(&current, width, height, pattern, &table);
-        current = resample(&current, &green, width, height, &reads, pass);
+        current = resample(&current, &green, width, height, &reads, pass, &fit.floor);
     }
     if let Some(factors) = &fit.factors {
         apply_color_shift(&mut current, factors, width, pattern);
@@ -192,6 +291,250 @@ pub fn standin_votes(
     check(samples, width, height, pattern)?;
     let (_, standin) = planes(samples, width, height, pattern, &interpolation(pattern));
     measure_votes(&standin, width, height, &CfaPattern::rggb())
+}
+
+/// One pass's fit from its votes, one a tile in row-major order, on a
+/// `width` by `height` frame: [`super::ca::fit_votes`] decides whether
+/// there is a shift to correct, and the shift is then the lens's,
+/// [`Radial`], fitted to the same votes; the polynomial's where that
+/// fit cannot be made. Shared.
+pub fn fit_votes(
+    votes: &[BlockVote],
+    width: usize,
+    height: usize,
+) -> std::result::Result<Fit, NoFit> {
+    let (down, across) = (origins(height).len(), origins(width).len());
+    let mut fit = super::ca::fit_votes(votes, down, across)?;
+    if let Some(radial) = Radial::fit(votes, across, width, height) {
+        fit.radial = Some(radial);
+        fit.max_shift = fit.largest_shift(down, across);
+    }
+    Ok(fit)
+}
+
+/// Coefficients of the lens's shift a color: the translation, vertical
+/// then horizontal, and the radial terms.
+const RADIAL_TERMS: usize = 4;
+
+/// Passes of the reweighting that sets aside the tiles the lens does
+/// not explain.
+const ROBUST_PASSES: usize = 12;
+
+/// Tukey's biweight's cut, in robust standard deviations: a tile whose
+/// votes miss the model by more has no weight.
+const TUKEY_CUT: f64 = 4.685;
+
+/// The most the lens may shift a tile, against the largest shift the
+/// tiles it kept voted: half again that, and a quarter of a pixel.
+/// `solve` refuses only an exact zero pivot, and tiles that span little
+/// of the frame's radii (a ring, a strip) leave the magnification's two
+/// terms nearly one: their coefficients come out large and opposite,
+/// agreeing with the votes where the tiles are and running away
+/// between them. A ring of 40 tiles voting 0.8 px give or take 1.5
+/// came out at `a` 29.6 and `b` -75.6, 8.2 px of shift inside it.
+const PLAUSIBLE_GAIN: f64 = 1.5;
+const PLAUSIBLE_SLACK: f64 = 0.25;
+
+/// The lens's lateral CA as a shift of each of red and blue against
+/// green: at a point `u` from the frame's center, in half diagonals,
+/// `t + u (a + b |u|^2)`, a translation for a lens off the sensor's
+/// center and a magnification that grows to the corners. The reference
+/// fits a polynomial of order four in tile position to the 3x3 medians
+/// of the votes, each direction on its own: sixteen coefficients free
+/// to follow where the picture, not the lens, biases the votes, which
+/// on X-Trans's softer stand-in is in the corners, where the shift is
+/// largest. A lens's shift points along the radius, so this one has
+/// four a color for both directions, fitted by weighted least squares
+/// to the tiles' own votes, the tiles that miss it reweighted away
+/// (Tukey's biweight on the robust scale of the misses). Past the
+/// farthest tile the fit kept, the magnification is held at what it is
+/// there: nothing measured it further out, and the cubic term, set by
+/// tiles nearer the center, would otherwise run on to the limit in
+/// corners no tile voted for. Shared.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Radial {
+    /// `[color]`, red then blue: `[t_v, t_h, a, b]`.
+    coefficients: [[f64; RADIAL_TERMS]; 2],
+    /// The frame's center, row then column.
+    center: [f64; 2],
+    /// Half the frame's diagonal, the unit of `u`.
+    unit: f64,
+    /// `[color]`: the radius, in half diagonals, of the farthest tile
+    /// the fit kept, past which the magnification is held.
+    reach: [f64; 2],
+}
+
+impl Radial {
+    /// The model fitted to the tiles' `votes`, `across` a row, on a
+    /// `width` by `height` frame; none where too few tiles vote a
+    /// plausible shift, the equations have no solution, or the solution
+    /// is not finite or shifts a tile further than the votes it kept
+    /// allow ([`PLAUSIBLE_GAIN`]).
+    fn fit(votes: &[BlockVote], across: usize, width: usize, height: usize) -> Option<Self> {
+        let center = [height as f64 / 2.0, width as f64 / 2.0];
+        let mut model = Self {
+            coefficients: [[0.0; RADIAL_TERMS]; 2],
+            center,
+            unit: center[0].hypot(center[1]),
+            reach: [0.0; 2],
+        };
+        let half = (STEP / 2) as f64;
+        // Each color's largest vote among the tiles the fit kept.
+        let mut largest = [0.0f64; 2];
+        for c in 0..2 {
+            // Each voting tile's two equations, vertical then
+            // horizontal: the terms, the vote and the tile's weight.
+            let mut tiles: Vec<[([f64; RADIAL_TERMS], f64); 2]> = Vec::new();
+            let mut weights = Vec::new();
+            let mut radii = Vec::new();
+            for (i, vote) in votes.iter().enumerate() {
+                let s = vote.shift[c].map(f64::from);
+                if !(vote.weight > 0.0 && vote.weight.is_finite())
+                    || s.iter().any(|s| s.is_nan() || s.abs() >= SHIFT_LIMIT)
+                {
+                    continue;
+                }
+                let y = ((i / across) * STEP) as f64 + half;
+                let x = ((i % across) * STEP) as f64 + half;
+                let (u, r2) = model.position(y, x);
+                tiles.push(std::array::from_fn(|dir| {
+                    let mut terms = [0.0; RADIAL_TERMS];
+                    terms[dir] = 1.0;
+                    terms[2] = u[dir];
+                    terms[3] = u[dir] * r2;
+                    (terms, s[dir])
+                }));
+                weights.push(f64::from(vote.weight));
+                radii.push(r2.sqrt());
+            }
+            if tiles.len() < 2 * RADIAL_TERMS {
+                return None;
+            }
+            let mut robust = vec![1.0f64; tiles.len()];
+            let mut p = [0.0f64; RADIAL_TERMS];
+            for _ in 0..ROBUST_PASSES {
+                let n = RADIAL_TERMS;
+                let (mut m, mut b) = (vec![0.0f64; n * n], vec![0.0f64; n]);
+                for ((tile, w), r) in tiles.iter().zip(&weights).zip(&robust) {
+                    let w = w * r;
+                    for (terms, s) in tile {
+                        for j in 0..n {
+                            b[j] += w * terms[j] * s;
+                            for k in 0..n {
+                                m[j * n + k] += w * terms[j] * terms[k];
+                            }
+                        }
+                    }
+                }
+                p.copy_from_slice(&solve(n, &mut m, &mut b)?);
+                // Each tile's miss, the robust scale of the misses (the
+                // median as a standard deviation), and the biweight.
+                let misses: Vec<f64> = tiles
+                    .iter()
+                    .map(|tile| {
+                        tile.iter()
+                            .map(|(terms, s)| {
+                                let e = s - terms.iter().zip(&p).map(|(t, p)| t * p).sum::<f64>();
+                                e * e
+                            })
+                            .sum::<f64>()
+                            .sqrt()
+                    })
+                    .collect();
+                let mut sorted = misses.clone();
+                sorted.sort_by(f64::total_cmp);
+                let scale = 1.4826 * sorted[sorted.len() / 2].max(1e-3);
+                for (r, miss) in robust.iter_mut().zip(&misses) {
+                    let u = miss / (TUKEY_CUT * scale);
+                    *r = if u < 1.0 { (1.0 - u * u).powi(2) } else { 0.0 };
+                }
+            }
+            model.coefficients[c] = p;
+            // The last pass's weights are the final fit's.
+            model.reach[c] = radii
+                .iter()
+                .zip(&robust)
+                .filter(|(_, r)| **r > 0.0)
+                .map(|(radius, _)| *radius)
+                .fold(0.0, f64::max);
+            largest[c] = tiles
+                .iter()
+                .zip(&robust)
+                .filter(|(_, r)| **r > 0.0)
+                .map(|(tile, _)| tile[0].1.hypot(tile[1].1))
+                .fold(0.0, f64::max);
+        }
+        let down = votes.len().div_ceil(across);
+        model.plausible(largest, down, across).then_some(model)
+    }
+
+    /// Whether the fit is finite and, at every tile of a grid `down` by
+    /// `across`, shifts each color by no more than [`PLAUSIBLE_GAIN`]
+    /// times the `largest` shift its kept tiles voted, and
+    /// [`PLAUSIBLE_SLACK`]. Past the reach the shift is held, so the
+    /// tiles bound it everywhere.
+    fn plausible(&self, largest: [f64; 2], down: usize, across: usize) -> bool {
+        let finite = self.coefficients.iter().flatten().all(|k| k.is_finite())
+            && self.reach.iter().all(|r| r.is_finite());
+        let half = (STEP / 2) as f64;
+        finite
+            && (0..down).all(|v| {
+                (0..across).all(|h| {
+                    let s = self.unclamped((v * STEP) as f64 + half, (h * STEP) as f64 + half);
+                    (0..2).all(|c| {
+                        let shift = s[c][0].hypot(s[c][1]);
+                        shift.is_finite() && shift <= PLAUSIBLE_GAIN * largest[c] + PLAUSIBLE_SLACK
+                    })
+                })
+            })
+    }
+
+    /// The point (`y`, `x`) from the center in half diagonals, and its
+    /// squared distance.
+    fn position(&self, y: f64, x: f64) -> ([f64; 2], f64) {
+        let u = [
+            (y - self.center[0]) / self.unit,
+            (x - self.center[1]) / self.unit,
+        ];
+        (u, u[0] * u[0] + u[1] * u[1])
+    }
+
+    /// The shift at (`y`, `x`), `[color][direction]`, the magnification
+    /// held past the color's reach, clamped to [`SHIFT_LIMIT`].
+    fn at(&self, y: f64, x: f64) -> [[f64; 2]; 2] {
+        self.unclamped(y, x)
+            .map(|s| s.map(|s| s.clamp(-SHIFT_LIMIT, SHIFT_LIMIT)))
+    }
+
+    /// The shift at (`y`, `x`), `[color][direction]`, the magnification
+    /// held past the color's reach.
+    fn unclamped(&self, y: f64, x: f64) -> [[f64; 2]; 2] {
+        let (u, r2) = self.position(y, x);
+        std::array::from_fn(|c| {
+            let [tv, th, a, b] = self.coefficients[c];
+            let (r, reach) = (r2.sqrt(), self.reach[c]);
+            // Past the reach, the radial part as it is there, along the
+            // same radius.
+            let (u, r2) = if r > reach {
+                let s = reach / r;
+                ([u[0] * s, u[1] * s], reach * reach)
+            } else {
+                (u, r2)
+            };
+            let k = a + b * r2;
+            [tv + u[0] * k, th + u[1] * k]
+        })
+    }
+
+    /// The shift at the center of the interior of tile (`v`, `h`),
+    /// counted from one as [`Fit::shift_at`] counts them.
+    pub(super) fn at_tile(&self, v: usize, h: usize) -> [[f64; 2]; 2] {
+        let half = (STEP / 2) as f64;
+        self.at(
+            ((v - 1) * STEP) as f64 + half,
+            ((h - 1) * STEP) as f64 + half,
+        )
+    }
 }
 
 /// An X-Trans mosaic of `width` by `height`, or the reason it is not
@@ -530,7 +873,8 @@ fn read_for(
 }
 
 /// One pass's resample of red and blue by the shifts `fit` gives each
-/// tile, kept at or above zero; green as it was.
+/// tile, kept at or above zero; green as it was. The guards discount
+/// `floor` from green's change.
 fn resample(
     samples: &[f32],
     green: &[f32],
@@ -538,6 +882,7 @@ fn resample(
     height: usize,
     reads: &Reads,
     fit: &Fit,
+    floor: &Floor,
 ) -> Vec<f32> {
     let colors = &reads.0;
     // The shift of each tile's interior, `[color][direction]`: a row's
@@ -588,7 +933,7 @@ fn resample(
                     let read = &tiles[x / STEP][(y % 6) * 6 + x % 6];
                     let site = Site { y, x, read };
                     *value = site
-                        .resample(samples, green, &shifted, reads, (width, height))
+                        .resample(samples, green, &shifted, reads, floor, (width, height))
                         .max(0.0);
                 }
             }
@@ -631,19 +976,20 @@ impl Site<'_> {
 
     /// The site's value after the resample, before it is kept at or
     /// above zero: the reference's guards on color differences read
-    /// from the site's color round the point its light came from.
+    /// from the site's color round the point its light came from, the
+    /// first widened by how much green changes there.
     fn resample(
         &self,
         samples: &[f32],
         green: &[f32],
         shifted: &[(f32, f32)],
         reads: &Reads,
+        floor: &Floor,
         (width, height): (usize, usize),
     ) -> f32 {
         let i = self.y * width + self.x;
         let g0 = green[i];
         let cur = samples[i];
-        let old = g0 - cur;
         // Near an edge some of the tile's read's sites are past it: the
         // sites inside are read anew, exact on a plane where they span
         // one; where they do not, the tile's read's sites inside, their
@@ -671,13 +1017,21 @@ impl Site<'_> {
             return cur;
         }
         let mut int = taps.iter().map(|t| t.0 * t.1).sum::<f32>() / total;
+        // How much green changes between here and the shifted points,
+        // by the read's positive part: a correction is also taken where
+        // it grows the color difference by less than that, and an
+        // overshoot that small is kept.
+        let (mut change, mut weight) = (0.0f32, 0.0f32);
+        for &(w, _, gs) in taps {
+            let w = w.max(0.0);
+            change += w * (g0 - gs).abs();
+            weight += w;
+        }
+        // Less what noise alone reads there: on flat green the guards
+        // are the reference's, however noisy it is.
+        let change = (change / weight.max(1e-12) - floor.at(g0)).max(0.0);
         let rbint = g0 - int;
-        let mut value = cur;
-        if (rbint - cur).abs() < 0.25 * (rbint + cur) {
-            if old.abs() > int.abs() {
-                value = rbint;
-            }
-        } else {
+        if (rbint - cur).abs() >= 0.25 * (rbint + cur) {
             // Weight by how far green at the shifted points is from
             // green here.
             let (mut num, mut den) = (0.0f32, 0.0f32);
@@ -687,15 +1041,63 @@ impl Site<'_> {
                 den += p;
             }
             int = num / den;
-            if old.abs() > int.abs() {
-                value = g0 - int;
-            }
         }
-        // Overshot the correction: desaturate instead.
-        if old * int < 0.0 {
-            value = g0 - 0.5 * (old + int);
-        }
-        value
+        guarded(g0, cur, int, change)
+    }
+}
+
+/// The value at a site of green `g0` and value `cur` after a
+/// correction to the color difference `int`, through the guards:
+/// [`taken`] of the way to it, then [`desaturated`] of the way to the
+/// mean of the two differences.
+fn guarded(g0: f32, cur: f32, int: f32, change: f32) -> f32 {
+    let old = g0 - cur;
+    let value = toward(cur, g0 - int, taken(old, int, change));
+    toward(value, g0 - 0.5 * (old + int), desaturated(old, int, change))
+}
+
+/// How much of a correction from the color difference `old` to `int`
+/// the resample takes: all where it lessens the difference, as the
+/// reference does, or grows it by less than `change`, how much green
+/// changes between the site and the shifted points; none where it grows
+/// it by `2 change` or more; in between, a ramp. A hard switch at
+/// `change` jumped by `change` as the decision flipped on the last bit
+/// of its operands (on one GPU against the reference) or between
+/// neighbors alike; the ramp is continuous. At `change` zero it is the
+/// reference's switch, which jumps by nothing there.
+fn taken(old: f32, int: f32, change: f32) -> f32 {
+    let grows = int.abs() - old.abs();
+    if grows < change {
+        1.0
+    } else {
+        ((2.0 * change - grows) / change.max(1e-12)).clamp(0.0, 1.0)
+    }
+}
+
+/// How far the resample desaturates (the mean of `old` and `int` in
+/// the correction's place) where the correction overshot: none where
+/// the difference does not change sign, as the reference has it, or
+/// crosses zero by no more than `change` (a real shift moves the
+/// difference across zero by as much as green moves there; the
+/// reference halves those, and left a fringe on each flank of an
+/// edge); all from `2 change`, a ramp between, as [`taken`]'s.
+fn desaturated(old: f32, int: f32, change: f32) -> f32 {
+    if old * int >= 0.0 {
+        0.0
+    } else {
+        ((int.abs() - change) / change.max(1e-12)).clamp(0.0, 1.0)
+    }
+}
+
+/// `from` moved `share` of the way to `to`: each of them exactly at the
+/// ends, so where a ramp is not on the value is the switch's.
+fn toward(from: f32, to: f32, share: f32) -> f32 {
+    if share >= 1.0 {
+        to
+    } else if share <= 0.0 {
+        from
+    } else {
+        from + share * (to - from)
     }
 }
 
@@ -788,7 +1190,6 @@ fn apply_color_shift(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::develop::ca::SHIFT_LIMIT;
     use crate::develop::ca::tests::{sample, texture};
     use crate::raw::CfaColor;
 
@@ -842,6 +1243,214 @@ mod tests {
     }
 
     const PHASES: [(usize, usize); 3] = [(0, 0), (2, 2), (5, 1)];
+
+    /// A correction that lessens the color difference is taken, as the
+    /// reference takes it; one that grows it is taken only while it
+    /// grows by less than green changes there, so on flat green (a
+    /// defocused light's colored rim) it is refused as the reference
+    /// refuses it.
+    #[test]
+    fn a_correction_is_taken_where_green_changes_as_much() {
+        assert_eq!(taken(0.10, 0.04, 0.0), 1.0);
+        assert_eq!(taken(-0.10, 0.04, 0.0), 1.0);
+        assert_eq!(taken(0.04, 0.10, 0.0), 0.0);
+        assert_eq!(taken(0.04, 0.10, 0.02), 0.0);
+        assert_eq!(taken(0.04, 0.10, 0.07), 1.0);
+        assert_eq!(taken(0.04, -0.10, 0.07), 1.0);
+        assert_eq!(taken(0.04, 0.04, 0.0), 0.0);
+        // Grown by 0.06 against a change of 0.05: on the ramp.
+        assert!((taken(0.04, 0.10, 0.05) - 0.8).abs() < 1e-5);
+    }
+
+    /// An overshoot is desaturated where the difference crosses zero by
+    /// at least as much as green changes there, as the reference does
+    /// on flat green; one that crosses by less is the shift's, kept.
+    #[test]
+    fn an_overshoot_smaller_than_green_s_change_is_kept() {
+        assert_eq!(desaturated(0.10, -0.04, 0.0), 1.0);
+        assert_eq!(desaturated(-0.10, 0.04, 0.02), 1.0);
+        assert_eq!(desaturated(0.10, -0.04, 0.05), 0.0);
+        assert_eq!(desaturated(0.10, -0.04, 0.04), 0.0);
+        assert_eq!(desaturated(0.10, 0.04, 0.0), 0.0);
+        assert_eq!(desaturated(0.0, -0.04, 0.0), 0.0);
+        // Crossed by 0.04 against a change of 0.03: on the ramp.
+        assert!((desaturated(-0.10, 0.04, 0.03) - 1.0 / 3.0).abs() < 1e-5);
+    }
+
+    /// The guards are continuous in green's change: a nudge of 1e-6 to
+    /// it moves no value by more than a few times that, at their
+    /// thresholds (a correction growing the difference by exactly the
+    /// change, one crossing zero by exactly it) and off them. A switch
+    /// there jumped by the change, at least 5e-3 here, as one GPU's
+    /// last bits flipped it against the reference's. The ramp's slope
+    /// grows with the old difference over the change, so the bound is
+    /// taken with that.
+    #[test]
+    fn a_last_bit_of_green_s_change_moves_no_value_by_a_step() {
+        let g0 = 0.5f32;
+        let mut cases = Vec::new();
+        for i in 0..=20 {
+            let old = -0.2 + 0.02 * i as f32;
+            for c in [0.005f32, 0.01, 0.03, 0.1] {
+                // On the take's threshold, both ways round.
+                cases.push((old, old.signum() * (old.abs() + c), c));
+                // On the desaturation's, and at twice it.
+                cases.push((old, -old.signum() * c, c));
+                cases.push((old, -old.signum() * 2.0 * c, c));
+                // And a spread off them.
+                for j in 0..=20 {
+                    cases.push((old, -0.2 + 0.02 * j as f32, c));
+                }
+            }
+        }
+        let nudge = 1e-6f32;
+        let mut worst = 0f32;
+        for (old, int, c) in cases {
+            let cur = g0 - old;
+            let a = guarded(g0, cur, int, c);
+            let b = guarded(g0, cur, int, c + nudge);
+            let bound = nudge * (4.0 + old.abs() / c) + 1e-6;
+            assert!(
+                (a - b).abs() <= bound,
+                "old {old} int {int} change {c}: {a} to {b}"
+            );
+            worst = worst.max((a - b).abs());
+        }
+        assert!(worst < 5e-5, "{worst}");
+    }
+
+    /// Votes on a 6000x4000 frame's tiles from a lens's shift, a
+    /// little noise on each, and a tenth of the tiles voting what the
+    /// picture made of them (shifts out to three pixels, which the
+    /// reference's polynomial follows): the lens's shift comes back at
+    /// every tile, the tiles that missed it set aside.
+    #[test]
+    fn the_lens_s_shift_is_fitted_past_the_tiles_that_miss_it() {
+        let (w, h) = (6000, 4000);
+        let (down, across) = (origins(h).len(), origins(w).len());
+        let lens = Radial {
+            coefficients: [[0.15, -0.1, 0.6, 0.5], [-0.05, 0.2, -0.4, -0.3]],
+            center: [h as f64 / 2.0, w as f64 / 2.0],
+            unit: (h as f64 / 2.0).hypot(w as f64 / 2.0),
+            reach: [f64::INFINITY; 2],
+        };
+        // A fixed scramble of the tile index, for noise and outliers.
+        let hash = |i: usize, k: usize| {
+            let z = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ (k as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            ((z.wrapping_mul(0x94d0_49bb_1331_11eb) >> 40) as f64) / f64::from(1u32 << 24)
+        };
+        let votes: Vec<BlockVote> = (0..down * across)
+            .map(|i| {
+                let truth = lens.at_tile(i / across + 1, i % across + 1);
+                let wrong = hash(i, 0) < 0.1;
+                let shift = std::array::from_fn(|c| {
+                    std::array::from_fn(|d| {
+                        let k = 1 + 2 * c + d;
+                        let s = if wrong {
+                            6.0 * hash(i, k) - 3.0
+                        } else {
+                            truth[c][d] + 0.1 * (hash(i, k) - 0.5)
+                        };
+                        s as f32
+                    })
+                });
+                BlockVote {
+                    shift,
+                    weight: 1.0 + hash(i, 9) as f32,
+                }
+            })
+            .collect();
+        let fitted = Radial::fit(&votes, across, w, h).expect("a fit");
+        let mut worst = 0.0f64;
+        for v in 1..=down {
+            for hh in 1..=across {
+                let (a, b) = (fitted.at_tile(v, hh), lens.at_tile(v, hh));
+                for c in 0..2 {
+                    for d in 0..2 {
+                        worst = worst.max((a[c][d] - b[c][d]).abs());
+                    }
+                }
+            }
+        }
+        assert!(worst < 0.05, "worst miss {worst} px: {fitted:?}");
+    }
+
+    /// Votes only from the tiles within 0.4 of the half diagonal, from
+    /// a lens whose shift would reach the limit in the corners: the
+    /// shift is fitted where they voted, and past the farthest of them
+    /// the magnification is held, so the corners get what the edge of
+    /// the votes measured, not the cubic term run on to the limit.
+    #[test]
+    fn the_lens_is_held_past_the_tiles_that_voted() {
+        let (w, h) = (6000, 4000);
+        let (down, across) = (origins(h).len(), origins(w).len());
+        let lens = Radial {
+            coefficients: [[0.0, 0.0, 0.5, 6.0], [0.0, 0.0, -0.3, -4.0]],
+            center: [h as f64 / 2.0, w as f64 / 2.0],
+            unit: (h as f64 / 2.0).hypot(w as f64 / 2.0),
+            reach: [f64::INFINITY; 2],
+        };
+        let near = |v: usize, hh: usize| {
+            let y = ((v - 1) * STEP + STEP / 2) as f64;
+            let x = ((hh - 1) * STEP + STEP / 2) as f64;
+            lens.position(y, x).1.sqrt() < 0.4
+        };
+        let votes: Vec<BlockVote> = (0..down * across)
+            .map(|i| {
+                let (v, hh) = (i / across + 1, i % across + 1);
+                let truth = lens.at_tile(v, hh);
+                BlockVote {
+                    shift: truth.map(|s| s.map(|s| s as f32)),
+                    weight: if near(v, hh) { 1.0 } else { 0.0 },
+                }
+            })
+            .collect();
+        let fitted = Radial::fit(&votes, across, w, h).expect("a fit");
+        for reach in fitted.reach {
+            assert!(reach > 0.35 && reach < 0.4, "{reach}");
+        }
+        // Where the tiles voted, the lens's shift.
+        for v in 1..=down {
+            for hh in (1..=across).filter(|&hh| near(v, hh)) {
+                let (a, b) = (fitted.at_tile(v, hh), lens.at_tile(v, hh));
+                for c in 0..2 {
+                    for d in 0..2 {
+                        assert!((a[c][d] - b[c][d]).abs() < 1e-3, "{a:?} {b:?}");
+                    }
+                }
+            }
+        }
+        // In a corner, the shift at the reach along the same radius,
+        // well inside the limit the cubic term would have run to.
+        let corner = fitted.at(0.0, 0.0);
+        let (u, r2) = fitted.position(0.0, 0.0);
+        for c in 0..2 {
+            let s = fitted.reach[c] / r2.sqrt();
+            let held = fitted.at(
+                fitted.center[0] + u[0] * s * fitted.unit,
+                fitted.center[1] + u[1] * s * fitted.unit,
+            );
+            for d in 0..2 {
+                assert!((corner[c][d] - held[c][d]).abs() < 1e-9);
+                assert!(corner[c][d].abs() < 1.0, "{corner:?}");
+            }
+        }
+        assert!(lens.at(0.0, 0.0)[0][1].abs() >= SHIFT_LIMIT);
+    }
+
+    /// Too few tiles voting a plausible shift make no lens fit, and the
+    /// polynomial's shift is read.
+    #[test]
+    fn too_few_plausible_votes_make_no_lens_fit() {
+        let vote = |s: f32| BlockVote {
+            shift: [[s; 2]; 2],
+            weight: 1.0,
+        };
+        let mut votes = vec![vote(5.0); 40];
+        votes[..7].fill(vote(0.3));
+        assert!(Radial::fit(&votes, 8, 900, 600).is_none());
+    }
 
     #[test]
     fn an_unaberrated_mosaic_is_left_nearly_alone() {
@@ -1080,6 +1689,7 @@ mod tests {
         let ca = crate::develop::ca::apply_ca;
         let (out, fit) = fit_ca(&shifted, w, h, &p, &CaOptions::default()).unwrap();
         assert!(fit.stats.corrected && !fit.passes.is_empty() && fit.factors.is_some());
+        assert!(fit.passes.iter().all(|pass| pass.radial.is_some()));
         let (plain, _) = correct_ca(&shifted, w, h, &p, &CaOptions::default()).unwrap();
         let applied = ca(&shifted, w, h, &p, &fit).unwrap();
         for (a, b) in [(&out, &plain), (&applied, &plain)] {
@@ -1186,5 +1796,212 @@ mod tests {
         let (out, _) =
             crate::develop::ca::correct_ca(&small, 300, 200, &p, &CaOptions::default()).unwrap();
         assert_eq!(out, small);
+    }
+
+    /// Gaussian noise of `sigma` on `base`, from a fixed scramble.
+    fn noisy(base: &[f32], sigma: f32, seed: u64) -> Vec<f32> {
+        let uniform = |i: usize, k: u64| {
+            let z = (i as u64 ^ seed.wrapping_mul(0x632b_e59b_d9b4_e019))
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ k.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let z = (z ^ (z >> 31)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z >> 40) as f64 + 0.5) / f64::from(1u32 << 24)
+        };
+        base.iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                let (u1, u2) = (uniform(i, 1), uniform(i, 2));
+                let g = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+                v + sigma * g as f32
+            })
+            .collect()
+    }
+
+    /// A pass's fit whose shift is `shift` everywhere: the reference's
+    /// gate passed on votes scattered about zero, the lens then set to
+    /// that translation.
+    fn translation(width: usize, height: usize, shift: [[f64; 2]; 2]) -> Fit {
+        let tiles = origins(height).len() * origins(width).len();
+        let votes: Vec<BlockVote> = (0..tiles)
+            .map(|i| BlockVote {
+                shift: [[(i * 7 % 11) as f32 / 5.0 - 1.0; 2]; 2],
+                weight: 1.0,
+            })
+            .collect();
+        let mut fit = fit_votes(&votes, width, height).expect("a fit");
+        let center = [height as f64 / 2.0, width as f64 / 2.0];
+        fit.radial = Some(Radial {
+            coefficients: shift.map(|[v, h]| [v, h, 0.0, 0.0]),
+            center,
+            unit: center[0].hypot(center[1]),
+            reach: [f64::INFINITY; 2],
+        });
+        fit
+    }
+
+    /// The guards on flat green: noise alone, which the measure of
+    /// green's change reads as change, does not widen them. On a flat,
+    /// noisy mosaic with a shift forced on it, the resample with the
+    /// floor measured on the mosaic is the reference's, whose guards
+    /// green's change does not widen; without the floor, a tenth or more
+    /// of the sites take what the reference refuses.
+    #[test]
+    fn noise_alone_does_not_widen_the_guards() {
+        let (w, h) = (600, 480);
+        let p = CfaPattern::xtrans();
+        let base: Vec<f32> = (0..w * h)
+            .map(|i| match p.color_at(i / w, i % w) {
+                CfaColor::Red => 0.2,
+                CfaColor::Blue => 0.25,
+                _ => 0.3,
+            })
+            .collect();
+        let sites = (0..w * h)
+            .filter(|&i| p.color_at(i / w, i % w) != CfaColor::Green)
+            .count();
+        let (table, reads) = (interpolation(&p), Reads::new(&p));
+        for (sigma, shift) in [
+            (0.01, [[0.6, -0.4], [-0.5, 0.3]]),
+            (0.03, [[1.7, -1.3], [-1.5, 2.2]]),
+        ] {
+            let mosaic = noisy(&base, sigma, 7);
+            let fit = translation(w, h, shift);
+            let green = green_plane(&mosaic, w, h, &p, &table);
+            let run = |floor: Floor| resample(&mosaic, &green, w, h, &reads, &fit, &floor);
+            let reference = run(Floor { a: 0.0, b: 1e6 });
+            let differ = |out: Vec<f32>| {
+                out.iter().zip(&reference).filter(|(a, b)| a != b).count() as f64 / sites as f64
+            };
+            let floor = Floor::measure(&mosaic, w, h, &p);
+            let read = floor.at(0.3) / (FLOOR_SIGMAS * sigma);
+            assert!(
+                (read - 1.0).abs() < 0.1,
+                "the floor read {read} of its sigma"
+            );
+            let (floored, bare) = (differ(run(floor)), differ(run(Floor::default())));
+            assert!(
+                floored < 1e-3,
+                "{floored} differ with the floor, sigma {sigma}"
+            );
+            assert!(bare > 0.1, "{bare} differ without it, sigma {sigma}");
+        }
+    }
+
+    /// The guards at edges, in a little noise: the floor discounts what
+    /// noise reads, and where green changes by more, at the texture's
+    /// edges, the guards still widen: at more than half the sites they
+    /// widen at without the floor.
+    #[test]
+    fn the_guards_still_widen_at_noisy_edges() {
+        let (w, h) = (400, 320);
+        let p = CfaPattern::xtrans();
+        let (_, shifted) = aberrated(w, h, &p, 0.005, -0.004);
+        let (_, fit) = fit_ca(&shifted, w, h, &p, &CaOptions::default()).unwrap();
+        let mosaic = noisy(&shifted, 0.002, 3);
+        let (table, reads) = (interpolation(&p), Reads::new(&p));
+        let green = green_plane(&mosaic, w, h, &p, &table);
+        let run = |floor: Floor| resample(&mosaic, &green, w, h, &reads, &fit.passes[0], &floor);
+        let reference = run(Floor { a: 0.0, b: 1e6 });
+        let count = |out: Vec<f32>| out.iter().zip(&reference).filter(|(a, b)| a != b).count();
+        let floor = Floor::measure(&mosaic, w, h, &p);
+        let (floored, bare) = (count(run(floor)), count(run(Floor::default())));
+        assert!(floor.at(0.4) > 0.0);
+        assert!(
+            2 * floored > bare,
+            "{floored} sites widen with the floor, {bare} without"
+        );
+    }
+
+    /// A fit told the frame's noise takes its floor from it, and the
+    /// noise it would have measured gives the fit that measures it, to
+    /// the bit: what the develop hands it is that noise, measured once.
+    #[test]
+    fn a_known_noise_is_the_floor_and_measuring_it_agrees() {
+        let (w, h) = (400, 320);
+        let p = CfaPattern::xtrans();
+        let (_, shifted) = aberrated(w, h, &p, 0.005, -0.004);
+        let mosaic = noisy(&shifted, 0.004, 5);
+        let options = CaOptions::default();
+        let (measuring, fit) = fit_ca(&mosaic, w, h, &p, &options).unwrap();
+        assert!(fit.stats.corrected && fit.floor.at(0.4) > 0.0);
+
+        let measured = estimate_noise(&mosaic, w, h, &p).unwrap().model;
+        let (told, same) = fit_ca_knowing(&mosaic, w, h, &p, &options, Some(&measured)).unwrap();
+        assert_eq!(same.floor, fit.floor);
+        assert_eq!(told, measuring);
+
+        let louder = NoiseModel {
+            a: measured.a.map(|a| 4.0 * a),
+            b: measured.b.map(|b| 4.0 * b),
+        };
+        let (_, loud) = fit_ca_knowing(&mosaic, w, h, &p, &options, Some(&louder)).unwrap();
+        assert_eq!(loud.floor, Floor::of_noise(&louder));
+        assert_ne!(loud.floor, fit.floor);
+    }
+
+    /// Votes only from a thin ring of tiles, 0.8 px give or take 1.5:
+    /// the ring spans so little of the frame's radii that the
+    /// magnification's two terms are nearly one, and the fit agrees with
+    /// the votes on the ring by large, opposite coefficients that shift
+    /// the tiles inside it past anything the ring voted. That fit is
+    /// refused, and the polynomial is read.
+    #[test]
+    fn a_lens_running_away_between_its_tiles_is_refused() {
+        let (w, h) = (6000, 4000);
+        let (down, across) = (origins(h).len(), origins(w).len());
+        let frame = Radial {
+            coefficients: [[0.0; RADIAL_TERMS]; 2],
+            center: [h as f64 / 2.0, w as f64 / 2.0],
+            unit: (h as f64 / 2.0).hypot(w as f64 / 2.0),
+            reach: [f64::INFINITY; 2],
+        };
+        let hash = |i: usize, k: usize| {
+            let z = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ (k as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            ((z.wrapping_mul(0x94d0_49bb_1331_11eb) >> 40) as f64) / f64::from(1u32 << 24)
+        };
+        let votes: Vec<BlockVote> = (0..down * across)
+            .map(|i| {
+                let y = ((i / across) * STEP + STEP / 2) as f64;
+                let x = ((i % across) * STEP + STEP / 2) as f64;
+                let radius = frame.position(y, x).1.sqrt();
+                BlockVote {
+                    shift: std::array::from_fn(|c| {
+                        std::array::from_fn(|d| (0.8 + 3.0 * (hash(i, 1 + 2 * c + d) - 0.5)) as f32)
+                    }),
+                    weight: if (0.62..0.635).contains(&radius) {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                }
+            })
+            .collect();
+        assert!(votes.iter().filter(|v| v.weight > 0.0).count() >= 2 * RADIAL_TERMS);
+        assert!(Radial::fit(&votes, across, w, h).is_none());
+    }
+
+    /// A fit that is not finite is not plausible however small its
+    /// shift reads: a NaN passes `clamp`, and would pass a bound.
+    #[test]
+    fn a_fit_that_is_not_finite_is_refused() {
+        let (w, h) = (900, 600);
+        let (down, across) = (origins(h).len(), origins(w).len());
+        let lens = Radial {
+            coefficients: [[0.1, -0.1, 0.3, 0.2], [0.0, 0.1, -0.2, -0.1]],
+            center: [h as f64 / 2.0, w as f64 / 2.0],
+            unit: (h as f64 / 2.0).hypot(w as f64 / 2.0),
+            reach: [1.0; 2],
+        };
+        assert!(lens.plausible([1.0; 2], down, across));
+        assert!(!lens.plausible([0.01; 2], down, across));
+        for bad in [f64::NAN, f64::INFINITY] {
+            let mut broken = lens.clone();
+            broken.coefficients[1][3] = bad;
+            assert!(!broken.plausible([1.0; 2], down, across));
+            let mut broken = lens.clone();
+            broken.reach[0] = bad;
+            assert!(!broken.plausible([1.0; 2], down, across));
+        }
     }
 }
