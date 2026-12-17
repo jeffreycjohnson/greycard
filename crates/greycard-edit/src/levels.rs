@@ -162,10 +162,10 @@ pub const LEVELS: &[Level] = &[
         holds: |e| e.lift.is_some_and(|l| l < 0.0),
     },
     // 2026-12-16: a look named with its section switched off. A build at
-    // 25 draws the frame through the look and would drop the switch.
+    // 27 draws the frame through the look and would drop the switch.
     // With no look named it holds no level: there is nothing to draw.
     Level {
-        level: 26,
+        level: 28,
         name: "look_lut.enabled",
         holds: |e| !e.look_lut.enabled && !e.look_lut.lut.is_none(),
     },
@@ -383,17 +383,17 @@ mod tests {
         assert_eq!(write_floor([&edit]), 26);
     }
 
-    /// A look switched off holds level 26, at any strength; one on, or
+    /// A look switched off holds level 28, at any strength; one on, or
     /// the switch off with no look named, holds none.
     #[test]
-    fn a_look_switched_off_holds_level_26() {
+    fn a_look_switched_off_holds_level_28() {
         let mut edit = Edit::default();
         edit.look_lut.enabled = false;
         assert_eq!(write_floor([&edit]), VERSION);
         edit.look_lut.lut = crate::look::LutChoice::Named("warm".into());
-        assert_eq!(write_floor([&edit]), 26);
+        assert_eq!(write_floor([&edit]), 28);
         edit.look_lut.strength = 0.0;
-        assert_eq!(write_floor([&edit]), 26);
+        assert_eq!(write_floor([&edit]), 28);
         edit.look_lut.enabled = true;
         assert_eq!(write_floor([&edit]), VERSION);
     }

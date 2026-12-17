@@ -17,7 +17,7 @@ it.
 **The sidecar.** The field is written only when off, so every sidecar,
 preset, and develop key from before it is unchanged. An older build would
 draw the look and drop the switch, so a look named and switched off holds
-write level 26 (§724). Off with no look named holds none: there is
+write level 28 (§724). Off with no look named holds none: there is
 nothing to draw.
 
 **The list while off.** It dims with the body, and its rows neither pick

@@ -109,7 +109,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum HotPixels::Aggressive", 22, "variant"),
     ("enum Demosaic::Mimizan", 25, "variant"),
     ("vignette.center", 26, "[0.5,0.5]"),
-    ("look.enabled", 26, "true"),
+    ("look.enabled", 28, "true"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
