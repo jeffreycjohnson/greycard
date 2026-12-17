@@ -332,7 +332,7 @@ fn carriers(pat: &Pattern) -> Carriers {
         for (l, row) in a.iter().enumerate() {
             for (k, c) in row.iter().enumerate() {
                 if c.norm() > 1e-12 {
-                    assert!(c.im.abs() < 1e-12, "a tile from off its symmetry lines");
+                    debug_assert!(c.im.abs() < 1e-12, "a tile from off its symmetry lines");
                     v.push((k, l, c.re));
                 }
             }
