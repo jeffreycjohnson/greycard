@@ -168,9 +168,9 @@ pub(crate) fn uses_line(named: usize, pending: usize, place: &str) -> String {
         (0, _) => String::new(),
         (n, _) => tr!(
             "{n} picture {place} uses it; it will show the look as missing and render \
-             without it, unless its Look section is switched off."
+             without it."
                 | "{n} pictures {place} use it; they will show the look as missing and render \
-                   without it, unless their Look section is switched off."
+                   without it."
                     % n,
             place = place
         ),
