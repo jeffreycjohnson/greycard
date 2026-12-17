@@ -547,6 +547,16 @@ fn frame(@builtin(global_invocation_id) id: vec3<u32>) {
             vec!["film.wgsl", "film_frame.wgsl"],
             crate::film_frame::source(),
         ));
+        for (_, source) in crate::mimizan::tests::sources() {
+            let file = if source.contains("fn transform") {
+                "mimizan_fft.wgsl"
+            } else if source.contains("fn solve(") {
+                "mimizan_solve.wgsl"
+            } else {
+                "mimizan.wgsl"
+            };
+            out.push((vec![file], source));
+        }
         for factor in 1..=crate::dehaze::MAX_UNROLLED_FACTOR {
             out.push((vec!["dehaze_sums.wgsl"], crate::dehaze::sums_source(factor)));
         }

@@ -24,7 +24,8 @@
 //!   most seven rows and columns it leaves out, which Mimizan crops,
 //!   take the engine's bilinear demosaic. Highlights are kept (the
 //!   prior is searched on the cut mosaic, as Mimizan does either way).
-//! - One straightforward CPU path, the reference: no GPU, no lanes, no
+//! - One straightforward CPU path, the reference (greycard-gpu's is held
+//!   to it, and shares [`Taken`] and [`Bank`]): no lanes, no
 //!   staged sets, and the weights of the bank by logarithms and
 //!   exponentials over whole-frame planes (Mimizan's `bank_by_planes`
 //!   and its `Weigher::Logs`), its running sums held as `select` has
@@ -33,6 +34,12 @@
 //!   Each set's covariance is filled in its lower triangle only,
 //!   in a plain order; Mimizan's lists give the same sums in another
 //!   order, so results agree to rounding, not to the bit.
+//! - A set's covariance and factor are real. That they can be is from
+//!   darktable's port of Mimizan, by piratenpanda
+//!   (<https://github.com/darktable-org/darktable/pull/23454>,
+//!   GPL-3.0-or-later), which turns each bin by a phase for it; here
+//!   the windows start on the tile's symmetry lines and no turn is
+//!   needed ([`carriers`]). The code is our own.
 //! - The bank's spectra, solves and transforms are in single precision,
 //!   its factors made in double and rounded; Mimizan's processor path
 //!   is in double. On a 24-megapixel frame this moves 0.018 % of the
@@ -85,11 +92,6 @@ type B = f32;
 type CB = Complex<B>;
 const ZB: CB = CB::new(0.0, 0.0);
 
-/// `v` rounded to the bank's precision.
-fn to_b(v: C64) -> CB {
-    CB::new(v.re as B, v.im as B)
-}
-
 // ---------------------------------------------------------------- planes
 
 /// One channel, row-major, in `f64` as Mimizan works.
@@ -131,7 +133,7 @@ struct Rgb([Plane; 3]);
 /// Normalized Gaussian of standard deviation `sigma` px, radius
 /// `ceil(3σ)`, at least 1. A sigma that is not a positive finite number
 /// gives the identity tap.
-fn gaussian_kernel(sigma: f64) -> Vec<f64> {
+pub fn gaussian_kernel(sigma: f64) -> Vec<f64> {
     if !(sigma.is_finite() && sigma > 0.0) {
         return vec![1.0];
     }
@@ -317,15 +319,21 @@ struct Pattern {
 }
 
 /// The carriers of `C1` and of `C2`: `(k, l, coefficient)`.
-type Carriers = [Vec<(usize, usize, C64)>; 2];
+type Carriers = [Vec<(usize, usize, f64)>; 2];
 
+/// The carriers of a tile whose first column and row are symmetry lines
+/// of it, as they are at a [`frame`]'s corner and at every window's. The
+/// tile is then the same turned by half about its origin, so the
+/// coefficients are real, and with them a set's covariance and its
+/// factor.
 fn carriers(pat: &Pattern) -> Carriers {
     pat.a.map(|a| {
         let mut v = Vec::new();
         for (l, row) in a.iter().enumerate() {
             for (k, c) in row.iter().enumerate() {
                 if c.norm() > 1e-12 {
-                    v.push((k, l, *c));
+                    assert!(c.im.abs() < 1e-12, "a tile from off its symmetry lines");
+                    v.push((k, l, c.re));
                 }
             }
         }
@@ -389,11 +397,12 @@ impl Default for Prior {
 const ORIENTED_FROM: f64 = 0.03;
 
 impl Prior {
-    /// Luminance power and the common factor of the chrominance powers.
-    fn power(&self, fu: f64, fv: f64) -> (f64, f64) {
+    /// Luminance power and the common factor of the chrominance powers
+    /// at a frequency, with the log of the laws' base there
+    /// ([`Falls`]).
+    fn power(&self, fu: f64, fv: f64, fall: f64) -> (f64, f64) {
         let r2 = fu * fu + fv * fv;
-        let base = (self.f0 * self.f0 + r2) / (self.f0 * self.f0 + 0.0625);
-        let lens = (-4.0 * PI * PI * self.lens * self.lens * r2).exp();
+        let lens = -4.0 * PI * PI * self.lens * self.lens * r2;
         let dir = match self.oriented {
             Some((theta, k)) if r2 > 0.0 => {
                 let c = (fu * theta.cos() + fv * theta.sin()) / r2.sqrt();
@@ -404,8 +413,8 @@ impl Prior {
             _ => 1.0,
         };
         (
-            lens * dir * base.powf(-self.alpha / 2.0),
-            lens * dir * base.powf(-self.alpha_c / 2.0),
+            dir * (lens - self.alpha / 2.0 * fall).exp(),
+            dir * (lens - self.alpha_c / 2.0 * fall).exp(),
         )
     }
 
@@ -413,19 +422,33 @@ impl Prior {
     /// the sampling rate stands for `+½` and `−½` alike, which an oriented
     /// prior tells apart: it gets the mean of the two, so the estimate is
     /// a real picture.
-    fn bin_power(&self, u: usize, v: usize, tw: usize, th: usize) -> (f64, f64) {
+    fn bin_power(&self, u: usize, v: usize, tw: usize, th: usize, fall: f64) -> (f64, f64) {
         let (fu, fv) = (bin_freq(u, tw), bin_freq(v, th));
-        let p = self.power(fu, fv);
+        let p = self.power(fu, fv, fall);
         if self.oriented.is_none() || (2 * u != tw && 2 * v != th) {
             return p;
         }
         let q = if 2 * u == tw {
-            self.power(-fu, fv)
+            self.power(-fu, fv, fall)
         } else {
-            self.power(fu, -fv)
+            self.power(fu, -fv, fall)
         };
         (0.5 * (p.0 + q.0), 0.5 * (p.1 + q.1))
     }
+}
+
+/// The log of what the power laws raise to their exponents,
+/// `(f0² + f²)/(f0² + 1/16)`, at the 36 bins of a set: the same for every
+/// prior with that knee, so a prior's powers are an exponential each.
+type Falls = [f64; 36];
+
+fn falls(f0: f64, (tw, th): (usize, usize), u0: usize, v0: usize) -> Falls {
+    let (qw, qh) = (tw / 6, th / 6);
+    std::array::from_fn(|i| {
+        let fu = bin_freq(u0 + i % 6 * qw, tw);
+        let fv = bin_freq(v0 + i / 6 * qh, th);
+        ((f0 * f0 + fu * fu + fv * fv) / (f0 * f0 + 0.0625)).ln()
+    })
 }
 
 /// Signed frequency of bin `i` of `n`, c/px.
@@ -656,17 +679,64 @@ impl Blocks {
     }
 }
 
+/// What a set's covariance is summed from, the same for every set: the
+/// entries on and below its diagonal, by their place in the matrix, that
+/// each bin's chrominance powers and the colors' noise reach, with what
+/// they are multiplied by there.
+struct Terms {
+    /// Per chrominance, per bin of a set.
+    powers: [Vec<Vec<(usize, f64)>>; 2],
+    /// Per chrominance, what its carriers tie.
+    noise: [Vec<(usize, f64)>; 2],
+    /// The share of red and blue photosites.
+    red_blue: f64,
+}
+
+impl Terms {
+    fn of(nz: &Carriers) -> Terms {
+        let bins = || (0..6).flat_map(|b| (0..6).map(move |a| (b, a)));
+        let lower = |i: usize, j: usize, v: f64| (j <= i).then_some((i * 36 + j, v));
+        Terms {
+            powers: [0, 1].map(|kind| {
+                let list = &nz[kind];
+                bins()
+                    .map(|(b, a)| {
+                        list.iter()
+                            .flat_map(|&(k, l, ak)| {
+                                let i = reached(b, a, k, l);
+                                list.iter().filter_map(move |&(k2, l2, ak2)| {
+                                    lower(i, reached(b, a, k2, l2), ak * ak2)
+                                })
+                            })
+                            .collect()
+                    })
+                    .collect()
+            }),
+            noise: [0, 1].map(|kind| {
+                nz[kind]
+                    .iter()
+                    .flat_map(|&(k, l, ak)| {
+                        bins().filter_map(move |(b, a)| lower(reached(b, a, k, l), b * 6 + a, ak))
+                    })
+                    .collect()
+            }),
+            red_blue: nz[1].iter().map(|c| c.2 * c.2).sum(),
+        }
+    }
+}
+
 /// The covariance of the mosaic's spectrum at the 36 tied bins of the
 /// set at `(u0, v0)` under `prior`, on and below its diagonal, in `g`;
-/// the chrominance powers at the bins in the return.
+/// the chrominance powers at the bins in the return. `falls` are the
+/// set's, for the prior's knee.
 fn set_matrix(
     tw: usize,
     th: usize,
-    nz: &Carriers,
+    terms: &Terms,
     prior: &Prior,
-    u0: usize,
-    v0: usize,
-    g: &mut [C64; 1296],
+    (u0, v0): (usize, usize),
+    falls: &Falls,
+    g: &mut [f64; 1296],
 ) -> [[f64; 36]; 2] {
     let (qw, qh) = (tw / 6, th / 6);
     let mut sl = [0.0; 36];
@@ -674,15 +744,15 @@ fn set_matrix(
     for b in 0..6 {
         for a in 0..6 {
             let i = b * 6 + a;
-            let (l, c) = prior.bin_power(u0 + a * qw, v0 + b * qh, tw, th);
+            let (l, c) = prior.bin_power(u0 + a * qw, v0 + b * qh, tw, th, falls[i]);
             sl[i] = l;
             sc[0][i] = c * prior.chroma[0];
             sc[1][i] = c * prior.chroma[1];
         }
     }
-    g.fill(ZERO);
+    g.fill(0.0);
     for (i, l) in sl.iter().enumerate() {
-        g[i * 36 + i] = C64::new(l + prior.noise, 0.0);
+        g[i * 36 + i] = l + prior.noise;
     }
     // Noise that is not the same on every color: its variance is the
     // pattern `1 + (1 − g)·s − s·pg + d·pd` of the tile, which ties the
@@ -690,38 +760,21 @@ fn set_matrix(
     let [wr, wb] = prior.noise_rb;
     if wr != 1.0 || wb != 1.0 {
         let (s, d) = ((wr + wb) / 2.0 - 1.0, (wr - wb) / 2.0);
-        let red_blue: f64 = nz[1].iter().map(|c| c.2.norm_sqr()).sum();
         for i in 0..36 {
-            g[i * 36 + i] += prior.noise * red_blue * s;
+            g[i * 36 + i] += prior.noise * terms.red_blue * s;
         }
-        for (list, weight) in [(&nz[0], -s), (&nz[1], d)] {
-            for &(k, l, ak) in list {
-                for b in 0..6 {
-                    for a in 0..6 {
-                        let (i, j) = (reached(b, a, k, l), b * 6 + a);
-                        if j <= i {
-                            g[i * 36 + j] += ak * (prior.noise * weight);
-                        }
-                    }
-                }
+        for (list, weight) in terms.noise.iter().zip([-s, d]) {
+            for &(at, ak) in list {
+                g[at] += ak * (prior.noise * weight);
             }
         }
     }
     // A chrominance's power at a bin reaches every pair of bins two of
     // its carriers lead to from there.
-    for (powers, list) in sc.iter().zip(nz) {
-        for b in 0..6 {
-            for a in 0..6 {
-                let s = powers[b * 6 + a];
-                for &(k, l, ak) in list {
-                    let i = reached(b, a, k, l);
-                    for &(k2, l2, ak2) in list {
-                        let j = reached(b, a, k2, l2);
-                        if j <= i {
-                            g[i * 36 + j] += ak * ak2.conj() * s;
-                        }
-                    }
-                }
+    for (powers, lists) in sc.iter().zip(&terms.powers) {
+        for (s, list) in powers.iter().zip(lists) {
+            for &(at, v) in list {
+                g[at] += v * s;
             }
         }
     }
@@ -734,22 +787,35 @@ const PIVOT_LEAST: f64 = 1e-300;
 
 /// The Cholesky factor of the covariance in `g` (lower triangle), block
 /// by block. A pivot squared below `least` is taken as `least`.
-fn cholesky_blocks(g: &mut [C64; 1296], blocks: &Blocks, least: f64) {
+fn cholesky_blocks(g: &mut [f64; 1296], blocks: &Blocks, least: f64) {
     const N: usize = 36;
+    // A block in rows of its own, and the column being taken out of the
+    // rest: the same differences in the same order as entry by entry,
+    // along rows a vector unit takes.
+    let mut rows = [[0.0; N]; N];
     for block in &blocks.bins {
-        for (place, &j) in block.iter().enumerate() {
-            let mut d = g[j * N + j].re;
-            for &k in &block[..place] {
-                d -= g[j * N + k].norm_sqr();
+        for (row, &i) in rows.iter_mut().zip(block) {
+            for (o, &j) in row.iter_mut().zip(block) {
+                *o = g[i * N + j];
             }
-            let d = d.max(least).sqrt();
-            g[j * N + j] = C64::new(d, 0.0);
-            for &i in &block[place + 1..] {
-                let mut v = g[i * N + j];
-                for &k in &block[..place] {
-                    v -= g[i * N + k] * g[j * N + k].conj();
+        }
+        let n = block.len();
+        for j in 0..n {
+            let d = rows[j][j].max(least).sqrt();
+            rows[j][j] = d;
+            let mut column = [0.0; N];
+            for i in j + 1..n {
+                let v = rows[i][j] / d;
+                rows[i][j] = v;
+                column[i] = v;
+                for (o, c) in rows[i][j + 1..=i].iter_mut().zip(&column[j + 1..=i]) {
+                    *o -= v * c;
                 }
-                g[i * N + j] = v / d;
+            }
+        }
+        for (row, &i) in rows.iter().zip(block) {
+            for (v, &j) in row.iter().zip(block).filter(|(_, j)| **j <= i) {
+                g[i * N + j] = *v;
             }
         }
     }
@@ -763,7 +829,7 @@ fn own_noise(prior: &Prior, nz: &Carriers) -> [f64; 3] {
     let [er, eb] = prior
         .noise_rb
         .map(|w| prior.noise * (w - w.sqrt()).max(0.0));
-    let red_blue: f64 = nz[1].iter().map(|c| c.2.norm_sqr()).sum();
+    let red_blue: f64 = nz[1].iter().map(|c| c.2 * c.2).sum();
     let (s, d) = ((er + eb) / 2.0, (er - eb) / 2.0);
     [s, d, d * red_blue]
 }
@@ -774,9 +840,68 @@ fn mirrored(v0: usize, qh: usize) -> Option<usize> {
     (v0 != 0 && 2 * v0 != qh).then(|| qh - v0)
 }
 
-/// One held row of sets made ready: its packed factors, its powers, and
-/// its share of `log det G`.
-type HeldRow = (Vec<C64>, Vec<[[f64; 36]; 2]>, f64);
+/// The [`Falls`] of every set held of a `tw × th` window, for the knee
+/// `f0`.
+fn set_falls(f0: f64, (tw, th): (usize, usize)) -> Vec<Falls> {
+    let (qw, qh) = (tw / 6, th / 6);
+    (0..(qh / 2 + 1) * qw)
+        .into_par_iter()
+        .map(|set| falls(f0, (tw, th), set % qw, set / qw))
+        .collect()
+}
+
+/// Factors every set held of a `tw × th` window under `prior`, rows
+/// `0..=qh/2`: per set its packed factor ([`Blocks::packed`] entries)
+/// into `factors`, and the powers of its chrominances into
+/// `powers`. `falls` are the sets' ([`set_falls`]). The return is
+/// `log det G` per pixel of the window.
+fn factor(
+    prior: &Prior,
+    nz: &Carriers,
+    blocks: &Blocks,
+    (tw, th): (usize, usize),
+    falls: &[Falls],
+    factors: &mut [B],
+    powers: &mut [[[B; 36]; 2]],
+) -> f64 {
+    let (qw, qh) = (tw / 6, th / 6);
+    // No pivot squared of G comes below its least eigenvalue, and
+    // the noise alone puts that at `noise` times the least of the
+    // colors' weights. One below half that is rounding, which the
+    // bank's single precision would take to zero and divide by.
+    let least =
+        (0.5 * prior.noise * prior.noise_rb.into_iter().fold(1.0, f64::min)).max(PIVOT_LEAST);
+    let per = blocks.packed();
+    let terms = Terms::of(nz);
+    let rows: Vec<f64> = factors
+        .par_chunks_mut(qw * per)
+        .zip(powers.par_chunks_mut(qw))
+        .enumerate()
+        .map(|(v0, (factors, powers))| {
+            let mut g = [0.0; 1296];
+            let mut logdet = 0.0;
+            for (u0, (factors, powers)) in factors.chunks_mut(per).zip(powers).enumerate() {
+                let falls = &falls[v0 * qw + u0];
+                *powers = set_matrix(tw, th, &terms, prior, (u0, v0), falls, &mut g)
+                    .map(|r| r.map(|v| v as B));
+                cholesky_blocks(&mut g, blocks, least);
+                let mut out = factors.iter_mut();
+                for block in &blocks.bins {
+                    for (place, &i) in block.iter().enumerate() {
+                        for (&k, o) in block[..=place].iter().zip(&mut out) {
+                            *o = g[i * 36 + k] as B;
+                        }
+                    }
+                }
+                logdet += (0..36).map(|i| 2.0 * g[i * 36 + i].ln()).sum::<f64>();
+            }
+            // A row stands for its mirror as well, unless it is its own.
+            let times = if mirrored(v0, qh).is_some() { 2.0 } else { 1.0 };
+            times * logdet
+        })
+        .collect();
+    rows.iter().sum::<f64>() / (tw * th) as f64
+}
 
 /// A prior made ready for every window of one size and one place in the
 /// color tile: a set's covariance does not depend on the picture, so it
@@ -787,7 +912,7 @@ struct Ready {
     th: usize,
     blocks: Blocks,
     /// Per set held, the packed factor ([`Blocks::packed`] entries).
-    factors: Vec<CB>,
+    factors: Vec<B>,
     /// Per set held, the powers of `C1` and of `C2` at its bins.
     powers: Vec<[[B; 36]; 2]>,
     own: [B; 3],
@@ -795,7 +920,7 @@ struct Ready {
     logdet: f64,
     /// Per chrominance, per bin of a set, the bins it is summed from with
     /// their coefficients.
-    from: [Vec<Vec<(usize, CB)>>; 2],
+    from: [Vec<Vec<(usize, B)>>; 2],
     /// Per column of a window, its share of the place of its bin in a
     /// solved window ([`held`](Self::held)): as it is, and mirrored.
     places: [Vec<usize>; 2],
@@ -807,56 +932,23 @@ impl Ready {
         let (qw, qh) = (tw / 6, th / 6);
         let nz = carriers(&tile.pattern());
         let blocks = Blocks::of(&nz, prior);
-        // No pivot squared of G comes below its least eigenvalue, and
-        // the noise alone puts that at `noise` times the least of the
-        // colors' weights. One below half that is rounding, which the
-        // bank's single precision would take to zero and divide by.
-        let least =
-            (0.5 * prior.noise * prior.noise_rb.into_iter().fold(1.0, f64::min)).max(PIVOT_LEAST);
-        let per = blocks.packed();
         let from = [0, 1].map(|kind| {
             (0..36)
                 .map(|bin| {
                     let (b, a) = (bin / 6, bin % 6);
                     nz[kind]
                         .iter()
-                        .map(|&(k, l, ak)| (reached(b, a, k, l), to_b(ak)))
+                        .map(|&(k, l, ak)| (reached(b, a, k, l), ak as B))
                         .collect()
                 })
                 .collect()
         });
-        let rows: Vec<HeldRow> = (0..=qh / 2)
-            .into_par_iter()
-            .map(|v0| {
-                let mut g = [ZERO; 1296];
-                let mut factors = Vec::with_capacity(qw * per);
-                let mut powers = Vec::with_capacity(qw);
-                let mut logdet = 0.0;
-                for u0 in 0..qw {
-                    powers.push(set_matrix(tw, th, &nz, prior, u0, v0, &mut g));
-                    cholesky_blocks(&mut g, &blocks, least);
-                    for block in &blocks.bins {
-                        for (place, &i) in block.iter().enumerate() {
-                            for &k in &block[..=place] {
-                                factors.push(g[i * 36 + k]);
-                            }
-                        }
-                    }
-                    logdet += (0..36).map(|i| 2.0 * g[i * 36 + i].re.ln()).sum::<f64>();
-                }
-                // A row stands for its mirror as well, unless it is its own.
-                let times = if mirrored(v0, qh).is_some() { 2.0 } else { 1.0 };
-                (factors, powers, times * logdet)
-            })
-            .collect();
-        let mut factors = Vec::with_capacity(rows.len() * qw * per);
-        let mut powers = Vec::with_capacity(rows.len() * qw);
-        let mut logdet = 0.0;
-        for (f, p, l) in rows {
-            factors.extend(f.into_iter().map(to_b));
-            powers.extend(p.into_iter().map(|p| p.map(|r| r.map(|v| v as B))));
-            logdet += l;
-        }
+        let sets = (qh / 2 + 1) * qw;
+        let mut factors = vec![0.0; sets * blocks.packed()];
+        let mut powers = vec![[[0.0; 36]; 2]; sets];
+        let falls = set_falls(prior.f0, (tw, th));
+        let size = (tw, th);
+        let logdet = factor(prior, &nz, &blocks, size, &falls, &mut factors, &mut powers);
         let place = |u: usize| (u % qw) * 36 + u / qw;
         Ready {
             tw,
@@ -865,7 +957,7 @@ impl Ready {
             blocks,
             factors,
             powers,
-            logdet: logdet / (tw * th) as f64,
+            logdet,
             from,
             places: [
                 (0..tw).map(place).collect(),
@@ -885,21 +977,21 @@ impl Ready {
                 let row = &l[at..at + place + 1];
                 let mut v = y[i];
                 for (c, &k) in row[..place].iter().zip(block) {
-                    v -= c * y[k];
+                    v -= y[k] * c;
                 }
-                y[i] = v / row[place].re;
+                y[i] = v / row[place];
                 at += place + 1;
             }
         }
-        // Lᴴ·x = z, from the last unknown of each block up.
+        // Lᵀ·x = z, from the last unknown of each block up.
         for block in self.blocks.bins.iter().rev() {
             for (place, &i) in block.iter().enumerate().rev() {
                 at -= place + 1;
                 let row = &l[at..at + place + 1];
-                let x = y[i] / row[place].re;
+                let x = y[i] / row[place];
                 y[i] = x;
                 for (c, &k) in row[..place].iter().zip(block) {
-                    y[k] -= c.conj() * x;
+                    y[k] -= x * c;
                 }
             }
         }
@@ -918,10 +1010,7 @@ impl Ready {
                 let sc = &self.powers[set];
                 for (bin, o) in out.iter_mut().enumerate() {
                     let sum = |kind: usize| -> CB {
-                        self.from[kind][bin]
-                            .iter()
-                            .map(|&(i, ak)| ak.conj() * y[i])
-                            .sum()
+                        self.from[kind][bin].iter().map(|&(i, ak)| y[i] * ak).sum()
                     };
                     let (s1, s2) = (sum(0), sum(1));
                     let c1 = s1 * sc[0][bin];
@@ -983,11 +1072,11 @@ impl Ready {
 }
 
 /// A window's spectrum gathered by set ([`gathered`]).
-type Sets = Vec<[CB; 36]>;
+type Gathered = Vec<[CB; 36]>;
 
 /// A window's spectrum gathered by set: the 36 bins of each set held,
 /// rows `0..=qh/2`, in the order [`Ready::solve`] takes them.
-fn gathered(spec: &[CB], tw: usize, th: usize) -> Sets {
+fn gathered(spec: &[CB], tw: usize, th: usize) -> Gathered {
     let (qw, qh) = (tw / 6, th / 6);
     (0..(qh / 2 + 1) * qw)
         .into_par_iter()
@@ -1007,12 +1096,12 @@ fn up6(n: usize) -> usize {
 }
 
 /// Core size and margin of the transform's windows, px.
-const TILE: usize = 960;
-const MARGIN: usize = 48;
+pub const TILE: usize = 960;
+pub const MARGIN: usize = 48;
 
 /// The windows a frame of `w × h` is worked in: the step and the
 /// transform's size each way.
-fn windows(w: usize, h: usize) -> (usize, usize, usize, usize) {
+pub fn windows(w: usize, h: usize) -> (usize, usize, usize, usize) {
     let (sx, sy) = (TILE.min(up6(w)), TILE.min(up6(h)));
     (sx, sy, up6(sx + 2 * MARGIN), up6(sy + 2 * MARGIN))
 }
@@ -1026,16 +1115,27 @@ struct Samples {
     stride: usize,
     windows: usize,
     nz: Carriers,
+    terms: Terms,
     /// The rows of sets counted, and how often each: a row and its
     /// mirror count the same, and where the stride takes both one is
     /// counted twice.
     rows: Vec<(usize, f64)>,
-    /// Per row, per set the stride takes, its bins in every window.
-    bins: Vec<Vec<[C64; 36]>>,
+    /// Per row, per set the stride takes, per bin, its value in every
+    /// window.
+    bins: Vec<Vec<C64>>,
+    /// Per row, per set the stride takes, its [`Falls`] for the knee the
+    /// search keeps.
+    falls: Vec<Vec<Falls>>,
 }
 
 impl Samples {
-    fn of(specs: &[Vec<C64>], tw: usize, th: usize, nz: Carriers, stride: usize) -> Samples {
+    fn of(
+        specs: &[Vec<C64>],
+        (tw, th): (usize, usize),
+        nz: Carriers,
+        stride: usize,
+        f0: f64,
+    ) -> Samples {
         let (qw, qh) = (tw / 6, th / 6);
         let both = qw.is_multiple_of(stride) && qh.is_multiple_of(stride);
         let rows: Vec<(usize, f64)> = (0..qh)
@@ -1050,17 +1150,23 @@ impl Samples {
             .map(|&(v0, _)| {
                 let mut row = Vec::new();
                 for u0 in (0..qw).step_by(stride) {
-                    for spec in specs {
-                        let mut y = [ZERO; 36];
-                        for b in 0..6 {
-                            for a in 0..6 {
-                                y[b * 6 + a] = spec[(v0 + b * qh) * tw + u0 + a * qw];
-                            }
+                    for b in 0..6 {
+                        for a in 0..6 {
+                            let at = (v0 + b * qh) * tw + u0 + a * qw;
+                            row.extend(specs.iter().map(|spec| spec[at]));
                         }
-                        row.push(y);
                     }
                 }
                 row
+            })
+            .collect();
+        let falls = rows
+            .iter()
+            .map(|&(v0, _)| {
+                (0..qw)
+                    .step_by(stride)
+                    .map(|u0| falls(f0, (tw, th), u0, v0))
+                    .collect()
             })
             .collect();
         Samples {
@@ -1068,9 +1174,11 @@ impl Samples {
             th,
             stride,
             windows: specs.len(),
+            terms: Terms::of(&nz),
             nz,
             rows,
             bins,
+            falls,
         }
     }
 }
@@ -1084,30 +1192,41 @@ fn evidence(samples: &Samples, prior: &Prior) -> f64 {
     let (q, d, n) = samples
         .rows
         .par_iter()
-        .zip(&samples.bins)
-        .map(|(&(v0, times), bins)| {
-            let mut g = [ZERO; 1296];
+        .zip(samples.bins.par_iter().zip(&samples.falls))
+        .map(|(&(v0, times), (bins, falls))| {
+            let mut g = [0.0; 1296];
             let (mut q, mut d, mut n) = (0.0, 0.0, 0.0);
-            for (u0, set) in (0..qw)
+            let mut y = vec![ZERO; 36 * windows];
+            for ((u0, set), falls) in (0..qw)
                 .step_by(samples.stride)
-                .zip(bins.chunks(windows.max(1)))
+                .zip(bins.chunks((36 * windows).max(1)))
+                .zip(falls)
             {
                 if u0 == 0 && v0 == 0 {
                     continue;
                 }
-                set_matrix(tw, th, &samples.nz, prior, u0, v0, &mut g);
+                set_matrix(tw, th, &samples.terms, prior, (u0, v0), falls, &mut g);
                 cholesky_blocks(&mut g, &blocks, PIVOT_LEAST);
-                let logdet: f64 = (0..36).map(|i| 2.0 * g[i * 36 + i].re.ln()).sum();
-                // |L⁻¹y|² in each window.
-                for window in set {
-                    let mut y = *window;
-                    for i in 0..36 {
-                        let mut v = y[i];
-                        for &k in blocks.before(i) {
-                            v -= g[i * 36 + k] * y[k];
+                let logdet: f64 = (0..36).map(|i| 2.0 * g[i * 36 + i].ln()).sum();
+                // |L⁻¹y|² in each window, the windows side by side.
+                y.copy_from_slice(set);
+                for i in 0..36 {
+                    let (before, rest) = y.split_at_mut(i * windows);
+                    let row = &mut rest[..windows];
+                    for &k in blocks.before(i) {
+                        let l = g[i * 36 + k];
+                        for (v, z) in row.iter_mut().zip(&before[k * windows..][..windows]) {
+                            *v -= z * l;
                         }
-                        y[i] = v / g[i * 36 + i].re;
-                        q += y[i].norm_sqr();
+                    }
+                    let d = g[i * 36 + i];
+                    for v in row {
+                        *v /= d;
+                    }
+                }
+                for w in 0..windows {
+                    for i in 0..36 {
+                        q += y[i * windows + w].norm_sqr();
                     }
                 }
                 d += logdet * windows as f64;
@@ -1157,7 +1276,7 @@ fn fit_prior(m: &Plane, tile: &Tile, start: Prior) -> Prior {
         .map(|(x0, y0)| fft.spectrum(m, x0 as isize - mg, y0 as isize - mg))
         .collect();
     let nz = carriers(&tile.shifted(-mg, -mg).pattern());
-    let samples = Samples::of(&specs, tw, th, nz, STRIDE);
+    let samples = Samples::of(&specs, (tw, th), nz, STRIDE, start.f0);
     drop(specs);
     let x0 = [
         start.alpha,
@@ -1306,7 +1425,7 @@ struct Windows {
     th: usize,
     fft: Fft2<B>,
     /// Per window, its core's corner in the frame and its sets.
-    each: Vec<((usize, usize), Sets)>,
+    each: Vec<((usize, usize), Gathered)>,
 }
 
 impl Windows {
@@ -1618,7 +1737,7 @@ impl Separation {
 }
 
 /// Gaussian σ (px) under which what is slow in the picture is taken.
-const SLOW: f64 = 24.0;
+pub const SLOW: f64 = 24.0;
 
 /// Each color's photosites averaged under a Gaussian of [`SLOW`] px:
 /// red, green and blue at every pixel.
@@ -1662,6 +1781,19 @@ fn counts(tile: &Tile, w: usize, h: usize, c: usize, k: &[f64]) -> Plane {
         });
         return lowpass(&on, k);
     }
+    let table = count_table(tile, c, k);
+    let mut out = Plane::zeros(w, h);
+    out.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            *o = table[y % 6][x % 6];
+        }
+    });
+    out
+}
+
+/// The 36 sums of [`counts`] where the tile mirrors at the frame's
+/// edges, `[y][x]`.
+fn count_table(tile: &Tile, c: usize, k: &[f64]) -> [[f64; 6]; 6] {
     let half = k.len() as isize / 2;
     let on = |x: isize, y: isize| if tile.at(x, y) == c { 1.0 } else { 0.0 };
     let rows: [[f64; 6]; 6] = std::array::from_fn(|y| {
@@ -1672,7 +1804,7 @@ fn counts(tile: &Tile, w: usize, h: usize, c: usize, k: &[f64]) -> Plane {
                 .sum()
         })
     });
-    let table: [[f64; 6]; 6] = std::array::from_fn(|y| {
+    std::array::from_fn(|y| {
         std::array::from_fn(|x| {
             let mut o = 0.0;
             for (t, &kv) in k.iter().enumerate() {
@@ -1680,14 +1812,7 @@ fn counts(tile: &Tile, w: usize, h: usize, c: usize, k: &[f64]) -> Plane {
             }
             o
         })
-    });
-    let mut out = Plane::zeros(w, h);
-    out.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for (x, o) in row.iter_mut().enumerate() {
-            *o = table[y % 6][x % 6];
-        }
-    });
-    out
+    })
 }
 
 /// The bank with what is slow in the picture held: every photosite less
@@ -1909,7 +2034,7 @@ fn refine(m: &Plane, tile: &Tile, sep: &Separation, r: &Refine) -> Separation {
 
 /// The sRGB curve, its straight foot continued below zero and its power
 /// above one: from light to the curve.
-fn srgb_to(v: f64) -> f64 {
+pub fn srgb_to(v: f64) -> f64 {
     if v <= 0.003_130_8 {
         12.92 * v
     } else {
@@ -1929,7 +2054,7 @@ fn srgb_back(v: f64) -> f64 {
 // ---------------------------------------------------------------- the means in light
 
 /// Side (px) of the blocks [`hold_means`] compares the means over.
-const BLOCK: usize = 48;
+pub const BLOCK: usize = 48;
 /// The share of blocks with the least scatter at whose end the scatter
 /// is taken for the photosites' own.
 const FLATTEST: f64 = 0.05;
@@ -2012,7 +2137,7 @@ fn lacking(plane: &Plane, gained: &Plane, m: &Plane, tile: &Tile, c: usize) -> O
                 .fold(0.0f64, |a, (_, v)| a.max(*v))
         })
         .reduce(|| 0.0, f64::max);
-    let mut blocks: Vec<(f64, f64, f64)> = (0..bh)
+    let blocks: Vec<Block> = (0..bh)
         .into_par_iter()
         .flat_map_iter(|by| {
             (0..bw).map(move |bx| {
@@ -2041,8 +2166,18 @@ fn lacking(plane: &Plane, gained: &Plane, m: &Plane, tile: &Tile, c: usize) -> O
                 (mean - all / area, gains / area, scatter)
             })
         })
-        .filter(|(_, gains, _)| *gains > 0.0)
         .collect();
+    judged(blocks)
+}
+
+/// What [`lacking`] takes of a block: its photosites' mean less the
+/// block's, the mean of the gains there, and its photosites' variance
+/// against their mean, infinite where the block is burnt or dark.
+type Block = (f64, f64, f64);
+
+/// What the blocks of a color say between them ([`lacking`]).
+fn judged(mut blocks: Vec<Block>) -> Option<(f64, f64)> {
+    blocks.retain(|(_, gains, _)| *gains > 0.0);
     let mut scatters: Vec<f64> = blocks
         .iter()
         .map(|b| b.2)
@@ -2088,6 +2223,22 @@ fn frame(tile: &Tile, w: usize, h: usize) -> Option<(usize, usize, usize, usize)
     None
 }
 
+/// The prior found on a balanced mosaic `m` in light, cut at `ceiling`.
+fn searched(m: &Plane, tile: &Tile, balance: [f64; 2], ceiling: f64) -> Prior {
+    // The prior is that of the cut mosaic: a burnt area has the
+    // balance's color and a hard edge, and says nothing about the
+    // picture around it. The separation keeps the highlights.
+    let cut = m.map(|v| srgb_to(v.min(ceiling)));
+    let start = Prior {
+        lens: 0.3,
+        noise_rb: balance,
+        ..Prior::default()
+    };
+    let prior = fit_prior(&cut, tile, start);
+    log::debug!("mimizan: prior {prior:?}");
+    prior
+}
+
 /// The separation of a balanced mosaic `m` (light, 1 at white) whose
 /// color tile at the origin is `tile`, with the balance `balance` the
 /// red and blue photosites were multiplied by against green: red,
@@ -2101,18 +2252,7 @@ fn separate(
     ceiling: f64,
     give_way: &dyn Fn() -> bool,
 ) -> Option<Rgb> {
-    // The prior is that of the cut mosaic: a burnt area has the
-    // balance's color and a hard edge, and says nothing about the
-    // picture around it. The separation keeps the highlights.
-    let cut = m.map(|v| srgb_to(v.min(ceiling)));
-    let start = Prior {
-        lens: 0.3,
-        noise_rb: balance,
-        ..Prior::default()
-    };
-    let prior = fit_prior(&cut, tile, start);
-    drop(cut);
-    log::debug!("mimizan: prior {prior:?}");
+    let prior = searched(m, tile, balance, ceiling);
     if give_way() {
         return None;
     }
@@ -2134,6 +2274,316 @@ fn separate(
         log::debug!("mimizan: means lifted by {found:?}");
     }
     Some(rgb)
+}
+
+/// A mosaic as [`demosaic_mimizan`] takes it: its samples checked, the
+/// frame to separate found in it, and what the balance says. What a
+/// device version shares with the reference is asked of it, so the two
+/// differ in nothing but the arithmetic of the bank and what follows.
+pub struct Taken<'a> {
+    samples: std::borrow::Cow<'a, [f32]>,
+    width: usize,
+    height: usize,
+    pattern: &'a CfaPattern,
+    /// The frame's corner and size; none where the picture is too small
+    /// to hold one.
+    frame: Option<(usize, usize, usize, usize)>,
+    /// The color tile at the frame's corner.
+    tile: Tile,
+    /// The balance of red and blue against green.
+    balance: [f64; 2],
+    /// Where the search cuts the highlights.
+    ceiling: f64,
+}
+
+impl<'a> Taken<'a> {
+    /// [`demosaic_mimizan`]'s arguments; a pattern that is not X-Trans
+    /// or a buffer of another size is an error.
+    pub fn new(
+        samples: &'a [f32],
+        width: usize,
+        height: usize,
+        pattern: &'a CfaPattern,
+        gains: Option<[f32; 3]>,
+    ) -> Result<Taken<'a>> {
+        let tile = Tile::of(pattern).filter(|_| pattern.is_xtrans());
+        let Some(tile) = tile else {
+            return Err(Error::Unsupported(format!(
+                "Mimizan needs the 6x6 X-Trans pattern, got {pattern}"
+            )));
+        };
+        if samples.len() != width * height {
+            return Err(Error::Unsupported(format!(
+                "{width}x{height} mosaic with {} samples",
+                samples.len()
+            )));
+        }
+        // A sample that is not a number would reach every bin of its
+        // window's spectrum, and the whole window with it: it is taken as
+        // dark, and one past every number as the brightest of the rest.
+        let samples = if samples.iter().all(|v| v.is_finite()) {
+            samples.into()
+        } else {
+            let brightest = samples
+                .iter()
+                .copied()
+                .filter(|v| v.is_finite())
+                .fold(1.0f32, f32::max);
+            samples
+                .iter()
+                .map(|&v| match v {
+                    v if v.is_finite() => v,
+                    f32::INFINITY => brightest,
+                    _ => 0.0,
+                })
+                .collect::<Vec<_>>()
+                .into()
+        };
+        let frame = frame(&tile, width, height);
+        let gains = gains
+            .filter(|g| g.iter().all(|v| v.is_finite() && *v > 0.0))
+            .map(|g| g.map(f64::from));
+        let (balance, ceiling) = match gains {
+            Some(g) => (
+                [g[0] / g[1], g[2] / g[1]],
+                g.iter().copied().fold(f64::INFINITY, f64::min),
+            ),
+            None => ([1.0, 1.0], 1.0),
+        };
+        let (fx, fy) = frame.map_or((0, 0), |f| (f.0, f.1));
+        Ok(Taken {
+            samples,
+            width,
+            height,
+            pattern,
+            frame,
+            tile: tile.shifted(fx as isize, fy as isize),
+            balance,
+            ceiling,
+        })
+    }
+
+    /// The samples, every one a number.
+    pub fn samples(&self) -> &[f32] {
+        &self.samples
+    }
+
+    /// The frame separated: its left, top, width, and height. The rest is
+    /// [`edges`](Self::edges)' alone; none where all of it is.
+    pub fn frame(&self) -> Option<(usize, usize, usize, usize)> {
+        self.frame
+    }
+
+    /// The color of the photosite at `(x, y)` of the frame: 0 red, 1
+    /// green, 2 blue.
+    pub fn color(&self, x: usize, y: usize) -> usize {
+        self.tile.0[y % 6][x % 6]
+    }
+
+    /// The picture, interleaved RGB, bilinear where the frame leaves it
+    /// out and zero inside the frame; all bilinear without a frame.
+    pub fn edges(&self) -> Vec<f32> {
+        let (w, h) = (self.width, self.height);
+        let Some((fx, fy, fw, fh)) = self.frame else {
+            return super::demosaic_bilinear(&self.samples, w, h, self.pattern);
+        };
+        let mut out = vec![0.0f32; w * h * 3];
+        out.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
+            let inside = if (fy..fy + fh).contains(&y) {
+                fx..fx + fw
+            } else {
+                0..0
+            };
+            let (row, _) = row.as_chunks_mut::<3>();
+            for x in (0..inside.start).chain(inside.end..w) {
+                row[x] = super::bilinear_pixel(&self.samples, w, h, self.pattern, y, x);
+            }
+        });
+        out
+    }
+
+    /// The result held to what the demosaics give: `0..=max(1, largest
+    /// sample)`.
+    pub fn clamp(&self, out: &mut [f32]) {
+        let top = super::xtrans::ceiling(&self.samples);
+        out.par_iter_mut().for_each(|v| *v = v.clamp(0.0, top));
+    }
+
+    /// The frame's samples in light.
+    fn light(&self) -> Option<Plane> {
+        let (fx, fy, fw, fh) = self.frame?;
+        let mut m = Plane::zeros(fw, fh);
+        for (y, row) in m.data.chunks_mut(fw).enumerate() {
+            let from = &self.samples[(fy + y) * self.width + fx..][..fw];
+            for (o, v) in row.iter_mut().zip(from) {
+                *o = f64::from(*v);
+            }
+        }
+        Some(m)
+    }
+
+    /// The bank around the prior found on the frame; none without a
+    /// frame.
+    pub fn search(&self) -> Option<Bank> {
+        let (_, _, fw, fh) = self.frame?;
+        let prior = searched(&self.light()?, &self.tile, self.balance, self.ceiling);
+        let (_, _, tw, th) = windows(fw, fh);
+        Some(Bank {
+            falls: set_falls(prior.f0, (tw, th)),
+            priors: bank(prior),
+            nz: carriers(&self.tile.pattern()),
+            tw,
+            th,
+        })
+    }
+
+    /// For the slow means: what a color's photosites sum to under the
+    /// Gaussian of [`SLOW`] px, `[color][y][x]` by the place in the
+    /// frame's tile.
+    pub fn slow_counts(&self) -> [[[f64; 6]; 6]; 3] {
+        let k = gaussian_kernel(SLOW);
+        [R, G, B].map(|c| count_table(&self.tile, c, &k))
+    }
+
+    /// What color `c` is lifted by where it stands between its
+    /// photosites, a share of each value's [gain](Lift), from the
+    /// frame's blocks of [`BLOCK`] px.
+    pub fn lift(&self, c: usize, blocks: &[Lift]) -> f64 {
+        let Some((fx, fy, fw, fh)) = self.frame else {
+            return 0.0;
+        };
+        let top = (0..fh)
+            .into_par_iter()
+            .map(|y| {
+                let row = &self.samples[(fy + y) * self.width + fx..][..fw];
+                (0..fw)
+                    .filter(|&x| self.color(x, y) == c)
+                    .fold(0.0f64, |a, x| a.max(f64::from(row[x])))
+            })
+            .reduce(|| 0.0, f64::max);
+        let blocks = blocks
+            .iter()
+            .map(|b| {
+                let scatter = if b.mean > 0.0 && b.peak < BURNT * top {
+                    b.variance.max(0.0) / b.mean
+                } else {
+                    f64::INFINITY
+                };
+                (b.above, b.gain, scatter)
+            })
+            .collect();
+        judged(blocks).map_or(0.0, |(lacks, has)| lacks.clamp(0.0, has))
+    }
+}
+
+/// What a block of [`BLOCK`] px says of one color, in light, for
+/// [`Taken::lift`].
+#[derive(Clone, Copy, Debug)]
+pub struct Lift {
+    /// The mean of the color's photosites.
+    pub mean: f64,
+    /// That mean less the mean of the color over the whole block.
+    pub above: f64,
+    /// What the color between its photosites gains, over the block's
+    /// area: each value's `gain`.
+    pub gain: f64,
+    /// The photosites' variance.
+    pub variance: f64,
+    /// The brightest photosite.
+    pub peak: f64,
+}
+
+/// The priors weighed against each other, for a device version: the
+/// search and the factors are made here, in double.
+pub struct Bank {
+    priors: Vec<Prior>,
+    nz: Carriers,
+    tw: usize,
+    th: usize,
+    /// The [`Falls`] of the sets held: the priors share one knee.
+    falls: Vec<Falls>,
+}
+
+/// How a prior's sets are laid out, for a device version.
+pub struct Sets {
+    /// The 36 bins of a set (`6·b + a`) in the order of the packed
+    /// factor's rows, block by block.
+    pub order: [usize; 36],
+    /// Per row of the packed factor, the first row of its block: the
+    /// row's entries are those of the rows from there to itself.
+    pub start: [usize; 36],
+    /// Entries of a packed factor.
+    pub packed: usize,
+    /// The noise of red and blue beyond green's, as `C2` takes it.
+    pub own: [f32; 3],
+}
+
+impl Bank {
+    /// The priors in the bank.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.priors.len()
+    }
+
+    /// Sets held of a window: those of the first half of its rows.
+    pub fn sets(&self) -> usize {
+        (self.th / 6 / 2 + 1) * (self.tw / 6)
+    }
+
+    /// The carriers of `C1` and of `C2`: `(k, l, coefficient)`.
+    pub fn carriers(&self) -> [Vec<(usize, usize, f32)>; 2] {
+        [0, 1].map(|kind| {
+            self.nz[kind]
+                .iter()
+                .map(|&(k, l, a)| (k, l, a as f32))
+                .collect()
+        })
+    }
+
+    /// Whether the colors' noise was found different, so the means are
+    /// lifted in light.
+    pub fn lifts(&self) -> bool {
+        self.priors[0].noise_rb != [1.0, 1.0]
+    }
+
+    /// How prior `k`'s sets are laid out.
+    pub fn layout(&self, k: usize) -> Sets {
+        let blocks = Blocks::of(&self.nz, &self.priors[k]);
+        let (mut order, mut start) = ([0; 36], [0; 36]);
+        let mut at = 0;
+        for block in &blocks.bins {
+            let first = at;
+            for &bin in block {
+                order[at] = bin;
+                start[at] = first;
+                at += 1;
+            }
+        }
+        Sets {
+            order,
+            start,
+            packed: blocks.packed(),
+            own: own_noise(&self.priors[k], &self.nz).map(|v| v as f32),
+        }
+    }
+
+    /// Prior `k`'s factors, the sets' one after another, into `factors`
+    /// ([`Sets::packed`] a set), and the powers of `C1` and `C2` at
+    /// their bins into `powers`. The return is `log det G` per pixel.
+    pub fn factor(&self, k: usize, factors: &mut [f32], powers: &mut [[[f32; 36]; 2]]) -> f64 {
+        let blocks = Blocks::of(&self.nz, &self.priors[k]);
+        assert_eq!(factors.len(), self.sets() * blocks.packed());
+        assert_eq!(powers.len(), self.sets());
+        factor(
+            &self.priors[k],
+            &self.nz,
+            &blocks,
+            (self.tw, self.th),
+            &self.falls,
+            factors,
+            powers,
+        )
+    }
 }
 
 /// Demosaic an X-Trans mosaic with Mimizan's carrier separation.
@@ -2166,68 +2616,11 @@ pub fn demosaic_mimizan_until(
     gains: Option<[f32; 3]>,
     give_way: &dyn Fn() -> bool,
 ) -> Result<Option<Vec<f32>>> {
-    let tile = Tile::of(pattern).filter(|_| pattern.is_xtrans());
-    let Some(tile) = tile else {
-        return Err(Error::Unsupported(format!(
-            "Mimizan needs the 6x6 X-Trans pattern, got {pattern}"
-        )));
-    };
-    if samples.len() != width * height {
-        return Err(Error::Unsupported(format!(
-            "{width}x{height} mosaic with {} samples",
-            samples.len()
-        )));
-    }
-    // A sample that is not a number would reach every bin of its
-    // window's spectrum, and the whole window with it: it is taken as
-    // dark, and one past every number as the brightest of the rest.
-    let finite;
-    let samples = if samples.iter().all(|v| v.is_finite()) {
-        samples
-    } else {
-        let brightest = samples
-            .iter()
-            .copied()
-            .filter(|v| v.is_finite())
-            .fold(1.0f32, f32::max);
-        finite = samples
-            .iter()
-            .map(|&v| match v {
-                v if v.is_finite() => v,
-                f32::INFINITY => brightest,
-                _ => 0.0,
-            })
-            .collect::<Vec<_>>();
-        &finite[..]
-    };
-    let top = super::xtrans::ceiling(samples);
+    let taken = Taken::new(samples, width, height, pattern, gains)?;
     // The edges the frame leaves out, and a frame too small to have one.
-    let mut out = super::demosaic_bilinear(samples, width, height, pattern);
-    if let Some((fx, fy, fw, fh)) = frame(&tile, width, height) {
-        let gains = gains
-            .filter(|g| g.iter().all(|v| v.is_finite() && *v > 0.0))
-            .map(|g| g.map(f64::from));
-        let (balance, ceiling) = match gains {
-            Some(g) => (
-                [g[0] / g[1], g[2] / g[1]],
-                g.iter().copied().fold(f64::INFINITY, f64::min),
-            ),
-            None => ([1.0, 1.0], 1.0),
-        };
-        let mut m = Plane::zeros(fw, fh);
-        for (y, row) in m.data.chunks_mut(fw).enumerate() {
-            let from = &samples[(fy + y) * width + fx..][..fw];
-            for (o, v) in row.iter_mut().zip(from) {
-                *o = f64::from(*v);
-            }
-        }
-        let Some(rgb) = separate(
-            &m,
-            &tile.shifted(fx as isize, fy as isize),
-            balance,
-            ceiling,
-            give_way,
-        ) else {
+    let mut out = taken.edges();
+    if let (Some((fx, fy, fw, fh)), Some(m)) = (taken.frame, taken.light()) {
+        let Some(rgb) = separate(&m, &taken.tile, taken.balance, taken.ceiling, give_way) else {
             return Ok(None);
         };
         out.par_chunks_mut(width * 3)
@@ -2242,7 +2635,7 @@ pub fn demosaic_mimizan_until(
                 }
             });
     }
-    out.par_iter_mut().for_each(|v| *v = v.clamp(0.0, top));
+    taken.clamp(&mut out);
     Ok(Some(out))
 }
 
@@ -2250,8 +2643,37 @@ pub fn demosaic_mimizan_until(
 mod tests {
     use super::*;
 
+    /// The X-Trans tile at a frame's corner.
     fn xtrans_tile() -> Tile {
-        Tile::of(&CfaPattern::xtrans()).expect("tile")
+        let tile = Tile::of(&CfaPattern::xtrans()).expect("tile");
+        let (x, y, ..) = frame(&tile, 48, 48).expect("a frame");
+        tile.shifted(x as isize, y as isize)
+    }
+
+    /// At a frame's corner, whatever the pattern's phase, the real
+    /// coefficients give the tile back.
+    #[test]
+    fn the_carriers_are_real_at_every_phase_s_frame() {
+        for dy in 0..6 {
+            for dx in 0..6 {
+                let tile = Tile::of(&CfaPattern::xtrans().shifted(dx, dy)).expect("tile");
+                let (x, y, ..) = frame(&tile, 61, 50).expect("a frame");
+                let pat = tile.shifted(x as isize, y as isize).pattern();
+                for (list, plane) in carriers(&pat).iter().zip([&pat.pg, &pat.pd]) {
+                    for (y, row) in plane.iter().enumerate() {
+                        for (x, want) in row.iter().enumerate() {
+                            let got: f64 = list
+                                .iter()
+                                .map(|&(k, l, a)| {
+                                    a * (2.0 * PI * ((k * x + l * y) % 6) as f64 / 6.0).cos()
+                                })
+                                .sum();
+                            assert!((got - want).abs() < 1e-12, "({x}, {y}) at ({dx}, {dy})");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -2268,7 +2690,7 @@ mod tests {
                 1.0 / 9.0
             };
             assert!(k % 2 == 0 && l % 2 == 0, "({k}, {l})");
-            assert!((a.norm() - want).abs() < 1e-12, "({k}, {l}): {a}");
+            assert!((a.abs() - want).abs() < 1e-12, "({k}, {l}): {a}");
         }
         // C2: four, 1/3 beside the Nyquist axes.
         assert_eq!(nz[1].len(), 4);
@@ -2276,7 +2698,37 @@ mod tests {
         at.sort();
         assert_eq!(at, vec![(1, 3), (3, 1), (3, 5), (5, 3)]);
         for &(_, _, a) in &nz[1] {
-            assert!((a.norm() - 1.0 / 3.0).abs() < 1e-12);
+            assert!((a.abs() - 1.0 / 3.0).abs() < 1e-12);
+        }
+    }
+
+    /// The powers made from the table of logs are the laws as they are
+    /// written, at every bin.
+    #[test]
+    fn the_powers_are_the_laws_at_every_bin() {
+        let (tw, th) = (72, 60);
+        let prior = Prior {
+            alpha: 3.3,
+            alpha_c: 2.1,
+            lens: 0.6,
+            ..Prior::default()
+        };
+        let (qw, qh) = (tw / 6, th / 6);
+        for (set, falls) in set_falls(prior.f0, (tw, th)).iter().enumerate() {
+            for (i, fall) in falls.iter().enumerate() {
+                let (u, v) = (set % qw + i % 6 * qw, set / qw + i / 6 * qh);
+                let r2 = bin_freq(u, tw).powi(2) + bin_freq(v, th).powi(2);
+                let f0 = prior.f0 * prior.f0;
+                let lens = (-4.0 * (PI * prior.lens).powi(2) * r2).exp();
+                let law = |alpha: f64| lens * ((f0 + r2) / (f0 + 0.0625)).powf(-alpha / 2.0);
+                let (l, c) = prior.bin_power(u, v, tw, th, *fall);
+                for (found, law) in [(l, law(prior.alpha)), (c, law(prior.alpha_c))] {
+                    assert!(
+                        (found / law - 1.0).abs() < 1e-13,
+                        "({u}, {v}): {found} for {law}"
+                    );
+                }
+            }
         }
     }
 
@@ -2294,22 +2746,22 @@ mod tests {
             },
         ] {
             let blocks = Blocks::of(&nz, &prior);
-            let mut g = [ZERO; 1296];
-            set_matrix(96, 96, &nz, &prior, 3, 5, &mut g);
+            let mut g = [0.0; 1296];
+            let falls = falls(prior.f0, (96, 96), 3, 5);
+            set_matrix(96, 96, &Terms::of(&nz), &prior, (3, 5), &falls, &mut g);
             // The whole matrix, from its lower triangle.
-            let mut full = [ZERO; 1296];
+            let mut full = [0.0; 1296];
             for i in 0..36 {
                 for j in 0..=i {
                     full[i * 36 + j] = g[i * 36 + j];
-                    full[j * 36 + i] = g[i * 36 + j].conj();
+                    full[j * 36 + i] = g[i * 36 + j];
                 }
-                assert!(g[i * 36 + i].im.abs() < 1e-15);
             }
             // Nothing between blocks.
             for i in 0..36 {
                 for j in 0..36 {
                     if blocks.at[i].0 != blocks.at[j].0 {
-                        assert_eq!(full[i * 36 + j], ZERO, "({i}, {j})");
+                        assert_eq!(full[i * 36 + j], 0.0, "({i}, {j})");
                     }
                 }
             }
@@ -2321,24 +2773,24 @@ mod tests {
                 for i in 0..36 {
                     let mut v = y[i];
                     for &k in blocks.before(i) {
-                        v -= g[i * 36 + k] * y[k];
+                        v -= y[k] * g[i * 36 + k];
                     }
-                    y[i] = v / g[i * 36 + i].re;
+                    y[i] = v / g[i * 36 + i];
                 }
                 for i in (0..36).rev() {
                     let (block, place) = blocks.at[i];
                     let mut v = y[i];
                     for &k in &blocks.bins[block][place + 1..] {
-                        v -= g[k * 36 + i].conj() * y[k];
+                        v -= y[k] * g[k * 36 + i];
                     }
-                    y[i] = v / g[i * 36 + i].re;
+                    y[i] = v / g[i * 36 + i];
                 }
             };
             let mut x = y;
             ready_like(&mut x);
             // G·x = y.
             for i in 0..36 {
-                let gx: C64 = (0..36).map(|j| full[i * 36 + j] * x[j]).sum();
+                let gx: C64 = (0..36).map(|j| x[j] * full[i * 36 + j]).sum();
                 assert!((gx - y[i]).norm() < 1e-9, "{i}: {gx} for {}", y[i]);
             }
         }
@@ -2356,10 +2808,11 @@ mod tests {
         let nz = carriers(&tile.pattern());
         let qw = tw / 6;
         let (u0, v0) = (4, 3);
-        let mut g = [ZERO; 1296];
-        set_matrix(tw, th, &nz, &prior, u0, v0, &mut g);
+        let mut g = [0.0; 1296];
+        let falls = falls(prior.f0, (tw, th), u0, v0);
+        set_matrix(tw, th, &Terms::of(&nz), &prior, (u0, v0), &falls, &mut g);
         let y: [C64; 36] = std::array::from_fn(|i| C64::new(i as f64 - 17.0, 0.5 * i as f64));
-        let mut x = y.map(to_b);
+        let mut x = y.map(|v| CB::new(v.re as B, v.im as B));
         ready.solve(v0 * qw + u0, &mut x);
         let x = x.map(|v| C64::new(f64::from(v.re), f64::from(v.im)));
         // The bank solves in single precision, so the residual is held
@@ -2369,12 +2822,8 @@ mod tests {
         for i in 0..36 {
             let mut gx = ZERO;
             for j in 0..36 {
-                let gij = if j <= i {
-                    g[i * 36 + j]
-                } else {
-                    g[j * 36 + i].conj()
-                };
-                gx += gij * x[j];
+                let gij = if j <= i { g[i * 36 + j] } else { g[j * 36 + i] };
+                gx += x[j] * gij;
             }
             worst = worst.max((gx - y[i]).norm() / size);
         }
@@ -2422,14 +2871,14 @@ mod tests {
         };
         let blocks = Blocks::of(&carriers(&tile.pattern()), &prior);
         let least = 1e-14;
-        let mut g = [ZERO; 1296];
+        let mut g = [0.0; 1296];
         cholesky_blocks(&mut g, &blocks, least);
         for i in 0..36 {
-            assert_eq!(to_b(g[i * 36 + i]).re, least.sqrt() as B, "{i}");
+            assert_eq!(g[i * 36 + i] as B, least.sqrt() as B, "{i}");
         }
-        let mut g = [ZERO; 1296];
+        let mut g = [0.0; 1296];
         cholesky_blocks(&mut g, &blocks, PIVOT_LEAST);
-        assert_eq!(to_b(g[0]).re, 0.0);
+        assert_eq!(g[0] as B, 0.0);
     }
 
     #[test]
@@ -2578,7 +3027,7 @@ mod tests {
                 .shifted(-(MARGIN as isize), -(MARGIN as isize))
                 .pattern(),
         );
-        let samples = Samples::of(&[spec], tw, th, nz, STRIDE);
+        let samples = Samples::of(&[spec], (tw, th), nz, STRIDE, Prior::default().f0);
         assert!(evidence(&samples, &found) >= evidence(&samples, &start) - 1e-9);
         assert_eq!(found.noise_rb, [1.0, 1.0]);
     }
@@ -2745,6 +3194,36 @@ mod tests {
             super::super::demosaic_cfa(&mosaic, w, h, &CfaPattern::rggb(), DemosaicMethod::Mimizan)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn the_edges_are_bilinear_outside_the_frame_alone() {
+        let mut left_out = [false; 4];
+        for (dx, dy, w, h) in [
+            (0, 0, 48, 42),
+            (1, 0, 54, 50),
+            (2, 3, 61, 97),
+            (5, 4, 98, 40),
+        ] {
+            let pattern = CfaPattern::xtrans().shifted(dx, dy);
+            let samples: Vec<f32> = (0..w * h).map(|i| (i * 31 % 101) as f32 / 100.0).collect();
+            let taken = Taken::new(&samples, w, h, &pattern, None).expect("X-Trans");
+            let (fx, fy, fw, fh) = taken.frame().expect("a frame");
+            for (seen, out) in left_out
+                .iter_mut()
+                .zip([fx > 0, fy > 0, fx + fw < w, fy + fh < h])
+            {
+                *seen |= out;
+            }
+            let whole = super::super::demosaic_bilinear(&samples, w, h, &pattern);
+            for (i, (got, whole)) in taken.edges().chunks(3).zip(whole.chunks(3)).enumerate() {
+                let (x, y) = (i % w, i / w);
+                let inside = (fx..fx + fw).contains(&x) && (fy..fy + fh).contains(&y);
+                let want = if inside { &[0.0; 3][..] } else { whole };
+                assert_eq!(got, want, "({x}, {y}) of {w}x{h}");
+            }
+        }
+        assert_eq!(left_out, [true; 4], "a side never left out");
     }
 
     #[test]

@@ -233,8 +233,8 @@ pub enum DemosaicMethod {
     Markesteijn3,
     /// Dragan Bojovic's Mimizan, X-Trans only: luminance and color
     /// separated by their carriers under a prior searched on the frame
-    /// itself, not interpolated. CPU only, and many times the time of
-    /// Markesteijn. See [`mimizan`].
+    /// itself, not interpolated. Many times the time of Markesteijn.
+    /// See [`mimizan`].
     Mimizan,
 }
 

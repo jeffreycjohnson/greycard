@@ -1971,10 +1971,10 @@ fn buf_size(buf: &Buf) -> (usize, usize) {
 /// on the card is let go: [`Retry::Again`]. The second, the context is
 /// told, so a picture as large goes to the CPU for a while without
 /// asking the card, and the caller runs this work there: `None`. The
-/// lens blur's prepare and the film's print need several times any
-/// other op's room, so each has a shortage of its own (`own`): that
-/// op alone goes to the CPU for the while, and the other ops keep the
-/// card.
+/// lens blur's prepare, the film's print, and the Mimizan demosaic need
+/// several times most ops' room, so each has a shortage of its own
+/// (`own`): that op alone goes to the CPU for the while, and the other
+/// ops keep the card.
 fn short_of_memory(
     name: &str,
     e: &greycard_gpu::Error,
@@ -1991,6 +1991,7 @@ fn short_of_memory(
     let (wait, what) = match own {
         Own::LensBlur => (ctx.lens_blur_short_of_memory(w, h), "its lens blur"),
         Own::Film => (ctx.film_short_of_memory(w, h), "its film print"),
+        Own::Mimizan => (ctx.mimizan_short_of_memory(w, h), "its Mimizan demosaic"),
         Own::Card => (ctx.short_of_memory(w, h), "a picture as large"),
     };
     log::warn!(
@@ -2009,6 +2010,7 @@ enum Own {
     Card,
     LensBlur,
     Film,
+    Mimizan,
 }
 
 fn failed(e: impl std::fmt::Display) -> Retry {
@@ -2406,6 +2408,7 @@ fn attempt(
                             let own = match stage {
                                 Stage::LensBlur(_) => Own::LensBlur,
                                 Stage::Film(_) => Own::Film,
+                                Stage::Demosaic(DemosaicMethod::Mimizan, _) => Own::Mimizan,
                                 _ => Own::Card,
                             };
                             if let Some(retry) =
@@ -2687,6 +2690,9 @@ fn demosaic_on_device(
         }
         DemosaicMethod::Markesteijn3 => {
             ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::Three)
+        }
+        DemosaicMethod::Mimizan => {
+            ctx.demosaic_mimizan(samples, w, h, pattern, Some(prepared.gains))
         }
         m => Err(greycard_gpu::Error::Unsupported(format!(
             "{} has no device version",
@@ -6741,6 +6747,103 @@ mod tests {
                 assert!(same_bits(&got, &want), "X-Trans: {xtrans}");
             }
         }
+    }
+
+    /// The walk's Mimizan on the device is the reference's within the
+    /// device's tolerance (greycard-gpu's tests hold it, 2e-4), under
+    /// the frame's own gains: made without them it is past it.
+    #[test]
+    fn the_walk_s_mimizan_on_the_device_is_the_reference_s() {
+        let Some(Some(ctx)) = device() else {
+            return;
+        };
+        let frame = frame_on(CfaPattern::xtrans().shifted(2, 1), 120, 96, [1.0, 1.0]);
+        let settings = DevelopSettings {
+            demosaic: DemosaicMethod::Mimizan,
+            denoise: None,
+            ..Edit::default().settings(&greycard_edit_io::Stores::user())
+        };
+        let prepared = core_develop::prepare_before_ca(&frame, &settings, false).unwrap();
+        assert_eq!(prepared.demosaic, DemosaicMethod::Mimizan);
+        let device = demosaic_on_device(&ctx, prepared.demosaic, &prepared, &settings).unwrap();
+        let cpu = demosaic_prepared(&prepared, &settings).unwrap().0;
+        let apart = |a: &[f32]| {
+            a.iter()
+                .zip(&cpu)
+                .map(|(a, b)| (a - b).abs() / b.max(1.0))
+                .fold(0.0, f32::max)
+        };
+        assert_eq!(device.len(), cpu.len());
+        assert!(apart(&device) <= 2e-4, "{} apart", apart(&device));
+        let pattern = prepared.pattern.as_ref().unwrap();
+        let (w, h) = (prepared.width, prepared.height);
+        let unbalanced = ctx
+            .demosaic_mimizan(&prepared.samples, w, h, pattern, None)
+            .unwrap();
+        assert!(apart(&unbalanced) > 2e-4, "the gains change nothing here");
+    }
+
+    /// A card out of memory for the Mimizan demosaic is asked once more,
+    /// then the CPU makes it, the reference's to the bit, and the same
+    /// size again does not ask. The shortage is Mimizan's: another
+    /// demosaic as large keeps the card.
+    #[test]
+    fn a_card_out_of_memory_for_mimizan_keeps_the_other_ops() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let (w, h) = (96, 66);
+        let input = Input::Raw(frame_on(CfaPattern::xtrans(), w, h, [1.0, 1.0]));
+        let purpose = Purpose::Export(Box::default());
+        // The demosaic alone on the card: the rest asks it nothing.
+        let go = |demosaic, gpu: &mut Option<greycard_gpu::Context>, lent: bool| {
+            let edit = Edit {
+                demosaic,
+                ..Edit::default()
+            };
+            let steps = stages::stages(&edit, &purpose, &input.facts(0), None);
+            let plan: Vec<Place> = steps
+                .steps
+                .iter()
+                .map(|s| match s {
+                    Step::Op(Stage::Demosaic(..)) if lent => Place::Gpu,
+                    _ => Place::Cpu,
+                })
+                .collect();
+            let at = steps
+                .steps
+                .iter()
+                .position(|s| matches!(s, Step::Op(Stage::Demosaic(..))))
+                .expect("a demosaic");
+            let walked = walk(
+                &steps,
+                &plan,
+                &input,
+                &mut Kept::new(),
+                &mut NoModels,
+                gpu,
+                &NoHold,
+            )
+            .expect("the develop goes on");
+            let place = walked.places[at];
+            (walked, place)
+        };
+        use greycard_edit::Demosaic::{Markesteijn3, Mimizan};
+        let (reference, _) = go(Mimizan, &mut gpu, false);
+        assert_eq!(go(Mimizan, &mut gpu, true).1, Place::Gpu);
+        let ctx = gpu.as_ref().unwrap();
+        ctx.fail_memory_from(Some(1));
+        ctx.hold_shortage();
+        for _ in 0..2 {
+            let (short, place) = go(Mimizan, &mut gpu, true);
+            assert_eq!(place, Place::Cpu);
+            assert!(picture(&short).data == picture(&reference).data);
+            let failures = gpu.as_ref().expect("the device is kept").memory_failures();
+            assert_eq!(failures, 2, "asked once more, and not again");
+        }
+        gpu.as_ref().unwrap().fail_memory_from(None);
+        assert_eq!(go(Mimizan, &mut gpu, true).1, Place::Cpu, "held back");
+        assert_eq!(go(Markesteijn3, &mut gpu, true).1, Place::Gpu);
     }
 
     /// A walk whose learned pair's plain demosaic ran on the device

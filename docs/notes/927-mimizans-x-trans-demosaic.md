@@ -94,10 +94,9 @@ Markesteijn. The tests' "file from a newer build" fixtures move to 26
 in every crate that has one. The menu shows the engine's names untranslated,
 so the choice adds no translatable text.
 
-It has no device version. The stage list places it on the CPU even when
-a device is lent (`demosaics_on_device` leaves it out, and a test holds
-that), so the viewport, the prefetch, and the export all wait for it.
-They can stop it part way: the walk's give-way
+It came in with no device version; [the GPU's](mimizan-on-the-gpu.md)
+followed. Where the CPU runs it, the viewport, the prefetch, and the
+export can stop it part way: the walk's give-way
 (`Hold::give_way_inside`) is asked after the search, before each of the
 21 priors, and before and after the second step. At 24 megapixels the
 priors are about 0.6 s apart, and the longest wait between two asks is
@@ -165,14 +164,7 @@ scale, Markesteijn-3 differs from Mimizan on this frame by 76 steps on
 average. The test of the factor now holds the solve's residual against
 the right side's size; it measures 4·10⁻⁸.
 
-A device version would keep the bank on the card: the forward
-transforms, the solves, both transforms back in shared memory (1056 is
-32·33), the weights and their lowpass, and the running sums, with the
-factors of each prior made here and sent rounded, as they are now. It
-would be held to this path, which has the same precision, within a
-tolerance. The slow means, the edge step and the lift in light are
-separable or per pixel and belong there too. The search stays here. Its
-result should stay on the device for the stages after it.
+The device version is [its own note](mimizan-on-the-gpu.md).
 
 ## Dependency
 

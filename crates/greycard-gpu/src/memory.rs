@@ -15,14 +15,16 @@
 //!
 //! The lens blur keeps a shortage of its own
 //! ([`Context::lens_blur_short_of_memory`]): its prepare holds about 69
-//! bytes a pixel, several times any other op's working set, so the card
+//! bytes a pixel, several times most ops' working sets, so the card
 //! running short for it says nothing of the rest. While it holds, the
 //! lens blur alone is declined at that size; the other ops keep the
-//! card. A third, of the same shape, is for the planes a caller keeps
-//! for an Amount drag ([`Context::lens_blur_planes_dropped`]): a walk
+//! card. Mimizan's demosaic, at about 57 bytes a pixel, keeps its own
+//! for the same reason ([`Context::mimizan_short_of_memory`]). Another, of
+//! the same shape, is for the planes a caller keeps for an Amount drag
+//! ([`Context::lens_blur_planes_dropped`]): a walk
 //! that had to let them go to fit keeps none at that size for the
 //! while, so a tight card does not make them, run short, and make them
-//! again on every frame of a drag. The film's print keeps a fourth
+//! again on every frame of a drag. The film's print keeps a fifth
 //! ([`Context::film_short_of_memory`]), for the same reason as the lens
 //! blur's: its peak is about eight pictures' worth
 //! ([`Context::film_print_bytes`]).
@@ -74,6 +76,8 @@ pub(crate) struct Short {
     held: Shortage,
     /// The lens blur's own.
     lens_blur: Shortage,
+    /// Mimizan's own.
+    mimizan: Shortage,
     /// The lens blur's kept planes'.
     lens_blur_keep: Shortage,
     /// The film's print's own: about eight pictures' working set at its
@@ -210,6 +214,19 @@ impl Short {
         }
     }
 
+    /// Whether a `width` by `height` picture's Mimizan demosaic may be
+    /// asked of the card: as [`Short::room`], by Mimizan's own shortage.
+    pub(crate) fn mimizan_room(&self, width: usize, height: usize) -> Result<()> {
+        match self.mimizan.left(width as u64 * height as u64) {
+            Some(left) => Err(Error::Unsupported(format!(
+                "{NO_ROOM_LATELY}; a {width}x{height} one's Mimizan demosaic is the CPU's for \
+                 {:.0} s more",
+                left.as_secs_f64().ceil()
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The test's shortage, inside an op's scope: what `what` made
     /// fails as the card out of memory fails it, where the picture
     /// last asked for is at the test's limit or past it.
@@ -266,6 +283,17 @@ impl Context {
             .note_at(width as u64 * height as u64, Instant::now())
     }
 
+    /// The card had no room for the Mimizan demosaic of a `width` by
+    /// `height` picture, even after what was kept on it was let go: the
+    /// Mimizan demosaic of a picture at least as large is declined, the
+    /// CPU's, for the while this returns, and the other ops are asked as
+    /// before.
+    pub fn mimizan_short_of_memory(&self, width: usize, height: usize) -> Duration {
+        self.memory
+            .mimizan
+            .note_at(width as u64 * height as u64, Instant::now())
+    }
+
     /// A walk had to let go of the lens blur's planes kept for a `width`
     /// by `height` picture to fit the rest of its work on the card: a
     /// caller keeps none for a picture at least as large for the while
@@ -318,13 +346,14 @@ impl Context {
         self.memory.fail_next.store(ops, Ordering::Relaxed);
     }
 
-    /// Keep the card's shortage, the lens blur's, and the film's, from
-    /// running out ([`Shortage::hold`]): for the tests of what a walk
-    /// does while they hold.
+    /// Keep the card's shortage, the lens blur's, Mimizan's, and the
+    /// film's, from running out ([`Shortage::hold`]): for the tests of
+    /// what a walk does while they hold.
     #[doc(hidden)]
     pub fn hold_shortage(&self) {
         self.memory.held.hold();
         self.memory.lens_blur.hold();
+        self.memory.mimizan.hold();
         self.memory.lens_blur_keep.hold();
         self.memory.film.hold();
     }
@@ -404,6 +433,19 @@ mod tests {
         assert!(short.room(100, 100).is_ok(), "the other ops keep the card");
         short.note(100 * 100, now);
         assert!(short.room(100, 100).is_err());
+    }
+
+    /// Mimizan's shortage declines its demosaic alone, not the lens
+    /// blur or any other op.
+    #[test]
+    fn mimizans_shortage_is_its_own() {
+        let short = Short::default();
+        assert_eq!(short.mimizan.note(100 * 100), FIRST_WAIT);
+        let declined = short.mimizan_room(100, 100).unwrap_err();
+        assert!(declined.declined_for_room());
+        assert!(short.mimizan_room(99, 100).is_ok());
+        assert!(short.room(100, 100).is_ok(), "the other ops keep the card");
+        assert!(short.lens_blur_room(100, 100).is_ok());
     }
 
     /// Planes let go to fit are not kept at that size or larger for a
