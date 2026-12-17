@@ -720,6 +720,8 @@ export component VignetteSection inherits Section {
     in-out property <float> vignette-feather;
     in-out property <float> vignette-roundness;
     in-out property <string> vignette-place;
+    in-out property <string> picking;
+    callback pick-started(string);
     callback view-changed();
 
     title: @tr("VIGNETTE");
@@ -799,6 +801,18 @@ export component VignetteSection inherits Section {
             equal-width: true;
             current <=> root.vignette-place;
             selected(v) => { root.view-changed(); }
+        }
+    }
+    HorizontalLayout {
+        padding-top: Theme.space-1;
+        alignment: end;
+        pick-center-button := PanelButton {
+            // Vignette: click the picture where it is to be centered
+            text: @tr("Pick center");
+            icon: @image-url("../icons/focus.svg");
+            enabled: root.vignette-enabled;
+            primary: root.picking == "Vignette";
+            clicked => { root.pick-started("Vignette"); }
         }
     }
 }

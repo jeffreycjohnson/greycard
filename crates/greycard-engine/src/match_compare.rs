@@ -2544,6 +2544,7 @@ mod tests {
                 })
                 .collect(),
             look: None,
+            recipe: false,
         };
         let groups = vec![group("R5", 30), group("R6m2", 40), group("R7", 3)];
         let plans = cm::plan_chosen(

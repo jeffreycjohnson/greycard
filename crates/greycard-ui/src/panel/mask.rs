@@ -1913,6 +1913,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if tab == "Masks" {
                 depth_offered_now(&mut st, &app);
             }
+            crate::panel::edit::full_when_due(&mut st, &app, &worker);
             let was = st.develop.target;
             if tab != "Masks" {
                 if st.develop.placing.take().is_some() || st.develop.choosing.is_some() {

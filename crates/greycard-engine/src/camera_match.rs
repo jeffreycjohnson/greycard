@@ -101,6 +101,10 @@ pub struct Group {
     /// or one from before the names were the bodies' and the folder
     /// [`FITTED_FOLDER`]. None for a run of the match.
     pub look: Option<String>,
+    /// True when this group was split out as a named camera recipe
+    /// (e.g. Fujifilm DR100 recipe with >= 20 frames), rather than a
+    /// base picture style.
+    pub recipe: bool,
 }
 
 impl Group {
@@ -128,6 +132,19 @@ impl Group {
     /// one in `existing`, else [`Self::label`].
     pub fn label_in(&self, existing: &HashMap<String, Existing>) -> String {
         file_part(&stored_name(self, existing)).to_string()
+    }
+
+    /// Whether the store already holds a fitted table for this group
+    /// (at its canonical path, at the top of the store, or under a
+    /// unique renamed look matching its body and style).
+    pub fn has_existing_fitted(&self, existing: &HashMap<String, Existing>) -> bool {
+        let target = stored_name(self, existing);
+        DisplayCurve::ALL.into_iter().any(|c| {
+            matches!(
+                existing.get(&variant_stem(&target, c)),
+                Some(Existing::Fitted { .. })
+            )
+        })
     }
 
     /// Whether every frame the fit would develop is from one folder:
@@ -214,6 +231,7 @@ pub fn survey_library(
                 style: g.style,
                 frames,
                 look: None,
+                recipe: false,
             },
             recipes,
         ));
@@ -392,6 +410,7 @@ pub(crate) fn survey_with(
                         style: key,
                         frames: Vec::new(),
                         look: None,
+                        recipe: false,
                     },
                     Vec::new(),
                 )
@@ -453,6 +472,7 @@ fn split_recipes(groups: Vec<RecipeGroup>) -> Vec<Group> {
             out.push(Group {
                 style: format!("{}, {r}", base.style),
                 frames,
+                recipe: true,
                 ..base.clone()
             });
         }
@@ -2509,6 +2529,7 @@ mod tests {
             style: "Canon Faithful".into(),
             frames,
             look: None,
+            recipe: false,
         };
         assert_eq!(g.left_out(), 30);
         assert!(g.one_folder());
@@ -2523,6 +2544,7 @@ mod tests {
             style: "Canon Faithful".into(),
             frames,
             look: None,
+            recipe: false,
         }
     }
 
@@ -2800,6 +2822,7 @@ mod tests {
                 .map(|i| frame(&format!("{camera}/{}", i % 2), i, true))
                 .collect(),
             look: None,
+            recipe: false,
         };
         let groups = vec![
             group("Canon EOS R6m2", "Canon Faithful", 50),
@@ -2832,6 +2855,7 @@ mod tests {
             style: "Canon Faithful".into(),
             frames: (0..3).map(|i| frame("a", i, true)).collect(),
             look: None,
+            recipe: false,
         }];
         let mut heard = Vec::new();
         let results = run(
@@ -2914,6 +2938,7 @@ mod tests {
                 })
                 .collect(),
             look: None,
+            recipe: false,
         }
     }
 

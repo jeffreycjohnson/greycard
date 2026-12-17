@@ -1065,6 +1065,17 @@ impl Tree {
             ..Tree::default()
         }
     }
+
+    /// The pane's row `i`, as it shows it.
+    pub(crate) fn row(&self, i: usize) -> Option<FolderRow> {
+        self.rows.row_data(i)
+    }
+
+    /// The pane's rows set as given, for a test with no index.
+    #[cfg(test)]
+    pub(crate) fn set_rows(&self, rows: Vec<FolderRow>) {
+        self.rows.set_vec(rows);
+    }
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {

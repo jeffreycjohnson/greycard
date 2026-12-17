@@ -820,8 +820,8 @@ pub struct DngTags {
     /// burst keeps its highlights by storing the merge darker, and says
     /// here by how much. Carried, and applied by nothing here: how
     /// bright a scene is shown is the consumer's tone mapping (see
-    /// `greycard_edit::baseline` for the rule it waits on). `None` when
-    /// the file has none, which is not the same as a zero.
+    /// `greycard_edit::baseline` for the rule a new edit opens by).
+    /// `None` when the file has none, which is not the same as a zero.
     pub baseline_exposure: Option<f32>,
     /// The opcodes of `OpcodeList1` and `OpcodeList2` the develop runs,
     /// the first's then the second's, each in its file order: bad-pixel
@@ -871,6 +871,16 @@ pub const OUR_SOFTWARE: &str = "greycard";
 /// wrote nor a merge of ours.
 pub fn offers_own_render(map: bool, ours: bool, merged: bool) -> bool {
     map && !ours && !merged
+}
+
+/// The one rule for a DNG's `BaselineExposure` as its maker's word for
+/// the camera, which the decode's frame and the header read a new edit
+/// starts from both follow: the tag, in stops, held to ten either way,
+/// and none for a file without it, one we wrote, or a merge of ours,
+/// whose tag is our headroom.
+pub fn makers_baseline(tag: Option<f32>, ours: bool, merged: bool) -> Option<f32> {
+    tag.filter(|s| s.is_finite() && !ours && !merged)
+        .map(|s| s.clamp(-10.0, 10.0))
 }
 
 /// Whether a `Software` tag is greycard's ([`OUR_SOFTWARE`] first).

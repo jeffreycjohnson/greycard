@@ -528,7 +528,69 @@ fn a_map_with_a_curve_and_a_file_with_neither_are_as_they_were() {
     });
     let new = new_edit(&neither);
     assert_eq!(new.own_render, None);
-    assert_eq!(new, Edit::default());
+    let lift = greycard_edit::baseline::NEUTRAL + 3.75 - greycard_edit::baseline::DEFAULT;
+    assert!((new.lift.unwrap() - lift).abs() < 0.006, "{:?}", new.lift);
+    let none = linear_dng(Linear {
+        gain: None,
+        curve: false,
+        baseline: None,
+        ..with
+    });
+    assert_eq!(new_edit(&none), Edit::default());
+}
+
+/// A DNG carrying its maker's `BaselineExposure` of `t` and nothing
+/// else of its own render: a new edit opens it at the neutral plus `t`,
+/// the picture an edit pinned to that baseline makes, to the bit; an
+/// edit made before (no lift) opens it at its body's, as before, to the
+/// bit; and the new is brighter or darker than the old as `t` asks.
+/// The stops printed are the output's, not the scene's: the mean
+/// luminance is read after the default curve, whose slope at the
+/// middle is about 1.57, so a tag of -0.5 (a scene shift of 0.44 less
+/// 0.5 less 0.8, -0.86 stops) reads about -1.35.
+#[test]
+fn a_dngs_own_baseline_opens_a_new_edit_and_leaves_an_old_one() {
+    use greycard_core::testing::own_render::{Linear, linear_dng};
+    use greycard_edit::baseline::{DEFAULT, NEUTRAL};
+    let dir = crate::testing::scratch_dir("dng-baseline");
+    let export = |bytes: &[u8], edit: &Edit| {
+        let path = dir.join("frame.dng");
+        std::fs::write(&path, bytes).unwrap();
+        export_of(&path, edit, export::Space::Srgb).px
+    };
+    let luma = |px: &[[f64; 3]]| px.iter().map(|c| luminance(*c)).sum::<f64>() / px.len() as f64;
+    for t in [1.0_f32, -0.5] {
+        let dng = linear_dng(Linear {
+            level: 1500,
+            gain: None,
+            curve: false,
+            baseline: Some(t),
+        });
+        let new = new_edit(&dng);
+        assert_eq!(new.own_render, None);
+        let mut pinned = Edit::default();
+        pinned.light.baseline = Some(NEUTRAL + t);
+        let mut body = Edit::default();
+        body.light.baseline = Some(DEFAULT);
+        let (new_px, old_px) = (export(&dng, &new), export(&dng, &Edit::default()));
+        assert_eq!(
+            new_px,
+            export(&dng, &pinned),
+            "{t}: the new edit at the neutral plus t"
+        );
+        assert_eq!(
+            old_px,
+            export(&dng, &body),
+            "{t}: the old edit at the body's"
+        );
+        let moved = (luma(&new_px) / luma(&old_px)).log2();
+        println!("{t}: {moved:+.3} stops");
+        assert!(
+            moved * f64::from(NEUTRAL + t - DEFAULT) > 0.0,
+            "{t}: {moved:+.3}"
+        );
+    }
+    crate::testing::remove_dir_retry(&dir);
 }
 
 /// Each DNG in the folder as a new edit opens it and as an edit made

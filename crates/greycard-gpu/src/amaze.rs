@@ -572,24 +572,11 @@ impl Context {
         for b in 0..batches {
             let (submitted, landed) = pending.pop_front().expect("batch in flight");
             self.wait_for(submitted)?;
-            let mapped = match landed.try_recv() {
-                Ok(mapped) => mapped,
-                // The submission finished, but its map callback has not been
-                // dispatched yet; one full drain poll delivers it.
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.wait()?;
-                    landed
-                        .try_recv()
-                        .map_err(|_| Error::ReadBack("the map callback never came".into()))?
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    return Err(Error::ReadBack("the map callback never came".into()));
-                }
-            };
-            mapped.map_err(|e| Error::ReadBack(e.to_string()))?;
             let (y0, rows) = rows_of(b);
             let bytes = rows as u64 * u64::from(w) * 12;
             let buffer = &staging[b % 2];
+            self.landed(&landed, buffer.slice(..bytes))?
+                .map_err(|e| Error::ReadBack(e.to_string()))?;
             let data = buffer
                 .slice(..bytes)
                 .get_mapped_range()

@@ -44,6 +44,7 @@ import { RejectsSheet } from "panel/rejects-sheet.slint";
 import { DeleteSheet } from "panel/delete-sheet.slint";
 import { LookRemoveSheet } from "panel/look-remove-sheet.slint";
 import { MoveConfirmSheet } from "panel/move-confirm-sheet.slint";
+import { LocalPreviewsSheet } from "panel/local-previews-sheet.slint";
 import { LookRenameSheet } from "panel/look-rename-sheet.slint";
 import { TimeShiftSheet } from "panel/time-shift-sheet.slint";
 import { OverwriteSheet } from "panel/overwrite-sheet.slint";
@@ -2310,6 +2311,10 @@ export component App inherits Window {
     in-out property <float> vignette-feather: 0.5;
     in-out property <float> vignette-roundness: 0;
     in-out property <string> vignette-place: "Scene";
+    // The point the vignette is about, as fractions of the frame: set by
+    // its Pick center, shown by the picture alone.
+    in-out property <float> vignette-center-x: 0.5;
+    in-out property <float> vignette-center-y: 0.5;
     in-out property <float> geo-angle: 0;
     // The Angle slider being set, and one of the perspective's;
     // either lays the viewport's grid on.
@@ -2829,6 +2834,20 @@ export component App inherits Window {
     in property <string> move-confirm-dest: "";
     in property <string> move-confirm-note: "";
     callback move-confirm-answered(bool);
+    /// Make local previews... from a folder's menu in the tree, by its
+    /// row, and the sheet it opens (`panel::local_previews`): the
+    /// folder, the count as it comes, and the answer.
+    callback folder-tree-make-previews(int);
+    in-out property <bool> local-previews-open: false;
+    in property <string> local-previews-title: "";
+    in property <string> local-previews-path: "";
+    in property <[Fact]> local-previews-facts: [];
+    in property <string> local-previews-note: "";
+    in property <bool> local-previews-has-below: false;
+    in-out property <bool> local-previews-below: false;
+    in property <string> local-previews-start: "";
+    callback local-previews-below-changed();
+    callback local-previews-answered(bool);
     /// The chosen look has files in the look folder and none is a link.
     in property <bool> look-renamable: false;
     callback look-rename-asked();
@@ -2887,6 +2906,8 @@ export component App inherits Window {
     in property <string> match-fit-label: @tr("Fit");
     in property <string> match-fit-note;
     callback match-group-toggled(int);
+    callback match-group-name-toggle(int);
+    callback match-group-name-edited(int, string);
     in-out property <bool> match-replace: false;
     callback match-replace-toggled();
     in property <bool> match-running;
@@ -4003,7 +4024,7 @@ export component App inherits Window {
     /// a sheet up of its own accord.
     public pure function sheet-open() -> bool {
         return root.export-open || root.fetch-open || root.preset-open || root.rejects-open
-            || root.delete-open || root.look-remove-open || root.move-confirm-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
+            || root.delete-open || root.look-remove-open || root.move-confirm-open || root.local-previews-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
             || root.time-shift-open
             || root.settings-open || root.sync-open || root.import-open || root.match-open
             || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.preset-report-open
@@ -4070,6 +4091,7 @@ export component App inherits Window {
     changed delete-open => { if (!root.delete-open && !root.sheet-open()) { keys.focus(); } }
     changed look-remove-open => { if (!root.look-remove-open && !root.sheet-open()) { keys.focus(); } }
     changed move-confirm-open => { if (!root.move-confirm-open && !root.sheet-open()) { keys.focus(); } }
+    changed local-previews-open => { if (!root.local-previews-open && !root.sheet-open()) { keys.focus(); } }
     changed look-rename-open => { if (!root.look-rename-open && !root.sheet-open()) { keys.focus(); } }
     changed time-shift-open => { if (!root.time-shift-open && !root.sheet-open()) { keys.focus(); } }
     changed overwrite-open => { if (!root.overwrite-open && !root.sheet-open()) { keys.focus(); } }
@@ -4095,7 +4117,7 @@ export component App inherits Window {
     // every sheet, and Tab goes into the ring from there.
     property <int> sheets-up: (root.export-open ? 1 : 0) + (root.fetch-open ? 1 : 0)
         + (root.preset-open ? 1 : 0) + (root.rejects-open ? 1 : 0) + (root.delete-open ? 1 : 0)
-        + (root.look-remove-open ? 1 : 0) + (root.move-confirm-open ? 1 : 0) + (root.look-rename-open ? 1 : 0)
+        + (root.look-remove-open ? 1 : 0) + (root.move-confirm-open ? 1 : 0) + (root.local-previews-open ? 1 : 0) + (root.look-rename-open ? 1 : 0)
         + (root.overwrite-open ? 1 : 0) + (root.archive-open ? 1 : 0)
         + (root.archive-rejects-open ? 1 : 0) + (root.time-shift-open ? 1 : 0)
         + (root.settings-open ? 1 : 0) + (root.sync-open ? 1 : 0) + (root.import-open ? 1 : 0)
@@ -4254,6 +4276,7 @@ export component App inherits Window {
             if (chord == "Esc" && root.delete-open) { root.delete-answered(0); return accept; }
             if (chord == "Esc" && root.look-remove-open) { root.look-remove-answered(0); return accept; }
             if (chord == "Esc" && root.move-confirm-open) { root.move-confirm-answered(false); return accept; }
+            if (chord == "Esc" && root.local-previews-open) { root.local-previews-answered(false); return accept; }
             if (chord == "Esc" && root.look-rename-open) {
                 if (!root.look-rename-working) { root.look-rename-answered(false); }
                 return accept;
@@ -6358,6 +6381,8 @@ export component App inherits Window {
                                     vignette-feather <=> root.vignette-feather;
                                     vignette-roundness <=> root.vignette-roundness;
                                     vignette-place <=> root.vignette-place;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "grain": GrainSection {
@@ -7223,6 +7248,10 @@ export component App inherits Window {
                                 folded(p) => { root.folder-tree-folded(p); }
                                 subfolders-changed => { root.folder-tree-subfolders-changed(); }
                                 focus-keys => { keys.focus(); }
+                                ctrl-click-menu: root.ctrl-click-menu;
+                                menu-shown => { return root.menu-shown(); }
+                                menu-done => { root.menu-done(); }
+                                make-previews(r) => { root.folder-tree-make-previews(r); }
                             }
                         }
                         // The collections, beside the roots and the folders.
@@ -7747,6 +7776,22 @@ export component App inherits Window {
         }
     }
 
+    // Make local previews: a folder's count, and the run asked for.
+    if root.local-previews-open: LocalPreviewsSheet {
+        title: root.local-previews-title;
+        path: root.local-previews-path;
+        facts: root.local-previews-facts;
+        note: root.local-previews-note;
+        has-below: root.local-previews-has-below;
+        below <=> root.local-previews-below;
+        start-text: root.local-previews-start;
+        below-changed => { root.local-previews-below-changed(); }
+        answered(ok) => {
+            root.local-previews-answered(ok);
+            keys.focus();
+        }
+    }
+
     // The rename-a-look sheet: the new name, what the files become and
     // who names the look. The keys go back to the window after.
     if root.look-rename-open: LookRenameSheet {
@@ -7846,6 +7891,8 @@ export component App inherits Window {
         match-fit-label: root.match-fit-label;
         match-fit-note: root.match-fit-note;
         match-group-toggled(i) => { root.match-group-toggled(i); }
+        match-group-name-toggle(i) => { root.match-group-name-toggle(i); }
+        match-group-name-edited(i, s) => { root.match-group-name-edited(i, s); }
         match-replace <=> root.match-replace;
         match-replace-toggled => { root.match-replace-toggled(); }
         match-running: root.match-running;

@@ -125,7 +125,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 34;
+pub const SCHEMA_VERSION: i32 = 35;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -488,6 +488,13 @@ const MIGRATIONS: &[(i32, &str)] = &[
         33,
         "UPDATE files SET style_read = 0
              WHERE make LIKE 'OLYMPUS%' OR make LIKE 'OM Digital%';",
+    ),
+    // A DNG's own `BaselineExposure` now goes into the lift a new edit
+    // of it starts with (`baseline::file_lift`): read the start of every
+    // DNG row again, once.
+    (
+        34,
+        "UPDATE files SET lift = NULL WHERE lower(name) LIKE '%.dng';",
     ),
 ];
 
@@ -1100,7 +1107,10 @@ impl Exif {
             mosaic: None,
             focus: None,
             start: FrameStart {
-                lift: greycard_edit::baseline::lift(probe.exposure_lift),
+                lift: greycard_edit::baseline::start_lift(
+                    probe.exposure_lift,
+                    greycard_edit_io::on_disk::file_lift_of(Some(probe)),
+                ),
                 own_render: probe.own_render,
             },
         }

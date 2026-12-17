@@ -692,24 +692,11 @@ impl Context {
         for k in 0..bands.len() {
             let (submitted, landed) = pending.pop_front().expect("band in flight");
             self.wait_for(submitted)?;
-            let mapped = match landed.try_recv() {
-                Ok(mapped) => mapped,
-                // The submission completed, but its map callback has not been
-                // dispatched yet; one full drain poll delivers it.
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.wait()?;
-                    landed
-                        .try_recv()
-                        .map_err(|_| Error::ReadBack("the map callback never came".into()))?
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    return Err(Error::ReadBack("the map callback never came".into()));
-                }
-            };
-            mapped.map_err(|e| Error::ReadBack(e.to_string()))?;
             let (y0, y1) = bands[k];
             let staged = &staging[k % 2];
             let bytes = (y1 - y0) as u64 * row_bytes;
+            self.landed(&landed, staged.slice(..bytes))?
+                .map_err(|e| Error::ReadBack(e.to_string()))?;
             let data = staged
                 .slice(..bytes)
                 .get_mapped_range()

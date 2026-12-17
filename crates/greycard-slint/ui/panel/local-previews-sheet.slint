@@ -1,0 +1,101 @@
+// Make local previews (notes: previews of a folder made ahead): a
+// folder's frames, those whose preview is kept already, those a run
+// would make, their size, and how many fit the previews' room, counted
+// as the sheet stands open. The run itself goes on the jobs list.
+// Escape cancels; Enter makes them once there is something to make.
+
+import { Theme } from "../theme.slint";
+import { PanelButton, Tally, PathText, Toggle } from "../controls.slint";
+import { Fact } from "../structs.slint";
+
+export component LocalPreviewsSheet inherits Rectangle {
+    in property <string> title;
+    /// The folder, in full.
+    in property <string> path;
+    /// The count in figures: frames, kept already, to make, size.
+    in property <[Fact]> facts;
+    /// What the figures come to: still counting, how many fit, or
+    /// that nothing is left to make.
+    in property <string> note;
+    /// Whether the folder has folders under it, for the switch.
+    in property <bool> has-below;
+    in-out property <bool> below;
+    /// The button's words; empty while there is nothing to make.
+    in property <string> start-text;
+    callback below-changed();
+    callback answered(bool);
+
+    background: #000000a0;
+    TouchArea { clicked => { root.answered(false); } }
+    Rectangle {
+        width: 480px;
+        height: sheet.preferred-height;
+        background: Theme.surface;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000099;
+        TouchArea { }
+        keys := FocusScope {
+            focus-on-tab-navigation: false;
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.answered(false);
+                    return accept;
+                }
+                if (e.text == Key.Return && !e.repeat) {
+                    if (root.start-text != "") { root.answered(true); }
+                    return accept;
+                }
+                return accept;
+            }
+            sheet := VerticalLayout {
+                padding: Theme.space-5;
+                spacing: Theme.space-3;
+                Text {
+                    text: root.title;
+                    font-size: Theme.font-lg;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                PathText {
+                    text: root.path;
+                }
+                if root.has-below: HorizontalLayout {
+                    alignment: start;
+                    Toggle {
+                        label: @tr("With subfolders");
+                        checked <=> root.below;
+                        toggled => { root.below-changed(); keys.focus(); }
+                    }
+                }
+                if root.facts.length > 0: Tally {
+                    facts: root.facts;
+                }
+                if root.note != "": Text {
+                    text: root.note;
+                    font-size: Theme.font-sm;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: Theme.space-2; }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    PanelButton {
+                        text: @tr("Cancel");
+                        clicked => { root.answered(false); }
+                    }
+                    PanelButton {
+                        text: root.start-text != "" ? root.start-text : @tr("Make previews");
+                        enabled: root.start-text != "";
+                        primary: true;
+                        clicked => { root.answered(true); }
+                    }
+                }
+            }
+        }
+    }
+}

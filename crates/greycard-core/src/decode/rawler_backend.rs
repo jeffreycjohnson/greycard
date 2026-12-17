@@ -1627,17 +1627,17 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
     }
 }
 
-/// [`Probe::own_render`] of `source`: a DNG's, read from its IFDs;
-/// false for any other file, or one whose IFDs will not read (said in
-/// the log).
-fn own_render_of(source: &RawSource) -> bool {
+/// [`Probe::own_render`] and [`Probe::makers_baseline`] of `source`: a
+/// DNG's, read from its IFDs; nothing for any other file, or one whose
+/// IFDs will not read (said in the log).
+fn dng_start_of(source: &RawSource) -> super::style::DngStart {
     let buf = source.buf();
     if !(buf.starts_with(b"II") || buf.starts_with(b"MM")) {
-        return false;
+        return Default::default();
     }
-    super::style::own_render_stream(std::io::Cursor::new(buf)).unwrap_or_else(|e| {
-        log::debug!("the file's own render: {e}");
-        false
+    super::style::dng_start_stream(std::io::Cursor::new(buf)).unwrap_or_else(|e| {
+        log::debug!("the file's own render and baseline: {e}");
+        Default::default()
     })
 }
 
@@ -6175,8 +6175,12 @@ pub struct Probe {
     /// [`Shot::exposure_lift`].
     pub exposure_lift: Option<f32>,
     /// The file carries its own render (`RawFrame::own_render`), as its
-    /// IFDs say (`style::own_render_stream`): a phone's DNG.
+    /// IFDs say (`style::dng_start_stream`): a phone's DNG.
     pub own_render: bool,
+    /// A DNG's `BaselineExposure` as its maker's word
+    /// ([`crate::raw::makers_baseline`]), as its IFD 0 says
+    /// (`style::dng_start_stream`); none for any other file.
+    pub makers_baseline: Option<f32>,
 }
 
 impl Probe {
@@ -6240,6 +6244,7 @@ impl Probe {
                 .unwrap_or_default(),
             exposure_lift: None,
             own_render: false,
+            makers_baseline: None,
         }
     }
 
@@ -6247,9 +6252,11 @@ impl Probe {
     /// beside the metadata ([`Probe::exposure_lift`],
     /// [`Probe::own_render`]).
     fn of_source(metadata: &RawMetadata, source: &RawSource) -> Probe {
+        let dng = dng_start_of(source);
         Probe {
             exposure_lift: exposure_lift_of(source),
-            own_render: own_render_of(source),
+            own_render: dng.own_render,
+            makers_baseline: dng.makers_baseline,
             ..Probe::from_metadata(metadata)
         }
     }

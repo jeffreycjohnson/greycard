@@ -315,12 +315,36 @@ pub(crate) fn refused_waiting(st: &mut State, app: &App) -> bool {
 /// one. Nothing when no save is due, so a click that moved nothing
 /// records nothing. A move still waiting on the develop in flight is
 /// where the slider was let go: it is sent now, and the develop of the
-/// older value gives way to it.
+/// older value gives way to it. So is the develop in full of a drag
+/// drawn reduced ([`full_owed`]), whether or not a move waits; any
+/// other drag's last develop is the picture already.
 pub(crate) fn slider_released(st: &mut State, app: &App, worker: &Worker) {
     if st.develop.save_timer.running() {
         st.develop.save_timer.restart();
     }
-    if move_waits(st) {
+    st.develop.held_reduced.said = None;
+    if move_waits(st) || full_owed(st) {
+        send_develop(st, app, worker);
+    }
+}
+
+/// Whether the edit's last develop sent was a held slider's reduced one
+/// and none in full has been since: the picture on screen, or on its
+/// way there, is not the edit's, and one has to follow.
+pub(crate) fn full_owed(st: &State) -> bool {
+    st.develop.held_reduced.owed == Some(st.develop.generation)
+}
+
+/// The develop in full owed, sent where the drag will not send it or
+/// the reduced picture no longer serves: its slider gone with no release
+/// heard (a tab switched under it), or the view zoomed in while it is
+/// held. Asked as a tab changes and on every frame.
+pub(crate) fn full_when_due(st: &mut State, app: &App, worker: &Worker) {
+    let held = app.global::<crate::SliderHold>().get_held();
+    if full_owed(st) && st.culling.cull.is_none() && (!held || st.develop.zoom > 0.0) {
+        if !held {
+            st.develop.held_reduced.said = None;
+        }
         send_develop(st, app, worker);
     }
 }
@@ -702,19 +726,38 @@ fn develop_at_rest(
 /// Develop `st.edit` now, at a new generation, in place of any develop
 /// waiting on the rest.
 fn send_develop(st: &mut State, app: &App, worker: &Worker) {
+    send_develop_by(st, app, worker, None);
+}
+
+/// [`send_develop`], reduced `by` a factor for a held slider, the
+/// develop in full owed after it.
+fn send_develop_by(st: &mut State, app: &App, worker: &Worker, by: Option<u32>) {
     if !develops_here(st) {
         return;
     }
     st.develop.debounce.stop();
     st.develop.generation += 1;
     st.develop.live = Some((st.develop.generation, false));
+    st.develop.held_reduced.owed = by.map(|_| st.develop.generation);
     app.set_status(tr!("developing...").into());
     app.set_busy(true);
-    worker.send(Job::Develop {
-        edit: edit_to_develop(app, &st.develop.edit),
-        generation: st.develop.generation,
-        turn: current_turn(st),
-        of: develop_of(st),
+    let edit = edit_to_develop(app, &st.develop.edit);
+    let generation = st.develop.generation;
+    let (turn, of) = (current_turn(st), develop_of(st));
+    worker.send(match by {
+        Some(factor) => Job::DevelopHeld {
+            edit,
+            generation,
+            turn,
+            of,
+            factor,
+        },
+        None => Job::Develop {
+            edit,
+            generation,
+            turn,
+            of,
+        },
     });
 }
 
@@ -735,6 +778,45 @@ fn only_the_white(was: &Edit, now: &Edit) -> bool {
     was.white_balance != now.white_balance && whitened == *now
 }
 
+/// Whether `now` is `was` with another Texture, Clarity, Structure, or
+/// Dehaze of the picture's own.
+fn only_the_detail(was: &Edit, now: &Edit) -> bool {
+    let mut moved = was.clone();
+    moved.detail.texture = now.detail.texture;
+    moved.detail.clarity = now.detail.clarity;
+    moved.detail.structure = now.detail.structure;
+    moved.detail.dehaze = now.detail.dehaze;
+    was.detail != now.detail && moved == *now
+}
+
+/// What the develop of a held slider's move from `was` is reduced by:
+/// Texture, Clarity, Structure, or Dehaze on a view at fit that shows the picture
+/// at half its size or under, and an edit nothing of which is drawn over
+/// the whole picture's size. None is in full, as every other slider's
+/// is. Said in the log, once a drag, for the four.
+fn held_by(st: &mut State, was: &Edit) -> Option<u32> {
+    if !only_the_detail(was, &st.develop.edit) {
+        return None;
+    }
+    let seen = st.develop.seen_told.filter(|_| st.develop.zoom == 0.0);
+    let by = seen
+        .filter(|_| greycard_engine::stages::may_reduce_held(&st.develop.edit))
+        .and_then(|s| greycard_engine::stages::held_factor(s.zoom));
+    if st.develop.held_reduced.said != Some(by) {
+        st.develop.held_reduced.said = Some(by);
+        let (w, h) = st.develop.shown_size;
+        let view = match seen {
+            Some(s) => format!("{w}x{h} at fit, zoom {:.3}", s.zoom),
+            None => format!("{w}x{h}, not at fit"),
+        };
+        match by {
+            Some(k) => tracing::debug!("held slider: k {k}, {view}"),
+            None => tracing::debug!("held slider: k 1, developed in full; {view}"),
+        }
+    }
+    by
+}
+
 /// A held slider moved the edit on from `was`: developed as it moves,
 /// one develop at a time. With one in flight the move waits for its
 /// answer ([`develop_answered`]) or the release ([`slider_released`]),
@@ -749,12 +831,14 @@ fn develop_held(st: &mut State, app: &App, worker: &Worker, was: &Edit) -> bool 
     if only_the_white(was, &st.develop.edit) {
         return false;
     }
+    let by = held_by(st, was);
+    st.develop.held_reduced.by = by;
     if in_flight(st) {
         st.develop.live = Some((st.develop.generation, true));
         // A rest begun before the press sends nothing beside it.
         st.develop.debounce.stop();
     } else {
-        send_develop(st, app, worker);
+        send_develop_by(st, app, worker, by);
     }
     true
 }
@@ -767,12 +851,18 @@ fn move_waits(st: &State) -> bool {
 /// The develop of the generation waited on landed or failed: none is in
 /// flight, and a move that waited on it is sent. Told at its first
 /// answer, the first round's where a settle follows, so the next move's
-/// develop has the settle give way rather than wait for it.
+/// develop has the settle give way rather than wait for it. A reduced
+/// one answered with its slider gone is followed by the one in full.
 pub(crate) fn develop_answered(st: &mut State, app: &App) {
     let waited = move_waits(st);
     st.develop.live = None;
-    if waited && let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
-        send_develop(st, app, &worker);
+    let held = app.global::<crate::SliderHold>().get_held();
+    if !(waited || full_owed(st) && !held) {
+        return;
+    }
+    let by = (st.develop.held_reduced.by).filter(|_| held && st.develop.zoom == 0.0);
+    if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
+        send_develop_by(st, app, &worker, by);
     }
 }
 
@@ -1018,6 +1108,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         roundness: app.get_vignette_roundness(),
         place: greycard_edit::vignette::Place::from_name(app.get_vignette_place().as_str())
             .unwrap_or_default(),
+        center: [app.get_vignette_center_x(), app.get_vignette_center_y()],
     };
     edit.grain = Grain {
         enabled: app.get_grain_enabled(),
@@ -1314,6 +1405,8 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_vignette_feather(edit.vignette.feather);
     app.set_vignette_roundness(edit.vignette.roundness);
     app.set_vignette_place(edit.vignette.place.name().into());
+    app.set_vignette_center_x(edit.vignette.center[0]);
+    app.set_vignette_center_y(edit.vignette.center[1]);
     app.set_grain_enabled(edit.grain.enabled);
     app.set_grain_amount(edit.grain.amount);
     app.set_grain_size(edit.grain.size);

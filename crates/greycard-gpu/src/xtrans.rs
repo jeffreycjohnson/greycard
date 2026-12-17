@@ -434,22 +434,11 @@ impl Context {
         for r in 0..tops.len() {
             let (submitted, landed) = pending.pop_front().expect("a tile row in flight");
             self.wait_for(submitted)?;
-            let mapped = match landed.try_recv() {
-                Ok(mapped) => mapped,
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.wait()?;
-                    landed
-                        .try_recv()
-                        .map_err(|_| Error::ReadBack("the map callback never came".into()))?
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    return Err(Error::ReadBack("the map callback never came".into()));
-                }
-            };
-            mapped.map_err(|e| Error::ReadBack(e.to_string()))?;
             let rows = rows_of(r);
             let bytes = rows.len() as u64 * u64::from(w) * 12;
             let buffer = &staging[r % 2];
+            self.landed(&landed, buffer.slice(..bytes))?
+                .map_err(|e| Error::ReadBack(e.to_string()))?;
             let data = buffer
                 .slice(..bytes)
                 .get_mapped_range()

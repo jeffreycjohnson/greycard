@@ -465,6 +465,8 @@ fn keep(st: &mut State, app: &App, of: &Of, under: Edit, landed: &Landed) {
         .unwrap_or((landed.image.width(), landed.image.height()));
     let (texture, texture_size) = match &landed.image {
         Developed::Texture(texture) => (texture.clone(), landed.full),
+        // A held slider's is the edit's, and never the Original.
+        Developed::Reduced { .. } => return,
         Developed::Halves(halves) => {
             let Some(r) = renderer(st) else {
                 return;

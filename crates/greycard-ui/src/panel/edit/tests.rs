@@ -2115,6 +2115,14 @@ impl Held {
         }
     }
 
+    /// The develop of the press landed, where it was off the handle and
+    /// moved it there.
+    fn press_answered(&self) {
+        if in_flight(&self.state.borrow()) {
+            answer(&self.app, self.generation(), false);
+        }
+    }
+
     /// The pointer moved to `by` from the press.
     fn to(&self, by: f32) {
         let position = slint::LogicalPosition::new(self.at.0 + by, self.at.1);
@@ -2555,4 +2563,378 @@ fn a_hold_let_go_ends_before_the_next_press() {
     hold.set_held(true);
     wait(1);
     assert!(hold.get_held(), "the new one stands");
+}
+
+/// What the window told the worker it shows of frame 0: at `zoom`, with
+/// the view at fit or not.
+fn showing(state: &Rc<Shared>, zoom: f32, fit: bool) {
+    let mut st = state.borrow_mut();
+    st.develop.zoom = if fit { 0.0 } else { zoom };
+    st.develop.seen_told = Some(crate::worker::Seen {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        zoom,
+    });
+}
+
+/// The reduced develop of `generation` landed: a 60 by 40 picture's, by
+/// two. False where there is no GPU to have a texture of.
+fn answer_reduced(app: &App, generation: u64) -> bool {
+    // Never let go of: a texture still waiting in a test's state goes
+    // with its thread, and its device has to outlive it.
+    static GPU: std::sync::OnceLock<Option<greycard_gpu::Context>> = std::sync::OnceLock::new();
+    let texture = (GPU
+        .get_or_init(|| greycard_gpu::Context::own().ok())
+        .as_ref())
+    .and_then(|g| g.viewport_texture(30, 20).ok());
+    let Some(texture) = texture else {
+        assert!(std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()));
+        eprintln!("SKIPPED: a held slider's picture has no GPU to be on");
+        return false;
+    };
+    crate::panel::deliver::deliver(
+        app,
+        crate::worker::Outcome::Developed {
+            generation,
+            turn: 0,
+            kind: crate::finish::Source::SCENE,
+            image: crate::worker::Developed::Reduced {
+                texture,
+                full: (60, 40),
+            },
+            guide: std::sync::Arc::new(crate::finish::Guide::NONE),
+            planes: None,
+            white: crate::worker::WhiteBase::IDENTITY,
+            seconds: 0.1,
+            sharpen: None,
+            sources: Vec::new(),
+            learned: crate::worker::LearnedReport::Off,
+            fills: crate::worker::FillReport::default(),
+            settles: true,
+        },
+    );
+    true
+}
+
+/// The factor of the develop the window sent last and is still owed the
+/// one in full of, if it was a reduced one.
+fn reduced_by(state: &Rc<Shared>) -> Option<u32> {
+    let st = state.borrow();
+    let held = &st.develop.held_reduced;
+    held.by.filter(|_| full_owed(&st))
+}
+
+/// Which held sliders are developed reduced: the picture's own Texture,
+/// Clarity, Structure, and Dehaze, on a view at fit that shows it at half
+/// its size or under. Every other slider, and those four zoomed in or on
+/// a view too large for it, as they were.
+#[test]
+fn only_the_detail_sliders_at_fit_are_developed_reduced() {
+    for (id, zoom, fit, by) in [
+        (CLARITY, 0.378, true, Some(2)),
+        ("DetailSection::texture-slider", 0.378, true, Some(2)),
+        ("DetailSection::dehaze-slider", 0.196, true, Some(5)),
+        ("DetailSection::structure-slider", 0.378, true, Some(2)),
+        ("DetailSection::structure-slider", 1.0, false, None),
+        ("SharpenSection::iterations-slider", 0.378, true, None),
+        (CLARITY, 0.6, true, None),
+        (CLARITY, 0.378, false, None),
+        (CLARITY, 1.0, false, None),
+    ] {
+        let (app, state, _worker, _) = held_setup(1);
+        let drag = Held::press(app, &state, id);
+        drag.press_answered();
+        showing(&state, zoom, fit);
+        let before = drag.generation();
+        drag.to(40.0);
+        assert_eq!(drag.generation(), before + 1, "{id}: developed");
+        assert_eq!(reduced_by(&state), by, "{id} at {zoom}, fit {fit}");
+    }
+
+    // A mask that reads the picture is drawn over the whole one, and a
+    // view of no one frame (a compare's) says nothing it shows.
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    drag.to(10.0);
+    assert_eq!(reduced_by(&state), None, "nothing told of the view");
+}
+
+/// The release of a drag drawn reduced sends the develop in full: with
+/// a move waiting, with none, with its last develop still in flight, and
+/// after one that failed. And one landing after it was sent changes
+/// nothing: the picture waited for is the one in full.
+#[test]
+fn a_release_after_a_reduced_develop_sends_the_one_in_full() {
+    enum Case {
+        MoveWaits,
+        Landed,
+        InFlight,
+        Failed,
+    }
+    for case in [Case::MoveWaits, Case::Landed, Case::InFlight, Case::Failed] {
+        let (app, state, _worker, _) = held_setup(1);
+        let drag = Held::press(app, &state, CLARITY);
+        showing(&state, 0.378, true);
+        drag.to(10.0);
+        let held = drag.generation();
+        assert_eq!(reduced_by(&state), Some(2));
+        let mut by = 10.0;
+        match case {
+            Case::MoveWaits => {
+                drag.to(20.0);
+                by = 20.0;
+            }
+            Case::Landed => {
+                if !answer_reduced(&drag.app, held) {
+                    return;
+                }
+                assert_eq!(drag.generation(), held, "held still: nothing more");
+                assert!(crate::panel::viewport::settling(&state.borrow()));
+                let st = state.borrow();
+                assert_eq!(st.develop.shown_size, (60, 40), "the whole one's");
+            }
+            Case::InFlight => {}
+            Case::Failed => crate::panel::deliver::deliver(
+                &drag.app,
+                crate::worker::Outcome::Failed {
+                    generation: held,
+                    message: "a test's".into(),
+                },
+            ),
+        }
+        drag.release(by);
+        let full = drag.generation();
+        assert_eq!(full, held + 1, "at the release");
+        assert!(!full_owed(&state.borrow()), "in full");
+        drag.developing_the_panel();
+        // The reduced one, late.
+        answer_reduced(&drag.app, held);
+        assert_eq!(drag.generation(), full);
+        assert!(
+            !crate::panel::viewport::settling(&state.borrow()),
+            "the late one is not the one on its way"
+        );
+        answer(&drag.app, full, false);
+        wait(DEBOUNCE_MS + 50);
+        assert_eq!(drag.generation(), full, "and nothing after it");
+        let st = state.borrow();
+        assert!(!crate::panel::viewport::settling(&st), "at rest");
+        assert_eq!(
+            st.develop.pending.as_ref().map(|l| l.generation),
+            Some(full)
+        );
+    }
+}
+
+/// A drag that sent no reduced develop is let go of as it was: with
+/// nothing newer than its last develop, landed or in flight, the release
+/// sends nothing. So is one whose reduced develop the worker made in
+/// full, as the picture landed says.
+#[test]
+fn a_release_with_nothing_owed_sends_nothing() {
+    for (id, zoom, fit) in [
+        (CLARITY, 1.0, false),
+        (CLARITY, 0.6, true),
+        ("SharpenSection::iterations-slider", 0.378, true),
+        (CLARITY, 0.378, true),
+    ] {
+        for lands in [true, false] {
+            let (app, state, _worker, _) = held_setup(1);
+            let drag = Held::press(app, &state, id);
+            drag.press_answered();
+            showing(&state, zoom, fit);
+            drag.to(40.0);
+            let sent = drag.generation();
+            let reduced = reduced_by(&state).is_some();
+            if reduced && !lands {
+                continue;
+            }
+            if lands {
+                answer(&drag.app, sent, true);
+                assert!(!full_owed(&state.borrow()), "{id}: it was in full");
+            }
+            drag.release(40.0);
+            wait(DEBOUNCE_MS + 50);
+            assert_eq!(drag.generation(), sent, "{id} at {zoom}, lands {lands}");
+        }
+    }
+}
+
+/// Moves along a drag drawn reduced keep the rule of one in flight and
+/// the newest next, each reduced; the frame of each counts as the first
+/// to show its move, and the watch on a slow develop hears of none.
+#[test]
+fn a_drag_s_reduced_develops_go_one_at_a_time() {
+    use crate::panel::drag::shows_by_test as shows;
+
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let drag = Held::press(app, &state, CLARITY);
+    let before = states();
+    showing(&state, 0.378, true);
+    shows(u64::MAX);
+    drag.to(10.0);
+    let first = drag.generation();
+    drag.to(20.0);
+    drag.to(30.0);
+    assert_eq!(drag.generation(), first, "one in flight");
+    if !answer_reduced(&drag.app, first) {
+        return;
+    }
+    assert!(shows(first), "the first move's frame");
+    assert_eq!(drag.generation(), first + 1, "the newest next");
+    assert_eq!(reduced_by(&state), Some(2));
+    drag.developing_the_panel();
+    assert!(answer_reduced(&drag.app, first + 1));
+    assert!(!drag.app.get_busy(), "no develop waited for");
+    assert!(shows(first + 1), "the waiting move's");
+    rest();
+    assert_eq!(states(), before, "nothing kept while held");
+    drag.release(30.0);
+    assert_eq!(drag.generation(), first + 2);
+    rest();
+    assert_eq!(states(), before + 1, "the drag's one step");
+}
+
+/// A slider gone mid-drag with its tab has no release: the develop in
+/// full is sent as the tab changes, whether the reduced one landed or
+/// not. And a view zoomed in while the slider is held has it at once.
+#[test]
+fn a_reduced_picture_is_never_left_up() {
+    for lands in [true, false] {
+        let (app, state, _worker, _) = held_setup(1);
+        let drag = Held::press(app, &state, CLARITY);
+        showing(&state, 0.378, true);
+        drag.to(10.0);
+        let held = drag.generation();
+        if lands && !answer_reduced(&drag.app, held) {
+            return;
+        }
+        drag.app.set_panel_tab("Crop".into());
+        drag.app.invoke_tab_changed("Crop".into());
+        assert_eq!(drag.generation(), held + 1, "lands {lands}");
+        assert!(!full_owed(&state.borrow()));
+        drag.developing_the_panel();
+    }
+
+    // The hold gone some way nothing tells the window of: its answer.
+    let (app, state, worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    showing(&state, 0.378, true);
+    drag.to(10.0);
+    let held = drag.generation();
+    hold_dropped(&drag.app);
+    assert!(answer_reduced(&drag.app, held));
+    assert_eq!(drag.generation(), held + 1);
+    assert!(!full_owed(&state.borrow()));
+
+    let drag = Held::press(drag.app, &state, CLARITY);
+    drag.to(40.0);
+    let held = drag.generation();
+    assert!(answer_reduced(&drag.app, held) && full_owed(&state.borrow()));
+    full_when_due(&mut state.borrow_mut(), &drag.app, &worker);
+    assert_eq!(drag.generation(), held, "held at fit: as it is");
+    showing(&state, 1.0, false);
+    full_when_due(&mut state.borrow_mut(), &drag.app, &worker);
+    assert_eq!(drag.generation(), held + 1, "zoomed in: in full");
+    assert!(!full_owed(&state.borrow()));
+    full_when_due(&mut state.borrow_mut(), &drag.app, &worker);
+    assert_eq!(drag.generation(), held + 1, "once");
+}
+
+/// The reduced picture on the window's own renderer: up at half the
+/// size, drawn over the frame of the whole one, so the view's geometry
+/// is what it was; and the one in full after it whole again.
+#[test]
+fn a_reduced_picture_is_drawn_over_the_whole_one_s_frame() {
+    let Ok(gpu) = greycard_gpu::Context::own() else {
+        assert!(std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()));
+        eprintln!("SKIPPED: a held slider's picture has no GPU to be drawn on");
+        return;
+    };
+    let (app, state, _worker, _) = held_setup(1);
+    // The device goes with the test, even a failing one, not with the
+    // thread's last timer.
+    struct Unload(Rc<Shared>);
+    impl Drop for Unload {
+        fn drop(&mut self) {
+            if let Ok(mut st) = self.0.try_borrow_mut() {
+                st.develop.renderer = None;
+                st.develop.pending = None;
+            }
+        }
+    }
+    let _unload = Unload(state.clone());
+    let mut st = state.borrow_mut();
+    st.develop.renderer = Some(crate::render::Renderer::new(gpu.device(), gpu.queue()));
+    let mut land = |image: crate::worker::Developed| {
+        st.develop.pending = Some(crate::panel::deliver::Landed {
+            image,
+            kind: crate::finish::Source::SCENE,
+            guide: std::sync::Arc::new(crate::finish::Guide::NONE),
+            planes: None,
+            white: crate::worker::WhiteBase::IDENTITY,
+            generation: st.develop.generation,
+            full: None,
+        });
+        crate::panel::startup::land_pending(&mut st, &app);
+        let renderer = st.develop.renderer.as_ref().unwrap();
+        (
+            st.develop.source_size,
+            renderer.developed_size(),
+            renderer.reduced_by(),
+        )
+    };
+    let full = (61, 41);
+    let texture = |w, h| gpu.viewport_texture(w, h).unwrap();
+    let whole = land(crate::worker::Developed::Texture(texture(61, 41)));
+    assert_eq!(whole, (full, Some(full), 1));
+    let reduced = land(crate::worker::Developed::Reduced {
+        texture: texture(31, 21),
+        full,
+    });
+    assert_eq!(reduced, (full, Some(full), 2));
+    let whole = land(crate::worker::Developed::Texture(texture(61, 41)));
+    assert_eq!(whole, (full, Some(full), 1));
+}
+
+/// The window's check by itself: an edit with nothing moved but the
+/// picture's own Detail sliders is developed reduced, one or several;
+/// one with anything else moved, beside them or alone, is not.
+#[test]
+fn a_held_move_of_anything_else_is_developed_in_full() {
+    let (_app, state, _worker, _) = held_setup(1);
+    showing(&state, 0.378, true);
+    let was = {
+        let mut st = state.borrow_mut();
+        st.develop.edit.adjustments.push(Default::default());
+        st.develop.edit.clone()
+    };
+    let by = |moved: fn(&mut Edit)| {
+        let mut st = state.borrow_mut();
+        st.develop.edit = was.clone();
+        moved(&mut st.develop.edit);
+        assert_ne!(was, st.develop.edit, "moved");
+        held_by(&mut st, &was)
+    };
+    assert_eq!(by(|e| e.detail.texture = 0.2), Some(2));
+    assert_eq!(by(|e| e.detail.clarity = 0.2), Some(2));
+    assert_eq!(by(|e| e.detail.structure = 0.2), Some(2));
+    assert_eq!(by(|e| e.detail.dehaze = 0.2), Some(2));
+    assert_eq!(by(|e| e.sharpen.radius += 0.1), None, "Sharpen");
+    assert_eq!(by(|e| e.sharpen.iterations += 1), None, "Sharpen");
+    assert_eq!(by(|e| e.noise.strength += 0.1), None, "Noise");
+    assert_eq!(
+        by(|e| e.adjustments[0].look.detail.structure = 0.2),
+        None,
+        "a mask's"
+    );
+    assert_eq!(by(|e| e.adjustments[0].look.detail.clarity = 0.2), None);
+    assert_eq!(
+        by(|e| {
+            e.detail.structure = 0.2;
+            e.sharpen.radius += 0.1;
+        }),
+        None,
+        "with another beside it"
+    );
 }

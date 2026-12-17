@@ -144,6 +144,7 @@ must give, and the list is made from its `Facts`.
 | `IntoWorking` | The matrix into linear Rec.2020, the camera profile's map, the orientation | core, `develop::finish` | none |
 | `Blend` | The learned pair blended by strength | engine, `walk::blend` | none |
 | `Orient`, `Reduce` | A picture input's turn and its reduction | core `develop::orient`, render `reduce.rs` | none |
+| `ReduceHeld` | The picture the Detail section starts from, reduced for the screen while Texture, Clarity, Structure, or Dehaze is held at fit; never in a list an export, a save, or a develop at rest walks | render, `reduce.rs` (`reduce_to_cover`) | none |
 | `Lens` | Distortion, vignetting, and TCA, from greycard-lens's match | core, `develop/lens.rs`; matched in the engine's `lens.rs` | `lens.wgsl`; `crates/greycard-gpu/tests/lens.rs` |
 | `Defringe` | Purple and green fringes | core, `develop/defringe.rs` | none |
 | `Tap::Masks` | The learned masks' rasters, made, asked for, or read from the cache | ai, through the engine's `worker/masks.rs` | ONNX Runtime |
@@ -203,7 +204,12 @@ exactly 2048 on the long edge; its `Steps::skipped` names the learned
 denoiser, the profiled denoise, and the capture sharpen, when the
 edit asks for them, with `Skip::Reduced`. `Purpose::ModelsSee` is
 that list without the retouch, the guide tap, and the planes tap,
-ending after the dehaze. `Purpose::Prefetch` ends at `Base` (§454, §488).
+ending after the dehaze. `Purpose::Held` is the open frame's while
+Texture, Clarity, Structure, or Dehaze is held at fit: the viewport's list to the
+picture the Detail section starts from, which the frame has to have
+kept, `ReduceHeld`, and the rest as the reduced develop has it, ending
+at the shader (`worker/held.rs`); the develop the window sends at the
+release is the viewport's own. `Purpose::Prefetch` ends at `Base` (§454, §488).
 `Purpose::MergeInput` is a merge's frame: the prepare with nothing
 clipped after the gains, the CA, the demosaic (or the learned
 denoiser), and a DNG's warps, ending at camera RGB, all on the CPU (the engine's

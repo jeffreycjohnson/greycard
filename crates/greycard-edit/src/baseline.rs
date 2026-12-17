@@ -17,23 +17,42 @@
 //! ([`crate::Light::baseline`], set by [`crate::migrate`]), so a
 //! picture someone finished does not move under them.
 //!
-//! A DNG's own `BaselineExposure` is carried on the frame and not yet
-//! applied: [`for_frame`] gives every frame its body's number. The tag
-//! is additive on Adobe's scale, and the numbers here were fitted
-//! against Lightroom renders that already carried Adobe's own baseline
-//! for the reference bodies. So the rule to come is a neutral (these
-//! numbers less Adobe's baseline for those bodies) plus the file's
-//! tag; putting the tag in place of [`DEFAULT`] would open a DNG that
-//! Adobe's converter made from a Canon raw about half a stop darker
-//! than the raw itself. What has to be measured first: one
-//! Adobe-converted DNG of a reference body (an R5 Mark II or an R6
-//! Mark II), its `BaselineExposure` read, which is the neutral's
-//! offset. Until then a phone's DNG, whose tag says its burst is
-//! stored dark, opens darker than the phone's picture; and once the
-//! rule is in, the Lightroom import's exposure conversion, which goes
-//! by [`for_body`], is off for a DNG by the same difference. A DCP's
+//! A DNG that carries its maker's `BaselineExposure` ([`makers`]) opens
+//! at [`NEUTRAL`] plus that tag ([`of_tag`]), as Lightroom opens it
+//! at the tag. The tag is additive on Adobe's
+//! scale, and the numbers here were fitted against Lightroom renders
+//! that already carried Adobe's own baseline for the reference bodies,
+//! so the tag does not go in [`DEFAULT`]'s place: the neutral is our
+//! number less Adobe's for those bodies. It reaches a frame through
+//! its start, not its body: the stops the tag puts a new edit's zero
+//! over its body's number are part of the lift a frame gives its new
+//! edit ([`file_lift`], [`FrameStart`], `Edit::lift`), so an edit
+//! made before the rule, which holds no such lift, keeps the body's
+//! number it was made against, as an edit made before a Fujifilm
+//! frame's lift keeps its brightness. A file of ours (a merge, a
+//! linear DNG of a develop) carries our headroom in the tag, not the
+//! maker's word, and opens by its body as before. A camera profile's
 //! `BaselineExposureOffset`, which the specification adds on top of
-//! the file's tag, is read and not applied either; it comes after.
+//! the file's tag, is applied only where the profile's own tone curve
+//! and look table read the picture (`adobe_lift`, the look's
+//! baseline): it belongs to Adobe's curve, and under ours the neutral
+//! stands in for it.
+
+/// The stops our default develop sits over a file's `BaselineExposure`
+/// for the same brightness: [`DEFAULT`] less Adobe's tag for the
+/// reference bodies. It rests on one figure: Lightroom's own panorama
+/// DNGs of an R6 Mark II, one of the two bodies [`DEFAULT`] was fitted
+/// on against Lightroom's exports (§141, §348), carry 0.36, so 0.8
+/// less 0.36. The only Adobe DNG Converter files on hand, a Nikon
+/// D800's, carry 0.35: another body's Adobe baseline that happens to
+/// match, not a second measurement (they are focus stacks whose
+/// samples sit 0.2 to 0.5 stops under their raws', so their brightness
+/// measures nothing). The GFX 100S II's panoramas carry -0.01, which
+/// puts an Adobe DNG of it at 0.43, under its raw's 0.52, the way
+/// Lightroom's own renders put that body under the Canons (§342). The
+/// R5 Mark II's tag, the other reference body's, is not measured: if it
+/// differs, the neutral is 0.8 less the two bodies' mean.
+pub const NEUTRAL: f32 = 0.44;
 
 /// The baseline of a body not in [`BODIES`], in stops: where the
 /// first reference frames put a Canon's default against Lightroom's
@@ -86,35 +105,65 @@ pub fn for_make_model(make: &str, model: &str) -> f32 {
     for_body(Some(&greycard_core::raw::camera_name(make, model)))
 }
 
-/// The baseline of a decoded raw: its body's ([`for_make_model`]) for
-/// now, whatever its DNG carries. The seam where the file's tag will
-/// join it, by the rule in the module's doc, once its neutral is
-/// measured. When the file's BaselineExposure is honored here, a
-/// merge's is the reference frame's carried over, and its
-/// [`headroom`] must not be added on top of it a second time.
-pub fn for_frame(frame: &greycard_core::RawFrame) -> f32 {
-    for_make_model(&frame.make, &frame.model)
+/// The baseline a maker's `BaselineExposure` of `tag` stops asks for,
+/// on our scale.
+pub fn of_tag(tag: f32) -> f32 {
+    NEUTRAL + tag
 }
 
-/// The stops a frame's capture puts its meant brightness over its
-/// samples, by a dynamic-range setting whose amount its file states
-/// (`Shot::exposure_lift`, `decode::exposure_lift_path`: a Fujifilm
-/// frame's DR200 one stop, DR400 two): what a new edit of the frame
-/// carries in [`crate::Edit::lift`], added to the zero its Exposure
-/// rests at. None for DR100 and a frame that says nothing; held to
-/// four stops, past any setting a camera has. The one rule every maker
-/// of a frame's first state goes by.
+/// The stops a file's own `BaselineExposure` ([`makers`], or
+/// `Probe::makers_baseline` read from a header) puts a new edit's zero
+/// over the body's number for `make` and `model`: [`of_tag`] less
+/// [`for_make_model`], in hundredths of a stop as the finish keeps a
+/// baseline; none for a file without the tag, and none where the two
+/// agree within [`FILE_LIFT_FLOOR`], as an Adobe DNG of an R6 Mark II
+/// (0.36) or of a body tagged 0.35 does, so a difference nobody sees
+/// does not hold a file at level 27 against older builds.
+pub fn file_lift(makers: Option<f32>, make: &str, model: &str) -> Option<f32> {
+    let stops = of_tag(makers?) - for_make_model(make, model);
+    let stops = (stops * 100.0).round() / 100.0;
+    (stops.abs() >= FILE_LIFT_FLOOR).then_some(stops)
+}
+
+/// The least file lift ([`file_lift`]) a start carries, in stops.
+pub const FILE_LIFT_FLOOR: f32 = 0.03;
+
+/// [`file_lift`] of a decoded raw.
+pub fn file_lift_of(frame: &greycard_core::RawFrame) -> Option<f32> {
+    file_lift(makers(frame), &frame.make, &frame.model)
+}
+
+/// What a new edit of a frame carries in [`crate::Edit::lift`]: its
+/// capture's lift (a Fujifilm DR setting's, `Shot::exposure_lift`) and
+/// its file's ([`file_lift`]) together, held by [`lift`].
+pub fn start_lift(capture: Option<f32>, file: Option<f32>) -> Option<f32> {
+    match (capture.filter(|s| s.is_finite()), file) {
+        (None, None) => None,
+        (c, f) => lift(Some(c.unwrap_or(0.0) + f.unwrap_or(0.0))),
+    }
+}
+
+/// The stops a frame puts its meant brightness over its samples, as
+/// its file states: a dynamic-range setting's (`Shot::exposure_lift`,
+/// `decode::exposure_lift_path`: a Fujifilm frame's DR200 one stop,
+/// DR400 two), and a DNG's own `BaselineExposure` against its body's
+/// number ([`file_lift`]), which can be under zero. What a new edit of
+/// the frame carries in [`crate::Edit::lift`], added to the zero its
+/// Exposure rests at. None for zero and a frame that says nothing; held
+/// to four stops either way, past any setting a camera has. The one
+/// rule every maker of a frame's first state goes by.
 pub fn lift(stops: Option<f32>) -> Option<f32> {
     stops
-        .filter(|s| s.is_finite() && *s > 0.0)
-        .map(|s| s.min(4.0))
+        .filter(|s| s.is_finite() && *s != 0.0)
+        .map(|s| s.clamp(-4.0, 4.0))
 }
 
-/// What a frame gives a new edit of it: its capture's lift ([`lift`])
-/// and whether its file carries its own render (a phone's DNG,
-/// `RawFrame::own_render`). Read from the index row, the file's head,
-/// or a probe, and laid on a start by [`FrameStart::start`], the one
-/// way every maker of a frame's first state takes it.
+/// What a frame gives a new edit of it: its lift ([`start_lift`]: its
+/// capture's and its file's `BaselineExposure`'s) and whether its file
+/// carries its own render (a phone's DNG, `RawFrame::own_render`). Read
+/// from the index row, the file's head, or a probe, and laid on a start
+/// by [`FrameStart::start`], the one way every maker of a frame's first
+/// state takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FrameStart {
     pub lift: Option<f32>,
@@ -128,6 +177,15 @@ impl FrameStart {
         FrameStart {
             lift: stops,
             own_render: false,
+        }
+    }
+
+    /// A decoded raw's start: its capture's lift and its file's
+    /// ([`start_lift`]), and whether it carries its own render.
+    pub fn of_frame(frame: &greycard_core::RawFrame) -> Self {
+        FrameStart {
+            lift: start_lift(frame.shot.exposure_lift, file_lift_of(frame)),
+            own_render: frame.own_render(),
         }
     }
 
@@ -165,11 +223,11 @@ pub const ADOBE_GREY_LIFT: f32 = 0.37;
 /// merge, a linear DNG of a develop), whose tag is our headroom.
 /// Held to ten stops either way.
 pub fn makers(frame: &greycard_core::RawFrame) -> Option<f32> {
-    frame
-        .dng
-        .baseline_exposure
-        .filter(|s| s.is_finite() && frame.dng.merged.is_none() && !frame.dng.ours)
-        .map(|s| s.clamp(-10.0, 10.0))
+    greycard_core::raw::makers_baseline(
+        frame.dng.baseline_exposure,
+        frame.dng.ours,
+        frame.dng.merged.is_some(),
+    )
 }
 
 /// The stops a camera profile's own tone curve, and the profile's look
@@ -222,7 +280,8 @@ mod tests {
 
     /// A frame its dynamic range exposed under lifts by that many
     /// stops, DR400 two, DR200 one; DR100 and a frame that says
-    /// nothing, none; past four stops is no setting, and is held.
+    /// nothing, none; a file's tag can take it under zero; past four
+    /// stops either way is no setting, and is held.
     #[test]
     fn a_dr_frame_lifts_by_its_stops() {
         assert_eq!(lift(Some(2.0)), Some(2.0));
@@ -230,8 +289,9 @@ mod tests {
         assert_eq!(lift(Some(0.0)), None);
         assert_eq!(lift(None), None);
         assert_eq!(lift(Some(f32::NAN)), None);
-        assert_eq!(lift(Some(-1.0)), None);
+        assert_eq!(lift(Some(-1.0)), Some(-1.0));
         assert_eq!(lift(Some(9.0)), Some(4.0));
+        assert_eq!(lift(Some(-9.0)), Some(-4.0));
     }
 
     /// The lift is the frame's: a Light preset laid on a DR400 frame's
@@ -332,7 +392,7 @@ mod tests {
         };
         assert_eq!(read("2.0"), Some(2.0));
         assert_eq!(read("0"), None);
-        assert_eq!(read("-1.5"), None);
+        assert_eq!(read("-1.5"), Some(-1.5));
         assert_eq!(read("null"), None);
         assert_eq!(read(r#""x""#), None);
         assert_eq!(read("9.5"), Some(4.0));
@@ -357,14 +417,13 @@ mod tests {
         );
     }
 
-    /// Until its neutral is measured, a DNG's own baseline is carried
-    /// and the frame takes its body's all the same.
-    #[test]
-    fn a_frame_takes_its_bodys_baseline_whatever_its_dng_carries() {
+    /// A frame with no `BaselineExposure` of its maker's in `make` and
+    /// `model`'s body, decoded.
+    fn frame(make: &str, model: &str) -> greycard_core::RawFrame {
         use greycard_core::raw::{LevelPattern, Levels, Orientation, Samples, SensorLayout};
-        let mut frame = greycard_core::RawFrame {
-            make: "FUJIFILM".into(),
-            model: "GFX100S II".into(),
+        greycard_core::RawFrame {
+            make: make.into(),
+            model: model.into(),
             other_names: Vec::new(),
             width: 1,
             height: 1,
@@ -383,19 +442,88 @@ mod tests {
             orientation: Orientation::Normal,
             shot: Default::default(),
             dng: Default::default(),
-        };
-        assert_eq!(for_frame(&frame), BODIES[0].1);
-        frame.dng.baseline_exposure = Some(0.9);
-        assert_eq!(for_frame(&frame), BODIES[0].1);
-        // A merge of ours says the stops it stored its samples under,
-        // apart from the baseline.
-        assert_eq!(headroom(&frame), 0.0);
-        frame.dng.merged = Some(greycard_core::merge::Tag {
+        }
+    }
+
+    /// A DNG that carries its maker's tag `t` opens at the neutral plus
+    /// `t`, whatever its body; the difference from its body's number
+    /// is its file's lift, which a new edit carries. A native raw, or
+    /// a DNG with no tag, opens at its body's, with no file lift.
+    #[test]
+    fn a_dngs_own_tag_gives_the_neutral_plus_it() {
+        let gfx = BODIES[0].1;
+        let mut f = frame("FUJIFILM", "GFX100S II");
+        assert_eq!(file_lift_of(&f), None, "a native raw keeps its body's");
+        for t in [-0.5_f32, 0.0, 0.35, 0.9, 3.34] {
+            f.dng.baseline_exposure = Some(t);
+            let lift = file_lift_of(&f).unwrap();
+            assert!((gfx + lift - (NEUTRAL + t)).abs() < 0.006, "{t}: {lift}");
+        }
+        // Another body's: the default under it.
+        let mut canon = frame("Canon", "EOS R6 Mark II");
+        assert_eq!(file_lift_of(&canon), None);
+        canon.dng.baseline_exposure = Some(1.0);
+        assert!((file_lift_of(&canon).unwrap() - (NEUTRAL + 1.0 - DEFAULT)).abs() < 1e-6);
+        // Adobe's tag for the reference body puts it where its raw
+        // opens: no lift at all.
+        canon.dng.baseline_exposure = Some(DEFAULT - NEUTRAL);
+        assert_eq!(file_lift_of(&canon), None);
+        // Under the floor is none, so no file is held at level 27 for a
+        // hundredth of a stop: a D800's Adobe tag, 0.35, gives none.
+        canon.dng.baseline_exposure = Some(0.35);
+        assert_eq!(file_lift_of(&canon), None);
+        canon.dng.baseline_exposure = Some(0.32);
+        assert_eq!(file_lift_of(&canon), Some(-0.04));
+        // A start takes the capture's and the file's together.
+        assert_eq!(start_lift(None, None), None);
+        assert_eq!(start_lift(Some(0.0), None), None);
+        assert_eq!(start_lift(Some(2.0), None), Some(2.0));
+        assert_eq!(start_lift(None, Some(-0.36)), Some(-0.36));
+        assert_eq!(start_lift(Some(1.0), Some(-0.25)), Some(0.75));
+        assert_eq!(start_lift(Some(1.0), Some(-1.0)), None);
+    }
+
+    /// Our own DNGs open by their body as before: one we wrote and a
+    /// merge carry our headroom in the tag, not the maker's word, and
+    /// the merge's headroom stays an exposure apart from the baseline.
+    #[test]
+    fn our_own_dngs_keep_their_bodys_baseline() {
+        let mut f = frame("FUJIFILM", "GFX100S II");
+        f.dng.baseline_exposure = Some(0.9);
+        f.dng.ours = true;
+        assert_eq!(makers(&f), None);
+        assert_eq!(file_lift_of(&f), None);
+        assert_eq!(FrameStart::of_frame(&f).lift, None);
+        f.dng.ours = false;
+        assert_eq!(headroom(&f), 0.0);
+        f.dng.merged = Some(greycard_core::merge::Tag {
             kind: "hdr".into(),
             headroom_stops: 2.5,
             ..Default::default()
         });
-        assert_eq!(for_frame(&frame), BODIES[0].1);
-        assert_eq!(headroom(&frame), 2.5);
+        assert_eq!(makers(&f), None);
+        assert_eq!(file_lift_of(&f), None);
+        assert_eq!(headroom(&f), 2.5);
+    }
+
+    /// An edit made before the rule holds no file lift, so it is drawn
+    /// at its body's number whatever its DNG carries; a new start of
+    /// the same frame carries the lift, and is still no develop.
+    /// Nothing between frames carries it: it is the frame's.
+    #[test]
+    fn an_edit_made_before_keeps_its_bodys_zero() {
+        use crate::preset::Choice;
+        use crate::{Edit, Preset, Section};
+        let mut f = frame("Leica Camera AG", "LEICA M11");
+        f.dng.baseline_exposure = Some(0.0);
+        let mut old = Edit::default();
+        old.light.exposure = 0.3;
+        assert_eq!(old.look_baseline(&f.make, &f.model, 0.0), DEFAULT);
+        let start = FrameStart::of_frame(&f).start(Edit::default());
+        assert!((start.lift.unwrap() - (NEUTRAL - DEFAULT)).abs() < 1e-6);
+        assert!((start.look_baseline(&f.make, &f.model, 0.0) - NEUTRAL).abs() < 1e-6);
+        assert!(Edit::raw_defaults().iter().any(|d| start.develops_as(d)));
+        let across = Preset::between_frames(&start, &Choice::whole(Section::ALL)).applied(&old);
+        assert_eq!(across.lift, None);
     }
 }

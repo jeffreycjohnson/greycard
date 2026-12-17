@@ -3,10 +3,12 @@
 // its own, its count muted after its name, the one open lit. A click
 // opens the folder's frames from the index; the switch above takes in
 // the folders under it too. Built from the index, so a root that is
-// offline still shows its shape.
+// offline still shows its shape. A right-click on a folder's row (or a
+// Mac's Control+click) opens its menu.
 
 import { Theme } from "../theme.slint";
 import { NameTip, Section, Toggle, ScrollPane, FrameDrag } from "../controls.slint";
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { FolderRow } from "../structs.slint";
 
 export component FoldersSection inherits Section {
@@ -33,6 +35,17 @@ export component FoldersSection inherits Section {
     callback subfolders-changed();
     /// The keys take the focus back after a press: nothing here keeps it.
     callback focus-keys();
+    /// Make local previews... picked from a folder's menu, by its row.
+    callback make-previews(int);
+    /// After a pick from the menu: the focus back on the keys once the
+    /// menu has closed.
+    callback menu-done();
+    /// Whether a menu is up: the press that closes it reaches the row
+    /// as nothing more.
+    pure callback menu-shown() -> bool;
+    in property <bool> ctrl-click-menu;
+    /// The row the menu is about.
+    property <int> menu-row: -1;
 
     /// The row currently under a dragged frame, -1 when none.
     property <int> drop-row: -1;
@@ -142,6 +155,25 @@ export component FoldersSection inherits Section {
             running: root.still-marks;
             triggered => { root.still-marks = false; }
         }
+        // One menu for the tree, placed where the right-click was, as
+        // the roots' is one for theirs. It draws nothing until it opens.
+        menu := PopMenu {
+            // The path, grayed: what tells two folders named alike apart.
+            PopItem {
+                text: root.menu-row >= 0 && root.menu-row < root.rows.length ? root.rows[root.menu-row].path : "";
+                enabled: false;
+            }
+            PopLine { }
+            PopItem {
+                text: @tr("Make local previews...");
+                activated => { root.make-previews(root.menu-row); root.menu-done(); }
+            }
+        }
+        function open-menu(i: int, x: length, y: length) {
+            root.focus-keys();
+            root.menu-row = i;
+            menu.open(x - folder-box.absolute-position.x, y - folder-box.absolute-position.y);
+        }
         folder-pane := ScrollPane {
             folder-list := VerticalLayout {
                 spacing: 1px;
@@ -163,11 +195,30 @@ export component FoldersSection inherits Section {
                     folder-row := TouchArea {
                         /// Presses of any button, for the name's tip.
                         property <int> downs;
+                        property <bool> skip;
                         mouse-cursor: MouseCursor.pointer;
                         pointer-event(e) => {
-                            if (e.kind == PointerEventKind.down) { self.downs += 1; }
+                            if (e.kind != PointerEventKind.down) { return; }
+                            self.downs += 1;
+                            // As the roots' rows: a left press that
+                            // closes the menu is nothing more, and a
+                            // right-click on another row while it is up
+                            // opens that row's.
+                            let closing = root.menu-shown();
+                            let ctrl-menu = root.ctrl-click-menu && e.button == PointerEventButton.left
+                                && e.modifiers.meta;
+                            let asks = e.button == PointerEventButton.right || ctrl-menu;
+                            self.skip = closing || asks || e.button != PointerEventButton.left;
+                            if (asks) {
+                                folder-box.open-menu(i, self.absolute-position.x + self.mouse-x,
+                                    self.absolute-position.y + self.mouse-y);
+                            }
                         }
-                        clicked => { root.picked(i); root.focus-keys(); }
+                        clicked => {
+                            if (self.skip) { return; }
+                            root.picked(i);
+                            root.focus-keys();
+                        }
                     }
                     HorizontalLayout {
                         padding-left: 2px + row.depth * 12px;

@@ -1288,7 +1288,7 @@ fn run_develop(
         // A DCP's look table is read where the editor's default
         // develop of this body reads it, its capture's lift and all.
         look_baseline: greycard_edit::Edit {
-            lift: greycard_edit::baseline::lift(frame.shot.exposure_lift),
+            lift: greycard_edit::baseline::FrameStart::of_frame(&frame).lift,
             ..Default::default()
         }
         .look_baseline(

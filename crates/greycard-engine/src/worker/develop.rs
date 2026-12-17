@@ -112,6 +112,16 @@ impl Round {
         }
     }
 
+    /// A develop beside the open frame's own, with no round after it:
+    /// its highlight fill is made in it.
+    pub(super) fn aside() -> Self {
+        Self {
+            aside: true,
+            highlight: Highlight::Inline,
+            ..Self::first()
+        }
+    }
+
     /// The window's develop: its picture with every fill kept in
     /// place and none made.
     pub(super) fn first() -> Self {
@@ -185,7 +195,7 @@ impl Round {
 }
 
 /// How a round walks its list.
-enum Walk<'a> {
+pub(super) enum Walk<'a> {
     /// From what the frame keeps, never giving way.
     Plain,
     /// The list without its highlight fill, the camera picture kept
@@ -206,6 +216,9 @@ enum Walk<'a> {
     /// As `Plain`, sharpened as far as the window shows, asking `hold`
     /// as the settle does: a zoom in's first round.
     Part(&'a dyn Hold),
+    /// A held slider's list, its picture reduced by this factor
+    /// ([`super::held`]), asking the hold before each stage.
+    Held(u32, &'a dyn Hold),
 }
 
 /// Develop `edit` on the open frame at `turn`: a walk of the window's
@@ -380,7 +393,7 @@ pub(super) fn develop_round(
 /// says; a first round's walk (`Plain`, `Unfilled`, `StandIn`) asks
 /// `first` whether to give way.
 #[allow(clippy::too_many_arguments)]
-fn develop_with(
+pub(super) fn develop_with(
     input: &Input,
     edit: &Edit,
     turn: u8,
@@ -399,7 +412,10 @@ fn develop_with(
     let start = Instant::now();
     let walking = input.walked();
     let facts = walking.facts(turn);
-    let (steps, plan) = window_steps(edit, &facts, lenses, gpu.is_some());
+    let (steps, plan) = match how {
+        Walk::Held(factor, _) => super::base::held_steps(edit, &facts, lenses, factor),
+        _ => window_steps(edit, &facts, lenses, gpu.is_some()),
+    };
     // The first round's lists: the camera picture kept where the fill
     // would run, and the fill taken out or stood in for; each step's
     // place carried over, the keep's the CPU's as every keep's is.
@@ -546,7 +562,7 @@ fn develop_with(
     // is made, which a strong copy here would keep.
     let base_before = h.kept.picture(Keep::Base).map(Arc::downgrade);
     let (walked, unfilled) = match how {
-        Walk::Settle(hold) | Walk::Part(hold) => (
+        Walk::Settle(hold) | Walk::Part(hold) | Walk::Held(_, hold) => (
             walk(&steps, &plan, &walking, &mut h.kept, &mut models, gpu, hold),
             None,
         ),
@@ -866,9 +882,10 @@ fn develop_with(
     let (width, height) = match &image {
         Developed::Texture(t) => (t.width(), t.height()),
         Developed::Halves(h) => (h.width, h.height),
+        Developed::Reduced { .. } => unreachable!("made of a texture, by `held`"),
     };
     let seconds = start.elapsed().as_secs_f64();
-    note_developed(&DevelopLog {
+    let log = DevelopLog {
         width,
         height,
         from,
@@ -882,7 +899,14 @@ fn develop_with(
         stats: (walked.detail, walked.dehaze, walked.sharpen),
         card_free,
         total: seconds,
-    });
+    };
+    // A held slider's are dozens a second, for the screen alone: its
+    // drag has a line of its own.
+    if matches!(how, Walk::Held(..)) {
+        tracing::debug!("{}", developed_line(&log));
+    } else {
+        note_developed(&log);
+    }
     let outcome = Outcome::Developed {
         generation,
         turn,
@@ -937,12 +961,7 @@ pub(super) fn develop_aside(
         aside.turn = h.turn;
         aside.image = h.image.clone();
     }
-    // No round comes after an aside: its highlight fill is made in it.
-    let mut round = Round {
-        aside: true,
-        highlight: Highlight::Inline,
-        ..Round::first()
-    };
+    let mut round = Round::aside();
     develop_round(
         input,
         edit,

@@ -29,6 +29,9 @@ mod export;
 #[cfg(test)]
 mod film_drag_tests;
 mod handle;
+mod held;
+#[cfg(test)]
+mod held_tests;
 #[cfg(test)]
 mod highlight_rounds;
 mod keep;
@@ -68,6 +71,7 @@ use self::{
     develop::{Round, develop_aside, develop_round},
     engine::{left_out_of, left_out_words, run},
     export::{Written, export_open, export_other, seeded, walk_for_export},
+    held::{Held, develop_held},
     keep::keep_open,
     masks::{MasksMade, learned_masks, masks_for, person_on},
     thumbs::{cached_thumbnail_noting, thumb_lookup},
@@ -94,13 +98,24 @@ pub use self::{
 pub enum Developed {
     Halves(Arc<Halves>),
     Texture(greycard_gpu::wgpu::Texture),
+    /// A held slider's picture ([`Job::DevelopHeld`]): a texture on the
+    /// device reduced by a whole factor from a develop of `full`, which
+    /// it is drawn over the frame of. Never the edit's picture at rest,
+    /// nor kept as one: the release's develop takes its place.
+    Reduced {
+        texture: greycard_gpu::wgpu::Texture,
+        full: (u32, u32),
+    },
 }
 
+/// The size of the develop the picture is of: for one reduced, that of
+/// the whole one it stands for.
 impl Developed {
     pub fn width(&self) -> u32 {
         match self {
             Developed::Halves(h) => h.width,
             Developed::Texture(t) => t.width(),
+            Developed::Reduced { full, .. } => full.0,
         }
     }
 
@@ -108,6 +123,7 @@ impl Developed {
         match self {
             Developed::Halves(h) => h.height,
             Developed::Texture(t) => t.height(),
+            Developed::Reduced { full, .. } => full.1,
         }
     }
 }
@@ -166,6 +182,21 @@ pub enum Job {
         /// frame still waits becomes that open (`handle::into_slot`).
         /// None for one the worker makes itself.
         of: Option<DevelopOf>,
+    },
+    /// A develop of the open frame for the screen alone, while Texture,
+    /// Clarity, Structure, or Dehaze is held at fit: reduced by `factor`
+    /// ([`crate::stages::held_factor`]) from what the frame keeps, with
+    /// no capture sharpen, and answered with [`Developed::Reduced`].
+    /// The window sends the develop itself after it. Where the frame
+    /// keeps nothing to start from, or there is no device, it is
+    /// that develop, answered as one.
+    DevelopHeld {
+        edit: Edit,
+        generation: u64,
+        turn: u8,
+        /// As a develop's.
+        of: Option<DevelopOf>,
+        factor: u32,
     },
     /// Another edit of the open frame developed beside its own, as a
     /// before and after shows it: answered as a develop of
@@ -291,6 +322,7 @@ impl Job {
         match self {
             Job::Open { .. } => "an open",
             Job::Develop { .. } => "a develop",
+            Job::DevelopHeld { .. } => "a held slider's develop",
             Job::DevelopAside { .. } => "the Original's develop",
             Job::Fill { .. } => "a fill",
             Job::Settle { .. } => "the whole sharpen",
@@ -581,7 +613,8 @@ pub enum Outcome {
         /// the settle, the whole picture, follows under the same
         /// generation, unless a newer develop takes its place. Not the
         /// edit's picture at rest until then: not kept as its pictures,
-        /// nor put back after the Original.
+        /// nor put back after the Original. So is a held slider's
+        /// reduced picture, which the window's next develop follows.
         settles: bool,
     },
     /// Whether the merge of ours just opened, one that keeps its recipe,
@@ -867,6 +900,12 @@ impl Queue {
         let taken = match self.develop.take() {
             Some(
                 Job::Develop {
+                    edit,
+                    generation,
+                    turn,
+                    ..
+                }
+                | Job::DevelopHeld {
                     edit,
                     generation,
                     turn,
@@ -1249,9 +1288,10 @@ struct InHand<'a> {
 pub struct FrameDevelop {
     image: Arc<WorkingImage>,
     input: crate::finish::FinishInput,
-    /// The frame's capture lift (`greycard_edit::baseline::lift` of
-    /// `Shot::exposure_lift`), carried into the finish by the camera
-    /// match and baseline measures.
+    /// The lift the frame gives a new edit of it
+    /// (`greycard_edit::baseline::FrameStart::of_frame`: its capture's
+    /// and its DNG's own `BaselineExposure`'s), carried into the finish
+    /// by the camera match and baseline measures.
     lift: Option<f32>,
     /// What of the develop's edit was left out, said with each finish.
     left_out: Vec<String>,
@@ -1271,7 +1311,7 @@ impl FrameDevelop {
         let Input::Raw(ref raw) = input else {
             return Err("not a raw".into());
         };
-        let lift = greycard_edit::baseline::lift(raw.shot.exposure_lift);
+        let lift = greycard_edit::baseline::FrameStart::of_frame(raw).lift;
         let mut ai = Ai::new();
         let deliver: Deliver = Arc::new(|_| {});
         let (image, input, left_out) = walk_for_export(
@@ -1345,8 +1385,8 @@ impl FrameDevelop {
         self.input.kind
     }
 
-    /// The stops the frame's capture lifts its meant brightness by
-    /// (`greycard_edit::baseline::lift` of `Shot::exposure_lift`).
+    /// The stops the frame lifts its meant brightness by
+    /// (`greycard_edit::baseline::FrameStart::of_frame`).
     pub fn lift(&self) -> Option<f32> {
         self.lift
     }
@@ -1409,6 +1449,7 @@ impl Blame {
         match job {
             Job::Open { generation, .. }
             | Job::Develop { generation, .. }
+            | Job::DevelopHeld { generation, .. }
             | Job::DevelopAside { generation, .. }
             | Job::Fill { generation }
             | Job::Settle { generation } => Blame::Develop(*generation),

@@ -1,4 +1,4 @@
-# Mosaic strips end on whole blocks (2026-12-16)
+# §929. Mosaic strips end on whole blocks
 
 The GPU Markesteijn (§836) puts the mosaic into its texture a strip of
 rows at a time, each strip just ahead of the tiles that read it, so the

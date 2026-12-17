@@ -129,6 +129,7 @@ fn survey(out: &Path) -> Vec<Group> {
                     style: f[1].into(),
                     frames: Vec::new(),
                     look: None,
+                    recipe: false,
                 })
                 .frames
                 .push(Frame {

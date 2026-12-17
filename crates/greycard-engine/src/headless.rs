@@ -1284,7 +1284,7 @@ mod tests {
                     println!(
                         "the window's develop: {}",
                         match image {
-                            Developed::Texture(_) => "on the GPU",
+                            Developed::Texture(_) | Developed::Reduced { .. } => "on the GPU",
                             Developed::Halves(_) => "on the CPU",
                         }
                     );

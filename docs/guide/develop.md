@@ -332,10 +332,13 @@ than from a fixed mid grey, so a face under bright light answers both.
 Reach for **Whites** down on a hot spot or a blown sky.
 A frame edited with either before 0.7 opens a little differently.
 
-At **Exposure** 0, each camera body opens at a brightness of its own,
-measured against that camera's JPEGs, so a frame opens about as
-bright as the camera's own picture of it. A frame edited before 0.8 keeps the brightness it had; **Reset**
-takes it to its body's.
+At **Exposure** 0, most raws open at one brightness, measured against
+where Lightroom opens two Canon bodies; a body whose own JPEGs sit
+clearly apart from the rest (the GFX 100S II) has one of its own. A DNG that
+states how bright it should be shown (a phone's, a Leica's, a
+Pentax's, or one from Adobe's DNG Converter) opens at that brightness,
+as Lightroom opens it. A frame edited before either of these came in
+keeps the brightness it had; **Reset** takes it to the new one.
 
 ### Display curve
 
@@ -806,6 +809,9 @@ curve and any look, as most editors' post-crop vignette does: the sky
 darkens with everything else, and colors keep their hue. Positive
 amounts under Overlay lighten the edges toward white, which softens
 their color.
+
+**Pick center**: click the picture where the vignette is to be
+centered. The section's reset puts it back in the middle.
 
 ### Grain
 

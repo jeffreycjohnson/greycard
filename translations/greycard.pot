@@ -1455,6 +1455,11 @@ msgstr ""
 msgid "Overlay"
 msgstr ""
 
+#. Vignette: click the picture where it is to be centered
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Pick center"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "GRAIN"
 msgstr ""
@@ -1689,6 +1694,10 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/folders.slint
 msgid "With subfolders"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/folders.slint
+msgid "Make local previews..."
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
@@ -2292,6 +2301,10 @@ msgstr ""
 msgid "Scroll for more"
 msgstr ""
 
+#: crates/greycard-slint/ui/panel/local-previews-sheet.slint
+msgid "Make previews"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/look-rename-sheet.slint
 msgid "Renaming..."
 msgstr ""
@@ -2551,6 +2564,14 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit {}"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/match-sheet.slint
+msgid "Name {}"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/match-sheet.slint
+msgid "Name this recipe (optional)"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/match-sheet.slint
@@ -3900,7 +3921,7 @@ msgstr ""
 msgid "Look"
 msgstr ""
 
-#: crates/greycard-ui/src/carry.rs
+#: crates/greycard-ui/src/carry.rs crates/greycard-ui/src/panel/viewport.rs
 msgid "Vignette"
 msgstr ""
 
@@ -4396,6 +4417,10 @@ msgstr ""
 
 #: crates/greycard-ui/src/jobs.rs
 msgid "Downloading film data"
+msgstr ""
+
+#: crates/greycard-ui/src/jobs.rs
+msgid "Making local previews"
 msgstr ""
 
 #. Top bar: jobs that ended failed, beside the ring
@@ -6247,6 +6272,15 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+msgid "Another group is already named \"{new}\"."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
 msgstr ""
 
@@ -7671,6 +7705,136 @@ msgstr ""
 msgid "Where the catalog's folder is now"
 msgstr ""
 
+#. Sheet title: making the local previews of a folder, by its name
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Make local previews of {name}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Counting the frames..."
+msgstr ""
+
+#. Sheet figure: the frames whose local preview is kept already
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Kept already"
+msgstr ""
+
+#. Sheet figure: the previews a run would make
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "To make"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The folder can no longer be read. Is the share still there?"
+msgstr ""
+
+#. Sheet: the count under way, by frames looked at
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Counting... {done} of {total}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "There are no frames here."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Every frame here has its local preview already."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Every preview is kept; {n} frame is owed its thumbnails, made from it."
+msgid_plural ""
+"Every preview is kept; {n} frames are owed their thumbnails, made from them."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid ""
+"The cache is still being counted after the start, so the room left is not "
+"known yet; the run waits for the count."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The previews' cache is full, or off in Settings: nothing would be kept."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid ""
+"The previews' cache has room for {fits} of them ({room} left); the run stops "
+"when it is full."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "They fit the room left in the previews' cache ({room})."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "{n} frame is under no root that is there now, and gets none."
+msgid_plural "{n} frames are under no root that is there now, and get none."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Sheet button: make the previews counted, by how many
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Make {n} preview"
+msgid_plural "Make {n} previews"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Sheet button: make the thumbnails owed from the previews kept
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Make the thumbnails"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Local previews are being made already; stop that run first."
+msgstr ""
+
+#. Jobs list: making the local previews of a folder, by its name
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Local previews of {name}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "stopped: the folder does not answer"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "waiting for the cache to be counted"
+msgstr ""
+
+#. Jobs list: the local previews' run, by frames looked at
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "{done} of {total}: {made} made, {kept} kept already"
+msgstr ""
+
+#. Jobs list: a local previews' run ended, by previews made and their size
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "{made} made ({size}), {kept} kept already"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "{n} could not be read"
+msgid_plural "{n} could not be read"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The previews' cache is off in Settings; nothing was made."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "stopped: the folder can no longer be read"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "stopped: the previews' cache is full"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "stopped"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/look_remove.rs
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "No picture {place} uses it."
@@ -7822,10 +7986,6 @@ msgstr[1] ""
 msgid ""
 "Only the case differs from its name now, and Windows and macOS take the two "
 "for one name. Rename it to another name first, then to this one."
-msgstr ""
-
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs

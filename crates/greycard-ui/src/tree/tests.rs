@@ -2089,3 +2089,57 @@ fn a_folder_added_at_the_end_leaves_a_names_tip_up() {
     drop(worker);
     done(&dir, state);
 }
+
+/// A right-click on a folder's row opens its menu and opens nothing;
+/// the press that closes it is no pick either; the menu's Make local
+/// previews... opens the sheet on that folder.
+#[test]
+fn a_folders_menu_offers_its_local_previews() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let dir = scratch("folder-menu");
+    let (app, state, _worker) = studio(&dir);
+    let cedar = dir.join("studio").join("cedar");
+    let right_click = |(x, y): (f32, f32)| {
+        let position = slint::LogicalPosition::new(x, y);
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Right,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Right,
+            },
+        ] {
+            app.window().dispatch_event(event);
+        }
+    };
+    let view = state.borrow().views.view.clone();
+    let at = middle_key(&app, FOLDER_LINE, &key(&cedar));
+    right_click(at);
+    assert!(app.get_menu_up(), "a right-click on the row opens its menu");
+    assert_eq!(state.borrow().views.view, view, "nothing opened");
+    let (at_x, at_y) = {
+        let (pos, size) = crate::testing::by_key(&app, FOLDER_LINE, key(&cedar));
+        (pos.x + 4.0, pos.y + size.height / 2.0)
+    };
+    click(&app, at_x, at_y);
+    assert!(!app.get_menu_up());
+    assert_eq!(
+        state.borrow().views.view,
+        view,
+        "the closing press is no pick"
+    );
+
+    right_click(at);
+    crate::testing::press(&app, slint::platform::Key::DownArrow);
+    crate::testing::press(&app, slint::platform::Key::Return);
+    assert!(app.get_local_previews_open(), "the entry opens the sheet");
+    assert_eq!(app.get_local_previews_path(), key(&cedar).as_str());
+    assert!(
+        app.get_local_previews_has_below(),
+        "cedar has export under it"
+    );
+    done(&dir, state);
+}

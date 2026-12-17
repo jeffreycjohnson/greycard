@@ -33,7 +33,7 @@
 //! ([`Context::film_print`]).
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use greycard_core::image::WorkingImage;
@@ -456,6 +456,16 @@ pub struct Context {
     /// The sharpen's delta asked past the device's side, where set: for
     /// the tests ([`Context::refuse_sharpen_delta`]).
     delta_refused: AtomicBool,
+    /// The read backs that have failed since one last landed
+    /// ([`Context::read_back_failed`]).
+    read_backs_failed: AtomicU32,
+    /// The next this many maps waited on fail as a map whose callback
+    /// never came fails: for the tests ([`Context::fail_read_backs`]).
+    read_backs_to_fail: AtomicU32,
+    /// The next this many maps waited on have their callbacks
+    /// ignored, as one another thread's wait took and dropped: for the
+    /// tests ([`Context::hide_map_callbacks`]).
+    callbacks_to_hide: AtomicU32,
 }
 
 impl Context {
@@ -574,6 +584,9 @@ impl Context {
             lost: Arc::new(AtomicBool::new(false)),
             memory: memory::Short::default(),
             delta_refused: AtomicBool::new(false),
+            read_backs_failed: AtomicU32::new(0),
+            read_backs_to_fail: AtomicU32::new(0),
+            callbacks_to_hide: AtomicU32::new(0),
         })
     }
 
@@ -1050,8 +1063,7 @@ impl Context {
             let _ = tx.send(r);
         });
         self.wait()?;
-        rx.recv()
-            .map_err(|_| Error::ReadBack("the map callback never came".into()))?
+        self.landed(&rx, slice)?
             .map_err(|e| Error::ReadBack(e.to_string()))?;
         let data = slice
             .get_mapped_range()
@@ -1061,7 +1073,105 @@ impl Context {
         staging.unmap();
         Ok(out)
     }
+
+    /// The status of the map `landed` hears of, on `slice`, once its
+    /// submission has run.
+    ///
+    /// The callback is fired by whichever thread's poll found the map
+    /// done, and on a device shared with the window that may be the
+    /// window's: we wait for it up to [`MAP_WAIT`], polling. A thread
+    /// whose surface configure fails after its wait drops the callbacks
+    /// that wait collected, unfired (wgpu-core 30's `configure_surface`,
+    /// issue 694), though the maps are made: so a callback that never
+    /// comes, or is dropped, is a map that failed only if the buffer is
+    /// not mapped.
+    pub(crate) fn landed(
+        &self,
+        landed: &std::sync::mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
+        slice: wgpu::BufferSlice<'_>,
+    ) -> Result<std::result::Result<(), wgpu::BufferAsyncError>> {
+        use std::sync::mpsc::RecvTimeoutError;
+        let take = |n: &AtomicU32| {
+            n.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                .is_ok()
+        };
+        if take(&self.read_backs_to_fail) {
+            return Err(Error::ReadBack(
+                "the map callback never came, as a test asked".into(),
+            ));
+        }
+        let hidden = take(&self.callbacks_to_hide);
+        let heard = |status: std::result::Result<(), wgpu::BufferAsyncError>| {
+            if status.is_ok() {
+                self.read_backs_failed.store(0, Ordering::Relaxed);
+            }
+            Ok(status)
+        };
+        if !hidden && let Ok(status) = landed.try_recv() {
+            return heard(status);
+        }
+        let deadline = std::time::Instant::now() + MAP_WAIT;
+        loop {
+            self.wait()?;
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if hidden {
+                std::thread::sleep(left.min(MAP_POLL));
+            } else {
+                match landed.recv_timeout(left.min(MAP_POLL)) {
+                    Ok(status) => return heard(status),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+            }
+            if left.is_zero() {
+                break;
+            }
+        }
+        // Mapped though unheard: a view of the slice says so, and its
+        // drop lets the caller take its own.
+        match slice.get_mapped_range() {
+            Ok(view) => {
+                drop(view);
+                log::info!("a map's callback never came, its buffer mapped: read");
+                heard(Ok(()))
+            }
+            Err(_) => Err(Error::ReadBack("the map callback never came".into())),
+        }
+    }
+
+    /// Note a read back that failed short of a lost device: how many
+    /// have failed since one last landed, this one counted. A caller
+    /// that keeps the context over one such failure lets it go once
+    /// they run on.
+    pub fn read_back_failed(&self) -> u32 {
+        self.read_backs_failed.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Make the next `n` maps waited on fail with [`Error::ReadBack`],
+    /// as a map whose callback never came: for a test of what a walk
+    /// does with a read back that fails short of a lost device.
+    #[doc(hidden)]
+    pub fn fail_read_backs(&self, n: u32) {
+        self.read_backs_to_fail.store(n, Ordering::Relaxed);
+    }
+
+    /// Ignore the callbacks of the next `n` maps waited on, as a
+    /// thread whose surface configure failed drops them: for a test of
+    /// the wait's bound and of a map read though unheard.
+    #[doc(hidden)]
+    pub fn hide_map_callbacks(&self, n: u32) {
+        self.callbacks_to_hide.store(n, Ordering::Relaxed);
+    }
 }
+
+/// How long a read back waits for a map's callback once its submission
+/// has run: the callback another thread's poll took comes when that
+/// thread's wait ends, and a wait on this queue waits behind at most
+/// one submission of ours, which runs for [`SUBMIT_BUDGET`] at most.
+pub const MAP_WAIT: std::time::Duration = SUBMIT_BUDGET;
+
+/// How often the wait for a map's callback polls the device.
+const MAP_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// Run `f` under error scopes for validation, out-of-memory and
 /// internal errors, so that whatever the device rejects comes back as
@@ -1233,5 +1343,81 @@ mod tests {
         assert!(asked_by_hand(env(&[SLINT_WGPU_CPU])));
         assert!(!asked_by_hand(env(&[SLINT_WGPU_CPU, SLINT_WGPU_CPU_OURS])));
         assert!(asked_by_hand(env(&[WGPU_ADAPTER_NAME])));
+    }
+
+    /// A context for the read backs' tests, or `None` where there is
+    /// no GPU and none is required.
+    fn context() -> Option<Context> {
+        match Context::own() {
+            Ok(ctx) => Some(ctx),
+            Err(e) => {
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "the map's wait has nothing to run on ({e}) and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("SKIPPED: the map's wait has nothing to run on ({e})");
+                None
+            }
+        }
+    }
+
+    fn staging(ctx: &Context) -> wgpu::Buffer {
+        ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("a test's staging"),
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// A map whose callback is dropped unfired, as a failed surface
+    /// configure on another thread drops it (issue 694), is read once
+    /// its buffer is mapped: at once, without the wait's bound.
+    #[test]
+    fn a_mapped_buffer_whose_callback_was_dropped_is_read() {
+        let Some(ctx) = context() else { return };
+        let buffer = staging(&ctx);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        ctx.wait().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        ctx.read_back_failed();
+        let started = std::time::Instant::now();
+        assert!(matches!(ctx.landed(&rx, buffer.slice(..)), Ok(Ok(()))));
+        assert!(started.elapsed() < MAP_WAIT);
+        assert_eq!(
+            ctx.read_back_failed(),
+            1,
+            "a map read starts the count again"
+        );
+    }
+
+    /// A callback that never comes, on a buffer never mapped, fails
+    /// the read back once the wait's bound has passed, and not before.
+    #[test]
+    fn a_callback_that_never_comes_fails_after_the_bound() {
+        let Some(ctx) = context() else { return };
+        let buffer = staging(&ctx);
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let started = std::time::Instant::now();
+        let out = ctx.landed(&rx, buffer.slice(..));
+        let took = started.elapsed();
+        assert!(matches!(out, Err(Error::ReadBack(_))), "{out:?}");
+        assert!(took >= MAP_WAIT, "{took:?}");
+        assert!(took < MAP_WAIT * 8, "{took:?}");
+    }
+
+    /// A callback that comes late, from another thread, is waited for.
+    #[test]
+    fn a_late_callback_is_waited_for() {
+        let Some(ctx) = context() else { return };
+        let buffer = staging(&ctx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(MAP_WAIT / 4);
+            tx.send(Ok(())).unwrap();
+        });
+        assert!(matches!(ctx.landed(&rx, buffer.slice(..)), Ok(Ok(()))));
+        late.join().unwrap();
     }
 }

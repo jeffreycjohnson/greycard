@@ -680,19 +680,17 @@ impl Context {
             if (pace.give_way)() {
                 return Err(Error::GaveWay);
             }
-            landed
-                .recv()
-                .map_err(|_| Error::ReadBack("the map callback never came".into()))?
+            let y0 = (i * band) as usize;
+            let rows = band.min(h - i * band) as usize;
+            let buffer = &staging[i as usize % 2];
+            let slice = buffer.slice(..u64::from(row) * rows as u64);
+            self.landed(landed, slice)?
                 .map_err(|e| Error::ReadBack(e.to_string()))?;
             let next = if i + 1 < bands {
                 Some(submit(i + 1, pace)?)
             } else {
                 None
             };
-            let y0 = (i * band) as usize;
-            let rows = band.min(h - i * band) as usize;
-            let buffer = &staging[i as usize % 2];
-            let slice = buffer.slice(..u64::from(row) * rows as u64);
             let data = slice
                 .get_mapped_range()
                 .map_err(|e| Error::ReadBack(e.to_string()))?;

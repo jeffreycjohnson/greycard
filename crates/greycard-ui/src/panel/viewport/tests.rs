@@ -339,6 +339,69 @@ fn a_pick_puts_the_mixer_dropper_down() {
     assert_eq!(app.get_picking(), "Curve", "a curve pick leaves it in hand");
 }
 
+/// The vignette's Pick center: its button takes the tool up and puts it
+/// back, a press off the picture sets nothing and leaves it in hand,
+/// and one on it centers the vignette there, as a fraction of the crop,
+/// and puts the tool down. The section's reset takes it to the middle.
+#[test]
+fn pick_center_centers_the_vignette_on_the_press() {
+    const BUTTON: &str = "VignetteSection::pick-center-button";
+    let (app, state, _worker) = hover_frame(1.0);
+    let read = || {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, None).vignette.center
+    };
+    app.set_collapsed_vignette(false);
+    crate::testing::click_panel_tab(&app, "Effects");
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE);
+    crate::testing::click_id(&app, BUTTON);
+    assert_eq!(app.get_picking(), "Vignette");
+    crate::testing::click_id(&app, BUTTON);
+    assert_eq!(app.get_picking(), "", "the button again puts it back");
+
+    // A crop of the middle quarter, small in the view.
+    app.set_geo_has_crop(true);
+    app.set_geo_crop_x(0.25);
+    app.set_geo_crop_y(0.25);
+    app.set_geo_crop_w(0.5);
+    app.set_geo_crop_h(0.5);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = 0.1;
+        st.develop.center = (1500.0, 1000.0);
+    }
+    crate::testing::click_id(&app, BUTTON);
+    app.invoke_pick_pressed(2.0, 2.0);
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE, "the grey");
+    assert_eq!(app.get_picking(), "Vignette", "still in hand");
+
+    let base = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Viewport")
+        .next()
+        .expect("the viewport is on screen")
+        .absolute_position();
+    let (mx, my) = view_middle(&app);
+    let (x, y) = (mx + 60.0, my - 30.0);
+    let want = view_to_frame(&state.borrow(), &app, x, y)
+        .expect("on the picture")
+        .0;
+    assert!((want.0 - 0.7).abs() < 0.01 && (want.1 - 0.35).abs() < 0.01);
+    crate::testing::click(&app, base.x + x, base.y + y);
+    let got = read();
+    assert!(
+        (got[0] - want.0).abs() < 1e-3 && (got[1] - want.1).abs() < 1e-3,
+        "{got:?}, not {want:?}"
+    );
+    assert_eq!(app.get_picking(), "", "the pick put the tool down");
+
+    // Shown on the panel from an edit, it reads back as it was.
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.vignette.center = [0.2, 0.8];
+    crate::panel::edit::show_edit(&state.borrow(), &edit, &app, None);
+    assert_eq!(read(), [0.2, 0.8]);
+    app.invoke_section_reset("vignette".into());
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE);
+}
+
 /// The pointer over the picture reaches the state, from the
 /// `.slint` side's own report of it, and leaving takes the color
 /// under it off the scope. The color itself needs an analysis
@@ -6097,7 +6160,7 @@ fn in_hand(app: &App) -> Vec<String> {
 fn a_droppers_button_is_where_its_section_is() {
     let tabs = ["Develop", "Crop", "Masks", "Retouch", "Effects", "Cull"];
     for kind in [
-        "White", "Curve", "Mixer", "Defringe", "Range", "Focus", "Other",
+        "White", "Curve", "Mixer", "Defringe", "Range", "Focus", "Vignette", "Other",
     ] {
         for tab in tabs {
             for masked in [false, true] {
@@ -6106,6 +6169,8 @@ fn a_droppers_button_is_where_its_section_is() {
                     ("White" | "Curve" | "Mixer" | "Range", "Masks") => masked,
                     // The lens blur's Pick focus, on the Effects tab.
                     ("Focus", "Effects") => true,
+                    // The vignette's Pick center, beside it.
+                    ("Vignette", "Effects") => true,
                     _ => false,
                 };
                 assert_eq!(

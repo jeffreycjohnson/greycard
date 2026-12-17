@@ -53,6 +53,23 @@ export global MenuState {
     in-out property <length> point-y;
     in-out property <bool> point-press: false;
     in-out property <int> pointed: 0;
+    /// Hovered parent-menu position under an open submenu when the
+    /// pointer is not moving through the aiming corridor (`hot-menu` is
+    /// 0 when none).
+    in-out property <int> hot-menu: 0;
+    in-out property <length> hot-x;
+    in-out property <length> hot-y;
+    /// Incremented whenever `warm` updates the hovered position, so a
+    /// one-shot close-grace timer can arm again on the next move.
+    in-out property <int> warmed: 0;
+    /// A close grace is handing the pointer to the row under it: the
+    /// submenu it shuts leaves that row hot, so a sibling submenu's
+    /// hover-open timer keeps running.
+    in-out property <bool> handing: false;
+    /// Pinned submenu number per menu depth (0 for none). A pinned
+    /// submenu stays open on hover-out and blocks hover-opening sibling
+    /// submenus until another row is clicked or the menu closes.
+    in-out property <[int]> pins: [0, 0, 0, 0];
     /// Left pressed in menu `back-menu`: a submenu shuts, the keys back
     /// on the row that opened it. A count moved at each.
     in-out property <int> back-menu: 0;
@@ -77,6 +94,7 @@ export global MenuState {
     callback shut-above(int);
     /// The row at `want` of menu `menu`, going `dir`, asked for.
     public function ask(menu: int, want: length, dir: int) {
+        root.reach(menu);
         root.want-menu = menu;
         root.want = want;
         root.dir = dir;
@@ -93,6 +111,26 @@ export global MenuState {
         root.point-y = y;
         root.point-press = press;
         root.pointed += 1;
+    }
+    public function warm(menu: int, x: length, y: length) {
+        if (root.hot-menu != menu || root.hot-x != x || root.hot-y != y) {
+            root.hot-x = x;
+            root.hot-y = y;
+            root.hot-menu = menu;
+            root.warmed += 1;
+            root.handing = false;
+        }
+    }
+    /// Clear any stale close-grace hover highlight in `menu` once direct
+    /// pointer or keyboard input reaches that menu.
+    public function reach(menu: int) {
+        if (root.hot-menu == menu) {
+            root.cool();
+        }
+    }
+    public function cool() {
+        root.hot-menu = 0;
+        root.handing = false;
     }
     public function see(menu: int, top: length, foot: length) {
         root.seen-menu = menu;
@@ -127,6 +165,39 @@ global MenuSizes {
     /// at `x`, `y`.
     public pure function pointed-at(x: length, y: length, w: length, h: length) -> bool {
         return MenuState.point-x >= x && MenuState.point-x < x + w && MenuState.point-y >= y && MenuState.point-y < y + h;
+    }
+    /// Whether the hovered point (`MenuState.warm`) falls on the row at
+    /// `x`, `y`.
+    public pure function hot-at(x: length, y: length, w: length, h: length) -> bool {
+        return MenuState.hot-x >= x && MenuState.hot-x < x + w && MenuState.hot-y >= y && MenuState.hot-y < y + h;
+    }
+    /// Signed 2D cross product indicating which side of the line
+    /// `(bx, by) -> (cx, cy)` the point `(ax, ay)` lies on.
+    pure function side(ax: float, ay: float, bx: float, by: float, cx: float, cy: float) -> float {
+        return (ax - cx) * (by - cy) - (bx - cx) * (ay - cy);
+    }
+    /// Whether moving from `(px, py)` to `(x, y)` heads into `card`:
+    /// closer to its near vertical edge and inside the triangle from
+    /// `(px, py)` to that edge's top and bottom corners, padded by half
+    /// a row height on each end.
+    public pure function aims(px: length, py: length, x: length, y: length, card: MenuCard) -> bool {
+        if (px >= card.x && px <= card.x + card.width) {
+            return false;
+        }
+        let edge = (px < card.x ? card.x : card.x + card.width) / 1px;
+        let top = (card.y - root.row / 2) / 1px;
+        let foot = (card.y + card.height + root.row / 2) / 1px;
+        let fx = px / 1px;
+        let fy = py / 1px;
+        let tx = x / 1px;
+        let ty = y / 1px;
+        if ((edge - fx) * (tx - fx) <= 0) {
+            return false;
+        }
+        let s1 = root.side(tx, ty, fx, fy, edge, top);
+        let s2 = root.side(tx, ty, edge, top, edge, foot);
+        let s3 = root.side(tx, ty, edge, foot, fx, fy);
+        return !((s1 < 0 || s2 < 0 || s3 < 0) && (s1 > 0 || s2 > 0 || s3 > 0));
     }
     /// The depth of the topmost menu under `depth` whose card holds the
     /// point, or -1.
@@ -172,12 +243,26 @@ export component PopMenu inherits Rectangle {
     // place is centered). In a layout, the caller sizes it to nothing.
     property <int> shut: MenuState.shut;
     changed shut => { root.shut-it(); }
+    // Clear any parent-row highlight when this menu closes.
+    changed shown => {
+        if (!self.shown) {
+            if (MenuState.handing) {
+                MenuState.handing = false;
+            } else {
+                MenuState.cool();
+            }
+        }
+    }
 
     /// Up at `x`, `y` of the element it is declared in, the keys its
     /// own: Down then reaches its first row.
     public function open(x: length, y: length) {
         root.at-x = x;
         root.at-y = y;
+        if (!root.is-sub) {
+            MenuState.pins = [0, 0, 0, 0];
+            MenuState.cool();
+        }
         // Numbered at its first opening: `init` does not run for a
         // submenu declared in a menu's rows.
         if (root.number == 0) {
@@ -200,6 +285,16 @@ export component PopMenu inherits Rectangle {
             MenuState.point(MenuState.cards[at].number, x, y, press);
         }
     }
+    // Highlight the parent-menu row at `(x, y)`, or clear the highlight
+    // if the pointer is outside every underlying menu card.
+    function light(x: length, y: length) {
+        let at = MenuSizes.under(root.depth, x, y);
+        if (at >= 0 && MenuSizes.holds(MenuState.cards[at], x, y, MenuSizes.inset)) {
+            MenuState.warm(MenuState.cards[at].number, x, y);
+        } else {
+            MenuState.cool();
+        }
+    }
     public function shut-it() {
         if (pop.is-open) {
             MenuState.shut-above(root.depth - 1);
@@ -219,19 +314,45 @@ export component PopMenu inherits Rectangle {
         height: MenuFit.window-height;
         close-policy: no-auto-close;
         back := TouchArea {
+            // Previous pointer position over the backdrop, once tracked.
             property <length> px;
             property <length> py;
+            property <bool> tracked: false;
+            // Handle a pointer move over the backdrop. Moves inside the
+            // aiming triangle toward this submenu's card ignore crossed
+            // parent rows (with a 300 ms stop fallback); other moves
+            // highlight the underlying row immediately.
+            function went(x: length, y: length) {
+                let aiming = self.tracked && MenuSizes.aims(self.px, self.py, x, y, MenuState.cards[root.depth]);
+                self.px = x;
+                self.py = y;
+                self.tracked = true;
+                if (aiming && MenuSizes.under(root.depth, x, y) >= 0) {
+                    MenuState.cool();
+                    if (aim.running) {
+                        aim.restart();
+                    } else {
+                        aim.start();
+                    }
+                } else {
+                    aim.stop();
+                    root.light(x, y);
+                }
+            }
+            // Clear the parent highlight when entering this menu's card
+            // or leaving the window.
+            changed has-hover => {
+                if (!self.has-hover) {
+                    aim.stop();
+                    self.tracked = false;
+                    MenuState.cool();
+                }
+            }
             // A press outside every menu shuts them all. A click on a
             // menu under this one goes to the row there.
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.move) {
-                    self.px = self.mouse-x;
-                    self.py = self.mouse-y;
-                    if (rest.running) {
-                        rest.restart();
-                    } else {
-                        rest.start();
-                    }
+                    self.went(self.mouse-x, self.mouse-y);
                 } else if (e.kind == PointerEventKind.down && MenuSizes.under(root.depth, self.mouse-x, self.mouse-y) < 0) {
                     MenuState.shut-now();
                     MenuState.shut += 1;
@@ -241,16 +362,15 @@ export component PopMenu inherits Rectangle {
                 root.pass-on(self.mouse-x, self.mouse-y, true);
             }
         }
-        // The pointer at rest on a menu under this one, a moment after
-        // its last move, so a slant across rows on the way to this menu
-        // passes them by.
-        rest := Timer {
-            interval: 250ms;
+        // Fallback when the pointer pauses inside the aiming corridor:
+        // highlight the underlying row after 300 ms.
+        aim := Timer {
+            interval: 300ms;
             running: false;
             triggered => {
                 self.stop();
                 if (back.has-hover) {
-                    root.pass-on(back.px, back.py, false);
+                    root.light(back.px, back.py);
                 }
             }
         }
@@ -276,8 +396,16 @@ export component PopMenu inherits Rectangle {
             drop-shadow-blur: 16px;
             drop-shadow-offset-y: 4px;
             drop-shadow-color: Theme.shadow-md;
-            // The padding round the rows takes its clicks.
-            TouchArea { }
+            // Absorb clicks on card padding and clear any stale
+            // close-grace highlight when moving over padding,
+            // separators, or disabled rows.
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.move) {
+                        MenuState.reach(root.number);
+                    }
+                }
+            }
             // Made at each opening, so it takes the keys then: Down
             // reaches the first row.
             keys := FocusScope {
@@ -426,7 +554,9 @@ export component PopItem inherits Rectangle {
             }
         }
     }
-    property <bool> lit: root.enabled && (ta.has-hover || fs.has-focus);
+    // Highlighted by the backdrop while an open submenu covers this menu.
+    property <bool> hot: MenuState.hot-menu == root.menu && MenuSizes.hot-at(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+    property <bool> lit: root.enabled && (ta.has-hover || fs.has-focus || root.hot);
     height: MenuSizes.row;
     min-width: row.preferred-width;
     horizontal-stretch: 1;
@@ -442,6 +572,7 @@ export component PopItem inherits Rectangle {
         enabled: root.enabled;
         changed has-hover => {
             if (self.has-hover) {
+                MenuState.reach(root.menu);
                 fs.focus();
             }
         }
@@ -506,10 +637,12 @@ export component PopLine inherits Rectangle {
     }
 }
 
-/// A row that opens a menu beside it: its rows are its children. It
-/// opens on a rest of the pointer, a click, or Right, to the right of
-/// its menu when it fits in the window and to the left otherwise. Left
-/// in it, or another row of this menu come to, shuts it.
+/// A row that opens a submenu beside it: its rows are its children.
+/// Opens on hover (200 ms), click, or Right/Return, to the right of its
+/// menu when it fits in the window and to the left otherwise. Left in
+/// the submenu or moving to another row closes it. Submenus opened by
+/// click or keyboard are pinned against hover-out until another row is
+/// clicked or the menu closes.
 export component PopSub inherits Rectangle {
     in property <string> text;
     in property <image> icon;
@@ -520,16 +653,40 @@ export component PopSub inherits Rectangle {
         root.menu = MenuState.building;
         root.depth = MenuState.building-depth;
     }
-    function open-sub(by-keys: bool) {
+    property <bool> pinned: false;
+    property <bool> grace-done: false;
+    property <int> warmed: MenuState.warmed;
+    changed warmed => { root.grace-done = false; }
+    function open-sub(by-keys: bool, pin: bool) {
         if (!root.enabled) {
             return;
         }
-        sub.open(0, 0);
+        if (!sub.shown) {
+            sub.open(0, 0);
+        }
+        if (pin) {
+            root.pinned = true;
+            MenuState.pins[root.depth] = sub.number;
+        }
         MenuState.come(root.menu, sub.number);
         if (by-keys) {
             MenuState.ask(sub.number, 0, 1);
         }
     }
+    // Clear this submenu's pin when it closes, unless a replacement
+    // submenu at the same depth has already claimed the slot.
+    property <bool> up: sub.shown;
+    changed up => {
+        if (!self.up) {
+            root.pinned = false;
+            root.grace-done = false;
+            if (MenuState.pins[root.depth] == sub.number) {
+                MenuState.pins[root.depth] = 0;
+            }
+        }
+    }
+    // Highlighted by the backdrop while an open submenu covers this menu.
+    property <bool> hot: MenuState.hot-menu == root.menu && MenuSizes.hot-at(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
     property <int> asked: MenuState.asked;
     changed asked => {
         if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.y, root.height)) {
@@ -540,14 +697,22 @@ export component PopSub inherits Rectangle {
             }
         }
     }
-    // The pointer on this row under another submenu: it opens this
-    // row's in its place.
+    // Pointer click or close-grace handoff on this row under an open
+    // submenu. A click opens and pins this submenu (or pins it if
+    // already open); a close-grace handoff closes the old submenu and
+    // focuses this row without bypassing its 200 ms hover delay.
     property <int> pointed: MenuState.pointed;
     changed pointed => {
-        if (MenuState.point-menu == root.menu && !sub.shown && MenuSizes.pointed-at(root.absolute-position.x, root.absolute-position.y, root.width, root.height)) {
-            MenuState.shut-above(root.depth);
-            fs.focus();
-            root.open-sub(false);
+        if (MenuState.point-menu == root.menu && root.enabled && MenuSizes.pointed-at(root.absolute-position.x, root.absolute-position.y, root.width, root.height)) {
+            if (!sub.shown) {
+                MenuState.shut-above(root.depth);
+                fs.focus();
+                if (MenuState.point-press) {
+                    root.open-sub(false, true);
+                }
+            } else if (MenuState.point-press) {
+                root.open-sub(false, true);
+            }
         }
     }
     // Another row of this menu come to: the submenu shuts.
@@ -565,7 +730,7 @@ export component PopSub inherits Rectangle {
             fs.focus();
         }
     }
-    property <bool> lit: root.enabled && (ta.has-hover || sub.shown || fs.has-focus);
+    property <bool> lit: root.enabled && (ta.has-hover || sub.shown || fs.has-focus || root.hot);
     height: MenuSizes.row;
     min-width: row.preferred-width;
     horizontal-stretch: 1;
@@ -576,28 +741,53 @@ export component PopSub inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-expandable: true;
     accessible-expanded: sub.shown;
-    accessible-action-default => { root.open-sub(true); }
-    accessible-action-expand => { root.open-sub(true); }
+    accessible-action-default => { root.open-sub(true, true); }
+    accessible-action-expand => { root.open-sub(true, true); }
     ta := TouchArea {
         enabled: root.enabled;
         changed has-hover => {
             if (self.has-hover) {
+                MenuState.reach(root.menu);
                 fs.focus();
             }
         }
-        clicked => { root.open-sub(false); }
+        clicked => { root.open-sub(false, true); }
     }
     Timer {
         interval: 200ms;
         running: ta.has-hover && !sub.shown;
-        triggered => { root.open-sub(false); }
+        triggered => { root.open-sub(false, false); }
+    }
+    // Hover-open this submenu under another open submenu after 200 ms,
+    // unless a submenu at this depth is pinned.
+    Timer {
+        interval: 200ms;
+        running: root.enabled && root.hot && !sub.shown && MenuState.pins[root.depth] == 0;
+        triggered => {
+            MenuState.shut-above(root.depth);
+            fs.focus();
+            root.open-sub(false, false);
+        }
+    }
+    // Close-grace timer: keep this submenu open for 300 ms after the
+    // pointer moves to a sibling row, then hand focus to that row.
+    // Fires once per hovered position (`grace-done`) so hovering a
+    // disabled row or separator does not loop. Pinned submenus stay open.
+    Timer {
+        interval: 300ms;
+        running: sub.shown && !root.pinned && MenuState.hot-menu == root.menu && !root.hot && !root.grace-done;
+        triggered => {
+            root.grace-done = true;
+            MenuState.handing = true;
+            MenuState.point(root.menu, MenuState.hot-x, MenuState.hot-y, false);
+        }
     }
     fs := RowKeys {
         menu: root.menu;
         top: root.y;
         foot: root.y + root.height;
-        act => { root.open-sub(true); }
-        right => { root.open-sub(true); }
+        act => { root.open-sub(true, true); }
+        right => { root.open-sub(true, true); }
         changed has-focus => {
             if (self.has-focus) {
                 if (!sub.shown) {

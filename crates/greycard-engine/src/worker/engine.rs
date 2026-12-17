@@ -223,6 +223,9 @@ pub(super) fn run(
     // The viewport's develop as a texture on the device, for the edit's
     // pictures to be read back from; none while a develop runs.
     let mut shown: Option<ShownTexture> = None;
+    // The open frame as a held slider's develops keep it, its reduced
+    // picture among it, from a drag's first to the develop after it.
+    let mut held_frame: Option<FrameKept> = None;
     // A save of the open frame whose develop is still to land.
     let mut pending: Option<Keep> = None;
     // The generation of the last open whose develop landed: the
@@ -311,6 +314,7 @@ pub(super) fn run(
             let redo = lose_gpu(&mut gpu, &mut base, &mut shown, again)
                 .or_else(|| fill_redo.take().filter(|_| again));
             whole_due = None;
+            held_frame = None;
             if let Some(job) = redo {
                 lock.lock()
                     .expect("worker queue")
@@ -922,6 +926,36 @@ pub(super) fn run(
         }
         if matches!(job, Job::Gpu) {
             continue;
+        }
+        // A held slider's develop is a develop in all that follows but
+        // the walk it takes (its arm, below). What one keeps of the
+        // frame goes with the first open or develop that is not one:
+        // the release's, as a rule, before it makes a picture.
+        let (job, held_by) = match job {
+            Job::DevelopHeld {
+                edit,
+                generation,
+                turn,
+                of,
+                factor,
+            } => (
+                Job::Develop {
+                    edit,
+                    generation,
+                    turn,
+                    of,
+                },
+                Some(factor),
+            ),
+            job => (job, None),
+        };
+        if held_by.is_none()
+            && matches!(
+                job,
+                Job::Open { .. } | Job::Develop { .. } | Job::DevelopAside { .. }
+            )
+        {
+            held_frame = None;
         }
         // A develop asked for gives up the fills of the last; any job
         // but the next fill or a save lets go of what the remove held
@@ -1957,10 +1991,39 @@ pub(super) fn run(
                     not_held(of.as_ref(), opened_path.as_deref());
                 } else if let Some(f) = &input {
                     turn = wanted % 4;
-                    let seen = lock.lock().expect("worker queue").seen;
-                    let mut round = Round::first_seen(seen).superseded();
                     ai.clear_shorts();
                     asked_again = false;
+                    if let Some(factor) = held_by {
+                        match develop_held(
+                            f,
+                            &edit,
+                            (turn, generation, factor),
+                            base.as_mut(),
+                            &mut held_frame,
+                            &mut ai,
+                            (cache.as_ref(), lenses.as_deref()),
+                            &mut gpu,
+                            &deliver,
+                            &Newer(lock),
+                        ) {
+                            // For the screen alone: no settle, no fill, no
+                            // masks asked again, and no save made of it.
+                            Held::Made(outcome) => {
+                                developed = None;
+                                deliver(*outcome);
+                                return;
+                            }
+                            Held::GaveWay => {
+                                developed = None;
+                                return;
+                            }
+                            Held::Cannot(why) => {
+                                tracing::debug!("a held slider's develop in full: {why}");
+                            }
+                        }
+                    }
+                    let seen = lock.lock().expect("worker queue").seen;
+                    let mut round = Round::first_seen(seen).superseded();
                     // As the open's (above).
                     let release = gpu.as_ref().map(card_release);
                     #[cfg(test)]
@@ -2035,6 +2098,7 @@ pub(super) fn run(
                     deliver(outcome);
                 }
             }
+            Job::DevelopHeld { .. } => unreachable!("a develop since it was taken, above"),
             // The whole sharpen of a develop whose first round sharpened
             // only what the window showed: walked again from the point
             // kept before the sharpen, giving way to a newer develop
@@ -2854,7 +2918,11 @@ impl Newer<'_> {
         if let Some(job) = q.develop_on_fill_ask.take() {
             q.develop = Some(job);
         }
-        q.stopping || matches!(q.develop, Some(Job::Open { .. } | Job::Develop { .. }))
+        q.stopping
+            || matches!(
+                q.develop,
+                Some(Job::Open { .. } | Job::Develop { .. } | Job::DevelopHeld { .. })
+            )
     }
 }
 
@@ -2950,7 +3018,7 @@ impl Settling<'_> {
         let leaving = q.stopping || matches!(q.develop, Some(Job::Open { .. }));
         let newer = matches!(
             q.develop,
-            Some(Job::Develop { .. } | Job::DevelopAside { .. })
+            Some(Job::Develop { .. } | Job::DevelopHeld { .. } | Job::DevelopAside { .. })
         );
         (leaving && !self.held_for_save)
             || newer

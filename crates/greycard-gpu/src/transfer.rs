@@ -167,6 +167,7 @@ impl Bands {
 /// A staging buffer's map asked for after the submission that uses it,
 /// waited on when the buffer is next wanted.
 struct Mapping {
+    buffer: wgpu::Buffer,
     mapped: std::sync::mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
     after: wgpu::SubmissionIndex,
 }
@@ -177,26 +178,22 @@ impl Mapping {
         buffer.slice(..).map_async(mode, move |r| {
             let _ = tx.send(r);
         });
-        Self { mapped, after }
+        Self {
+            buffer: buffer.clone(),
+            mapped,
+            after,
+        }
     }
 
     /// Wait for the submission the buffer was in, not for any after it,
     /// and then for its map.
     fn wait(self, ctx: &Context) -> Result<()> {
         ctx.wait_for(self.after)?;
-        let mapped = match self.mapped.try_recv() {
-            Ok(mapped) => mapped,
-            Err(_) => {
-                ctx.wait()?;
-                self.mapped
-                    .recv()
-                    .map_err(|_| Error::ReadBack("the map callback never came".into()))?
-            }
-        };
-        mapped.map_err(|e| Error::Gpu {
-            what: "mapping a staging buffer",
-            error: e.to_string(),
-        })
+        ctx.landed(&self.mapped, self.buffer.slice(..))?
+            .map_err(|e| Error::Gpu {
+                what: "mapping a staging buffer",
+                error: e.to_string(),
+            })
     }
 }
 

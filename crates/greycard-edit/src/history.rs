@@ -172,7 +172,8 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
         let shape_same = x.midpoint == y.midpoint
             && x.feather == y.feather
             && x.roundness == y.roundness
-            && x.place == y.place;
+            && x.place == y.place
+            && x.center == y.center;
         out.push(
             if x.enabled != y.enabled && x.amount == y.amount && shape_same {
                 switched("Vignette", y.enabled)

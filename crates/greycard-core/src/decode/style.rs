@@ -467,17 +467,32 @@ pub(crate) fn merge_tag_stream(file: impl Read + Seek) -> Result<Option<crate::m
     })
 }
 
-/// Whether a DNG carries its own render (`RawFrame::own_render`), read
-/// from its IFDs with no gain read, by the rule the decode's frame
-/// follows ([`crate::raw::offers_own_render`]) on the tags where the
-/// decoder reads them: `ProfileGainTableMap2` on IFD 0, or
-/// `ProfileGainTableMap` on the raw image's IFD (the first of IFD 0
-/// and its SubIFDs that is a full image, `NewSubFileType` 0, with a
-/// compression rawler reads, as rawler finds it: IFD 0 in a linear
-/// DNG, a SubIFD in an iPhone's); `DNGPrivateData` on IFD 0 that is a
-/// merge tag of ours; and a `BaselineExposure` under a `Software` of
-/// ours. False for a file that is not TIFF-based.
-pub(crate) fn own_render_stream(file: impl Read + Seek) -> Result<bool> {
+/// What a DNG's IFD 0 says toward a new edit's start, read with no
+/// decode: whether it carries its own render,
+/// its maker's `BaselineExposure` by the rule the decode's frame
+/// follows ([`crate::raw::makers_baseline`]), and the body it names
+/// (`Make` and `Model`, trimmed), which that baseline is weighed
+/// against. Nothing for a file that is not TIFF-based.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DngStart {
+    /// Whether the file carries its own render (`RawFrame::own_render`),
+    /// by the rule the decode's frame follows
+    /// ([`crate::raw::offers_own_render`]) on the tags where the decoder
+    /// reads them: `ProfileGainTableMap2` on IFD 0, or
+    /// `ProfileGainTableMap` on the raw image's IFD (the first of IFD 0
+    /// and its SubIFDs that is a full image, `NewSubFileType` 0, with a
+    /// compression rawler reads, as rawler finds it: IFD 0 in a linear
+    /// DNG, a SubIFD in an iPhone's); `DNGPrivateData` on IFD 0 that is
+    /// a merge tag of ours; and a `BaselineExposure` under a `Software`
+    /// of ours.
+    pub own_render: bool,
+    pub makers_baseline: Option<f32>,
+    pub make: String,
+    pub model: String,
+}
+
+/// [`DngStart`] read from `file`.
+pub(crate) fn dng_start_stream(file: impl Read + Seek) -> Result<DngStart> {
     const GAIN_TABLE: u16 = 52525;
     const GAIN_TABLE_2: u16 = 52544;
     const SUB_IFDS: u16 = 330;
@@ -486,7 +501,7 @@ pub(crate) fn own_render_stream(file: impl Read + Seek) -> Result<bool> {
     let mut tiff = Tiff::new(file)?;
     let head = tiff.read_at(0, 2.min(tiff.len))?;
     if head != b"II" && head != b"MM" {
-        return Ok(false);
+        return Ok(DngStart::default());
     }
     let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
     let merged = find(&ifd0, TAG_DNG_PRIVATE_DATA)
@@ -494,6 +509,28 @@ pub(crate) fn own_render_stream(file: impl Read + Seek) -> Result<bool> {
         .and_then(|f| tiff.bytes(&f))
         .and_then(|b| crate::merge::Tag::parse(&b))
         .is_some();
+    // A signed or unsigned rational, as the decoder reads the tag on
+    // IFD 0, and past sixteen stops either way a damaged tag.
+    let baseline = find(&ifd0, BASELINE_EXPOSURE)
+        .filter(|f| matches!(f.typ, 5 | 10) && f.count >= 1)
+        .and_then(|f| {
+            let b = tiff.read_at(f.at, 8).ok()?;
+            let (n, d) = (u32_of(endian, &b[0..4]), u32_of(endian, &b[4..8]));
+            let v = if f.typ == 10 {
+                f64::from(n as i32) / f64::from(d as i32)
+            } else {
+                f64::from(n) / f64::from(d)
+            };
+            (d != 0).then_some(v as f32)
+        })
+        .filter(|v| v.is_finite() && v.abs() <= 16.0);
+    let text = |tiff: &mut Tiff<_>, tag: u16| {
+        find(&ifd0, tag)
+            .and_then(|f| tiff.ascii(&f))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    let (make, model) = (text(&mut tiff, 271), text(&mut tiff, 272));
     let ours = find(&ifd0, BASELINE_EXPOSURE).is_some()
         && find(&ifd0, SOFTWARE)
             .and_then(|f| tiff.ascii(&f))
@@ -518,7 +555,12 @@ pub(crate) fn own_render_stream(file: impl Read + Seek) -> Result<bool> {
             map = find(raw, GAIN_TABLE).is_some();
         }
     }
-    Ok(crate::raw::offers_own_render(map, ours, merged))
+    Ok(DngStart {
+        own_render: crate::raw::offers_own_render(map, ours, merged),
+        makers_baseline: crate::raw::makers_baseline(baseline, ours, merged),
+        make,
+        model,
+    })
 }
 
 /// A gain table map's tag as one IFD holds it ([`IfdFacts`]).
@@ -3704,6 +3746,52 @@ pub(crate) mod tests {
     /// first tag on a preview, and not for a file of ours: a merge, which
     /// says so in its private data, or one whose `Software` is ours
     /// with a `BaselineExposure`. A maker's own private data is no bar.
+    /// A DNG's head says its maker's `BaselineExposure` and the body it
+    /// names, as the decode reads them: signed, past sixteen stops
+    /// none, and none for a file of ours or a merge of ours, whose tag
+    /// is our headroom.
+    #[test]
+    fn a_dngs_head_says_its_makers_baseline_and_body() {
+        let tag = |n: i32| (50730, 10, 1, [n, 100].map(i32::to_le_bytes).concat());
+        let ascii = |t: u16, s: &str| {
+            let b = format!("{s}\0").into_bytes();
+            (t, 2, b.len() as u32, b)
+        };
+        let start =
+            |e: &[(u16, u16, u32, Vec<u8>)]| dng_start_stream(Cursor::new(tiff(e))).unwrap();
+        let s = start(&[
+            ascii(271, "Leica Camera AG "),
+            ascii(272, "LEICA M11"),
+            tag(-35),
+        ]);
+        assert_eq!(s.makers_baseline, Some(-0.35));
+        assert_eq!(
+            (s.make.as_str(), s.model.as_str()),
+            ("Leica Camera AG", "LEICA M11")
+        );
+        assert!(!s.own_render);
+        assert_eq!(start(&[tag(90)]).makers_baseline, Some(0.9));
+        assert_eq!(start(&[tag(1700)]).makers_baseline, None, "a damaged tag");
+        assert_eq!(
+            start(&[ascii(271, "Canon")]).makers_baseline,
+            None,
+            "no tag"
+        );
+        let ours = [tag(250), ascii(305, "greycard 0.14.0")];
+        assert_eq!(start(&ours).makers_baseline, None, "ours");
+        let merge = crate::merge::Tag {
+            kind: "hdr".into(),
+            ..Default::default()
+        }
+        .to_bytes();
+        let merged = (TAG_DNG_PRIVATE_DATA, 1, merge.len() as u32, merge);
+        assert_eq!(start(&[tag(250), merged]).makers_baseline, None, "a merge");
+        assert_eq!(
+            dng_start_stream(Cursor::new(b"not a tiff".to_vec())).unwrap(),
+            DngStart::default()
+        );
+    }
+
     #[test]
     fn a_dng_with_a_map_offers_its_own_render() {
         let curve = (50940, 11, 4, vec![0; 16]);
@@ -3728,7 +3816,7 @@ pub(crate) mod tests {
             let b = format!("{s}\0").into_bytes();
             (305, 2, b.len() as u32, b)
         };
-        let own = |bytes: Vec<u8>| own_render_stream(Cursor::new(bytes)).unwrap();
+        let own = |bytes: Vec<u8>| dng_start_stream(Cursor::new(bytes)).unwrap().own_render;
         let raw0 = |more: &[(u16, u16, u32, Vec<u8>)]| {
             let mut e = vec![full.clone(), flat.clone(), linear.clone()];
             e.extend_from_slice(more);

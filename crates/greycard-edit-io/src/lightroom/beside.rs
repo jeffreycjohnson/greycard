@@ -300,7 +300,7 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         }
     };
     let (starting, camera) = on_disk::starting_of(probe.as_ref());
-    let offset = super::body_offset(camera.as_deref());
+    let offset = super::frame_offset(camera.as_deref(), on_disk::file_lift_of(probe.as_ref()));
     let imported = super::map(
         String::new(),
         &settings.keys,
@@ -692,6 +692,33 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A Lightroom edit beside a DNG carrying its maker's
+    /// `BaselineExposure` was made over Lightroom's render at that tag:
+    /// its import starts from the frame's lift (the neutral plus the tag
+    /// over the body's number), as a new edit of the frame does, and a
+    /// body not measured takes the slider as Lightroom set it.
+    #[test]
+    fn an_import_beside_a_dng_starts_from_its_own_baseline() {
+        use greycard_core::testing::own_render::{Linear, linear_dng};
+        let dir = folder("dng-baseline");
+        let raw = dir.join("IMG_0002.DNG");
+        let dng = linear_dng(Linear {
+            level: 1500,
+            gain: None,
+            curve: false,
+            baseline: Some(1.0),
+        });
+        std::fs::write(&raw, dng).unwrap();
+        std::fs::write(xmp::short_path(&raw), PACKET).unwrap();
+        let (sidecar, _) = load_sidecar_said(&raw, BESIDE);
+        assert_eq!(label(&sidecar), Some("Imported from Lightroom"));
+        let edit = sidecar.line.current();
+        assert!((edit.light.exposure - 1.0).abs() < 1e-6);
+        assert_eq!(edit.lift, crate::on_disk::frame_start(&raw).lift);
+        assert!(edit.lift.is_some_and(|l| l > 0.0));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A take over a frame with no `.gcd` whose sidecar holds stars (the
     /// camera's, as an open lays them) and a label: an XMP silent on the
     /// rating leaves the stars; one that writes 0, as Lightroom writes a
@@ -783,7 +810,7 @@ pub(crate) mod tests {
     fn a_newer_build_s_sidecar_is_not_taken_over() {
         let dir = folder("newer");
         let raw = raw_in(&dir, "IMG_0001.CR3");
-        let newer = r#"{"floors": {"read": 10, "write": 26}, "meta": {"rating": 2}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 28}, "meta": {"rating": 2}}"#;
         std::fs::write(Sidecar::path_for(&raw), newer).unwrap();
         std::fs::write(xmp::long_path(&raw), PACKET).unwrap();
         let (sidecar, _) = load_sidecar_said(&raw, BESIDE);

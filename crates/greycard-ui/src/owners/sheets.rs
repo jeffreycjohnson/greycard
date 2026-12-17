@@ -92,6 +92,9 @@ pub(crate) struct Sheets {
     pub(crate) models: panel::models::FetchAll,
     /// The film data's download (`panel::film_data`).
     pub(crate) film: panel::film_data::FilmFetch,
+    /// Make local previews...: the sheet's count and the run
+    /// (`panel::local_previews`).
+    pub(crate) local_previews: panel::local_previews::LocalPreviews,
     /// The save sheet's checks of sections, parts and masks, and the
     /// rows the sheet shows of them (`carry`).
     pub(crate) preset_checks: carry::Checks,
