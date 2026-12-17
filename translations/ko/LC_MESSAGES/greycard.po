@@ -7987,13 +7987,13 @@ msgstr "{place} 이미지 중 이 룩을 사용하는 이미지가 없습니다.
 #: crates/greycard-ui/src/panel/look_remove.rs
 msgid ""
 "{n} picture {place} uses it; it will show the look as missing and render "
-"without it, unless its Look section is switched off."
+"without it."
 msgid_plural ""
 "{n} pictures {place} use it; they will show the look as missing and render "
-"without it, unless their Look section is switched off."
+"without it."
 msgstr[0] ""
-"{place} 이미지 {n}장이 이 룩을 사용합니다. 해당 이미지에는 룩이 없다고 "
-"표시되고 룩 없이 렌더링됩니다. 룩 섹션이 꺼진 이미지는 예외입니다."
+"{place} 이미지 {n}장이 이 룩을 사용합니다. 해당 이미지에는 룩이 없다고 표시되"
+"고 룩 없이 렌더링됩니다."
 
 #: crates/greycard-ui/src/panel/look_remove.rs
 #: crates/greycard-ui/src/panel/look_rename.rs

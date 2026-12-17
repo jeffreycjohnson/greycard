@@ -7894,13 +7894,13 @@ msgstr "{place}沒有相片使用它。"
 #: crates/greycard-ui/src/panel/look_remove.rs
 msgid ""
 "{n} picture {place} uses it; it will show the look as missing and render "
-"without it, unless its Look section is switched off."
+"without it."
 msgid_plural ""
 "{n} pictures {place} use it; they will show the look as missing and render "
-"without it, unless their Look section is switched off."
+"without it."
 msgstr[0] ""
 "{place}有 {n} 張相片使用它；它們會將該風格顯示為遺失，並在不套用它的情況下處"
-"理，「風格」區段已關閉的相片除外。"
+"理。"
 
 #: crates/greycard-ui/src/panel/look_remove.rs
 #: crates/greycard-ui/src/panel/look_rename.rs

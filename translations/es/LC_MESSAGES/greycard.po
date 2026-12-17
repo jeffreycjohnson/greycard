@@ -8214,16 +8214,16 @@ msgstr "Ninguna imagen {place} lo usa."
 #: crates/greycard-ui/src/panel/look_remove.rs
 msgid ""
 "{n} picture {place} uses it; it will show the look as missing and render "
-"without it, unless its Look section is switched off."
+"without it."
 msgid_plural ""
 "{n} pictures {place} use it; they will show the look as missing and render "
-"without it, unless their Look section is switched off."
+"without it."
 msgstr[0] ""
 "{n} imagen {place} lo usa; mostrará el aspecto como ausente y se renderizará "
-"sin él, salvo que su sección Aspecto esté desactivada."
+"sin él."
 msgstr[1] ""
 "{n} imágenes {place} lo usan; mostrarán el aspecto como ausente y se "
-"renderizarán sin él, salvo que su sección Aspecto esté desactivada."
+"renderizarán sin él."
 
 #: crates/greycard-ui/src/panel/look_remove.rs
 #: crates/greycard-ui/src/panel/look_rename.rs

@@ -8249,16 +8249,16 @@ msgstr "Geen beeld {place} gebruikt hem."
 #: crates/greycard-ui/src/panel/look_remove.rs
 msgid ""
 "{n} picture {place} uses it; it will show the look as missing and render "
-"without it, unless its Look section is switched off."
+"without it."
 msgid_plural ""
 "{n} pictures {place} use it; they will show the look as missing and render "
-"without it, unless their Look section is switched off."
+"without it."
 msgstr[0] ""
 "{n} beeld {place} gebruikt hem; het toont de look als ontbrekend en rendert "
-"zonder, tenzij de sectie Look ervan is uitgeschakeld."
+"zonder."
 msgstr[1] ""
 "{n} beelden {place} gebruiken hem; ze tonen de look als ontbrekend en "
-"renderen zonder, tenzij hun sectie Look is uitgeschakeld."
+"renderen zonder."
 
 #: crates/greycard-ui/src/panel/look_remove.rs
 #: crates/greycard-ui/src/panel/look_rename.rs
