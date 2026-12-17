@@ -2310,6 +2310,10 @@ export component App inherits Window {
     in-out property <float> vignette-feather: 0.5;
     in-out property <float> vignette-roundness: 0;
     in-out property <string> vignette-place: "Scene";
+    // The point the vignette is about, as fractions of the frame: set by
+    // its Pick center, shown by the picture alone.
+    in-out property <float> vignette-center-x: 0.5;
+    in-out property <float> vignette-center-y: 0.5;
     in-out property <float> geo-angle: 0;
     // The Angle slider being set, and one of the perspective's;
     // either lays the viewport's grid on.
@@ -6358,6 +6362,8 @@ export component App inherits Window {
                                     vignette-feather <=> root.vignette-feather;
                                     vignette-roundness <=> root.vignette-roundness;
                                     vignette-place <=> root.vignette-place;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "grain": GrainSection {

@@ -6845,6 +6845,12 @@ fn random_case(
         } else {
             greycard_edit::vignette::Place::Scene
         },
+        // Its center by the number too, for the same reason.
+        center: match k % 4 {
+            2 => [0.2, 0.7],
+            3 => [0.9, 0.35],
+            _ => greycard_edit::vignette::MIDDLE,
+        },
     };
     if has("vignette") {
         edit.vignette = vignette;
@@ -7604,6 +7610,7 @@ fn the_vignette_on_the_display_on_both_sides() {
                     feather: 0.6,
                     roundness: 0.3,
                     place,
+                    center: [0.3, 0.6],
                     ..Vignette::default()
                 };
                 both_sides(&device, &queue, &image, &edit)
@@ -8929,6 +8936,7 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         feather,
         roundness,
         place,
+        center,
     } = vignette;
     mark_off!(
         seen,
@@ -8938,7 +8946,8 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         amount,
         midpoint,
         feather,
-        roundness
+        roundness,
+        center
     );
     for p in greycard_edit::vignette::Place::ALL {
         seen.mark(format!("vignette place {p:?}"), *place == p);

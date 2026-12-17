@@ -807,6 +807,9 @@ darkens with everything else, and colors keep their hue. Positive
 amounts under Overlay lighten the edges toward white, which softens
 their color.
 
+**Pick center**: click the picture where the vignette is to be
+centered. The section's reset puts it back in the middle.
+
 ### Grain
 
 Adds film grain. It follows the crop and looks the same at any export

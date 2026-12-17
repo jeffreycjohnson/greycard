@@ -471,7 +471,7 @@ const _MARK_SECTIONS: [&str; 26] = [
 ];
 
 /// The parts' titles, each once.
-const _MARK_PARTS: [&str; 43] = [
+const _MARK_PARTS: [&str; 44] = [
     crate::marked::tr!("Exposure"),
     crate::marked::tr!("Contrast"),
     crate::marked::tr!("Highlights"),
@@ -514,6 +514,7 @@ const _MARK_PARTS: [&str; 43] = [
     crate::marked::tr!("Midpoint"),
     crate::marked::tr!("Feather"),
     crate::marked::tr!("Roundness"),
+    crate::marked::tr!("Center"),
     crate::marked::tr!("Size"),
     crate::marked::tr!("Roughness"),
     // Sync sheet: the grain's kind

@@ -145,6 +145,13 @@ pub const LEVELS: &[Level] = &[
         name: "Demosaic::Mimizan",
         holds: |e| e.demosaic == crate::Demosaic::Mimizan,
     },
+    // 2026-12-16: a vignette's center off the frame's middle. An earlier
+    // build draws the vignette about the middle and would drop it.
+    Level {
+        level: 26,
+        name: "vignette.center",
+        holds: |e| e.vignette.center != crate::vignette::MIDDLE,
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -346,6 +353,17 @@ mod tests {
         edit.demosaic = crate::Demosaic::Mimizan;
         edit.film.enabled = true;
         assert_eq!(write_floor([&edit]), 25);
+    }
+
+    /// A vignette's center off the middle holds level 26; a vignette in
+    /// the middle holds none.
+    #[test]
+    fn a_moved_vignette_center_holds_level_26() {
+        let mut edit = Edit::default();
+        edit.vignette.amount = -1.0;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.vignette.center = [0.5, 0.25];
+        assert_eq!(write_floor([&edit]), 26);
     }
 
     /// An edit with a Depth shape, switched off or not, holds level 12,

@@ -1477,6 +1477,11 @@ msgstr "Naturel"
 msgid "Overlay"
 msgstr "Superposé"
 
+#. Vignette: click the picture where it is to be centered
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Pick center"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "GRAIN"
 msgstr "GRAIN"

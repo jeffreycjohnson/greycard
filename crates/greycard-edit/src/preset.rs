@@ -392,6 +392,7 @@ pub enum Part {
     VignetteMidpoint,
     VignetteFeather,
     VignetteRoundness,
+    VignetteCenter,
     GrainAmount,
     GrainSize,
     GrainRoughness,
@@ -459,6 +460,7 @@ impl Part {
         Part::VignetteMidpoint,
         Part::VignetteFeather,
         Part::VignetteRoundness,
+        Part::VignetteCenter,
         Part::GrainAmount,
         Part::GrainSize,
         Part::GrainRoughness,
@@ -488,9 +490,8 @@ impl Part {
             | LensScale
             | LensDefringe => Section::Lens,
             DetailTexture | DetailClarity | DetailStructure | DetailDehaze => Section::Detail,
-            VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness => {
-                Section::Vignette
-            }
+            VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness
+            | VignetteCenter => Section::Vignette,
             GrainAmount | GrainSize | GrainRoughness | GrainKind => Section::Grain,
         }
     }
@@ -544,6 +545,7 @@ impl Part {
             VignetteMidpoint => "vignette.midpoint",
             VignetteFeather => "vignette.feather",
             VignetteRoundness => "vignette.roundness",
+            VignetteCenter => "vignette.center",
             GrainAmount => "grain.amount",
             GrainSize => "grain.size",
             GrainRoughness => "grain.roughness",
@@ -600,6 +602,7 @@ impl Part {
             VignetteMidpoint => "Midpoint",
             VignetteFeather => "Feather",
             VignetteRoundness => "Roundness",
+            VignetteCenter => "Center",
             GrainAmount => "Amount",
             GrainSize => "Size",
             GrainRoughness => "Roughness",
@@ -709,6 +712,7 @@ impl Part {
             VignetteMidpoint => o.vignette.midpoint = f.vignette.midpoint,
             VignetteFeather => o.vignette.feather = f.vignette.feather,
             VignetteRoundness => o.vignette.roundness = f.vignette.roundness,
+            VignetteCenter => o.vignette.center = f.vignette.center,
             GrainAmount => o.grain.amount = f.grain.amount,
             GrainSize => o.grain.size = f.grain.size,
             GrainRoughness => o.grain.roughness = f.grain.roughness,
@@ -2737,6 +2741,7 @@ mod tests {
         from.vignette.midpoint = 0.3;
         from.vignette.feather = 0.2;
         from.vignette.roundness = 0.6;
+        from.vignette.center = [0.2, 0.7];
         from.vignette.place = crate::vignette::Place::Display;
         from.grain.amount = 0.4;
         from.grain.size = 40.0;

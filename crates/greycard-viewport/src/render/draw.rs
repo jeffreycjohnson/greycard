@@ -168,7 +168,8 @@ struct Params {
     pro_out: [[f32; 4]; 3],
     /// In x 1 where the vignette acts on the picture as shown, after
     /// the look table, rather than in the exposure
-    /// (`vignette::Place`).
+    /// (`vignette::Place`); its center in y and z, as fractions of the
+    /// frame.
     vignette_place: [f32; 4],
     /// The output's gamut op as `greycard_render::gamut::Op::shader`
     /// hands it over, with cone space to the look table's primaries for
@@ -670,8 +671,8 @@ impl Renderer {
             pro_out: pro_out.map(|r| [r[0], r[1], r[2], 0.0]),
             vignette_place: [
                 if v.vignette.on_display() { 1.0 } else { 0.0 },
-                0.0,
-                0.0,
+                v.vignette.center[0],
+                v.vignette.center[1],
                 0.0,
             ],
             g_rail: g_lanes[0],
