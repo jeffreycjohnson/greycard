@@ -240,6 +240,43 @@ fn samples_that_are_not_numbers_and_small_frames_are_taken_as_the_reference_does
     );
 }
 
+/// Asked where the reference asks (after the search, before each of the
+/// bank's 21 priors, and before and after the second step), it gives way
+/// at the first yes and asks no more, so no prior runs past it; the
+/// context it gave way on then runs a whole demosaic as the reference's.
+#[test]
+fn it_gives_way_where_the_reference_does_and_runs_again_after() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (120, 96);
+    let pattern = CfaPattern::xtrans();
+    let (_, samples) = scenes(w, h, &pattern).swap_remove(1);
+    let until = |stop_at: usize| {
+        let asks = std::cell::Cell::new(0);
+        let out = ctx.demosaic_mimizan_until(&samples, w, h, &pattern, GAINS, &|| {
+            asks.set(asks.get() + 1);
+            asks.get() == stop_at
+        });
+        (out, asks.get())
+    };
+    // After the search, before the first prior, after it, before the
+    // last, before the second step, and after it.
+    for at in [1, 2, 3, 22, 23, 24] {
+        let (out, asks) = until(at);
+        assert!(
+            matches!(out, Err(greycard_gpu::Error::GaveWay)),
+            "at {at}: {:?}",
+            out.map(|_| ())
+        );
+        assert_eq!(asks, at, "asked no more after the yes");
+    }
+    let (out, asks) = until(usize::MAX);
+    assert_eq!(asks, 24);
+    let cpu = demosaic_mimizan(&samples, w, h, &pattern, GAINS).unwrap();
+    held("after giving way", &cpu, &out.unwrap(), w);
+}
+
 /// A Bayer pattern, and a small frame whose window has a prime factor
 /// the transform does not take, are declined for the CPU to take.
 #[test]

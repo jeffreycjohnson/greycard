@@ -2375,8 +2375,9 @@ fn attempt(
                 );
                 match run {
                     Ok(()) => i = end,
-                    // Asked to give way inside the run (the sharpen,
-                    // between its submissions): the picture as it was,
+                    // Asked to give way inside the run (the sharpen
+                    // between its submissions, Mimizan between its
+                    // priors): the picture as it was,
                     // and the points the run kept before it.
                     Err(greycard_gpu::Error::GaveWay) => {
                         return Err(Retry::Stop(Stopped::GaveWay(steps_name(steps, i))));
@@ -2664,12 +2665,15 @@ thread_local! {
 /// `method`'s device version on `prepared`'s mosaic, the dual's
 /// threshold as the reference's demosaic takes it (the measured
 /// noise's, through the gains); [`greycard_gpu::Error::Unsupported`]
-/// for a method with none, or a frame with no mosaic.
+/// for a method with none, or a frame with no mosaic. Mimizan asks
+/// `give_way` between its parts, as on the CPU, and a yes is
+/// [`greycard_gpu::Error::GaveWay`].
 fn demosaic_on_device(
     ctx: &greycard_gpu::Context,
     method: DemosaicMethod,
     prepared: &Prepared,
     settings: &DevelopSettings,
+    give_way: &dyn Fn() -> bool,
 ) -> greycard_gpu::Result<Vec<f32>> {
     let Some(pattern) = prepared.pattern.as_ref() else {
         return Err(greycard_gpu::Error::Unsupported(
@@ -2692,7 +2696,7 @@ fn demosaic_on_device(
             ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::Three)
         }
         DemosaicMethod::Mimizan => {
-            ctx.demosaic_mimizan(samples, w, h, pattern, Some(prepared.gains))
+            ctx.demosaic_mimizan_until(samples, w, h, pattern, Some(prepared.gains), give_way)
         }
         m => Err(greycard_gpu::Error::Unsupported(format!(
             "{} has no device version",
@@ -2799,11 +2803,13 @@ fn plain_for_pair(
     stop: &dyn Fn() -> bool,
 ) -> greycard_core::error::Result<Option<Vec<f32>>> {
     if let Some(lent) = lent.filter(|_| settings.denoise.is_none()) {
-        match demosaic_on_device(lent.ctx, prepared.demosaic, prepared, settings) {
+        match demosaic_on_device(lent.ctx, prepared.demosaic, prepared, settings, stop) {
             Ok(rgb) => {
                 lent.ran = true;
                 return Ok(Some(rgb));
             }
+            // The walk's give-way, not the device's failure.
+            Err(greycard_gpu::Error::GaveWay) => return Ok(None),
             Err(greycard_gpu::Error::Unsupported(why)) => {
                 on_the_cpu("learned pair's plain demosaic", &why);
             }
@@ -3349,12 +3355,13 @@ fn device_run(
             places.push(Place::Gpu);
             return Ok(());
         }
-        Step::Op(Stage::Demosaic(method, _)) => {
+        Step::Op(stage @ Stage::Demosaic(method, _)) => {
             let Buf::Mosaic(prepared) = &st.buf else {
                 unreachable!("the demosaic is the mosaic's")
             };
             let started = Instant::now();
-            let rgb = demosaic_on_device(ctx, *method, prepared, &st.settings)?;
+            let give_way = || hold.give_way_inside(stage);
+            let rgb = demosaic_on_device(ctx, *method, prepared, &st.settings, &give_way)?;
             let Buf::Mosaic(prepared) =
                 std::mem::replace(&mut st.buf, Buf::Working(Arc::new(WorkingImage::new(0, 0))))
             else {
@@ -6715,8 +6722,9 @@ mod tests {
             let mut settings = Edit::default().settings(&greycard_edit_io::Stores::user());
             settings.denoise = None;
             let prepared = core_develop::prepare_before_ca(&frame, &settings, false).unwrap();
-            let device = demosaic_on_device(&ctx, prepared.demosaic, &prepared, &settings)
-                .expect("the frame's demosaic has a device version");
+            let device =
+                demosaic_on_device(&ctx, prepared.demosaic, &prepared, &settings, &|| false)
+                    .expect("the frame's demosaic has a device version");
             let mut lent = Lent::new(&ctx);
             let plain = plain_for_pair(Some(&mut lent), &prepared, &settings, &|| false)
                 .unwrap()
@@ -6765,7 +6773,8 @@ mod tests {
         };
         let prepared = core_develop::prepare_before_ca(&frame, &settings, false).unwrap();
         assert_eq!(prepared.demosaic, DemosaicMethod::Mimizan);
-        let device = demosaic_on_device(&ctx, prepared.demosaic, &prepared, &settings).unwrap();
+        let device =
+            demosaic_on_device(&ctx, prepared.demosaic, &prepared, &settings, &|| false).unwrap();
         let cpu = demosaic_prepared(&prepared, &settings).unwrap().0;
         let apart = |a: &[f32]| {
             a.iter()
@@ -6844,6 +6853,79 @@ mod tests {
         gpu.as_ref().unwrap().fail_memory_from(None);
         assert_eq!(go(Mimizan, &mut gpu, true).1, Place::Cpu, "held back");
         assert_eq!(go(Markesteijn3, &mut gpu, true).1, Place::Gpu);
+    }
+
+    /// Mimizan on the device gives way to a newer request between its
+    /// bank's priors: the walk stops there, asking no more, and does not
+    /// make the demosaic again on the CPU. The device is kept, and the
+    /// next walk's Mimizan runs on it.
+    #[test]
+    fn a_mimizan_on_the_device_gives_way_inside() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let input = Input::Raw(frame_on(CfaPattern::xtrans(), 120, 96, [1.0, 1.0]));
+        let purpose = Purpose::Export(Box::default());
+        let edit = Edit {
+            demosaic: greycard_edit::Demosaic::Mimizan,
+            ..Edit::default()
+        };
+        let steps = stages::stages(&edit, &purpose, &input.facts(0), None);
+        let plan: Vec<Place> = steps
+            .steps
+            .iter()
+            .map(|s| match s {
+                Step::Op(Stage::Demosaic(..)) => Place::Gpu,
+                _ => Place::Cpu,
+            })
+            .collect();
+        let at = steps
+            .steps
+            .iter()
+            .position(|s| matches!(s, Step::Op(Stage::Demosaic(..))))
+            .expect("a demosaic");
+        // Yes at the third ask: after the search and the first prior.
+        struct Third(Cell<usize>);
+        impl Hold for Third {
+            fn give_way_inside(&self, stage: &Stage) -> bool {
+                if !matches!(stage, Stage::Demosaic(DemosaicMethod::Mimizan, _)) {
+                    return false;
+                }
+                self.0.set(self.0.get() + 1);
+                self.0.get() == 3
+            }
+        }
+        let hold = Third(Cell::new(0));
+        let mut kept = Kept::new();
+        let stopped = walk(
+            &steps,
+            &plan,
+            &input,
+            &mut kept,
+            &mut NoModels,
+            &mut gpu,
+            &hold,
+        );
+        assert!(
+            matches!(stopped, Err(Stopped::GaveWay("demosaic"))),
+            "{:?}",
+            stopped.as_ref().err()
+        );
+        assert_eq!(hold.0.get(), 3, "no more asked, and not of the CPU's");
+        let ctx = gpu.as_ref().expect("the device is kept");
+        assert_eq!(ctx.memory_failures(), 0);
+        let walked = walk(
+            &steps,
+            &plan,
+            &input,
+            &mut kept,
+            &mut NoModels,
+            &mut gpu,
+            &NoHold,
+        )
+        .expect("the develop goes on");
+        assert_eq!(walked.places[at], Place::Gpu);
+        assert!(picture(&walked).data.iter().all(|v| v.is_finite()));
     }
 
     /// A walk whose learned pair's plain demosaic ran on the device

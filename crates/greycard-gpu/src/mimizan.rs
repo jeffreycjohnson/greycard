@@ -751,6 +751,8 @@ impl Run<'_> {
             binding: 0,
             resource: self.uniforms.binding(),
         }];
+    /// Asked between the run's parts whether to stop for newer work.
+    give_way: &'a dyn Fn() -> bool,
         all.extend(
             entries
                 .iter()
@@ -798,6 +800,17 @@ impl Run<'_> {
         bind: &wgpu::BindGroup,
         params: Params,
         reads: u64,
+    /// [`Error::GaveWay`] where `give_way` says so: what was submitted
+    /// is waited for first, so what the run made is the driver's again
+    /// once the caller drops it, and the next run finds the room.
+    fn ask(&mut self) -> Result<()> {
+        if (self.give_way)() {
+            self.drain()?;
+            return Err(Error::GaveWay);
+        }
+        Ok(())
+    }
+
     ) -> Result<()> {
         let [w, h] = self.base.size;
         let per_row = f64::from(w) * reads as f64;
@@ -1028,9 +1041,26 @@ impl Context {
             None => taken.edges(),
             Some(frame) => {
                 self.fits(width, height)?;
+    ) -> Result<Vec<f32>> {
+        self.demosaic_mimizan_until(samples, width, height, pattern, gains, &|| false)
+    }
+
+    /// [`Context::demosaic_mimizan`] asking `give_way` where the
+    /// reference's `demosaic_mimizan_until` asks: after the search,
+    /// before each prior of the bank, and before and after the second
+    /// step. A yes waits for what was submitted, lets go of what was
+    /// made, and is [`Error::GaveWay`].
+    pub fn demosaic_mimizan_until(
+        &self,
+        samples: &[f32],
+        width: usize,
+        height: usize,
+        pattern: &CfaPattern,
+        gains: Option<[f32; 3]>,
+        give_way: &dyn Fn() -> bool,
                 self.memory.mimizan_room(width, height)?;
                 self.scoped("demosaicing with Mimizan", || {
-                    self.mimizan_unscoped(&taken, frame, width)
+                    self.mimizan_unscoped(&taken, frame, width, give_way)
                 })?
             }
         };
@@ -1051,6 +1081,7 @@ impl Context {
         let greens = (0..36).filter(|i| taken.color(i % 6, i / 6) == 1).count();
         let mut run = Run {
             ctx: self,
+        give_way: &dyn Fn() -> bool,
             base: Params {
                 size,
                 window: [tw as u32, th as u32],
@@ -1067,6 +1098,7 @@ impl Context {
             size,
             wgpu::TextureFormat::R32Float,
             wgpu::TextureUsages::COPY_DST,
+            give_way,
         );
         self.write_region(
             &curved,
@@ -1103,6 +1135,7 @@ impl Context {
                 size.into(),
                 wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
+        run.ask()?;
                     | wgpu::TextureUsages::COPY_SRC,
             )
         };
@@ -1117,6 +1150,7 @@ impl Context {
             Region::rows(size[0], 0, size[1], 3, 4),
             &mut out[fy * width * 3..(fy + fh) * width * 3],
             width * 3,
+        run.ask()?;
             |row, planes| {
                 let [r, g, b] = [0, 1, 2].map(|l| -> &[f32] { bytemuck::cast_slice(planes[l]) });
                 let (row, _) = row[fx * 3..].as_chunks_mut::<3>();
@@ -1269,6 +1303,7 @@ impl Context {
         let factor_bytes = (sets * packed * size_of::<f32>()) as u64;
         let limits = device.limits();
         let most = limits
+        run.ask()?;
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
         if factor_bytes > most {
@@ -1366,6 +1401,8 @@ impl Context {
                     .write_buffer(&factors, 0, bytemuck::cast_slice(&now.factors));
                 self.queue
                     .write_buffer(&powers, 0, bytemuck::cast_slice(&now.powers));
+            // Outside the scope, so no factors are being made.
+            run.ask()?;
                 let logdet = now.logdet as f32;
                 let [a, b, c] = bank.layout(k).own;
                 let slot = run.uniforms.push(
