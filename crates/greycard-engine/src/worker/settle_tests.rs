@@ -103,7 +103,7 @@ impl Rig {
                     iterations: sharpen.map_or(0, |s| s.iterations),
                     texture: match image {
                         Developed::Texture(t) => Some(t),
-                        Developed::Halves(_) => None,
+                        Developed::Halves(_) | Developed::Reduced { .. } => None,
                     },
                 },
                 Outcome::EditedKept { .. } => Said::Kept,
@@ -249,6 +249,33 @@ fn develop(edit: &Edit, generation: u64) -> Job {
         turn: 0,
         of: None,
     }
+}
+
+/// A held slider's reduced picture is never the edit's kept: a save of
+/// that very edit waits for the develop in full after it.
+#[test]
+fn a_save_waits_past_a_held_slider_s_picture() {
+    let Some(rig) = Rig::new(None, "Cam", false) else {
+        skipped("a save past a held slider's picture");
+        return;
+    };
+    let edit = clarity(0.4);
+    rig.worker.send(Job::DevelopHeld {
+        edit: edit.clone(),
+        generation: 2,
+        turn: 0,
+        of: None,
+        factor: 2,
+    });
+    assert_eq!(rig.next().developed(), Some((2, true, 0)), "reduced");
+    rig.save(&edit);
+    rig.quiet();
+    assert!(rig.kept(&edit).is_none());
+    rig.worker.send(develop(&edit, 3));
+    assert_eq!(rig.next().developed(), Some((3, false, 20)));
+    assert!(matches!(rig.next(), Said::Kept));
+    assert!(rig.kept(&edit).is_some());
+    rig.end();
 }
 
 /// Whether the pixel at `x`, `y` is in a tile `seen`'s part touches.

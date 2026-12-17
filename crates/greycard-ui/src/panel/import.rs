@@ -325,6 +325,10 @@ pub(crate) fn day_rows(
                 text: tr!("{day}, {n} frame" | "{day}, {n} frames" % n, day = day_text).into(),
                 name: day_text.into(),
                 checked: !out.contains(&day),
+                can_name: false,
+                custom_name: "".into(),
+                name_error: "".into(),
+                editing_name: false,
             }
         })
         .collect()

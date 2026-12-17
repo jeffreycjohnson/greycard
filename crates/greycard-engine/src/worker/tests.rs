@@ -6420,7 +6420,9 @@ fn a_masks_sharpen_delta_is_made_on_both_paths() {
     };
     let picture = |image: &Developed, gpu: &Option<greycard_gpu::Context>| -> Vec<f32> {
         match image {
-            Developed::Texture(t) => read_viewport(gpu.as_ref().unwrap(), t).data,
+            Developed::Texture(t) | Developed::Reduced { texture: t, .. } => {
+                read_viewport(gpu.as_ref().unwrap(), t).data
+            }
             Developed::Halves(h) => h
                 .pixels
                 .chunks(4)

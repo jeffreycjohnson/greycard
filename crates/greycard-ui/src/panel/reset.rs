@@ -22,27 +22,41 @@ pub(crate) const LABEL: &str = "Reset to Original";
 
 /// The edit cell `c`'s line started from: its earliest state when that
 /// is the frame's default, which is what the history's Original row
-/// holds, seeded blend and all; else, the earliest state being one a
-/// long history kept in its place, the frame's default afresh, a raw's
-/// with its ISO's learned blend (the earliest state's when the ISO is
-/// not known) and its capture's lift.
+/// holds, seeded blend and all, a DNG's with the lift its start gives
+/// it now when the state holds none (made before its own
+/// `BaselineExposure` gave one), so Reset takes the lift a version
+/// from the Original opens with. Only the lift: a phone file's own
+/// render, which that version also turns on, stays as the line began,
+/// as an edit made before own renders keeps it off. Else, the earliest
+/// state being one a long history kept in its place, the frame's default afresh, a raw's with its ISO's
+/// learned blend (the earliest state's when the ISO is not known) and
+/// its start's lift.
 pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
     let line = st.line(c)?;
     let path = st.path_at(c)?;
-    let iso = st
-        .file_at(c)
-        .and_then(|f| st.from_row.get(f))
-        .and_then(|r| r.iso);
+    let row = st.file_at(c).and_then(|f| st.from_row.get(f));
+    let iso = row.and_then(|r| r.iso);
+    // The frame's own lift and own render, as its start has them: the
+    // row's, else read from the file's head (`on_disk::frame_start`).
+    let start = || {
+        row.and_then(|r| r.start)
+            .unwrap_or_else(|| greycard_edit_io::on_disk::frame_start(path))
+    };
     let first = line.state(0)?;
     if greycard_library::is_default_edit(first, path, iso) {
-        return Some(first.clone());
+        let mut first = first.clone();
+        // Only a DNG's start moved under a line made before: a native
+        // raw's first state holds its start as it was, and its head is
+        // not read on each look at the history.
+        if first.lift.is_none() && greycard_core::decode::may_be_dng(path) {
+            first.lift = greycard_edit::baseline::lift(start().lift);
+        }
+        return Some(first);
     }
     if greycard_core::picture::is_picture_path(path) {
         return Some(Edit::for_picture());
     }
-    // The frame's own lift and own render, as its start has them
-    // (`on_disk::frame_start`).
-    let mut edit = greycard_edit_io::on_disk::frame_start(path).start(Edit::default());
+    let mut edit = start().start(Edit::default());
     edit.noise.learned_strength = match iso {
         Some(iso) => greycard_edit::Noise::blend_for_iso(iso),
         None => first.noise.learned_strength,
@@ -251,6 +265,54 @@ mod tests {
         let mut e = Edit::default();
         e.light.exposure = ev;
         e
+    }
+
+    /// A DNG whose line was recorded before its own `BaselineExposure`
+    /// gave a start a lift: its first state, untouched and with no lift,
+    /// is still the Original, and Reset lands on it with the lift the
+    /// frame's start gives now, the lift a version from the Original
+    /// opens with (this file has no render of its own to differ by). The states before keep theirs, and an undo of the
+    /// Reset goes back to the step it left.
+    #[test]
+    fn reset_and_a_version_from_the_original_agree_on_an_old_dngs_lift() {
+        use greycard_core::testing::own_render::{Linear, linear_dng};
+        let app = window(1);
+        let dir = greycard_core::testing::Scratch::new("reset-dng-lift");
+        let dng = dir.path().join("IMG_0001.dng");
+        let bytes = linear_dng(Linear {
+            level: 1500,
+            gain: None,
+            curve: false,
+            baseline: Some(1.0),
+        });
+        std::fs::write(&dng, bytes).unwrap();
+        let (state, _worker) = state_for(&app, vec![dng.clone()]);
+        let lift = greycard_edit_io::on_disk::frame_start(&dng).lift;
+        assert!(lift.is_some_and(|l| l > 0.0), "{lift:?}");
+        let mut st = state.borrow_mut();
+        let mut old = Sidecar::default();
+        assert!(old.record(exposed(0.7)));
+        assert_eq!(old.line.state(0).unwrap().lift, None);
+        st.sidecars[0] = old;
+        let original = original_of(&st, 0).unwrap();
+        assert_eq!(original.lift, lift);
+        assert!(!at_original(&st, 0));
+        let from_original = greycard_edit_io::on_disk::fresh_sidecar_lifted(
+            &dng,
+            st.window.fresh(),
+            greycard_edit_io::on_disk::Lift::Read,
+        )
+        .line
+        .current()
+        .clone();
+        assert!(reset_line(&mut st, 0));
+        let reset = st.sidecars[0].current().clone();
+        assert_eq!(reset, original);
+        assert_eq!(reset.lift, from_original.lift);
+        assert!(at_original(&st, 0));
+        assert_eq!(st.sidecars[0].line.state(0).unwrap().lift, None);
+        assert!(st.sidecars[0].undo());
+        assert_eq!(*st.sidecars[0].current(), exposed(0.7));
     }
 
     #[test]

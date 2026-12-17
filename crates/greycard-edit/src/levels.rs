@@ -145,6 +145,22 @@ pub const LEVELS: &[Level] = &[
         name: "Demosaic::Mimizan",
         holds: |e| e.demosaic == crate::Demosaic::Mimizan,
     },
+    // 2026-12-16: a vignette's center off the frame's middle. An earlier
+    // build draws the vignette about the middle and would drop it.
+    Level {
+        level: 26,
+        name: "vignette.center",
+        holds: |e| e.vignette.center != crate::vignette::MIDDLE,
+    },
+    // 2026-12-16: a lift under zero, which a DNG's own
+    // `BaselineExposure` under its body's number gives a new edit of it
+    // (`baseline::file_lift`). A build at 25 reads the lift as none,
+    // draws the frame that much bright, and would drop it.
+    Level {
+        level: 27,
+        name: "lift under zero",
+        holds: |e| e.lift.is_some_and(|l| l < 0.0),
+    },
     // 2026-12-16: a look named with its section switched off. A build at
     // 25 draws the frame through the look and would drop the switch.
     // With no look named it holds no level: there is nothing to draw.
@@ -356,6 +372,17 @@ mod tests {
         assert_eq!(write_floor([&edit]), 25);
     }
 
+    /// A vignette's center off the middle holds level 26; a vignette in
+    /// the middle holds none.
+    #[test]
+    fn a_moved_vignette_center_holds_level_26() {
+        let mut edit = Edit::default();
+        edit.vignette.amount = -1.0;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.vignette.center = [0.5, 0.25];
+        assert_eq!(write_floor([&edit]), 26);
+    }
+
     /// A look switched off holds level 26, at any strength; one on, or
     /// the switch off with no look named, holds none.
     #[test]
@@ -406,6 +433,26 @@ mod tests {
         assert_eq!(write_floor([&Edit::default(), &edit]), 13);
         edit.lift = None;
         assert_eq!(write_floor([&edit]), 11);
+    }
+
+    /// An edit with a lift under zero (a DNG's own `BaselineExposure`
+    /// under its body's number) holds level 27; one over zero holds
+    /// only 13, and one with none, nothing of either.
+    #[test]
+    fn a_lift_under_zero_holds_level_27() {
+        let mut edit = Edit {
+            lift: Some(-0.36),
+            ..Edit::default()
+        };
+        assert_eq!(write_floor([&edit]), 27);
+        let level = LEVELS.iter().find(|l| l.level == 27).unwrap();
+        assert!((level.holds)(&edit));
+        edit.lift = Some(0.64);
+        assert!(!(level.holds)(&edit));
+        assert_eq!(write_floor([&edit]), 13);
+        edit.lift = None;
+        assert!(!(level.holds)(&edit));
+        assert_eq!(write_floor([&edit]), VERSION);
     }
 
     /// An edit naming a look in a folder holds level 14, at any

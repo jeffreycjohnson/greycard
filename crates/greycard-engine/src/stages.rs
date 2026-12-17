@@ -54,6 +54,12 @@ pub enum Purpose {
     /// reduced develop without the retouch, through the Detail
     /// section, as they see it today.
     ModelsSee,
+    /// The open frame on screen while Texture, Clarity, Structure, or
+    /// Dehaze is held at fit: the viewport's list to the picture the Detail
+    /// section starts from, that picture reduced by this whole factor
+    /// ([`held_factor`]), then the rest as the reduced develop has it,
+    /// with no capture sharpen. Ends at the viewport's shader.
+    Held(u32),
     /// A neighbor's base for the shelf, made ahead of its open. Its
     /// list is the viewport's to the base, the learned denoiser kept
     /// in it so the shelf's base serves the open; the prefetch's
@@ -618,6 +624,11 @@ pub enum Stage {
     Orient(Orientation),
     /// A picture input reduced by a whole factor, in place of the bin.
     Reduce(usize),
+    /// The picture the Detail section starts from, reduced by a whole
+    /// factor as the viewport reads a reduced picture
+    /// (`greycard_render::reduce::reduce_to_cover`): a held slider's
+    /// ([`Purpose::Held`]).
+    ReduceHeld(u32),
     /// The lens's corrections, in order; working to working from here
     /// on, the same size.
     Lens(Vec<LensCorrection>),
@@ -798,7 +809,11 @@ impl Stage {
         match self {
             // Its grids' blocks are laid from the picture's corner,
             // which a turn moves.
-            Stage::Lens(_) | Stage::Defringe(_) | Stage::Reduce(_) | Stage::Effects(_) => false,
+            Stage::Lens(_)
+            | Stage::Defringe(_)
+            | Stage::Reduce(_)
+            | Stage::ReduceHeld(_)
+            | Stage::Effects(_) => false,
             // A depth map is its turn's own, and the blur's blocks are
             // laid from the picture's corner.
             Stage::LensBlur(_) => false,
@@ -849,6 +864,7 @@ impl Stage {
             Stage::White { .. } => "white balance",
             Stage::Orient(_) => "orient",
             Stage::Reduce(_) => "reduce",
+            Stage::ReduceHeld(_) => "reduce for a held slider",
             Stage::Lens(_) => "lens",
             Stage::Defringe(_) => "defringe",
             Stage::Retouch(..) => "retouch",
@@ -969,6 +985,9 @@ pub enum Keep {
     /// The patched picture with its lens blur, where there is one: what
     /// a Detail move starts from.
     Blurred,
+    /// The reduced picture a held slider's develops start from
+    /// ([`Stage::ReduceHeld`]): made by a drag's first, read by the rest.
+    Held,
     /// The picture before the sharpen.
     PreSharpen,
     /// The developed picture, before its finish.
@@ -1198,7 +1217,7 @@ pub struct Needs {
 /// runs, the look, and the masks' rasters.
 pub fn needs(edit: &Edit, purpose: &Purpose) -> Needs {
     let denoiser = match purpose {
-        Purpose::Viewport | Purpose::Export(_) | Purpose::Prefetch => edit
+        Purpose::Viewport | Purpose::Held(_) | Purpose::Export(_) | Purpose::Prefetch => edit
             .noise
             .tier()
             .map(|t| greycard_ai::denoiser(t).expect("the edit's tiers are the registry's")),
@@ -1553,7 +1572,7 @@ pub fn stages(
     // The depth map is the masks' too: made on the same base.
     if !learned_shapes(edit).is_empty() || crate::reduced::draws_depth(edit) {
         s.tap(Tap::Masks(match purpose {
-            Purpose::Viewport | Purpose::Prefetch => Masks::OnAsk,
+            Purpose::Viewport | Purpose::Held(_) | Purpose::Prefetch => Masks::OnAsk,
             Purpose::Export(_) => Masks::Make,
             Purpose::Reduced | Purpose::ModelsSee => Masks::CacheOnly,
             Purpose::MergeInput(_) => unreachable!("a merge's frame ends at the demosaic"),
@@ -1622,6 +1641,14 @@ pub fn stages(
         }));
         s.keep(Keep::Blurred);
     }
+    // A held slider's picture, reduced here: everything before is the
+    // viewport's own, to be started from and never made, and everything
+    // after runs as the reduced develop runs it.
+    if let Purpose::Held(factor) = *purpose {
+        s.op(Stage::ReduceHeld(factor));
+        s.keep(Keep::Held);
+    }
+    let unsharpened = reduced || matches!(purpose, Purpose::Held(_));
     let wants = greycard_edit::DetailWants {
         sample: false,
         ..wants
@@ -1638,7 +1665,7 @@ pub fn stages(
     // patch the sharpen's automatic threshold reads, and the contrast
     // its blend mask reads: the sharpen decides what is flat from the
     // picture before them.
-    if edit.sharpen_reads_guide() && !reduced && *purpose != Purpose::ModelsSee {
+    if edit.sharpen_reads_guide() && !unsharpened && *purpose != Purpose::ModelsSee {
         s.tap(Tap::SharpenGuide);
     }
     s.op_if(global.map(Stage::LocalContrast));
@@ -1675,7 +1702,7 @@ pub fn stages(
             .at_pixels_per_site(facts.pixels_per_site())
     };
     match (edit.sharpen.options(), wants.sharpen) {
-        (Some(_), _) | (None, true) if reduced => s.skip("the capture sharpen", Skip::Reduced),
+        (Some(_), _) | (None, true) if unsharpened => s.skip("the capture sharpen", Skip::Reduced),
         (Some(options), masks) => s.op(Stage::Sharpen(
             at(options),
             if masks { Delta::Also } else { Delta::No },
@@ -1692,7 +1719,7 @@ pub fn stages(
         s.op(Stage::Film(stage));
     }
     s.op(Stage::Finish(match purpose {
-        Purpose::Viewport => Finish::Shader,
+        Purpose::Viewport | Purpose::Held(_) => Finish::Shader,
         Purpose::Export(settings) => Finish::Cpu {
             settings: settings.clone(),
             fit: Fit::LongEdge,
@@ -1703,6 +1730,29 @@ pub fn stages(
         },
     }));
     s
+}
+
+/// The factor a held slider's picture is reduced by on a view at
+/// `zoom`, physical view pixels a picture pixel: the largest whole one
+/// that leaves it no smaller than it is shown, so it is never magnified.
+/// None under two, where the view shows too much of the picture for a
+/// reduced one to stand in.
+pub fn held_factor(zoom: f32) -> Option<u32> {
+    if !(zoom.is_finite() && zoom > 0.0) {
+        return None;
+    }
+    // A zoom of exactly a half is a factor of two, whatever its float.
+    let factor = (1.0 / zoom + 1e-3).floor() as u32;
+    (factor >= 2).then_some(factor)
+}
+
+/// Whether `edit` may be developed reduced while a slider of it is
+/// held ([`Purpose::Held`]): not with a film, whose pass is the CPU's
+/// over the frame's own size; nor with a mask that reads the Detail
+/// section's planes or the picture from before it, which are the size
+/// of the whole picture and drawn over one that size.
+pub fn may_reduce_held(edit: &Edit) -> bool {
+    !edit.film.acts() && edit.detail_wants() == greycard_edit::DetailWants::default()
 }
 
 /// The film stage `edit` asks for on the frame `facts` describes, or

@@ -1477,6 +1477,11 @@ msgstr "Naturel"
 msgid "Overlay"
 msgstr "Superposé"
 
+#. Vignette: click the picture where it is to be centered
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Pick center"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "GRAIN"
 msgstr "GRAIN"
@@ -1728,6 +1733,11 @@ msgstr "DOSSIERS"
 #: crates/greycard-slint/ui/panel/folders.slint
 msgid "With subfolders"
 msgstr "Récursif"
+
+#: crates/greycard-slint/ui/panel/folders.slint
+#, fuzzy
+msgid "Make local previews..."
+msgstr "aperçu de l'appareil"
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Copy settings"
@@ -2342,6 +2352,11 @@ msgstr "OK"
 msgid "Scroll for more"
 msgstr "Faire défiler pour voir la suite"
 
+#: crates/greycard-slint/ui/panel/local-previews-sheet.slint
+#, fuzzy
+msgid "Make previews"
+msgstr "aperçu de l'appareil"
+
 #: crates/greycard-slint/ui/panel/look-rename-sheet.slint
 msgid "Renaming..."
 msgstr "Renommage..."
@@ -2608,6 +2623,15 @@ msgstr ""
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit {}"
 msgstr "Ajuster {}"
+
+#: crates/greycard-slint/ui/panel/match-sheet.slint
+#, fuzzy
+msgid "Name {}"
+msgstr "{} ou {}"
+
+#: crates/greycard-slint/ui/panel/match-sheet.slint
+msgid "Name this recipe (optional)"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Replace existing looks"
@@ -2981,6 +3005,10 @@ msgstr[1] "Synchroniser {n} photos avec celle-ci..."
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Sync"
 msgstr "Synchroniser"
+
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Vectorscope 2x zoom"
+msgstr ""
 
 #. paints the shadows' clipping over the picture
 #: crates/greycard-slint/ui/panel/scopes.slint
@@ -4015,7 +4043,7 @@ msgstr "Teinte de couleur"
 msgid "Look"
 msgstr "Rendu"
 
-#: crates/greycard-ui/src/carry.rs
+#: crates/greycard-ui/src/carry.rs crates/greycard-ui/src/panel/viewport.rs
 msgid "Vignette"
 msgstr "Vignettage"
 
@@ -4539,6 +4567,11 @@ msgstr "téléchargement de {name}"
 #, fuzzy
 msgid "Downloading film data"
 msgstr "téléchargement de {name}"
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Making local previews"
+msgstr "aperçu de l'appareil"
 
 #. Top bar: jobs that ended failed, beside the ring
 #: crates/greycard-ui/src/jobs.rs
@@ -6548,6 +6581,15 @@ msgstr[0] "{n} RAW n'a pas de style d'image fixe et n'est pas groupé."
 msgstr[1] "{n} RAW n'ont pas de style d'image fixe et ne sont pas groupés."
 
 #: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr "Un rendu nommé « {new} » existe déjà."
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+msgid "Another group is already named \"{new}\"."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
 msgstr "Pas encore de bibliothèque : ce dossier uniquement."
 
@@ -8078,6 +8120,145 @@ msgstr "Catalogues Lightroom"
 msgid "Where the catalog's folder is now"
 msgstr "Emplacement actuel du dossier du catalogue"
 
+#. Sheet title: making the local previews of a folder, by its name
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "Make local previews of {name}"
+msgstr "l'aperçu local, {w} × {h}"
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "Counting the frames..."
+msgstr "Déplacement des fichiers annexes..."
+
+#. Sheet figure: the frames whose local preview is kept already
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "Kept already"
+msgstr " ({} déjà absent)"
+
+#. Sheet figure: the previews a run would make
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "To make"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The folder can no longer be read. Is the share still there?"
+msgstr ""
+
+#. Sheet: the count under way, by frames looked at
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "Counting... {done} of {total}"
+msgstr "importation de {} sur {total} : {name}"
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "There are no frames here."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Every frame here has its local preview already."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Every preview is kept; {n} frame is owed its thumbnails, made from it."
+msgid_plural ""
+"Every preview is kept; {n} frames are owed their thumbnails, made from them."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid ""
+"The cache is still being counted after the start, so the room left is not "
+"known yet; the run waits for the count."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The previews' cache is full, or off in Settings: nothing would be kept."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid ""
+"The previews' cache has room for {fits} of them ({room} left); the run stops "
+"when it is full."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "They fit the room left in the previews' cache ({room})."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "{n} frame is under no root that is there now, and gets none."
+msgid_plural "{n} frames are under no root that is there now, and get none."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Sheet button: make the previews counted, by how many
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "Make {n} preview"
+msgid_plural "Make {n} previews"
+msgstr[0] "aperçu de l'appareil"
+msgstr[1] "aperçu de l'appareil"
+
+#. Sheet button: make the thumbnails owed from the previews kept
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Make the thumbnails"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "Local previews are being made already; stop that run first."
+msgstr ""
+
+#. Jobs list: making the local previews of a folder, by its name
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "Local previews of {name}"
+msgstr "aperçu de l'appareil"
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "stopped: the folder does not answer"
+msgstr "Aucun : le dossier ci-dessous"
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "waiting for the cache to be counted"
+msgstr ""
+
+#. Jobs list: the local previews' run, by frames looked at
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "{done} of {total}: {made} made, {kept} kept already"
+msgstr ""
+
+#. Jobs list: a local previews' run ended, by previews made and their size
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "{made} made ({size}), {kept} kept already"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "{n} could not be read"
+msgid_plural "{n} could not be read"
+msgstr[0] "; {n} dossier illisible"
+msgstr[1] "; {n} dossiers illisibles"
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The previews' cache is off in Settings; nothing was made."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+#, fuzzy
+msgid "stopped: the folder can no longer be read"
+msgstr "impossible de lire le dossier des photos rejetées : {e}"
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "stopped: the previews' cache is full"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "stopped"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/look_remove.rs
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "No picture {place} uses it."
@@ -8255,10 +8436,6 @@ msgstr ""
 "Seule la casse diffère du nom actuel. Sur Windows et macOS, les deux noms "
 "désignent le même fichier. Renommez-le d'abord autrement, puis donnez-lui ce "
 "nom."
-
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
-msgstr "Un rendu nommé « {new} » existe déjà."
 
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "\"{name}\" is in the look folder already."
@@ -10923,9 +11100,6 @@ msgstr "la page de la version s'est ouverte dans le navigateur : {url}"
 #, fuzzy
 #~ msgid "From a file..."
 #~ msgstr "Depuis le fichier"
-
-#~ msgid "None: the folder below"
-#~ msgstr "Aucun : le dossier ci-dessous"
 
 #, fuzzy
 #~ msgid "If it exists, more options"

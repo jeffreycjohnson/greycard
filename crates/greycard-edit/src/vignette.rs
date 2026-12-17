@@ -1,7 +1,8 @@
 //! A vignette over the frame as shown: an exposure falloff, in stops,
-//! from a shape about the center to the corners, so darkening keeps
-//! its hues as the exposure slider does. Positions are fractions of
-//! the frame, so it sits on the crop and any size of export.
+//! from a shape about its center (the frame's middle until moved) to
+//! the corners, so darkening keeps its hues as the exposure slider
+//! does. Positions are fractions of the frame, so it sits on the crop
+//! and any size of export.
 //!
 //! Or, by its [`Place`], on the picture as shown: after the display
 //! curve and the look table, where a bright edge darkens too.
@@ -71,6 +72,19 @@ pub struct Vignette {
     /// reading one set to the display puts the vignette in the scene.
     #[serde(skip_serializing_if = "Place::is_scene")]
     pub place: Place,
+    /// The point the shape is about, as fractions of the frame's width
+    /// and height from its top left, so it sits on the crop. Left out
+    /// of a sidecar at the frame's middle, so every sidecar and key
+    /// written before it is unchanged.
+    #[serde(skip_serializing_if = "in_the_middle")]
+    pub center: [f32; 2],
+}
+
+/// The frame's middle, where the center is until it is moved.
+pub const MIDDLE: [f32; 2] = [0.5, 0.5];
+
+fn in_the_middle(center: &[f32; 2]) -> bool {
+    *center == MIDDLE
 }
 
 impl Default for Vignette {
@@ -82,6 +96,7 @@ impl Default for Vignette {
             feather: 0.5,
             roundness: 0.0,
             place: Place::Scene,
+            center: MIDDLE,
         }
     }
 }
@@ -99,9 +114,11 @@ impl Vignette {
 
     /// How much of the amount acts at (u, v), fractions of a frame
     /// `aspect` (width over height) wide: 0 inside the midpoint, 1
-    /// past the feather. The shader's `vignette_at` is this.
+    /// past the feather. Off the middle the shape keeps its size and
+    /// moves whole, so the far corners are further out on the falloff.
+    /// The shader's `vignette_at` is this.
     pub fn at(&self, u: f32, v: f32, aspect: f32) -> f32 {
-        let (p, q) = (2.0 * u - 1.0, 2.0 * v - 1.0);
+        let (p, q) = (2.0 * (u - self.center[0]), 2.0 * (v - self.center[1]));
         let r = self.roundness.clamp(-1.0, 1.0);
         // Towards a circle: the long side stretched by the aspect's
         // power, then the whole scaled so the long side's middle stays
@@ -162,6 +179,7 @@ mod tests {
             feather: 0.5,
             roundness: 0.0,
             place: Place::Scene,
+            center: MIDDLE,
         };
         assert_eq!(v.at(0.5, 0.5, 1.5), 0.0);
         // The frame's ellipse: the edge middles are 1/sqrt(2) of the
@@ -190,6 +208,50 @@ mod tests {
         };
         assert!(square.at(0.2, 0.2, 1.5) < v.at(0.2, 0.2, 1.5));
         assert!(Vignette::default().is_off());
+    }
+
+    /// A moved center moves the shape whole: the weight at a point is
+    /// the middle's at the same offset, whatever the shape.
+    #[test]
+    fn a_moved_center_moves_the_shape() {
+        for roundness in [-1.0, 0.0, 1.0] {
+            for aspect in [1.5, 1.0 / 1.5] {
+                let middle = Vignette {
+                    amount: -1.0,
+                    midpoint: 0.2,
+                    roundness,
+                    ..Vignette::default()
+                };
+                let moved = Vignette {
+                    center: [0.25, 0.625],
+                    ..middle
+                };
+                assert_eq!(moved.at(0.25, 0.625, aspect), 0.0);
+                assert_eq!(moved.at(1.0, 0.0, aspect), 1.0);
+                for (du, dv) in [(0.25, 0.0), (-0.25, 0.125), (0.125, -0.375)] {
+                    assert_eq!(
+                        moved.at(0.25 + du, 0.625 + dv, aspect),
+                        middle.at(0.5 + du, 0.5 + dv, aspect)
+                    );
+                }
+            }
+        }
+    }
+
+    /// In the middle the center is not written, and an edit from before
+    /// it reads there; moved, it is written, read back, and in the key.
+    #[test]
+    fn a_center_is_written_only_off_the_middle() {
+        let mut e = crate::Edit::default();
+        e.vignette.amount = -1.0;
+        let middle = e.develop_key_with(&[], None);
+        assert!(!e.to_json().contains("center\":[0.5"), "{}", e.to_json());
+        let old: Vignette = serde_json::from_str(r#"{"amount":-1.0}"#).unwrap();
+        assert_eq!(old.center, MIDDLE);
+        e.vignette.center = [0.25, 0.75];
+        assert_ne!(e.develop_key_with(&[], None), middle);
+        let back = crate::Edit::from_json(&e.to_json()).unwrap();
+        assert_eq!(back.vignette, e.vignette);
     }
 
     /// On the display a stop down halves the light; a stop up doubles

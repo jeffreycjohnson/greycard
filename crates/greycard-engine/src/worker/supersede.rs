@@ -109,6 +109,13 @@ impl<'a> Superseded<'a> {
                 generation,
                 turn,
                 of,
+            })
+            | Some(Job::DevelopHeld {
+                edit,
+                generation,
+                turn,
+                of,
+                ..
             }) if !self.open && holds(None, self.path, of.as_ref()) == Holds::Frame => {
                 let made = (known != Some(*generation)).then(|| (Box::new(edit.clone()), *turn));
                 Newer::Develop(*generation, made)

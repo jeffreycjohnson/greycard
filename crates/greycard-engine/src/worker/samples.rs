@@ -1350,6 +1350,7 @@ fn the_dehaze_viewport_against_the_export_on_real_frames() {
             };
             let viewport = match image {
                 Developed::Texture(t) => read_viewport(gpu.as_ref().unwrap(), &t),
+                Developed::Reduced { .. } => unreachable!("no slider is held"),
                 Developed::Halves(h) => {
                     let data: Vec<f32> = h
                         .pixels

@@ -688,7 +688,10 @@ impl Worker {
                 }
                 // The editor is being worked in: the queue waits for it
                 // to be quiet again.
-                if matches!(job, Job::Open { .. } | Job::Develop { .. }) {
+                if matches!(
+                    job,
+                    Job::Open { .. } | Job::Develop { .. } | Job::DevelopHeld { .. }
+                ) {
                     self.edited.touch();
                 }
                 q.develop = Some(job);
@@ -707,6 +710,7 @@ impl Worker {
         let waiting = q.develop.as_ref().and_then(|job| match job {
             Job::Open { generation, .. }
             | Job::Develop { generation, .. }
+            | Job::DevelopHeld { generation, .. }
             | Job::DevelopAside { generation, .. } => Some(*generation),
             _ => None,
         });
@@ -724,6 +728,9 @@ impl Worker {
             } => ("open", *generation, Some(path.clone())),
             Job::Develop { generation, of, .. } => {
                 ("develop", *generation, of.as_ref().map(|o| o.0.clone()))
+            }
+            Job::DevelopHeld { generation, of, .. } => {
+                ("held", *generation, of.as_ref().map(|o| o.0.clone()))
             }
             Job::DevelopAside { generation, of, .. } => {
                 ("aside", *generation, of.as_ref().map(|o| o.0.clone()))
@@ -1284,6 +1291,12 @@ pub(super) fn into_slot(waiting: Option<Job>, job: Job) -> (Job, bool) {
                 turn,
                 ..
             }
+            | Job::DevelopHeld {
+                edit,
+                generation,
+                turn,
+                ..
+            }
             | Job::DevelopAside {
                 edit,
                 generation,
@@ -1307,13 +1320,14 @@ pub(super) fn into_slot(waiting: Option<Job>, job: Job) -> (Job, bool) {
     }
 }
 
-/// Whether `job` is a develop, the frame's own or the Original's aside,
+/// Whether `job` is a develop, the frame's own (a held slider's among
+/// them) or the Original's aside,
 /// the window sent for the frame `path`, `version`.
 pub(super) fn develops(job: &Job, path: &std::path::Path, version: &Option<Arc<str>>) -> bool {
     match job {
-        Job::Develop { of: Some(of), .. } | Job::DevelopAside { of: Some(of), .. } => {
-            of.0 == path && of.1 == *version
-        }
+        Job::Develop { of: Some(of), .. }
+        | Job::DevelopHeld { of: Some(of), .. }
+        | Job::DevelopAside { of: Some(of), .. } => of.0 == path && of.1 == *version,
         _ => false,
     }
 }

@@ -100,7 +100,7 @@ const HEADER: usize = 4 + 2 + 2 + 4 + 4 + 8 + 4 + 16;
 /// The JPEG's quality: the preview it came from was a JPEG already,
 /// and at a few hundred pixels 90 is indistinguishable from the
 /// picture in memory.
-const QUALITY: u8 = 90;
+pub const QUALITY: u8 = 90;
 /// Beyond any thumbnail's side, so a header that claims more is
 /// refused before anything is allocated for it.
 const MAX_SIDE: u32 = 8192;

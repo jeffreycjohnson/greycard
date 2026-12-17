@@ -572,11 +572,21 @@ export struct SectionResets {
 }
 
 /// One group on the camera match sheet: its look's name, the line that
-/// says what the fit will do with it, and whether it is checked.
+/// says what the fit will do with it, whether it is checked, and
+/// optional custom naming state for new (unfitted) camera recipes.
 export struct MatchGroup {
     name: string,
     text: string,
     checked: bool,
+    /// True for a new (unfitted) camera recipe group that can be given
+    /// a custom look name before its first fit.
+    can-name: bool,
+    /// User-typed custom name for this recipe (empty = default name).
+    custom-name: string,
+    /// Validation or collision refusal for `custom-name` (empty = valid).
+    name-error: string,
+    /// Whether the inline name input is open on this row.
+    editing-name: bool,
 }
 
 /// One row of the LOOK section's list: a group's heading (a body, or

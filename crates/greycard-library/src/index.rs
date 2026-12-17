@@ -8542,8 +8542,9 @@ pub(crate) mod tests {
             [
                 ("a.RAF".to_string(), None, 0),
                 ("b.raf".to_string(), None, 0),
-                // The step from 31 reads every DNG row again.
-                ("c.DNG".to_string(), Some(2.0), 0),
+                // The step from 31 reads every DNG row again, and the
+                // step from 34 its start.
+                ("c.DNG".to_string(), None, 0),
             ]
         );
         drop(lib);
@@ -8598,8 +8599,9 @@ pub(crate) mod tests {
                 // marks fixed RAFs unread for Color / Color Chrome.
                 ("a.RAF".to_string(), Some(2.0), 0),
                 ("b.raf".to_string(), Some(2.0), 0),
-                // The step from 31 reads every DNG row again.
-                ("c.DNG".to_string(), Some(2.0), 0),
+                // The step from 31 reads every DNG row again, and the
+                // step from 34 its start.
+                ("c.DNG".to_string(), None, 0),
             ]
         );
         drop(lib);
@@ -8652,8 +8654,9 @@ pub(crate) mod tests {
                 // Step 29 leaves `b.raf` read (unfixed), and step 32 then
                 // marks unfixed RAFs unread for `style_recipe`.
                 ("b.raf".to_string(), Some(2.0), 0),
-                // The step from 31 reads every DNG row again.
-                ("c.DNG".to_string(), Some(2.0), 0),
+                // The step from 31 reads every DNG row again, and the
+                // step from 34 its start.
+                ("c.DNG".to_string(), None, 0),
             ]
         );
         drop(lib);
@@ -8708,7 +8711,8 @@ pub(crate) mod tests {
             [
                 ("a.RAF".to_string(), Some(2.0), 1, None),
                 ("b.raf".to_string(), Some(2.0), 0, None),
-                ("c.DNG".to_string(), Some(2.0), 1, None),
+                // The step from 34 reads every DNG row's start again.
+                ("c.DNG".to_string(), None, 1, None),
             ]
         );
         drop(lib);
@@ -8752,8 +8756,13 @@ pub(crate) mod tests {
                 .collect::<rusqlite::Result<_>>()
                 .unwrap()
         };
+        // The Galaxy's `BaselineExposure` lifts its start too.
+        let lift = greycard_edit_io::on_disk::frame_start(&galaxy)
+            .lift
+            .map(f64::from);
+        assert!(lift.is_some_and(|l| l > 3.0), "{lift:?}");
         let read = [
-            ("a.dng".to_string(), Some(0.0), 1),
+            ("a.dng".to_string(), lift, 1),
             ("b.DNG".to_string(), Some(0.0), 1),
             ("c.tif".to_string(), Some(0.0), 0),
         ];
@@ -8771,11 +8780,12 @@ pub(crate) mod tests {
             lib.conn.execute_batch("PRAGMA user_version = 27;").unwrap();
         }
         let mut lib = Library::open(&db).unwrap();
+        // The step from 34 reads the phone's start again too.
         assert_eq!(
             starts(&lib),
             [
                 ("a.dng".to_string(), None, 0),
-                ("b.DNG".to_string(), Some(0.0), 1),
+                ("b.DNG".to_string(), None, 1),
                 ("c.tif".to_string(), Some(0.0), 0),
             ]
         );
@@ -8783,7 +8793,7 @@ pub(crate) mod tests {
         let before = reads();
         lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
         lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
-        assert_eq!(reads() - before, 1, "once");
+        assert_eq!(reads() - before, 2, "once each DNG");
         assert_eq!(starts(&lib), read);
         let rows = lib
             .rows_of_with(std::slice::from_ref(&galaxy), &mut |p| p.to_path_buf())
@@ -8791,6 +8801,78 @@ pub(crate) mod tests {
         let held =
             crate::held::from_row(&galaxy, rows[0].as_ref().unwrap(), true, Default::default());
         assert!(held.sidecar.line.current().wants_own_render());
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 34 library's DNG rows have their start read again on
+    /// the next pass, once, for the lift a DNG's own `BaselineExposure`
+    /// now gives a new edit of it; a picture's row stays read, and a
+    /// DNG with no tag reads back to none.
+    #[test]
+    fn a_schema_34_librarys_dng_rows_learn_their_own_baseline() {
+        use greycard_core::testing::own_render::{Linear, linear_dng};
+        let dir = scratch("migrate-34");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let dng = |name: &str, baseline| {
+            let path = shoot_dir.join(name);
+            let bytes = linear_dng(Linear {
+                level: 1500,
+                gain: None,
+                curve: false,
+                baseline,
+            });
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let tagged = dng("a.dng", Some(1.0));
+        let plain = dng("b.DNG", None);
+        let tif = shoot_dir.join("c.tif");
+        image::RgbImage::new(2, 2).save(&tif).unwrap();
+        let lifts = |lib: &Library| -> Vec<(String, Option<f64>)> {
+            lib.conn
+                .prepare("SELECT name, lift FROM files ORDER BY name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let lift = greycard_edit_io::on_disk::frame_start(&tagged)
+            .lift
+            .map(f64::from);
+        assert!(lift.is_some_and(|l| l > 0.0), "{lift:?}");
+        let read = [
+            ("a.dng".to_string(), lift),
+            ("b.DNG".to_string(), Some(0.0)),
+            ("c.tif".to_string(), Some(0.0)),
+        ];
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            assert_eq!(lifts(&lib), read, "a new row reads it with the EXIF");
+            // As the reader before wrote every row: no lift for a DNG.
+            lib.conn
+                .execute_batch("UPDATE files SET lift = 0; PRAGMA user_version = 34;")
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        assert_eq!(
+            lifts(&lib),
+            [
+                ("a.dng".to_string(), None),
+                ("b.DNG".to_string(), None),
+                ("c.tif".to_string(), Some(0.0)),
+            ]
+        );
+        let reads = || lift_reads(&[&tagged, &plain, &tif]);
+        let before = reads();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(reads() - before, 2, "once each DNG");
+        assert_eq!(lifts(&lib), read);
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }

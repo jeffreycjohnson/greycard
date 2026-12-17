@@ -225,6 +225,41 @@ fn the_batches_meet_without_a_seam() {
     }
 }
 
+/// A frame the size of a camera's comes out the same on every run. The
+/// mosaic goes up a strip at a time between the tiles that read it, and
+/// on an Apple GPU a strip ending partway through a block of the texture
+/// left garbage in it on about one run in six. The runs are held to the
+/// first, not to the reference, which is slow at this size in a debug
+/// build; the small frames above are held to that.
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "twenty 40 MP frames, slow on a software GPU, for what only Apple's has shown"
+)]
+fn a_cameras_frame_is_the_same_on_every_run() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (7728, 5152);
+    let pattern = CfaPattern::xtrans();
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let noise: Vec<f32> = (0..w * h).map(|_| 0.05 + 0.9 * rng.next()).collect();
+    let run = || {
+        ctx.demosaic_markesteijn(&noise, w, h, &pattern, Passes::One)
+            .unwrap()
+    };
+    let first = run();
+    for k in 1..20 {
+        let again = run();
+        // The bytes first: `compare` takes a second a frame in a debug
+        // build.
+        if bytemuck::cast_slice::<f32, u8>(&first) != bytemuck::cast_slice::<f32, u8>(&again) {
+            let why = compare(&first, &again, w).unwrap();
+            panic!("run {k} against the first: {why}");
+        }
+    }
+}
+
 #[test]
 fn a_pattern_that_is_not_x_trans_is_declined() {
     let Some(ctx) = context() else {

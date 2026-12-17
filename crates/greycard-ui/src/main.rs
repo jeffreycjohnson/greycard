@@ -886,6 +886,7 @@ impl State {
                 lenses_retry: slint::Timer::default(),
                 models: Default::default(),
                 film: Default::default(),
+                local_previews: Default::default(),
                 preset_checks: carry::Checks::new(Vec::new(), |_| false).for_presets(),
                 preset_rows: carry::Shown::default(),
                 sync_checks: carry::Checks::new(Vec::new(), |_| false),
@@ -1058,6 +1059,7 @@ impl State {
                 shown_white: None,
                 debounce: slint::Timer::default(),
                 live: None,
+                held_reduced: Default::default(),
                 save_timer: slint::Timer::default(),
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),
@@ -1296,6 +1298,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     lightbox::install(app, &state, &worker);
     app.on_tab_panes(panes::tab);
     tree::install(app, &state, &worker);
+    panel::local_previews::install(app, &state, &worker);
     report::install(app, &state);
     update::install(app, &state);
 

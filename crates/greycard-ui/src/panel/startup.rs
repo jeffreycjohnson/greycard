@@ -1468,6 +1468,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     WORKER.with(|w| {
                         if let Some(w) = &*w.borrow() {
                             crate::panel::viewport::tell_seen(st, &app, zoom, w);
+                            crate::panel::edit::full_when_due(st, &app, w);
                         }
                     });
                     crate::panel::mask::tool_down(st, &app);

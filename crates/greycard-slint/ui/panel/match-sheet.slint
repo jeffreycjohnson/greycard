@@ -5,6 +5,7 @@
 
 import { Theme } from "../theme.slint";
 import { PanelButton, Segmented, Toggle, ScrollPane } from "../controls.slint";
+import { TextField } from "../kit/field.slint";
 import { MatchGroup } from "../structs.slint";
 import { LoadingCard } from "loading.slint";
 import { Check } from "carry-list.slint";
@@ -36,6 +37,11 @@ export component MatchSheet inherits Rectangle {
     in property <string> match-fit-note;
     /// A group's box pressed, by its place in the list.
     callback match-group-toggled(int);
+    /// The pencil icon on a new recipe group pressed, toggling its
+    /// inline name input.
+    callback match-group-name-toggle(int);
+    /// The inline name input on a new recipe group edited.
+    callback match-group-name-edited(int, string);
     /// Replace a table the run would otherwise leave alone: a user's
     /// own, a body's own fit under a borrow, a fit from more frames.
     in-out property <bool> match-replace;
@@ -136,32 +142,90 @@ export component MatchSheet inherits Rectangle {
                         padding: Theme.space-2;
                         padding-right: Theme.space-2 + Theme.scrollbar-band;
                         spacing: Theme.space-1;
-                        for group[i] in root.match-groups: HorizontalLayout {
-                            spacing: Theme.space-2;
-                            // The box: a group's own, checked at first.
-                            // The carry list's check, so Tab stops on it
-                            // and Space turns it over.
-                            Rectangle {
-                                width: 20px;
-                                group-check := Check {
-                                    // Its key, for automation: the group's name.
-                                    accessible-id: group.name;
-                                    x: 0;
-                                    y: 0;
+                        for group[i] in root.match-groups: VerticalLayout {
+                            spacing: Theme.space-1;
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+                                // The box: a group's own, checked at first.
+                                // The carry list's check, so Tab stops on it
+                                // and Space turns it over.
+                                Rectangle {
+                                    width: 20px;
+                                    group-check := Check {
+                                        // Its key, for automation: the group's name.
+                                        accessible-id: group.name;
+                                        x: 0;
+                                        y: 0;
+                                        width: 20px;
+                                        height: 18px;
+                                        a11y: @tr("Fit {}", group.name);
+                                        state: group.checked ? 2 : 0;
+                                        enabled: !root.match-running;
+                                        toggled => { root.match-group-toggled(i); }
+                                    }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: group.text;
+                                    font-size: Theme.font-xs;
+                                    color: group.checked ? Theme.text : Theme.text-muted;
+                                    wrap: word-wrap;
+                                    height: self.preferred-height;
+                                }
+                                if group.can-name: Rectangle {
+                                    horizontal-stretch: 0;
                                     width: 20px;
                                     height: 18px;
-                                    a11y: @tr("Fit {}", group.name);
-                                    state: group.checked ? 2 : 0;
-                                    enabled: !root.match-running;
-                                    toggled => { root.match-group-toggled(i); }
+                                    border-radius: Theme.radius-sm;
+                                    background: name-ta.has-hover && !root.match-running ? Theme.hover : transparent;
+                                    Image {
+                                        source: @image-url("../icons/pencil.svg");
+                                        width: 12px;
+                                        height: 12px;
+                                        colorize: group.editing-name || group.custom-name != ""
+                                            ? Theme.accent
+                                            : (name-ta.has-hover ? Theme.text : Theme.text-secondary);
+                                        opacity: root.match-running ? 0.45 : 1;
+                                    }
+                                    name-ta := TouchArea {
+                                        accessible-role: button;
+                                        accessible-label: @tr("Name {}", group.name);
+                                        accessible-action-default => {
+                                            if (!root.match-running) { root.match-group-name-toggle(i); }
+                                        }
+                                        enabled: !root.match-running;
+                                        mouse-cursor: root.match-running ? MouseCursor.default : MouseCursor.pointer;
+                                        clicked => { root.match-group-name-toggle(i); }
+                                    }
                                 }
                             }
-                            Text {
-                                text: group.text;
-                                font-size: Theme.font-xs;
-                                color: group.checked ? Theme.text : Theme.text-muted;
-                                wrap: word-wrap;
-                                height: self.preferred-height;
+                            if group.can-name && group.editing-name: HorizontalLayout {
+                                padding-left: 20px + Theme.space-2;
+                                TextField {
+                                    name: @tr("Name {}", group.name);
+                                    text: group.custom-name;
+                                    placeholder-text: @tr("Name this recipe (optional)");
+                                    enabled: !root.match-running;
+                                    font-size: Theme.font-xs;
+                                    edited(s) => { root.match-group-name-edited(i, s); }
+                                    accepted(_) => { root.match-group-name-toggle(i); }
+                                    key-pressed(e) => {
+                                        if (e.text == Key.Escape) {
+                                            root.match-group-name-toggle(i);
+                                            return accept;
+                                        }
+                                        reject
+                                    }
+                                }
+                            }
+                            if group.can-name && group.name-error != "": HorizontalLayout {
+                                padding-left: 20px + Theme.space-2;
+                                Text {
+                                    text: group.name-error;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.warn-yellow;
+                                    wrap: word-wrap;
+                                }
                             }
                         }
                         if root.match-groups.length == 0 && root.match-list-note != "": Text {

@@ -170,6 +170,10 @@ fn open(sheet: Sheet, height: f32) -> Opened {
                         name: (*g).into(),
                         text: format!("{g}: 40 frames").into(),
                         checked: true,
+                        can_name: false,
+                        custom_name: "".into(),
+                        name_error: "".into(),
+                        editing_name: false,
                     })
                     .collect::<Vec<_>>(),
             ));

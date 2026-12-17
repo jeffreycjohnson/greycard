@@ -252,7 +252,8 @@ struct Params {
     pro_out1: vec4<f32>,
     pro_out2: vec4<f32>,
     // In x 1 where the vignette acts on the picture as shown, after
-    // the look table, rather than in the exposure (`vignette::Place`).
+    // the look table, rather than in the exposure (`vignette::Place`);
+    // its center in y and z, as fractions of the frame.
     vignette_place: vec4<f32>,
     // The output's op (`Gamut`, `gamut_output`): the rail's on, knee,
     // limit, and the bound's soft share; the bound's on, onset, and
@@ -1439,7 +1440,7 @@ fn vignette_shown(c: vec3<f32>, stops: f32) -> vec3<f32> {
 // How much of the vignette acts at a fraction of the frame, as
 // `Vignette::at` in `vignette.rs`.
 fn vignette_at(uv: vec2<f32>, aspect: f32) -> f32 {
-    let pq = 2.0 * uv - 1.0;
+    let pq = 2.0 * (uv - p.vignette_place.yz);
     let r = clamp(p.vignette.w, -1.0, 1.0);
     let stretch = pow(select(1.0 / aspect, aspect, aspect >= 1.0), max(r, 0.0));
     var xy: vec2<f32>;

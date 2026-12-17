@@ -69,6 +69,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       color work, beside the camera profile (issue 131, 2026-11-11)
 - [ ] A look named by its file, not the .cube's TITLE (pixls,
       2026-11-18; issue 224)
+- [ ] Fit this camera's look offered from the Library view too, using
+      the default display curve when no photo is open (discussion 89,
+      2026-12-16)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -207,6 +210,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A Cancel for a model download under way, which today cannot be
       stopped once started (issue 378)
 - [ ] A toggle that keeps every shape's handles and the repairs' pins off the picture until turned back on; Esc hides the chosen Linear or Radial's for now (an email, 2026-12-13)
+- [ ] Esc with no tool in hand and the handles away steps out of the
+      mask to Global, as PhotoLab's Esc does (issue 686)
+- [ ] A key held to turn the brush to Erase, with a minus on the cursor,
+      back to Add on release (discussion 59, 2026-12-07)
 
 ### Develop tools and film
 
@@ -246,10 +253,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       of it and the edges' middles a tenth. Decide whether the corner
       should always get the full Amount; that changes existing edits
       (discussion 170)
-- [ ] A center for the vignette: two sliders or a drag on the picture
-      to move the shape off the frame's middle, as darktable has and
-      Lightroom has not; the center kept as fractions of the frame so
-      it sits on the crop
 - [ ] Sample points kept on the picture: a click pins a point, one or
       several, and its values follow every edit, in a unit the user
       picks (percent, 8-bit sRGB, lightness, Lab), with the sample
@@ -388,6 +391,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Retouching in greycard itself, frequency separation and skin
       retouching among it (issue 346); far out, Edit in covers it
       meanwhile
+- [ ] A Heal or Clone chosen by clicking it on the picture, perhaps with
+      a held key, so a long repair list need not be scrolled (discussion
+      385, 2026-12-16)
+- [ ] Light's Auto and the white balance's Auto run on every selected
+      frame, each from its own picture (issue 699)
 
 ### Library, sidecars, culling, and search
 
@@ -562,9 +570,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       previous frame, Ctrl+wheel to zoom (issue 635)
 - [ ] A right-click menu on a folder in the tree, with New folder
       making a subfolder on disk (issue 636; a PR was offered)
-- [ ] Local previews and thumbnails of a whole folder made ahead of
-      time, with an estimate first and a job with Stop, for culling a
-      NAS shoot offline (issue 639; a PR was offered)
 - [ ] Choosing single frames for an import by hand, from thumbnails
       on the Import sheet (§923; issue 645)
 - [ ] `--import` flags for the kinds and days an import takes (§923)
@@ -588,6 +593,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A folder opened from the disk outside any root showing a tile
       for a folder whose frames are only further down, which today
       has none (issue 440)
+- [ ] While culling a stack's frames, the frame's place in it shown (3
+      of 7), so the end of a burst is seen before the next one starts
+      (issue 684)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -984,6 +992,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A shorter top bar (discussion 602; PR 638 cuts it to 40 px)
 - [ ] A neutral grey accent, or a theme with one, so no blue sits at
       the edge of view while editing (discussion 385, 2026-12-07)
+- [ ] Themes of one's own: colors, font, size, and corner radius, saved
+      as a file and shared; the UI font chosen alone among them
+      (discussion 59, 2026-12-07 and 2026-12-16)
 
 ## Leftovers
 
@@ -1174,6 +1185,15 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       lit one, blur under about 1.5 photosites): its rule for a
       defect's bleed cannot tell the two apart. Measured on made
       lights, not yet on real frames (PR 609)
+- [ ] A linear DNG we write from a tagged DNG (`develop --dng`) opens
+      at its body's brightness, away from its source: the writer
+      should carry the maker's tag apart from our headroom, in a
+      private tag as merges do (§931)
+- [ ] A merge or stack of tagged DNGs loses its lift on Reset and on
+      a new version from the Original (§931)
+- [ ] The DNG neutral rests on the R6 Mark II's 0.36 alone: read an
+      Adobe DNG of an R5 Mark II for its tag; looks fitted on
+      DNG-shooting bodies were fitted at the old brightness (§931)
 
 ### Masks, fill, and models
 
@@ -1587,6 +1607,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       paces against. It does not say which op; the reporter's log
       named the demosaic once, which §922 does not pace. Time the
       demosaic's batches on a weak integrated card
+- [ ] A frame whose CA correction fell back to the CPU misses the
+      learned denoiser's cache: the key hashes the corrected mosaic
+      bit for bit, and the two paths differ in the last bit (issue
+      694)
 
 ### Platforms, packaging, and code health
 

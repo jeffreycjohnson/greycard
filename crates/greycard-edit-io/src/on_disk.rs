@@ -349,21 +349,34 @@ pub fn fresh_sidecar_lifted(f: &Path, fresh: Fresh, lift: Lift) -> Sidecar {
     s
 }
 
-/// The start fact of the frame at `f` ([`FrameStart`]): the lift its
-/// capture gives a new edit of it ([`greycard_edit::Edit::lift`],
-/// `baseline::lift`) read from a RAF's head, and whether a DNG carries
-/// its own render, read from its IFDs. What [`Lift::Read`] reads, and
-/// what a maker of a first state with no line to start from asks
-/// (Reset's fallback, a version from the Original). Nothing for a
-/// picture and any other raw, which are not opened.
+/// The start fact of the frame at `f` ([`FrameStart`]): the lift a new
+/// edit of it carries ([`greycard_edit::Edit::lift`],
+/// `baseline::start_lift`), its capture's read from a RAF's head and its
+/// file's from a DNG's own `BaselineExposure` (`baseline::file_lift`),
+/// and whether a DNG carries its own render, read from its IFDs. What
+/// [`Lift::Read`] reads, and what a maker of a first state with no line
+/// to start from asks (Reset's fallback, a version from the Original).
+/// Nothing for a picture and any other raw, which are not opened.
 pub fn frame_start(f: &Path) -> FrameStart {
     if greycard_core::picture::is_picture_path(f) {
         return FrameStart::default();
     }
+    let dng = greycard_core::decode::dng_start_path(f);
     FrameStart {
-        lift: greycard_edit::baseline::lift(greycard_core::decode::exposure_lift_path(f)),
-        own_render: greycard_core::decode::own_render_path(f),
+        lift: greycard_edit::baseline::start_lift(
+            greycard_core::decode::exposure_lift_path(f),
+            greycard_edit::baseline::file_lift(dng.makers_baseline, &dng.make, &dng.model),
+        ),
+        own_render: dng.own_render,
     }
+}
+
+/// The lift a probed raw's file gives a new edit of it
+/// (`baseline::file_lift`): its DNG's own `BaselineExposure` against its
+/// body's number; none for any other file and for none probed.
+pub fn file_lift_of(probe: Option<&greycard_core::decode::Probe>) -> Option<f32> {
+    let p = probe?;
+    greycard_edit::baseline::file_lift(p.makers_baseline, &p.make, &p.model)
 }
 
 /// [`load_sidecar_said`] for a reader that does not know where
@@ -676,7 +689,10 @@ pub fn starting_of(probe: Option<&greycard_core::decode::Probe>) -> (Edit, Optio
     let mut edit = Edit::default();
     edit.noise.learned_strength = greycard_edit::Noise::blend_for_iso(probe.and_then(|p| p.iso));
     let edit = FrameStart {
-        lift: probe.and_then(|p| p.exposure_lift),
+        lift: greycard_edit::baseline::start_lift(
+            probe.and_then(|p| p.exposure_lift),
+            file_lift_of(probe),
+        ),
         own_render: probe.is_some_and(|p| p.own_render),
     }
     .start(edit);
@@ -764,6 +780,48 @@ mod tests {
         lift_unrecorded(dng, &mut recorded, Lift::Known(own));
         assert_eq!(recorded.line.current().own_render, None);
         assert!(recorded.start.wants_own_render());
+    }
+
+    /// A DNG carrying its maker's `BaselineExposure` starts every new
+    /// edit with the lift that puts it at the neutral plus the tag
+    /// (`baseline::file_lift`), read alike from its head, its probe, and
+    /// its decode; a recorded line keeps what it was recorded with, as
+    /// an edit made before the rule keeps its brightness; and a DNG of
+    /// ours, or one with no tag, starts with none.
+    #[test]
+    fn a_dngs_own_baseline_lifts_its_start() {
+        use greycard_core::testing::own_render::{Linear, linear_dng};
+        use greycard_edit::baseline::{DEFAULT, NEUTRAL};
+        let dir = greycard_core::testing::Scratch::new("dng-baseline-start");
+        let write = |name: &str, baseline: Option<f32>| {
+            let f = dir.path().join(name);
+            let bytes = linear_dng(Linear {
+                level: 1500,
+                gain: None,
+                curve: false,
+                baseline,
+            });
+            std::fs::write(&f, bytes).unwrap();
+            f
+        };
+        let tagged = write("tagged.dng", Some(1.0));
+        let want = ((NEUTRAL + 1.0 - DEFAULT) * 100.0).round() / 100.0;
+        let start = frame_start(&tagged);
+        assert_eq!(start.lift, Some(want));
+        let probe = greycard_core::decode::probe_ends_path(&tagged).unwrap();
+        assert_eq!(probe.makers_baseline, Some(1.0));
+        assert_eq!(starting_of(Some(&probe)).0.lift, Some(want));
+        let frame = greycard_core::decode::decode_path(&tagged).unwrap();
+        assert_eq!(FrameStart::of_frame(&frame), start);
+        let s = fresh_sidecar_lifted(&tagged, Fresh::default(), Lift::Read);
+        assert_eq!(s.line.current().lift, Some(want));
+        let mut recorded = Sidecar::default();
+        let mut step = Edit::default();
+        step.light.exposure = 0.5;
+        assert!(recorded.record(step));
+        lift_unrecorded(&tagged, &mut recorded, Lift::Read);
+        assert_eq!(recorded.line.current().lift, None);
+        assert_eq!(frame_start(&write("plain.dng", None)).lift, None);
     }
 
     /// An import starts a phone's DNG with its own render on, as an

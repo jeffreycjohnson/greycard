@@ -22,9 +22,9 @@ and Diffusion, and a Lens blur by the picture's depth.
       issues 343 and 472). Not reproduced here. The switch is in
       (`GREYCARD_SHADER_VARIANTS=off`, or `at-once` to build them in
       the frame): the tester's word on it, then the default
-- [ ] Edit levels 23 and 24 are promised to PRs 619 and 627: before
+- [ ] Edit levels 23 and 24 are promised to PRs 619 and 690: before
       the cut each is merged or its level given up, since a release
-      that knows 25 reads a file at 23 or 24 as its own
+      that knows 27 reads a file at 23 or 24 as its own
 - [ ] The Effects tab's name and key, and its sections' look and
       words, judged in the app and signed off (§874, §875, §894)
 - [ ] The Library filter's words signed off (§893): about 45 strings,
@@ -976,9 +976,6 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 
 ### Color, tone, and camera matching
 
-- [ ] A name of the user's own for a camera recipe's group, such as
-      "Reggie's Portra", that its look carries and a refit keeps;
-      waits on the Fujifilm recipe groups of pull request 580
 - [ ] System and File display profiles differ with the same profile
       picked (issue 53): waits on the reporter's profile; a table-based
       monitor profile is the lead

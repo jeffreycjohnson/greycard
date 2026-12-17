@@ -112,6 +112,34 @@ impl FrameKept {
         }
     }
 
+    /// The frame as it is kept, for walks of its own that write nothing
+    /// of it: its pictures in memory shared, and nothing on the device.
+    pub(super) fn beside(&self) -> Self {
+        let mut kept = self.kept.clone();
+        kept.forget_device();
+        Self {
+            kept,
+            facts: self.facts.clone(),
+            edit: self.edit.clone(),
+            turn: self.turn,
+            stamp: self.stamp,
+            print: self.print,
+            from_shelf: false,
+            image: self.image.clone(),
+            meta: self.meta.clone(),
+            guide: self.guide.clone(),
+            planes: self.planes.clone(),
+            on_gpu: self.on_gpu,
+            mask_picture: self.mask_picture.as_ref().map(|k| KeptMaskPicture {
+                patched: k.patched.clone(),
+                picture: k.picture.clone(),
+            }),
+            developed_as: None,
+            left_out: Vec::new(),
+            filling: false,
+        }
+    }
+
     /// The picture the retouch made, or the base where there is none:
     /// what the Detail section and the sharpen run on.
     pub(super) fn patched_picture(&self) -> Arc<WorkingImage> {
@@ -250,6 +278,25 @@ pub(super) fn window_steps(
         _ => true,
     });
     let plan = crate::walk::plan(&steps, &purpose, lent);
+    (steps, plan)
+}
+
+/// A held slider's list for `edit`, its picture reduced by `factor`
+/// ([`Purpose::Held`]), and where each step runs with a device lent. It
+/// ends at the viewport's texture, and keeps nothing past the reduced
+/// picture: every move changes what follows it.
+pub(super) fn held_steps(
+    edit: &Edit,
+    facts: &Facts,
+    lenses: Option<&greycard_lens::Database>,
+    factor: u32,
+) -> (Steps, Vec<Place>) {
+    let purpose = Purpose::Held(factor);
+    let mut steps = stages(edit, &purpose, facts, lenses);
+    steps
+        .steps
+        .retain(|s| !matches!(s, Step::Keep(Keep::Developed | Keep::PreSharpen)));
+    let plan = crate::walk::plan(&steps, &purpose, true);
     (steps, plan)
 }
 

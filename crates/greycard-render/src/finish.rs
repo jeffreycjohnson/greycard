@@ -161,12 +161,19 @@ impl Baseline {
         Baseline::of_stops(greycard_edit::baseline::for_make_model(make, model))
     }
 
-    /// The baseline of a decoded raw
-    /// ([`greycard_edit::baseline::for_frame`]): its body's for now, and
-    /// where a DNG's own tag will join it; and a merge's headroom.
+    /// The baseline of a decoded raw: its body's
+    /// ([`greycard_edit::baseline::for_make_model`]), whatever its DNG
+    /// carries, and a merge's headroom. A DNG's own `BaselineExposure`
+    /// ([`greycard_edit::baseline::of_tag`]) reaches the picture
+    /// through the lift a new edit of the frame carries
+    /// ([`greycard_edit::baseline::file_lift`], [`Source::lifted`]),
+    /// so an edit made before it keeps the body's zero.
     pub fn of_frame(frame: &greycard_core::RawFrame) -> Baseline {
         Baseline {
-            body: hundredths(greycard_edit::baseline::for_frame(frame)),
+            body: hundredths(greycard_edit::baseline::for_make_model(
+                &frame.make,
+                &frame.model,
+            )),
             headroom: hundredths(greycard_edit::baseline::headroom(frame)),
             lift: 0,
             dng: greycard_edit::baseline::makers(frame).map(hundredths),
@@ -227,8 +234,8 @@ impl Source {
         Source::Scene(Baseline::of_body(make, model))
     }
 
-    /// A decoded raw's develop: [`Source::raw`] for now, through the
-    /// seam where a DNG's own baseline will join its body's.
+    /// A decoded raw's develop: [`Source::raw`] with a merge's headroom
+    /// and a DNG's own `BaselineExposure` beside it ([`Baseline::of_frame`]).
     pub fn of_frame(frame: &greycard_core::RawFrame) -> Source {
         Source::Scene(Baseline::of_frame(frame))
     }

@@ -198,3 +198,23 @@ fn what_a_read_back_costs() {
         );
     }
 }
+
+/// A download whose map callback another thread took and dropped
+/// (issue 694) still reads its picture to the bit, once the wait's
+/// bound has passed.
+#[test]
+fn a_download_whose_callback_never_came_reads_back() {
+    let Some(ctx) = context() else { return };
+    let image = picture(301, 97);
+    let up = ctx.upload(&image).unwrap();
+    ctx.hide_map_callbacks(1);
+    let started = std::time::Instant::now();
+    let back = ctx.download(&up).unwrap();
+    assert!(started.elapsed() >= greycard_gpu::MAP_WAIT);
+    let same = back
+        .data
+        .iter()
+        .zip(&image.data)
+        .all(|(a, b)| a.to_bits() == b.to_bits());
+    assert!(same, "the picture changed on its way");
+}

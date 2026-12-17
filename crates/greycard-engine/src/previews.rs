@@ -23,9 +23,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use greycard_core::raw::Orientation;
 use greycard_library::thumbs::{Tag, Thumb};
@@ -56,6 +56,23 @@ pub const QUALITY: u8 = 88;
 /// measured on the samples; the rest of a library larger than that
 /// culls from its files as before.
 pub const ROOM: f64 = 0.75;
+
+/// A preview's bytes to reckon with before the cache holds enough of
+/// them to say: the 472 KB a frame measured on the samples (see
+/// [`ROOM`]).
+pub const TYPICAL_BYTES: u64 = 472 * 1024;
+
+/// How many previews kept make their mean a better reckoning than
+/// [`TYPICAL_BYTES`].
+const MEAN_FROM: usize = 20;
+
+/// How long a folder asked for ahead is given to answer a listing,
+/// after a file in it failed or was slow, before the run takes it for
+/// gone: a share that went away fails each file in turn, or hangs.
+const ANSWER_WAIT: Duration = Duration::from_secs(3);
+
+/// How often a run waiting on the cache's count looks again.
+const COUNT_LOOK: Duration = Duration::from_millis(100);
 
 /// How many previews made from a picture the loupe decoded may be in
 /// hand at once on rayon's pool. Each holds the whole camera picture
@@ -215,8 +232,20 @@ impl Previews {
         if !self.under_a_root(path) {
             return None;
         }
-        let room = self
-            .cache
+        if !self.has_room() {
+            tracing::debug!(
+                "preview {}: the cache has no room for previews",
+                path.display()
+            );
+            return None;
+        }
+        Some(owed)
+    }
+
+    /// Whether the cache is on, counted, and under [`ROOM`] of the
+    /// previews' cap.
+    fn has_room(&self) -> bool {
+        self.cache
             .lock()
             .expect("thumbnail cache")
             .as_ref()
@@ -225,15 +254,403 @@ impl Previews {
                     && c.preview_cap() > 0
                     && c.known_split()
                         .is_some_and(|u| (u.previews.bytes as f64) < c.preview_cap() as f64 * ROOM)
-            });
-        if !room {
-            tracing::debug!(
-                "preview {}: the cache has no room for previews",
-                path.display()
-            );
-            return None;
+            })
+    }
+
+    /// Make `path`'s preview now, owed or not, and the grid's and the
+    /// strip's thumbnails beside it: for a folder asked for ahead
+    /// ([`Previews::make_folder`]), whose frames no thumbnail has looked
+    /// up. Offline the grid reads its thumbnails alone, at the sizes the
+    /// pool makes them at ([`crate::made::MADE`]), never the preview, so
+    /// a preview with none would cull offline in the loupe and leave the
+    /// grid blank. Reads the file's head for its key, and the file only
+    /// when no preview is kept under that key; a preview kept with its
+    /// thumbnails missing has them made from it. A preview it makes is
+    /// taken off the owed list first, so the pool does not make it a
+    /// second time.
+    pub fn make_now(&self, path: &Path) -> anyhow::Result<Ahead> {
+        if !self.under_a_root(path) {
+            return Ok(Ahead::NotUnderARoot);
         }
-        Some(owed)
+        let stat = file_stat(path).ok_or_else(|| anyhow::anyhow!("no stat"))?;
+        let hash = greycard_library::hash_file(path)?;
+        let owed = Owed {
+            hash,
+            tag: thumb_tag(path, stat),
+            stat,
+        };
+        let missing = self.thumbs_missing(&owed);
+        if self.kept_already(&owed) {
+            if missing.is_empty() {
+                return Ok(Ahead::Kept { thumbs: 0 });
+            }
+            let Some(preview) = self.get_at(&owed.hash, owed.tag.recipe, owed.tag.stamp) else {
+                return Ok(Ahead::Kept { thumbs: 0 });
+            };
+            let thumbs = self.keep_thumbs(path, &owed, &preview, &missing);
+            return Ok(Ahead::Kept { thumbs });
+        }
+        if !self.has_room() {
+            return Ok(Ahead::NoRoom);
+        }
+        self.owed.lock().expect("previews owed").remove(path);
+        let started = Instant::now();
+        let preview = from_file(path)?;
+        let thumbs = self.keep_thumbs(path, &owed, &preview, &missing);
+        Ok(match self.keep(path, &owed, preview, started) {
+            Some(made) => Ahead::Made { made, thumbs },
+            None => Ahead::Changed,
+        })
+    }
+
+    /// The thumbnail sizes the pool makes ([`crate::made::MADE`]) with
+    /// none kept under `owed`'s key; none with the thumbnails' cache
+    /// off.
+    fn thumbs_missing(&self, owed: &Owed) -> Vec<u32> {
+        let cache = self.cache.lock().expect("thumbnail cache");
+        let Some(c) = cache.as_ref().filter(|c| c.cap() > 0) else {
+            return Vec::new();
+        };
+        crate::made::MADE
+            .iter()
+            .copied()
+            .filter(|&size| !c.has(&owed.hash, size, owed.tag))
+            .collect()
+    }
+
+    /// Keep `preview` brought down to each of `sizes` under `owed`'s
+    /// key, as the pool would have kept the thumbnails it made from the
+    /// camera's picture; nothing when the file changed meanwhile. How
+    /// many were kept.
+    fn keep_thumbs(&self, path: &Path, owed: &Owed, preview: &Thumb, sizes: &[u32]) -> usize {
+        if sizes.is_empty() || file_stat(path) != Some(owed.stat) {
+            return 0;
+        }
+        let Some(picture) =
+            image::RgbImage::from_raw(preview.width, preview.height, preview.rgb.clone())
+        else {
+            return 0;
+        };
+        let mut kept = 0;
+        for &size in sizes {
+            // Encoded outside the cache's lock, as `keep` encodes the
+            // preview: the grid's lookups take the lock, and a run's
+            // encodes would hold them up.
+            let thumb = shrunk(&picture, size);
+            let entry = match greycard_library::thumbs::encode(
+                &thumb,
+                owed.tag,
+                greycard_library::thumbs::QUALITY,
+            ) {
+                Ok(entry) => entry,
+                Err(e) => {
+                    tracing::debug!("thumbnail {} at {size}: not encoded: {e}", path.display());
+                    continue;
+                }
+            };
+            let mut cache = self.cache.lock().expect("thumbnail cache");
+            let Some(c) = cache.as_mut() else {
+                break;
+            };
+            match c.put_bytes(&owed.hash, size, owed.tag, &entry) {
+                Ok(()) => kept += 1,
+                Err(e) => tracing::debug!("thumbnail {} at {size}: not kept: {e}", path.display()),
+            }
+        }
+        kept
+    }
+
+    /// What [`Previews::make_folder`] would do, without making
+    /// anything: the frames in `folder` (and below it when `below`),
+    /// how many have their preview kept already, the bytes the rest
+    /// would take, and how many of those the previews' room holds. Reads
+    /// each frame's head for its key, as a making would, and nothing
+    /// more; `stop` is read between files, and `progress` told after
+    /// each, so a sheet can count a share as it goes.
+    pub fn estimate_folder(
+        self: &Arc<Self>,
+        folder: &Path,
+        below: bool,
+        apart: bool,
+        stop: &AtomicBool,
+        mut progress: impl FnMut(&Estimate),
+    ) -> Estimate {
+        let listed = {
+            let dir = folder.to_path_buf();
+            watched(folder, stop, ANSWER_WAIT, move || {
+                frames_in(&dir, below, apart)
+            })
+        };
+        let files = match listed {
+            Watched::Done(Ok(files)) => files,
+            Watched::Stopped => {
+                return Estimate {
+                    stopped: true,
+                    ..Estimate::default()
+                };
+            }
+            Watched::Done(Err(_)) | Watched::Gone | Watched::Lost => {
+                let est = Estimate {
+                    gone: true,
+                    ..Estimate::default()
+                };
+                progress(&est);
+                return est;
+            }
+        };
+        let mut est = Estimate {
+            frames: files.len(),
+            ..Estimate::default()
+        };
+        self.reckon_room(&mut est);
+        progress(&est);
+        for file in &files {
+            if stop.load(Ordering::Acquire) {
+                est.stopped = true;
+                break;
+            }
+            if !self.under_a_root(file) {
+                est.outside += 1;
+            } else {
+                // The head read on a thread of its own, watched: a share
+                // gone away hangs it, and the count ends rather than wait.
+                let path = file.clone();
+                let key = match watched(folder, stop, ANSWER_WAIT, move || {
+                    file_stat(&path).and_then(|stat| {
+                        let hash = greycard_library::hash_file(&path).ok()?;
+                        Some(Owed {
+                            hash,
+                            tag: thumb_tag(&path, stat),
+                            stat,
+                        })
+                    })
+                }) {
+                    Watched::Done(key) => key,
+                    Watched::Stopped => {
+                        est.stopped = true;
+                        break;
+                    }
+                    Watched::Gone => {
+                        est.gone = true;
+                        break;
+                    }
+                    Watched::Lost => None,
+                };
+                match key {
+                    Some(owed) if self.kept_already(&owed) => {
+                        est.kept += 1;
+                        if !self.thumbs_missing(&owed).is_empty() {
+                            est.thumbs_owed += 1;
+                        }
+                    }
+                    Some(_) => est.to_make += 1,
+                    None if !answers(folder, ANSWER_WAIT) => {
+                        est.gone = true;
+                        break;
+                    }
+                    None => est.unread += 1,
+                }
+            }
+            est.counted += 1;
+            if est.cache_counting {
+                self.reckon_room(&mut est);
+            }
+            est.settle();
+            progress(&est);
+        }
+        est.settle();
+        est
+    }
+
+    /// The room left and a preview's size, into `est`, and whether the
+    /// cache is still being counted (the room not known yet).
+    fn reckon_room(&self, est: &mut Estimate) {
+        let (room_left, per_frame) = self.room_and_size();
+        est.room_left = room_left;
+        est.per_frame = per_frame;
+        est.cache_counting = self.cache_state() == CacheState::Counting;
+    }
+
+    /// Whether the cache is off, still being counted after a launch,
+    /// or counted.
+    fn cache_state(&self) -> CacheState {
+        let cache = self.cache.lock().expect("thumbnail cache");
+        match cache.as_ref() {
+            None => CacheState::Off,
+            Some(c) if c.cap() == 0 || c.preview_cap() == 0 => CacheState::Off,
+            Some(c) if c.known_split().is_none() => CacheState::Counting,
+            Some(_) => CacheState::Counted,
+        }
+    }
+
+    /// The bytes the previews may still take before [`ROOM`] (`None`
+    /// with the cache off or not counted yet), and a preview's size to
+    /// reckon with: the mean of those kept, once there are enough of
+    /// them to say, else [`TYPICAL_BYTES`].
+    fn room_and_size(&self) -> (Option<u64>, u64) {
+        let cache = self.cache.lock().expect("thumbnail cache");
+        let Some(c) = cache.as_ref() else {
+            return (None, TYPICAL_BYTES);
+        };
+        let Some(split) = c.known_split() else {
+            return (None, TYPICAL_BYTES);
+        };
+        let per_frame = if split.previews.entries >= MEAN_FROM {
+            (split.previews.bytes / split.previews.entries as u64).max(1)
+        } else {
+            TYPICAL_BYTES
+        };
+        if c.cap() == 0 || c.preview_cap() == 0 {
+            return (Some(0), per_frame);
+        }
+        let room = (c.preview_cap() as f64 * ROOM) as u64;
+        (Some(room.saturating_sub(split.previews.bytes)), per_frame)
+    }
+
+    /// Make the previews of every frame in `folder`, and in its
+    /// folders below when `below`, ahead of any look at them: a shoot
+    /// on a NAS made ready to cull before the drive is away or the
+    /// link is slow. One file at a time, so the share is read as a
+    /// copy would read it; `stop` is read between files, and the run
+    /// ends early when the cache has no more room. `progress` is told
+    /// after each file.
+    pub fn make_folder(
+        self: &Arc<Self>,
+        folder: &Path,
+        below: bool,
+        apart: bool,
+        stop: &AtomicBool,
+        mut progress: impl FnMut(&AheadCount),
+    ) -> AheadCount {
+        let mut count = AheadCount::default();
+        let listed = {
+            let dir = folder.to_path_buf();
+            watched(folder, stop, ANSWER_WAIT, move || {
+                frames_in(&dir, below, apart)
+            })
+        };
+        let files = match listed {
+            Watched::Done(Ok(files)) => files,
+            Watched::Stopped => {
+                count.stopped = true;
+                return self.made_folder(folder, count);
+            }
+            Watched::Done(Err(_)) | Watched::Gone | Watched::Lost => {
+                count.gone = true;
+                progress(&count);
+                return self.made_folder(folder, count);
+            }
+        };
+        count.total = files.len();
+        // Just after a launch the cache is still being counted, and
+        // without the count no room can be told: the run waits for it,
+        // rather than end at once as though the cache were full.
+        loop {
+            match self.cache_state() {
+                CacheState::Counted => break,
+                CacheState::Off => {
+                    count.off = true;
+                    progress(&count);
+                    return self.made_folder(folder, count);
+                }
+                CacheState::Counting => {
+                    if stop.load(Ordering::Acquire) {
+                        count.stopped = true;
+                        count.waiting = false;
+                        return self.made_folder(folder, count);
+                    }
+                    if !count.waiting {
+                        count.waiting = true;
+                        progress(&count);
+                    }
+                    std::thread::sleep(COUNT_LOOK);
+                }
+            }
+        }
+        count.waiting = false;
+        progress(&count);
+        for file in &files {
+            if stop.load(Ordering::Acquire) {
+                count.stopped = true;
+                break;
+            }
+            // The file's work on a thread of its own, watched: on a
+            // share gone away a read hangs in the system until it gives
+            // up, minutes on, and neither the stop nor the folder's
+            // answer would be heard meanwhile.
+            let (me, path) = (self.clone(), file.clone());
+            let (ahead, error) =
+                match watched(folder, stop, ANSWER_WAIT, move || me.make_now(&path)) {
+                    Watched::Done(Ok(ahead)) => (Some(ahead), None),
+                    Watched::Done(Err(e)) => (None, Some(e)),
+                    Watched::Stopped => {
+                        count.stopped = true;
+                        break;
+                    }
+                    Watched::Gone => {
+                        count.gone = true;
+                        break;
+                    }
+                    Watched::Lost => (None, Some(anyhow::anyhow!("its thread was lost"))),
+                };
+            match ahead {
+                Some(Ahead::Made { made, thumbs }) => {
+                    count.made += 1;
+                    count.bytes += made.bytes;
+                    count.thumbs += thumbs;
+                }
+                Some(Ahead::Kept { thumbs }) => {
+                    count.kept += 1;
+                    count.thumbs += thumbs;
+                }
+                Some(Ahead::NoRoom) => {
+                    count.full = true;
+                    break;
+                }
+                Some(Ahead::NotUnderARoot) | Some(Ahead::Changed) => count.skipped += 1,
+                None => {}
+            }
+            // A file that failed may be the share going: the folder
+            // asked, and one that no longer answers ends the run, rather
+            // than fail each file left in turn.
+            if error.is_some() && !answers(folder, ANSWER_WAIT) {
+                count.gone = true;
+                break;
+            }
+            if let Some(e) = &error {
+                tracing::debug!("preview {}: not made: {e:#}", file.display());
+                count.failed += 1;
+            }
+            count.done += 1;
+            progress(&count);
+        }
+        self.made_folder(folder, count)
+    }
+
+    /// A folder's run over: logged, and handed back.
+    fn made_folder(&self, folder: &Path, count: AheadCount) -> AheadCount {
+        tracing::info!(
+            "previews of {}: {} made ({} KB), {} kept already, {} skipped, {} failed of {}{}",
+            folder.display(),
+            count.made,
+            count.bytes / 1024,
+            count.kept,
+            count.skipped,
+            count.failed,
+            count.total,
+            if count.gone {
+                ", the folder no longer answers"
+            } else if count.off {
+                ", the cache is off"
+            } else if count.full {
+                ", the cache is full"
+            } else if count.stopped {
+                ", stopped"
+            } else {
+                ""
+            },
+        );
+        count
     }
 
     /// Make `path`'s preview from its file, if it is owed one: the
@@ -248,18 +665,7 @@ impl Previews {
             return Ok(None);
         }
         let started = Instant::now();
-        // The camera's picture, or the picture file itself; a raw with
-        // neither goes the thumbnail's way, through a quick develop.
-        let thumb = match crate::camera::camera_picture_at_least(path, SIZE) {
-            Ok((picture, orientation)) => sized(&picture, orientation),
-            // A picture's thumbnail is the same decode of the same
-            // file, so what refused it here would refuse it again.
-            Err(e) if greycard_core::picture::is_picture_path(path) => return Err(e),
-            Err(_) => {
-                let (width, height, rgb) = thumbnail(path, SIZE)?;
-                Thumb { width, height, rgb }
-            }
-        };
+        let thumb = from_file(path)?;
         Ok(self.keep(path, &owed, thumb, started))
     }
 
@@ -381,6 +787,269 @@ impl Previews {
     }
 }
 
+/// What [`Previews::make_now`] did with one file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ahead {
+    /// The preview made, and how many thumbnails beside it.
+    Made { made: Made, thumbs: usize },
+    /// A preview was kept under the file's key already; the thumbnails
+    /// it lacked made from it.
+    Kept { thumbs: usize },
+    /// The cache is off, not counted yet, or past [`ROOM`].
+    NoRoom,
+    /// The file is under no root: it gets no preview.
+    NotUnderARoot,
+    /// The file changed while it was made; nothing kept.
+    Changed,
+}
+
+/// Where a [`Previews::make_folder`] has got.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AheadCount {
+    /// The frames found in the folder.
+    pub total: usize,
+    /// The frames looked at so far.
+    pub done: usize,
+    pub made: usize,
+    /// Bytes the previews made take in the cache.
+    pub bytes: u64,
+    pub kept: usize,
+    /// Thumbnails made beside the previews, at the grid's and the
+    /// strip's sizes.
+    pub thumbs: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    /// Ended by `stop`.
+    pub stopped: bool,
+    /// Ended because the cache has no more room.
+    pub full: bool,
+    /// Ended because the folder no longer answers: a share gone away.
+    pub gone: bool,
+    /// Ended at once: the previews' cache is off.
+    pub off: bool,
+    /// Waiting for the cache's count, just after a launch.
+    pub waiting: bool,
+}
+
+/// Where the cache stands for a folder made ahead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CacheState {
+    Off,
+    Counting,
+    Counted,
+}
+
+/// What a [`watched`] piece of work came to.
+enum Watched<R> {
+    Done(R),
+    /// `stop` was set while it ran; it is left to end on its own.
+    Stopped,
+    /// It ran past the wait and the folder no longer answers: a share
+    /// gone away. It is left to end on its own, whenever the system
+    /// gives up on the share.
+    Gone,
+    /// No thread could be had for it, or it panicked.
+    Lost,
+}
+
+/// `work` on a thread of its own, waited on with `stop` heard every
+/// [`COUNT_LOOK`], and, each time it has run `wait` more, `folder`
+/// asked whether it still answers ([`answers`]). A thread left behind
+/// (stopped, or the folder gone) ends on its own, its answer dropped.
+fn watched<R: Send + 'static>(
+    folder: &Path,
+    stop: &AtomicBool,
+    wait: Duration,
+    work: impl FnOnce() -> R + Send + 'static,
+) -> Watched<R> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("previews ahead".into())
+        .spawn(move || {
+            let _ = tx.send(work());
+        });
+    if spawned.is_err() {
+        return Watched::Lost;
+    }
+    let mut since = Instant::now();
+    loop {
+        match rx.recv_timeout(COUNT_LOOK) {
+            Ok(r) => return Watched::Done(r),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Watched::Lost,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if stop.load(Ordering::Acquire) {
+            return Watched::Stopped;
+        }
+        if since.elapsed() >= wait {
+            if !answers(folder, wait) {
+                // Its answer may have come while the folder was asked.
+                return match rx.try_recv() {
+                    Ok(r) => Watched::Done(r),
+                    Err(_) => Watched::Gone,
+                };
+            }
+            since = Instant::now();
+        }
+    }
+}
+
+/// Whether `folder` can still be listed: asked on a thread of its own
+/// and given `wait`, since on a share gone away the listing itself may
+/// hang. A thread that cannot be had takes it for there.
+fn answers(folder: &Path, wait: Duration) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dir = folder.to_path_buf();
+    let asked = std::thread::Builder::new()
+        .name("previews answer".into())
+        .spawn(move || {
+            let _ = tx.send(std::fs::read_dir(&dir).is_ok());
+        });
+    if asked.is_err() {
+        return true;
+    }
+    rx.recv_timeout(wait).unwrap_or(false)
+}
+
+/// A preview read from `path`: the camera's picture, or the picture
+/// file itself; a raw with neither goes the thumbnail's way, through a
+/// quick develop.
+fn from_file(path: &Path) -> anyhow::Result<Thumb> {
+    match crate::camera::camera_picture_at_least(path, SIZE) {
+        Ok((picture, orientation)) => Ok(sized(&picture, orientation)),
+        // A picture's thumbnail is the same decode of the same file,
+        // so what refused it here would refuse it again.
+        Err(e) if greycard_core::picture::is_picture_path(path) => Err(e),
+        Err(_) => {
+            let (width, height, rgb) = thumbnail(path, SIZE)?;
+            Ok(Thumb { width, height, rgb })
+        }
+    }
+}
+
+/// What [`Previews::estimate_folder`] found.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Estimate {
+    /// The frames found in the folder.
+    pub frames: usize,
+    /// The frames looked at so far.
+    pub counted: usize,
+    /// With a preview kept under their key already.
+    pub kept: usize,
+    /// Owed a preview.
+    pub to_make: usize,
+    /// Of those `kept`, the ones owed a thumbnail all the same, made
+    /// from the preview kept: a preview made ahead by an earlier build
+    /// that made it alone.
+    pub thumbs_owed: usize,
+    /// Under no root: they get no preview.
+    pub outside: usize,
+    /// Their head could not be read.
+    pub unread: usize,
+    /// The bytes a preview is reckoned at.
+    pub per_frame: u64,
+    /// `to_make` previews at `per_frame`.
+    pub bytes: u64,
+    /// The bytes the previews may still take before [`ROOM`]; `None`
+    /// with the cache off or not counted yet.
+    pub room_left: Option<u64>,
+    /// How many of `to_make` the room holds.
+    pub fits: usize,
+    /// Ended by `stop`: the counts are of the files looked at.
+    pub stopped: bool,
+    /// The folder could not be listed, or stopped answering: a share
+    /// gone away. The counts are of the files looked at.
+    pub gone: bool,
+    /// The cache is still being counted after a launch: `room_left`
+    /// is not known yet, and `fits` holds all of `to_make`.
+    pub cache_counting: bool,
+}
+
+impl Estimate {
+    fn settle(&mut self) {
+        self.bytes = self.to_make as u64 * self.per_frame;
+        self.fits = match self.room_left {
+            Some(room) => self.to_make.min(
+                (room / self.per_frame.max(1))
+                    .try_into()
+                    .unwrap_or(usize::MAX),
+            ),
+            // Not known: not said to be none.
+            None => self.to_make,
+        };
+    }
+}
+
+/// The frames in `folder`, and below it when `below`, in name order:
+/// each folder listed as the window lists it
+/// (`greycard_library::files::list_files`), so a folder made ahead
+/// has the frames its grid shows: regular files only, no hidden ones,
+/// no HEIF in PQ or HLG, and a camera's JPEG beside its raw the raw's
+/// unless `apart` (the Settings' Separate frames). Folders below are
+/// not hidden ones and not links. An error when `folder` itself cannot
+/// be listed; a folder below that cannot is passed over.
+fn frames_in(folder: &Path, below: bool, apart: bool) -> std::io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    let mut first = true;
+    while let Some(dir) = folders.pop() {
+        if below {
+            match std::fs::read_dir(&dir) {
+                Ok(entries) => {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        let hidden = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_none_or(|n| n.starts_with('.'));
+                        if !hidden && entry.file_type().is_ok_and(|k| k.is_dir()) {
+                            folders.push(path);
+                        }
+                    }
+                }
+                Err(e) if first => return Err(e),
+                Err(e) => {
+                    tracing::debug!("previews: {} not listed: {e}", dir.display());
+                    continue;
+                }
+            }
+        }
+        match greycard_library::files::list_files(&dir, apart) {
+            Ok(frames) => out.extend(frames),
+            Err(e) if first => return Err(std::io::Error::other(e)),
+            Err(e) => tracing::debug!("previews: {} not listed: {e:#}", dir.display()),
+        }
+        first = false;
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// `picture` brought down to `size` on its long edge, area-averaged,
+/// or left as it is when no larger.
+fn shrunk(picture: &image::RgbImage, size: u32) -> Thumb {
+    let (w, h) = picture.dimensions();
+    let long = w.max(h);
+    if long <= size {
+        return Thumb {
+            width: w,
+            height: h,
+            rgb: picture.as_raw().clone(),
+        };
+    }
+    let scale = size as f64 / long as f64;
+    let (sw, sh) = (
+        ((w as f64 * scale).round() as u32).clamp(1, size),
+        ((h as f64 * scale).round() as u32).clamp(1, size),
+    );
+    let small = image::imageops::thumbnail(picture, sw, sh);
+    Thumb {
+        width: sw,
+        height: sh,
+        rgb: small.into_raw(),
+    }
+}
+
 /// A picture brought to [`SIZE`] on its long edge (area-averaged, so
 /// the long edge is the size and not the nearest whole factor under
 /// it: a 24 MP frame's 6000 would be 1500 by a whole factor), left as
@@ -438,11 +1107,11 @@ mod tests {
 
     /// Previews over a cache of the test's own, its count seeded as the
     /// editor's startup seeds it.
-    fn previews_at(dir: &Path, cap: u64) -> Previews {
+    fn previews_at(dir: &Path, cap: u64) -> Arc<Previews> {
         let mut thumbs = Thumbs::at(dir.join("thumbs"), cap).with_previews(SIZE, cap);
         thumbs.seed_split(greycard_library::thumbs::split_at(thumbs.root(), SIZE));
         let cache: ThumbCache = Arc::new(Mutex::new(Some(thumbs)));
-        Previews::new(cache)
+        Arc::new(Previews::new(cache))
     }
 
     /// The key is the thumbnails' own with a long edge of `SIZE`: the
@@ -748,7 +1417,7 @@ mod tests {
         let dir = scratch("at-once");
         let root = dir.join("root");
         std::fs::create_dir_all(&root).unwrap();
-        let previews = Arc::new(previews_at(&dir, greycard_library::thumbs::DEFAULT_CAP));
+        let previews = previews_at(&dir, greycard_library::thumbs::DEFAULT_CAP);
         previews.set_roots(vec![root.clone()]);
         let files: Vec<PathBuf> = (0..3).map(|i| root.join(format!("{i}.png"))).collect();
         for f in &files {
@@ -788,6 +1457,389 @@ mod tests {
         previews.note(&file, file_stat(&file).unwrap(), &hash);
         *previews.roots.lock().unwrap() = Vec::new();
         assert!(previews.take(&file).is_none());
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder asked for ahead: every frame in it and below it made
+    /// with no thumbnail looked up, a hidden file and a file under no
+    /// root left alone, and a second run finds them all kept.
+    #[test]
+    fn a_folder_asked_for_ahead_has_every_preview_made() {
+        let dir = scratch("folder");
+        let root = dir.join("root");
+        let shoot = root.join("2026").join("Skye");
+        std::fs::create_dir_all(shoot.join("day2")).unwrap();
+        png(&shoot.join("a.png"), 3000, 2000);
+        png(&shoot.join("b.png"), 2000, 3000);
+        png(&shoot.join("day2").join("c.png"), 1200, 800);
+        png(&shoot.join("._a.png"), 10, 10);
+        std::fs::write(shoot.join("notes.txt"), "not a frame").unwrap();
+        let previews = previews_at(&dir, greycard_library::thumbs::DEFAULT_CAP);
+        previews.set_roots(vec![root.clone()]);
+        let stop = AtomicBool::new(false);
+
+        let mut told = Vec::new();
+        let flat = previews.make_folder(&shoot, false, false, &stop, |c| told.push(c.done));
+        assert_eq!((flat.total, flat.made, flat.failed), (2, 2, 0));
+        assert_eq!(told, [0, 1, 2], "told after each file");
+
+        let deep = previews.make_folder(&shoot, true, false, &stop, |_| {});
+        assert_eq!((deep.total, deep.made, deep.kept), (3, 1, 2));
+
+        for file in ["a.png", "b.png", "day2/c.png"] {
+            let file = shoot.join(file);
+            let (hash, stamp) = Previews::key_of(&file).unwrap();
+            assert!(previews.get(&file, &hash, stamp).is_some(), "{file:?}");
+        }
+
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        png(&elsewhere.join("d.png"), 800, 600);
+        let outside = previews.make_folder(&elsewhere, false, false, &stop, |_| {});
+        assert_eq!((outside.made, outside.skipped), (0, 1), "under no root");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A stop is read between files, and a cache with no room ends the
+    /// run at once rather than failing file after file.
+    #[test]
+    fn a_folder_ahead_stops_when_told_and_when_the_cache_is_full() {
+        let dir = scratch("folder-stop");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        for n in 0..3 {
+            png(&root.join(format!("{n}.png")), 1600, 1200);
+        }
+        let previews = previews_at(&dir, greycard_library::thumbs::DEFAULT_CAP);
+        previews.set_roots(vec![root.clone()]);
+        let stop = AtomicBool::new(false);
+        let count = previews.make_folder(&root, false, false, &stop, |c| {
+            if c.done == 1 {
+                stop.store(true, Ordering::Release);
+            }
+        });
+        assert!(count.stopped);
+        assert_eq!((count.done, count.made), (1, 1));
+
+        // A cache whose previews fill their room: the run ends before
+        // the first file is read.
+        let cap = 1024 * 1024;
+        let mut thumbs = Thumbs::at(dir.join("full"), cap).with_previews(SIZE, cap);
+        thumbs.seed_split(greycard_library::thumbs::Split {
+            previews: greycard_library::thumbs::Usage {
+                bytes: cap,
+                entries: 1,
+            },
+            ..Default::default()
+        });
+        let full_cache = Arc::new(Previews::new(Arc::new(Mutex::new(Some(thumbs)))));
+        full_cache.set_roots(vec![root.clone()]);
+        let full = full_cache.make_folder(&root, false, false, &AtomicBool::new(false), |_| {});
+        assert!(full.full, "{full:?}");
+        assert_eq!((full.total, full.done, full.made), (3, 0, 0));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An estimate makes nothing: it counts the frames, finds those
+    /// kept already, reckons the rest at the typical size while the
+    /// cache holds too few to say, and says how many fit.
+    #[test]
+    fn an_estimate_counts_what_a_folder_would_take_and_makes_nothing() {
+        let dir = scratch("estimate");
+        let root = dir.join("root");
+        let shoot = root.join("Skye");
+        std::fs::create_dir_all(shoot.join("day2")).unwrap();
+        for name in ["a.png", "b.png", "day2/c.png"] {
+            png(&shoot.join(name), 1600, 1200);
+        }
+        let previews = previews_at(&dir, greycard_library::thumbs::DEFAULT_CAP);
+        previews.set_roots(vec![root.clone()]);
+        let stop = AtomicBool::new(false);
+
+        let mut told = Vec::new();
+        let first = previews.estimate_folder(&shoot, true, false, &stop, |e| told.push(e.counted));
+        assert_eq!(told, [0, 1, 2, 3], "told after each file");
+        assert_eq!((first.frames, first.kept, first.to_make), (3, 0, 3));
+        assert_eq!(first.per_frame, TYPICAL_BYTES, "too few kept to say");
+        assert_eq!(first.bytes, 3 * TYPICAL_BYTES);
+        assert_eq!(first.fits, 3);
+        let again = previews.estimate_folder(&shoot, true, false, &stop, |_| {});
+        assert_eq!(again.to_make, 3, "the estimate made nothing");
+
+        previews.make_folder(&shoot, false, false, &stop, |_| {});
+        let after = previews.estimate_folder(&shoot, true, false, &stop, |_| {});
+        assert_eq!((after.kept, after.to_make), (2, 1));
+        let flat = previews.estimate_folder(&shoot, false, false, &stop, |_| {});
+        assert_eq!((flat.frames, flat.kept, flat.to_make), (2, 2, 0));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The room left is the previews' [`ROOM`] less what they hold, and
+    /// a preview is reckoned at the mean of those kept once there are
+    /// enough of them; a frame under no root is owed nothing.
+    #[test]
+    fn an_estimate_says_how_many_fit_the_room_left() {
+        let dir = scratch("estimate-room");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        for n in 0..4 {
+            png(&root.join(format!("{n}.png")), 800, 600);
+        }
+        let cap = 1000 * 1024;
+        let mut thumbs = Thumbs::at(dir.join("thumbs"), cap).with_previews(SIZE, cap);
+        // 700 KB held in 20 previews: 35 KB a frame, 50 KB of room
+        // left under 75 % of the cap (750 KB).
+        thumbs.seed_split(greycard_library::thumbs::Split {
+            previews: greycard_library::thumbs::Usage {
+                bytes: 700 * 1024,
+                entries: 20,
+            },
+            ..Default::default()
+        });
+        let previews = Arc::new(Previews::new(Arc::new(Mutex::new(Some(thumbs)))));
+        previews.set_roots(vec![root.clone()]);
+        let est = previews.estimate_folder(&root, false, false, &AtomicBool::new(false), |_| {});
+        assert_eq!(est.per_frame, 35 * 1024);
+        assert_eq!(est.room_left, Some(50 * 1024));
+        assert_eq!((est.to_make, est.fits), (4, 1));
+
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        png(&elsewhere.join("d.png"), 800, 600);
+        let outside =
+            previews.estimate_folder(&elsewhere, false, false, &AtomicBool::new(false), |_| {});
+        assert_eq!((outside.outside, outside.to_make), (1, 0));
+
+        let unknown = Arc::new(Previews::new(Arc::new(Mutex::new(Some(
+            Thumbs::at(dir.join("uncounted"), cap).with_previews(SIZE, cap),
+        )))));
+        unknown.set_roots(vec![root.clone()]);
+        let blind = unknown.estimate_folder(&root, false, false, &AtomicBool::new(false), |_| {});
+        assert!(blind.cache_counting, "not counted yet");
+        assert_eq!(
+            (blind.room_left, blind.fits),
+            (None, blind.to_make),
+            "not said to be none"
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder made ahead has the grid's and the strip's thumbnails
+    /// beside each preview, under the key the offline grid reads them
+    /// by; a preview made without them (an earlier build's) has them
+    /// made from it on the next run, and the file is not read again.
+    #[test]
+    fn a_folder_ahead_makes_the_grids_thumbnails_too() {
+        let dir = scratch("folder-thumbs");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("a.png");
+        png(&file, 3000, 2000);
+        let previews = previews_at(&dir, greycard_library::thumbs::DEFAULT_CAP);
+        previews.set_roots(vec![root.clone()]);
+        let stop = AtomicBool::new(false);
+        let count = previews.make_folder(&root, false, false, &stop, |_| {});
+        assert_eq!((count.made, count.thumbs), (1, crate::made::MADE.len()));
+
+        let (hash, _) = Previews::key_of(&file).unwrap();
+        let tag = thumb_tag(&file, file_stat(&file).unwrap());
+        for size in crate::made::MADE {
+            let mut cache = previews.cache.lock().unwrap();
+            let thumb = cache.as_mut().unwrap().get(&hash, size, tag).expect("kept");
+            assert_eq!(thumb.width.max(thumb.height), size, "{size}");
+        }
+
+        // An earlier run's preview alone: its thumbnails made from it,
+        // the preview left as it was.
+        for size in crate::made::MADE {
+            let entry = previews
+                .cache
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .entry_path(&hash, size, tag);
+            std::fs::remove_file(entry).unwrap();
+        }
+        let preview = previews
+            .cache
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .entry_path(&hash, SIZE, tag);
+        let before = std::fs::read(&preview).unwrap();
+        assert_eq!(
+            previews.make_now(&file).unwrap(),
+            Ahead::Kept {
+                thumbs: crate::made::MADE.len()
+            }
+        );
+        assert_eq!(std::fs::read(&preview).unwrap(), before, "not made again");
+        assert_eq!(previews.make_now(&file).unwrap(), Ahead::Kept { thumbs: 0 });
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder made ahead has the frames its grid shows, listed as the
+    /// window lists them: a camera's JPEG beside its raw is the raw's
+    /// unless apart, a TIFF beside it is a frame of its own, and a named
+    /// pipe with a raw's name is no frame (its read would hang).
+    #[test]
+    fn a_folder_ahead_lists_the_frames_the_grid_shows() {
+        let dir = scratch("pairs");
+        for name in [
+            "P1.ORF", "P1.JPG", "p2.orf", "P2.jpg", "P3.JPG", "P4.ORF", "P4.TIF",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            let made = std::process::Command::new("mkfifo")
+                .arg(dir.join("P5.ORF"))
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(made, "a named pipe for the test");
+        }
+        let names = |apart| {
+            frames_in(&dir, false, apart)
+                .unwrap()
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let listed = |apart| {
+            greycard_library::files::list_files(&dir, apart)
+                .unwrap()
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), listed(false), "as the window lists them");
+        assert_eq!(names(true), listed(true));
+        assert!(!names(false).contains(&"P1.JPG".to_string()), "the raw's");
+        assert!(names(true).contains(&"P1.JPG".to_string()), "apart");
+        assert!(
+            names(false).contains(&"P4.TIF".to_string()),
+            "a frame of its own"
+        );
+        assert!(!names(false).contains(&"P5.ORF".to_string()), "no pipe");
+        assert!(frames_in(&dir.join("gone"), false, false).is_err());
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A share gone away mid-run: the first file that fails finds the
+    /// folder no longer answers, and the run ends there, said as such,
+    /// rather than fail each file left. A folder gone before is said so
+    /// by the estimate and the run alike.
+    #[test]
+    fn a_folder_ahead_ends_when_the_folder_goes() {
+        let dir = scratch("folder-gone");
+        let root = dir.join("root");
+        let shoot = root.join("Skye");
+        std::fs::create_dir_all(&shoot).unwrap();
+        for n in 0..4 {
+            png(&shoot.join(format!("{n}.png")), 1600, 1200);
+        }
+        let previews = previews_at(&dir, greycard_library::thumbs::DEFAULT_CAP);
+        previews.set_roots(vec![root.clone()]);
+        let count = previews.make_folder(&shoot, false, false, &AtomicBool::new(false), |c| {
+            if c.done == 1 {
+                crate::testing::remove_dir_retry(&shoot);
+            }
+        });
+        assert!(count.gone, "{count:?}");
+        assert_eq!((count.done, count.made, count.failed), (1, 1, 0));
+
+        let est = previews.estimate_folder(&shoot, false, false, &AtomicBool::new(false), |_| {});
+        assert!(est.gone && est.frames == 0, "{est:?}");
+        let run = previews.make_folder(&shoot, false, false, &AtomicBool::new(false), |_| {});
+        assert!(run.gone && run.total == 0, "{run:?}");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Work that hangs, as a read on a share gone away hangs: watched,
+    /// the folder is asked once it has run the wait, and a folder that
+    /// no longer answers ends the wait with the work left behind; a
+    /// folder there lets slow work finish; a stop is heard at once.
+    #[test]
+    fn work_that_hangs_on_a_folder_gone_is_left_behind() {
+        let dir = scratch("watched");
+        let here = dir.join("here");
+        std::fs::create_dir_all(&here).unwrap();
+        let wait = Duration::from_millis(200);
+        let never = AtomicBool::new(false);
+        let hang = || std::thread::sleep(Duration::from_secs(30));
+
+        let started = Instant::now();
+        let gone = watched(&dir.join("gone"), &never, wait, hang);
+        assert!(matches!(gone, Watched::Gone));
+        assert!(started.elapsed() < Duration::from_secs(5), "not waited out");
+
+        let slow = watched(&here, &never, wait, || {
+            std::thread::sleep(Duration::from_millis(700));
+            7
+        });
+        assert!(matches!(slow, Watched::Done(7)), "slow but there");
+
+        let stop = AtomicBool::new(true);
+        let started = Instant::now();
+        let stopped = watched(&here, &stop, Duration::from_secs(60), hang);
+        assert!(matches!(stopped, Watched::Stopped));
+        assert!(started.elapsed() < Duration::from_secs(1), "heard at once");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Just after a launch the cache is not counted yet: the estimate
+    /// says so and does not say nothing fits, and the run waits for the
+    /// count (its Stop heard meanwhile) rather than end as full. Once
+    /// counted, it runs. A cache that is off ends it at once, said so.
+    #[test]
+    fn a_folder_ahead_waits_for_the_cache_to_be_counted() {
+        let dir = scratch("folder-count");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        png(&root.join("a.png"), 1600, 1200);
+        let cap = greycard_library::thumbs::DEFAULT_CAP;
+        let thumbs = Thumbs::at(dir.join("thumbs"), cap).with_previews(SIZE, cap);
+        let cache: ThumbCache = Arc::new(Mutex::new(Some(thumbs)));
+        let previews = Arc::new(Previews::new(cache.clone()));
+        previews.set_roots(vec![root.clone()]);
+
+        let est = previews.estimate_folder(&root, false, false, &AtomicBool::new(false), |_| {});
+        assert!(est.cache_counting, "{est:?}");
+        assert_eq!((est.room_left, est.to_make, est.fits), (None, 1, 1));
+
+        let stop = AtomicBool::new(false);
+        let mut waited = false;
+        let stopped = previews.make_folder(&root, false, false, &stop, |c| {
+            if c.waiting {
+                waited = true;
+                stop.store(true, Ordering::Release);
+            }
+        });
+        assert!(waited, "said it waits");
+        assert!(stopped.stopped && !stopped.full, "{stopped:?}");
+        assert_eq!(stopped.made, 0);
+
+        // Counted on another thread, as a launch counts it.
+        let counting = cache.clone();
+        let counted = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let mut c = counting.lock().unwrap();
+            let c = c.as_mut().unwrap();
+            let split = greycard_library::thumbs::split_at(c.root(), SIZE);
+            c.seed_split(split);
+        });
+        let run = previews.make_folder(&root, false, false, &AtomicBool::new(false), |_| {});
+        counted.join().unwrap();
+        assert_eq!((run.made, run.full), (1, false), "{run:?}");
+
+        let off = Arc::new(Previews::new(Arc::new(Mutex::new(Some(
+            Thumbs::at(dir.join("off"), 0).with_previews(SIZE, 0),
+        )))));
+        off.set_roots(vec![root.clone()]);
+        let none = off.make_folder(&root, false, false, &AtomicBool::new(false), |_| {});
+        assert!(none.off && !none.full, "{none:?}");
         crate::testing::remove_dir_retry(&dir);
     }
 }

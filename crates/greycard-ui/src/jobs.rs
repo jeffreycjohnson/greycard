@@ -58,6 +58,8 @@ pub(crate) enum Kind {
     Models,
     /// The film data's download (`panel::film_data`).
     Film,
+    /// Local previews made ahead (`panel::local_previews`).
+    Previews,
 }
 
 /// What a job is of: an export's set, which its row's Stop reaches
@@ -123,6 +125,7 @@ impl Job {
             Of::Work(Kind::Archive) => tr!("Archiving"),
             Of::Work(Kind::Models) => tr!("Downloading model"),
             Of::Work(Kind::Film) => tr!("Downloading film data"),
+            Of::Work(Kind::Previews) => tr!("Making local previews"),
         }
     }
 

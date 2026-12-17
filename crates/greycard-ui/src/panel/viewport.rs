@@ -83,6 +83,12 @@ pub(crate) fn picture_up(develop: &mut owners::Develop, landed: &crate::panel::d
             }
             true
         }
+        // A held slider's, drawn over the frame of the develop it is
+        // reduced from, so nothing of the view moves.
+        Developed::Reduced { texture, full } => {
+            renderer.set_source_sized(texture.clone(), *full);
+            true
+        }
     };
     // A card with no room for the picture even reduced took the one
     // before down too and shows none: no guide or planes to go with it,
@@ -1229,7 +1235,7 @@ pub(crate) fn dropper_on_tab(kind: &str, tab: &str, masked: bool) -> bool {
     match kind {
         "White" | "Curve" | "Mixer" => tab == "Develop" || (tab == "Masks" && masked),
         "Defringe" => tab == "Develop",
-        "Focus" => tab == "Effects",
+        "Focus" | "Vignette" => tab == "Effects",
         "Range" => tab == "Masks" && masked,
         _ => false,
     }
@@ -1281,6 +1287,7 @@ pub(crate) fn waiting_said(kind: &str) -> String {
         "Range" => tr!("color range"),
         "Defringe" => tr!("defringe"),
         "Focus" => tr!("Lens blur"),
+        "Vignette" => tr!("Vignette"),
         _ => tr!("color mixer"),
     };
     tr!("{what}: wait for the develop", what = what)
@@ -1296,6 +1303,7 @@ pub(crate) fn picking_hint(kind: &str) -> String {
             tr!("defringe is off while picking; zoom to 1:1 and click a fringe; Esc to finish")
         }
         "Focus" => tr!("Pick focus"),
+        "Vignette" => tr!("Pick center"),
         _ => {
             tr!(
                 "click a color for its band, drag up or down for saturation, sideways for hue; Esc to finish"
@@ -2553,6 +2561,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 drop(st);
                 app.invoke_stop_placing();
                 app.invoke_develop_changed();
+                return;
+            }
+            // Pick center takes the place, not the picture there: the
+            // vignette centered on it, the tool put down. A press off
+            // the picture leaves it in hand.
+            if picking == "Vignette" {
+                let Some(((u, v), _)) = view_to_frame(&st, &app, x, y) else {
+                    return;
+                };
+                tracing::info!("vignette center at ({u:.3}, {v:.3}) of the frame");
+                app.set_vignette_center_x(u);
+                app.set_vignette_center_y(v);
+                drop(st);
+                app.invoke_stop_placing();
+                app.invoke_view_changed();
                 return;
             }
             // The color pick's square is the size chosen beside it;

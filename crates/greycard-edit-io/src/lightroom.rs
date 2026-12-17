@@ -232,6 +232,25 @@ pub fn body_offset(camera: Option<&str>) -> f32 {
         })
 }
 
+/// [`body_offset`] for a frame whose file gives a new edit of it
+/// `file_lift` stops (`baseline::file_lift`: a DNG's own
+/// `BaselineExposure` against its body's number). A measured body's
+/// offset was taken on its native raws, whose start carries no file
+/// lift, and Lightroom opens an Adobe DNG of that body as it opens the
+/// raw, so the lift comes off and the DNG lands where the raw does. A
+/// body not measured takes nothing either way: Lightroom opens a DNG
+/// at its tag, which is where the file lift opens it here.
+pub fn frame_offset(camera: Option<&str>, file_lift: Option<f32>) -> f32 {
+    let key = greycard_edit::baseline::key;
+    let measured = camera.is_some_and(|c| BODY_OFFSETS.iter().any(|(n, _)| key(n) == key(c)));
+    body_offset(camera)
+        - if measured {
+            file_lift.unwrap_or(0.0)
+        } else {
+            0.0
+        }
+}
+
 /// Read a Lightroom preset or a picture's XMP sidecar. `fallback` is
 /// the name when the file gives none, usually its stem.
 pub fn read(xml: &str, fallback: &str) -> Result<Imported> {
@@ -1955,6 +1974,31 @@ mod tests {
             greycard_edit::baseline::for_body(Some(gfx)) + at_zero.preset.edit.light.exposure;
         assert!((stops - (0.8 - 0.90)).abs() < 1e-6, "{stops}");
         assert_eq!(at_zero.preset.edit.light.baseline, None);
+    }
+
+    /// A DNG of a measured body (an Adobe DNG of a GFX, its tag the
+    /// body's panoramas' -0.01) lands where an import of the body's raw
+    /// does: the file lift its start carries comes off the slider, so
+    /// the stops over the scene are the raw's. A body not measured (a
+    /// phone, a Leica) lands at Lightroom's zero for the file, which is
+    /// the neutral plus its tag: its offset is nothing, lift or none.
+    #[test]
+    fn an_imported_dng_lands_where_its_raw_or_its_tag_does() {
+        use greycard_edit::baseline::{NEUTRAL, file_lift, for_make_model};
+        let (make, model) = ("FUJIFILM", "GFX100S II");
+        let gfx = "Fujifilm GFX 100S II";
+        let lift = file_lift(Some(-0.01), make, model);
+        assert!(lift.is_some_and(|l| l < 0.0), "{lift:?}");
+        let raw = for_make_model(make, model) + frame_offset(Some(gfx), None);
+        let dng = for_make_model(make, model) + lift.unwrap() + frame_offset(Some(gfx), lift);
+        assert!((dng - raw).abs() < 1e-6, "{dng} against {raw}");
+        assert_eq!(frame_offset(Some(gfx), None), body_offset(Some(gfx)));
+        for camera in [Some("Google Pixel 9"), None] {
+            let lift = file_lift(Some(0.9), "Google", "Pixel 9");
+            assert_eq!(frame_offset(camera, lift), 0.0, "{camera:?}");
+            let opens = for_make_model("Google", "Pixel 9") + lift.unwrap();
+            assert!((opens - (NEUTRAL + 0.9)).abs() < 0.006, "{opens}");
+        }
     }
 
     /// A body in the table moves the Exposure slider by its offset,

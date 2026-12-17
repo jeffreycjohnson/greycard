@@ -128,11 +128,13 @@ pub struct Edit {
     /// Spots and strokes healed or cloned, on the developed picture
     /// before its look.
     pub retouch: retouch::Retouch,
-    /// The stops the frame's capture put its meant brightness over its
+    /// The stops the frame's file put its meant brightness over its
     /// samples ([`crate::baseline::lift`]: a Fujifilm DR200 or DR400
-    /// frame's one or two), added to the zero the Exposure rests at, so
-    /// the frame opens at the brightness its camera meant, the display
-    /// white following so the range the camera kept is the Highlights'.
+    /// frame's one or two, and a DNG's own `BaselineExposure` against
+    /// its body's number, [`crate::baseline::file_lift`], which can be
+    /// under zero), added to the zero the Exposure rests at, so the
+    /// frame opens at the brightness its file meant, the display white
+    /// following so the range the camera kept is the Highlights'.
     /// A fact of the frame, not of the look: in no section or part, so
     /// no preset, paste, sync, or style carries it from frame to frame,
     /// and no default check counts it ([`Edit::develops_as`]). Given

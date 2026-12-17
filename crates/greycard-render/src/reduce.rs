@@ -42,6 +42,42 @@ pub fn reduce(image: &WorkingImage, factor: usize) -> WorkingImage {
     }
 }
 
+/// `image` box-averaged by `factor` each way as the viewport takes a
+/// reduced picture (`greycard-viewport`'s `reduce::plane`, the
+/// reference its factor is read by): the sides rounded up, and a block
+/// the picture's far edge cuts filled out with the edge pixel, so every
+/// pixel stands for a whole block and a place in the picture over
+/// `factor` is the place in this one. [`reduce`] leaves the pixels past
+/// the last whole block out, and would shift and stretch the picture
+/// by them.
+pub fn reduce_to_cover(image: &WorkingImage, factor: usize) -> WorkingImage {
+    let factor = factor.max(1);
+    let (w, h) = (image.width.div_ceil(factor), image.height.div_ceil(factor));
+    let mut data = vec![0.0f32; w * h * 3];
+    let n = (factor * factor) as f32;
+    data.par_chunks_mut((w * 3).max(1))
+        .enumerate()
+        .for_each(|(y, out)| {
+            for sy in (y * factor..(y + 1) * factor).map(|sy| sy.min(image.height - 1)) {
+                let row = &image.data[sy * image.width * 3..][..image.width * 3];
+                let (pixels, _) = row.as_chunks::<3>();
+                for (x, px) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                    for sx in (x * factor..(x + 1) * factor).map(|sx| sx.min(image.width - 1)) {
+                        for (s, v) in px.iter_mut().zip(&pixels[sx]) {
+                            *s += v;
+                        }
+                    }
+                }
+            }
+            out.iter_mut().for_each(|s| *s /= n);
+        });
+    WorkingImage {
+        width: w,
+        height: h,
+        data,
+    }
+}
+
 /// Rows of a viewport texture as the GPU gives them back (RGBA half
 /// floats, eight bytes a texel), `width` texels each and a whole number
 /// of `factor`s of them, box-averaged by `factor` into `out`, its alpha
@@ -83,6 +119,21 @@ pub fn reduce_halves(rows: &[u8], width: usize, factor: usize, out: &mut Vec<f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A side the factor does not divide is rounded up, its last pixel
+    /// the mean of a whole block filled out with the edge's.
+    #[test]
+    fn a_reduce_to_cover_rounds_the_sides_up() {
+        let image = WorkingImage {
+            width: 3,
+            height: 1,
+            data: [1.0, 3.0, 8.0].iter().flat_map(|v| [*v; 3]).collect(),
+        };
+        let r = reduce_to_cover(&image, 2);
+        assert_eq!((r.width, r.height), (2, 1));
+        assert_eq!(r.data, [2.0, 2.0, 2.0, 8.0, 8.0, 8.0]);
+        assert_eq!(reduce_to_cover(&image, 1).data, image.data);
+    }
 
     #[test]
     fn the_reduction_averages_whole_blocks_and_the_halves_agree() {

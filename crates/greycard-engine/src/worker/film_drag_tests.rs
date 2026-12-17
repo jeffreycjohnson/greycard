@@ -92,7 +92,7 @@ fn picture(gpu: &Option<greycard_gpu::Context>, outcome: &Outcome) -> Vec<u8> {
             .iter()
             .flat_map(|p| p.to_bits().to_le_bytes())
             .collect(),
-        Developed::Texture(texture) => gpu
+        Developed::Texture(texture) | Developed::Reduced { texture, .. } => gpu
             .as_ref()
             .expect("a device")
             .read_viewport_rows(texture, 0, texture.height())

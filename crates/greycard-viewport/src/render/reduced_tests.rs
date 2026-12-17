@@ -994,3 +994,31 @@ fn peaking_on_a_reduced_picture_takes_the_texels_spread() {
         "the tile: the device against the CPU at the texels' spread"
     );
 }
+
+/// The engine's reduce of a held slider's picture
+/// (`greycard_render::reduce::reduce_to_cover`) is the viewport's own of
+/// a picture past the device ([`reduce::plane`]), to the rounding of the
+/// sums, at sides the factor divides and at ones it does not: so its
+/// texture is read at the factor it was made by, each texel where its
+/// block is.
+#[test]
+fn the_engine_s_held_reduce_is_the_viewport_s() {
+    for (w, h) in [(60usize, 40usize), (61, 43), (47, 64)] {
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: (0..w * h * 3)
+                .map(|i| (i * 37 % 101) as f32 / 101.0)
+                .collect(),
+        };
+        for k in [2usize, 3, 5] {
+            let got = greycard_render::reduce::reduce_to_cover(&image, k);
+            let want = reduce::plane::<f32, 3>(&image.data, w, h, k, |v| v, |v| v);
+            let size = reduce::reduced_size(w as u32, h as u32, k as u32);
+            assert_eq!((got.width as u32, got.height as u32), size);
+            for (a, b) in got.data.iter().zip(&want) {
+                assert!((a - b).abs() < 1e-6, "{w}x{h} by {k}: {a}, {b}");
+            }
+        }
+    }
+}

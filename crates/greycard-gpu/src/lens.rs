@@ -274,17 +274,15 @@ impl Context {
         let mut pending = submit(0);
         for i in 0..bands {
             self.wait()?;
-            pending
-                .recv()
-                .map_err(|_| Error::ReadBack("the map callback never came".into()))?
-                .map_err(|e| Error::ReadBack(e.to_string()))?;
-            // The band after this one into the other buffer, drawn
-            // while this one is unpacked.
-            let next = (i + 1 < bands).then(|| submit(i + 1));
             let y0 = (i * band) as usize;
             let rows = band.min(h - i * band) as usize;
             let buffer = &staging[i as usize % 2];
             let slice = buffer.slice(..u64::from(row) * rows as u64);
+            self.landed(&pending, slice)?
+                .map_err(|e| Error::ReadBack(e.to_string()))?;
+            // The band after this one into the other buffer, drawn
+            // while this one is unpacked.
+            let next = (i + 1 < bands).then(|| submit(i + 1));
             let data = slice
                 .get_mapped_range()
                 .map_err(|e| Error::ReadBack(e.to_string()))?;
