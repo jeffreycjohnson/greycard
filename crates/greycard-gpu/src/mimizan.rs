@@ -14,6 +14,14 @@
 //! search runs while the device takes the slow means and the windows'
 //! spectra, which do not depend on it.
 //!
+//! A set's factor and the carriers' coefficients are real, so the
+//! factors take half the room. That they can be is from darktable's
+//! port of Mimizan, by piratenpanda
+//! (<https://github.com/darktable-org/darktable/pull/23454>,
+//! GPL-3.0-or-later), which turns each bin by a phase for it; here the
+//! windows start on the tile's symmetry lines and no turn is needed.
+//! The code is our own.
+//!
 //! What differs from the reference is rounding. Its bank is in single
 //! as this one is, its weights and second step in double; here they are
 //! in single too, and where a difference of near numbers would lose it,
@@ -743,6 +751,8 @@ struct Run<'a> {
     base: Params,
     uniforms: Uniforms,
     flying: VecDeque<wgpu::SubmissionIndex>,
+    /// Asked between the run's parts whether to stop for newer work.
+    give_way: &'a dyn Fn() -> bool,
 }
 
 impl Run<'_> {
@@ -751,8 +761,6 @@ impl Run<'_> {
             binding: 0,
             resource: self.uniforms.binding(),
         }];
-    /// Asked between the run's parts whether to stop for newer work.
-    give_way: &'a dyn Fn() -> bool,
         all.extend(
             entries
                 .iter()
@@ -792,14 +800,6 @@ impl Run<'_> {
         self.ctx.wait()
     }
 
-    /// A pass over the frame, a band of rows a submission, sized by the
-    /// kernel's [`Speed`]. `reads` is what a pixel reads.
-    fn frame(
-        &mut self,
-        kernel: &Kernel,
-        bind: &wgpu::BindGroup,
-        params: Params,
-        reads: u64,
     /// [`Error::GaveWay`] where `give_way` says so: what was submitted
     /// is waited for first, so what the run made is the driver's again
     /// once the caller drops it, and the next run finds the room.
@@ -811,6 +811,14 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// A pass over the frame, a band of rows a submission, sized by the
+    /// kernel's [`Speed`]. `reads` is what a pixel reads.
+    fn frame(
+        &mut self,
+        kernel: &Kernel,
+        bind: &wgpu::BindGroup,
+        params: Params,
+        reads: u64,
     ) -> Result<()> {
         let [w, h] = self.base.size;
         let per_row = f64::from(w) * reads as f64;
@@ -1034,14 +1042,6 @@ impl Context {
         pattern: &CfaPattern,
         gains: Option<[f32; 3]>,
     ) -> Result<Vec<f32>> {
-        let taken = Taken::new(samples, width, height, pattern, gains)
-            .map_err(|e| Error::Unsupported(e.to_string()))?;
-        let mut out = match taken.frame() {
-            // All edges: the reference's.
-            None => taken.edges(),
-            Some(frame) => {
-                self.fits(width, height)?;
-    ) -> Result<Vec<f32>> {
         self.demosaic_mimizan_until(samples, width, height, pattern, gains, &|| false)
     }
 
@@ -1058,6 +1058,14 @@ impl Context {
         pattern: &CfaPattern,
         gains: Option<[f32; 3]>,
         give_way: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>> {
+        let taken = Taken::new(samples, width, height, pattern, gains)
+            .map_err(|e| Error::Unsupported(e.to_string()))?;
+        let mut out = match taken.frame() {
+            // All edges: the reference's.
+            None => taken.edges(),
+            Some(frame) => {
+                self.fits(width, height)?;
                 self.memory.mimizan_room(width, height)?;
                 self.scoped("demosaicing with Mimizan", || {
                     self.mimizan_unscoped(&taken, frame, width, give_way)
@@ -1073,6 +1081,7 @@ impl Context {
         taken: &Taken,
         (fx, fy, fw, fh): (usize, usize, usize, usize),
         width: usize,
+        give_way: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>> {
         let p = self.mimizan_pipelines()?;
         let size = [fw as u32, fh as u32];
@@ -1081,7 +1090,6 @@ impl Context {
         let greens = (0..36).filter(|i| taken.color(i % 6, i / 6) == 1).count();
         let mut run = Run {
             ctx: self,
-        give_way: &dyn Fn() -> bool,
             base: Params {
                 size,
                 window: [tw as u32, th as u32],
@@ -1090,6 +1098,7 @@ impl Context {
             },
             uniforms: Uniforms::new(&self.device, "mimizan params", slots(each.len(), size[1])),
             flying: VecDeque::new(),
+            give_way,
         };
 
         let curved = plane(
@@ -1098,7 +1107,6 @@ impl Context {
             size,
             wgpu::TextureFormat::R32Float,
             wgpu::TextureUsages::COPY_DST,
-            give_way,
         );
         self.write_region(
             &curved,
@@ -1127,6 +1135,7 @@ impl Context {
         // The bank's planes are let go of: waited for, so the device has
         // their room before the second step makes its own.
         run.drain()?;
+        run.ask()?;
 
         let picture = |label: &str| {
             picture_texture(
@@ -1135,13 +1144,13 @@ impl Context {
                 size.into(),
                 wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
-        run.ask()?;
                     | wgpu::TextureUsages::COPY_SRC,
             )
         };
         let (blurred, light) = (picture("mimizan blurred"), picture("mimizan light"));
         let views = [&blurred, &light].map(picture_view);
         self.mimizan_second_step(p, &mut run, &mosaic, &chroma, &views)?;
+        run.ask()?;
         // The edges, while the device works.
         let mut out = taken.edges();
         let lifted = lifts && self.mimizan_lift(p, &mut run, taken, &mosaic, &views)?;
@@ -1150,7 +1159,6 @@ impl Context {
             Region::rows(size[0], 0, size[1], 3, 4),
             &mut out[fy * width * 3..(fy + fh) * width * 3],
             width * 3,
-        run.ask()?;
             |row, planes| {
                 let [r, g, b] = [0, 1, 2].map(|l| -> &[f32] { bytemuck::cast_slice(planes[l]) });
                 let (row, _) = row[fx * 3..].as_chunks_mut::<3>();
@@ -1295,6 +1303,7 @@ impl Context {
             .search()
             .filter(|bank| bank.len() == PRIORS)
             .ok_or_else(|| Error::Unsupported("another bank than Mimizan's".into()))?;
+        run.ask()?;
         let sets = bank.sets();
         // The colors' noise is one for the bank, and so is the way its
         // sets fall into blocks.
@@ -1303,7 +1312,6 @@ impl Context {
         let factor_bytes = (sets * packed * size_of::<f32>()) as u64;
         let limits = device.limits();
         let most = limits
-        run.ask()?;
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
         if factor_bytes > most {
@@ -1393,6 +1401,8 @@ impl Context {
         });
         make(0, &mut now);
         for k in 0..bank.len() {
+            // Outside the scope, so no factors are being made.
+            run.ask()?;
             rayon::in_place_scope(|scope| -> Result<()> {
                 if k + 1 < bank.len() {
                     scope.spawn(|_| make(k + 1, &mut next));
@@ -1401,8 +1411,6 @@ impl Context {
                     .write_buffer(&factors, 0, bytemuck::cast_slice(&now.factors));
                 self.queue
                     .write_buffer(&powers, 0, bytemuck::cast_slice(&now.powers));
-            // Outside the scope, so no factors are being made.
-            run.ask()?;
                 let logdet = now.logdet as f32;
                 let [a, b, c] = bank.layout(k).own;
                 let slot = run.uniforms.push(

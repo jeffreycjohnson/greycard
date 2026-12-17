@@ -3,7 +3,10 @@
 // rows and the blocks are written out, so the unknowns are registers
 // and not an array, and the two windows of a pair are solved with one
 // read of the factor. The method is Mimizan's by Dragan Bojovic, as
-// mimizan.wgsl says.
+// mimizan.wgsl says. The factor and the carriers' coefficients are
+// real: that they can be is from darktable's port of Mimizan, by
+// piratenpanda (<https://github.com/darktable-org/darktable/pull/23454>,
+// GPL-3.0-or-later), as mimizan.rs says. The code is our own.
 
 struct Params {
     window: vec2<u32>,
