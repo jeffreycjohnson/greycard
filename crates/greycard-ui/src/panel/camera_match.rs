@@ -25,7 +25,7 @@ use crate::tr;
 use greycard_engine::camera_match::{self as fit, Group, Plan, Progress, Survey};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::panel::assets::show_looks;
+use crate::panel::assets::show_looks_again;
 use crate::{App, MatchGroup, STATE, Shared, State};
 
 /// How often the fit's held-out count is passed on to the window: it
@@ -899,7 +899,7 @@ fn heard(st: &mut State, app: &App, generation: u64, message: Message) {
             // picture that asked for it now takes it.
             st.develop.looks = greycard_edit_io::looks::list();
             st.develop.look_for = None;
-            show_looks(st, &st.develop.edit.look_lut, app);
+            show_looks_again(st, app);
             // The frames not open that use a table it wrote show it
             // too, once the pool has made their pictures again.
             crate::edited::looks_moved(st);

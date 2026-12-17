@@ -1948,6 +1948,7 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
         chosen_name,
     ));
     app.set_look_strength(chosen.strength);
+    app.set_look_enabled(chosen.enabled);
     // The chosen look's table for the picture's curve, or its first.
     let shown =
         greycard_edit::look::table_for(&st.develop.looks, chosen_name, curve).or_else(|| {
@@ -1971,6 +1972,21 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
     app.set_look_note(note.into());
     app.set_look_warning(greycard_edit::look::warning(&st.develop.looks, chosen_name).into());
     app.set_look_fitted(fitted_note(st, shown).into());
+}
+
+/// [`show_looks`] for the look the panel has already: its list, its
+/// table or the picture's curve changed, not the choice. The switch and
+/// the strength are the panel's, which the state's edit has only once
+/// the panel has rested (`edit::schedule_save`), so one just moved is
+/// not put back; the name is the edit's, which a pick and a rename
+/// write at once.
+pub(crate) fn show_looks_again(st: &State, app: &App) {
+    let look = greycard_edit::look::LookLut {
+        enabled: app.get_look_enabled(),
+        lut: st.develop.edit.look_lut.lut.clone(),
+        strength: app.get_look_strength(),
+    };
+    show_looks(st, &look, app);
 }
 
 /// A row's depth in the look list as the panel draws it.
@@ -2348,7 +2364,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let mut st = state.borrow_mut();
             st.develop.looks = greycard_edit_io::looks::list();
             st.develop.look_for = None;
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
             // A table put there or replaced by hand is the edits' that
             // name it.
             crate::edited::looks_moved(&mut st);
@@ -2391,7 +2407,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             st.develop.look_groups_open.insert(key, folded);
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
         });
     }
     // The display curve changed: which tables are off for the picture
@@ -2403,7 +2419,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let st = state.borrow();
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
         });
     }
     // The refit the section offers for a table fitted under another

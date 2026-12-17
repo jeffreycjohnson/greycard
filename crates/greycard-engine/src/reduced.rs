@@ -537,8 +537,7 @@ pub fn look_ready(edit: &Edit) -> Result<(), Why> {
 /// profile's curve sets aside too (`look::over_profile_curve`). Only a
 /// look not in the directory is missing then.
 pub(crate) fn look_missing(edit: &Edit, stores: &greycard_edit_io::Stores) -> bool {
-    if !matches!(edit.look_lut.lut, greycard_edit::look::LutChoice::Named(_))
-        || edit.look_lut.strength <= 0.0
+    if edit.look_lut.is_off()
         || edit
             .look_lut
             .look_under(stores, edit.display_curve)
@@ -1509,6 +1508,7 @@ mod tests {
         let mut edit = Edit::default();
         edit.camera.choose(ProfileChoice::Named("Curved".into()));
         edit.look_lut = LookLut {
+            enabled: true,
             lut: LutChoice::Named("Fitted".into()),
             strength: 1.0,
         };
@@ -1517,6 +1517,8 @@ mod tests {
         assert!(!look_missing(&edit, &stores), "set aside");
         edit.look_lut.lut = LutChoice::Named("Gone".into());
         assert!(look_missing(&edit, &stores), "not in the directory");
+        edit.look_lut.enabled = false;
+        assert!(!look_missing(&edit, &stores), "switched off");
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -2064,6 +2066,7 @@ mod tests {
         // A look not in the directory, on both: each fails once.
         let mut lost = bright.clone();
         lost.look_lut = greycard_edit::LookLut {
+            enabled: true,
             lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
             strength: 1.0,
         };
@@ -2195,6 +2198,7 @@ mod tests {
         // A look not there: missing, not failed for now.
         let mut lost = bright.clone();
         lost.look_lut = greycard_edit::LookLut {
+            enabled: true,
             lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
             strength: 1.0,
         };

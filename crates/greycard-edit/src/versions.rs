@@ -984,6 +984,7 @@ mod tests {
     #[test]
     fn a_turn_a_rename_and_the_frames_shape_reach_every_version() {
         let named = |n: &str| LookLut {
+            enabled: true,
             lut: LutChoice::Named(n.into()),
             strength: 0.6,
         };

@@ -319,6 +319,83 @@ fn resets_through_the_window(
     assert!(live(app, name), "{title}: lit again");
 }
 
+/// LOOK's switch takes the look off the picture and keeps the table and
+/// its strength, its rows deaf meanwhile; its header's reset puts
+/// back no look at full strength, switched on.
+#[test]
+fn the_look_switches_off_and_resets_through_its_header() {
+    use greycard_edit::look::{LookLut, LutChoice, NONE};
+    let mut edit = Edit {
+        look_lut: LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Slide".into()),
+            strength: 0.6,
+        },
+        ..Edit::default()
+    };
+    edit.light.exposure = 0.5;
+    let (app, state) = open_with(edit.clone());
+    assert!(app.get_look_enabled());
+    app.set_look_enabled(false);
+    app.invoke_view_changed();
+    save(&app, &state);
+    let mut off = edit;
+    off.look_lut.enabled = false;
+    assert_eq!(current(&state), off, "the look and its strength kept");
+    assert_eq!(panel(&app, &state), off);
+
+    let row = crate::testing::keyed(&app, "LookSection::look-row", NONE).expect("None's row");
+    row.invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    assert_eq!(
+        app.get_look_name(),
+        "Slide",
+        "a row picks nothing while off"
+    );
+
+    let mut expect = off;
+    expect.look_lut = LookLut::default();
+    resets_through_the_window(&app, &state, "LookSection", "look", &expect);
+    assert!(!app.get_look_enabled(), "the undo brought the switch back");
+}
+
+/// LOOK's list put up again before the panel has rested leaves a switch
+/// and a strength just moved as they were set: the section unfolded
+/// right after its header's switch, or the picture's curve changed.
+#[test]
+fn a_look_switched_off_stays_off_as_its_list_is_put_up_again() {
+    use greycard_edit::look::{LookLut, LutChoice};
+    let edit = Edit {
+        look_lut: LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Slide".into()),
+            strength: 0.6,
+        },
+        ..Edit::default()
+    };
+    let (app, state) = open_with(edit.clone());
+    let mut off = edit;
+    off.look_lut.enabled = false;
+    off.look_lut.strength = 0.25;
+    for what in ["unfolded", "the curve"] {
+        app.set_look_enabled(false);
+        app.set_look_strength(0.25);
+        app.invoke_view_changed();
+        assert!(
+            state.borrow().develop.edit.look_lut.enabled,
+            "{what}: the panel has not rested"
+        );
+        if what == "unfolded" {
+            app.invoke_looks_wanted();
+        } else {
+            app.invoke_look_curve_changed();
+        }
+        assert_eq!(panel(&app, &state), off, "{what}");
+    }
+    save(&app, &state);
+    assert_eq!(current(&state), off, "and is what is saved");
+}
+
 #[test]
 fn light_resets_through_its_header() {
     let mut edit = Edit::default();

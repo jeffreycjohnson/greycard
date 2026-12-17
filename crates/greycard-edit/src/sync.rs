@@ -5835,6 +5835,7 @@ mod tests {
         let raw = dir.join("IMG_0001.CR3");
         let named = |look: &str, stops: f32| Edit {
             look_lut: LookLut {
+                enabled: true,
                 lut: LutChoice::Named(look.into()),
                 strength: 1.0,
             },
@@ -5908,6 +5909,7 @@ mod tests {
         let raw = dir.join("IMG_0001.CR3");
         let named = |look: &str, stops: f32| Edit {
             look_lut: LookLut {
+                enabled: true,
                 lut: LutChoice::Named(look.into()),
                 strength: 1.0,
             },

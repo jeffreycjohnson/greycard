@@ -121,8 +121,10 @@ fn rested(st: &mut State, app: &App) {
         return;
     };
     // The chosen look's own row is the kept look; culling's panel is not
-    // the frame's, and a pick still reading its sidecar has none yet.
+    // the frame's, and a pick still reading its sidecar has none yet. The
+    // section switched off shows no look, so previews none.
     if name == app.get_look_name().as_str()
+        || !app.get_look_enabled()
         || st.current.is_none()
         || st.culling.cull.is_some()
         || st.views.pick_pending.is_some()
@@ -150,6 +152,7 @@ fn rested(st: &mut State, app: &App) {
 fn ask(st: &mut State, app: &App, name: String) {
     let panel = crate::panel::edit::read_edit(app, &st.develop.edit, st.develop.target);
     let want = LookLut {
+        enabled: true,
         lut: LutChoice::from_name(&name),
         strength: panel.look_lut.strength,
     };
@@ -315,7 +318,7 @@ pub(crate) fn panel_moved(st: &State, app: &App) {
 
 /// Whether the preview still fits what the viewport draws: the frame it
 /// was asked on, with nothing held or peeked over it, at its Strength
-/// and display curve, its section open and on show.
+/// and display curve, its section switched on, open, and on show.
 fn fits(preview: &Preview, st: &State, app: &App, edit: &Edit) -> bool {
     preview.frame == st.current
         && st.develop.held.is_none()
@@ -323,6 +326,7 @@ fn fits(preview: &Preview, st: &State, app: &App, edit: &Edit) -> bool {
         && !st.develop.original.on
         && st.culling.cull.is_none()
         && st.views.pick_pending.is_none()
+        && edit.look_lut.enabled
         && edit.look_lut.strength == preview.strength
         && edit.display_curve == preview.curve
         && app.get_panel_tab() == "Develop"
@@ -443,6 +447,7 @@ mod tests {
             assert_eq!(st.current, Some(0));
             st.develop.looks = crate::panel::look_remove::list_in(Some(store.clone()));
             st.develop.edit.look_lut = LookLut {
+                enabled: true,
                 lut: LutChoice::Named("Mono".into()),
                 strength: 0.6,
             };
@@ -494,6 +499,26 @@ mod tests {
 
     const MONO: Option<(usize, f32)> = Some((3, 0.6));
     const NEON: Option<(usize, f32)> = Some((2, 0.6));
+
+    /// With the section switched off a rest on a row shows nothing, and
+    /// switching it off ends a preview that stands.
+    #[test]
+    fn a_section_switched_off_previews_nothing() {
+        let s = setup("off");
+        point_at(&s.app, row(&s.app, "Neon"));
+        rest();
+        arrive(&s.state, &s.app);
+        assert_eq!(drawn_now(&s), NEON);
+        s.app.set_look_enabled(false);
+        s.state.borrow_mut().develop.edit.look_lut.enabled = false;
+        s.state.borrow_mut().develop.look = None;
+        assert_eq!(drawn_now(&s), None);
+        hovered(&mut s.state.borrow_mut(), "Neon", true);
+        rest();
+        arrive(&s.state, &s.app);
+        assert_eq!(drawn_now(&s), None);
+        teardown(s);
+    }
 
     /// Resting on Neon's row shows Neon at the Strength set, once the
     /// rest is over and the table has landed; leaving the list brings

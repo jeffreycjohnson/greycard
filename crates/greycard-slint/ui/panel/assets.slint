@@ -190,6 +190,7 @@ export component CameraSection inherits Section {
 
 export component LookSection inherits Section {
     in-out property <bool> collapsed-look;
+    in-out property <bool> look-enabled;
     in-out property <string> look-name;
     in-out property <float> look-strength;
     /// The list: None, then the looks grouped by the body they were
@@ -224,6 +225,11 @@ export component LookSection inherits Section {
     title: @tr("LOOK");
     icon: @image-url("../icons/film.svg");
     collapsed <=> root.collapsed-look;
+    // Off, the list and the strength keep the look and dim, and the
+    // picture is as if there were none.
+    switchable: true;
+    on <=> root.look-enabled;
+    switched => { root.view-changed(); }
     // The list: no look first, then the tables
     // the look directory holds, grouped by the
     // body they were fitted for when any was.
@@ -242,7 +248,11 @@ export component LookSection inherits Section {
                 background: on ? Theme.raised : (look-row.has-hover ? Theme.hover : transparent);
                 animate background { duration: Theme.quick; }
                 look-row := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
+                    // Off, a group still folds: that is the list's, not
+                    // the picture's.
+                    enabled: row.heading || root.look-enabled;
+                    accessible-enabled: self.enabled;
+                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
                     accessible-role: button;
                     // Its key, for automation: the look's name as the
                     // edit stores it, or the heading's group key.
@@ -257,6 +267,7 @@ export component LookSection inherits Section {
                         : @tr("Look {}", row.label);
                     accessible-action-default => { self.choose(); }
                     function choose() {
+                        if (!self.enabled) { return; }
                         if (row.heading) {
                             root.look-group-toggled(row.name);
                         } else {
@@ -349,7 +360,7 @@ export component LookSection inherits Section {
     strength-slider := EditSlider {
         // Look section: the slider
         label: @tr("Strength");
-        enabled: root.look-name != "none";
+        enabled: root.look-enabled && root.look-name != "none";
         minimum: 0;
         maximum: 1;
         default: 1;
@@ -360,19 +371,21 @@ export component LookSection inherits Section {
         text: round(root.look-strength * 100) + "%";
         changed(v) => { root.view-changed(); }
     }
-    if root.look-warning != "": Text {
+    // What is wrong with the chosen table, and its refit: nothing to
+    // say while the switch has the look off.
+    if root.look-enabled && root.look-warning != "": Text {
         text: root.look-warning;
         color: Theme.warn-yellow;
         font-size: Theme.font-xs;
         wrap: word-wrap;
     }
-    if root.look-mismatch != "": Text {
+    if root.look-enabled && root.look-mismatch != "": Text {
         text: root.look-mismatch;
         color: Theme.warn-yellow;
         font-size: Theme.font-xs;
         wrap: word-wrap;
     }
-    if root.look-refit != "": HorizontalLayout {
+    if root.look-enabled && root.look-refit != "": HorizontalLayout {
         alignment: end;
         // The camera match's sheet, over this look's
         // group, under the picture's display curve.
@@ -430,14 +443,15 @@ export component LookSection inherits Section {
             text: @tr("Fit this camera's look...");
             clicked => { root.match-asked(); }
         }
-        // Back to no look at a full strength,
-        // which is what the section opens at.
+        // Back to no look at a full strength, switched
+        // on, which is what the section opens at.
         PanelButton {
             text: @tr("Reset");
             icon: @image-url("../icons/undo.svg");
             clicked => {
                 root.look-name = "none";
                 root.look-strength = 1.0;
+                root.look-enabled = true;
                 root.look-picked();
             }
         }

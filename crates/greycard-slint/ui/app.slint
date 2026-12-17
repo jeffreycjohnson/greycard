@@ -2791,6 +2791,7 @@ export component App inherits Window {
     // the names and the labels of what the look directory holds, how
     // much of the table to lay on, a word on the directory, and a
     // warning when the chosen table is not there or will not read.
+    in-out property <bool> look-enabled: true;
     in-out property <string> look-name: "none";
     in-out property <float> look-strength: 1.0;
     in property <[LookRow]> look-rows;
@@ -5525,6 +5526,7 @@ export component App inherits Window {
                                     collapsed-look <=> root.collapsed-look;
                                     // A film's print takes the look's place.
                                     superseded: root.film-acting;
+                                    look-enabled <=> root.look-enabled;
                                     look-name <=> root.look-name;
                                     look-strength <=> root.look-strength;
                                     look-rows: root.look-rows;

@@ -110,9 +110,7 @@ fn path_in(dir: &Path, name: &str) -> PathBuf {
 /// it, from the look directory `dir`: [`LookLut::look_under`] with the
 /// look directory there.
 pub fn look_under_in(dir: &Path, look: &LookLut, curve: DisplayCurve) -> Option<lut::Look> {
-    let LutChoice::Named(name) = &look.lut else {
-        return None;
-    };
+    let name = look.acting()?;
     under_in(dir, name, look.strength, curve)
 }
 
@@ -456,6 +454,7 @@ mod tests {
         );
         let under = |curve| {
             let look = LookLut {
+                enabled: true,
                 lut: LutChoice::Named("Film/Kodak/Portra".into()),
                 strength: 1.0,
             };
@@ -464,10 +463,18 @@ mod tests {
         assert_eq!(under(DisplayCurve::Channels), Some([1.0, 0.0, 0.0]));
         assert_eq!(under(DisplayCurve::Agx), Some([0.0, 1.0, 0.0]));
         let look = LookLut {
+            enabled: true,
             lut: LutChoice::Named("Film/Kodak/Portra".into()),
             strength: 1.0,
         };
         assert!(is_there_in(&dir, &look));
+        // Switched off, there and not applied.
+        let off = LookLut {
+            enabled: false,
+            ..look
+        };
+        assert!(is_there_in(&dir, &off));
+        assert!(look_under_in(&dir, &off, DisplayCurve::Channels).is_none());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -676,6 +683,7 @@ mod tests {
         );
         let under = |name: &str, curve| {
             let look = LookLut {
+                enabled: true,
                 lut: LutChoice::Named(name.into()),
                 strength: 1.0,
             };
@@ -691,6 +699,7 @@ mod tests {
         // Whether a look is there at all agrees with the listing: a
         // variant counts only when it declares its curve.
         let named = |name: &str| LookLut {
+            enabled: true,
             lut: LutChoice::Named(name.into()),
             strength: 1.0,
         };

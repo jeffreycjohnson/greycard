@@ -258,6 +258,7 @@ fn load(dirs: &[PathBuf], store: Option<&Path>) -> Result<(Vec<Frame>, usize)> {
                     .or_insert_with(|| {
                         let store = store?;
                         let look = LookLut {
+                            enabled: true,
                             lut: LutChoice::Named(name.clone()),
                             strength: 1.0,
                         };

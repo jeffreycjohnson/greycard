@@ -907,6 +907,7 @@ mod tests {
             let mut bright = Edit::for_picture();
             bright.light.exposure = 1.0;
             bright.look_lut = greycard_edit::LookLut {
+                enabled: true,
                 lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
                 strength: 1.0,
             };

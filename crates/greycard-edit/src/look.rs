@@ -87,14 +87,25 @@ impl<'de> Deserialize<'de> for LutChoice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LookLut {
+    /// The section's switch: off, the picture is as if no look were
+    /// named, and the table and its strength stay for when it goes on
+    /// again. Written only when off, so every edit made before the
+    /// switch writes, and keys, as it did.
+    #[serde(skip_serializing_if = "is_on")]
+    pub enabled: bool,
     pub lut: LutChoice,
     /// 0 for none of the table, 1 for the whole of it.
     pub strength: f32,
 }
 
+fn is_on(enabled: &bool) -> bool {
+    *enabled
+}
+
 impl Default for LookLut {
     fn default() -> Self {
         LookLut {
+            enabled: true,
             lut: LutChoice::None,
             // A look chosen is a look wanted; the slider is there to
             // take it back, not to have to be found first.
@@ -106,7 +117,17 @@ impl Default for LookLut {
 impl LookLut {
     /// Whether this would change any pixel.
     pub fn is_off(&self) -> bool {
-        self.lut.is_none() || self.strength <= 0.0
+        self.acting().is_none() || self.strength <= 0.0
+    }
+
+    /// The table the picture reads, by name: the one chosen while the
+    /// section is switched on, at any strength; `None` with no look or
+    /// with the section off.
+    pub fn acting(&self) -> Option<&str> {
+        match &self.lut {
+            LutChoice::Named(name) if self.enabled => Some(name),
+            _ => None,
+        }
     }
 
     /// Whether this names the look `name`, exactly: `Neon` is not
@@ -138,11 +159,10 @@ impl LookLut {
     /// `None`, which is no look. A named table at a strength of zero
     /// still comes back, carrying that strength: `None` means "there
     /// is no table here", which is what tells a consumer it may let go
-    /// of one. Whether the look does anything is [`lut::Look::is_off`].
+    /// of one. The section switched off is no look too. Whether the
+    /// look does anything is [`lut::Look::is_off`].
     pub fn look_under(&self, loader: &dyn Loader, curve: DisplayCurve) -> Option<lut::Look> {
-        let LutChoice::Named(name) = &self.lut else {
-            return None;
-        };
+        let name = self.acting()?;
         loader.look(name, self.strength, curve)
     }
 }
@@ -1912,6 +1932,7 @@ mod tests {
     fn the_section_round_trips_in_a_sidecar_under_the_key_look() {
         let edit = crate::Edit {
             look_lut: LookLut {
+                enabled: true,
                 lut: LutChoice::Named("Slide Warm".into()),
                 strength: 0.6,
             },
@@ -1924,6 +1945,35 @@ mod tests {
         assert_eq!(back.look_lut, edit.look_lut);
     }
 
+    /// The switch: off, the look does nothing and keeps its table and
+    /// strength, through a sidecar too; on, it is not written, so an
+    /// edit from before it writes the bytes it always wrote.
+    #[test]
+    fn switched_off_a_look_does_nothing_and_keeps_its_values() {
+        let mut look = LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Slide".into()),
+            strength: 0.6,
+        };
+        assert_eq!(look.acting(), Some("Slide"));
+        assert!(!look.is_off());
+        let json = serde_json::to_string(&look).unwrap();
+        assert!(!json.contains("enabled"), "{json}");
+        assert_eq!(serde_json::from_str::<LookLut>(&json).unwrap(), look);
+        look.enabled = false;
+        assert_eq!(look.acting(), None);
+        assert!(look.is_off());
+        assert!(
+            look.look_under(&crate::testing::Unasked, DisplayCurve::Channels)
+                .is_none(),
+            "no table is asked for"
+        );
+        let json = serde_json::to_string(&look).unwrap();
+        assert!(json.contains("\"enabled\":false"), "{json}");
+        assert_eq!(serde_json::from_str::<LookLut>(&json).unwrap(), look);
+        assert!(look.rename("Slide", "Print"), "a rename reaches it off");
+    }
+
     /// A film preset is a look and a strength, so a preset carries the
     /// section, and carries it without being asked.
     #[test]
@@ -1932,6 +1982,7 @@ mod tests {
         assert!(Section::Look.by_default());
         let from = crate::Edit {
             look_lut: LookLut {
+                enabled: true,
                 lut: LutChoice::Named("Slide Warm".into()),
                 strength: 0.4,
             },

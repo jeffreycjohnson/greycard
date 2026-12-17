@@ -7818,13 +7818,14 @@ msgstr "{place}でこれを使っている画像はありません。"
 #: crates/greycard-ui/src/panel/look_remove.rs
 msgid ""
 "{n} picture {place} uses it; it will show the look as missing and render "
-"without it."
+"without it, unless its Look section is switched off."
 msgid_plural ""
 "{n} pictures {place} use it; they will show the look as missing and render "
-"without it."
+"without it, unless their Look section is switched off."
 msgstr[0] ""
 "{place}の{n}枚の画像がこれを使っています。それらではルックが見つからないと表"
-"示され、ルックなしでレンダリングされます。"
+"示され、ルックなしでレンダリングされます（「ルック」セクションがオフの画像を"
+"除く）。"
 
 #: crates/greycard-ui/src/panel/look_remove.rs
 #: crates/greycard-ui/src/panel/look_rename.rs

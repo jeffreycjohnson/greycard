@@ -260,10 +260,14 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
         });
     }
     if b.look_lut != a.look_lut {
-        // The table when it changed, otherwise the strength, which is
-        // the only other thing in the section.
+        // The table when it changed, then the section's switch,
+        // otherwise the strength, the only other thing in the section.
         out.push(if b.look_lut.lut == a.look_lut.lut {
-            format!("Look strength {:.0}%", a.look_lut.strength * 100.0)
+            if b.look_lut.enabled != a.look_lut.enabled {
+                switched("Look", a.look_lut.enabled)
+            } else {
+                format!("Look strength {:.0}%", a.look_lut.strength * 100.0)
+            }
         } else {
             match &a.look_lut.lut {
                 crate::look::LutChoice::None => "Look none".to_string(),
@@ -1339,6 +1343,7 @@ mod tests {
         let base = Edit::default();
         let mut chosen = base.clone();
         chosen.look_lut = LookLut {
+            enabled: true,
             lut: LutChoice::Named("Test Look".into()),
             strength: 1.0,
         };
@@ -1352,6 +1357,11 @@ mod tests {
         other.look_lut.lut = LutChoice::Named("Other".into());
         other.look_lut.strength = 0.9;
         assert_eq!(describe(&weaker, &other, &[]), "Look Other");
+        // The section switched, and back.
+        let mut off = chosen.clone();
+        off.look_lut.enabled = false;
+        assert_eq!(describe(&chosen, &off, &[]), "Look off");
+        assert_eq!(describe(&off, &chosen, &[]), "Look on");
         // And no change is no step.
         assert_ne!(describe(&chosen, &chosen.clone(), &[]), "Look none");
     }

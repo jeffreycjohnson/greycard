@@ -371,6 +371,7 @@ pub(crate) fn look_for(
             && greycard_edit_io::looks::look_under_in(
                 store,
                 &LookLut {
+                    enabled: true,
                     lut: LutChoice::Named(name.clone()),
                     strength: 1.0,
                 },
@@ -1287,6 +1288,7 @@ fn frame(
     });
     if let Some(look) = &line.look {
         edit.look_lut = LookLut {
+            enabled: true,
             lut: LutChoice::Named(look.clone()),
             strength: 1.0,
         };

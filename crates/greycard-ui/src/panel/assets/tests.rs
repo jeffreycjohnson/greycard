@@ -2267,6 +2267,7 @@ fn the_look_list_sets_a_fitted_look_aside_under_the_profiles_curve() {
     let rows = |chosen: &str, on: bool| {
         app.set_camera_tone_curve(on);
         let look = LookLut {
+            enabled: true,
             lut: LutChoice::Named(chosen.into()),
             strength: 1.0,
         };

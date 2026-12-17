@@ -358,6 +358,7 @@ fn a_tile_is_marked_while_its_picture_is_behind_its_edit_and_where_it_failed() {
         let mut e = Edit::for_picture();
         e.light.exposure = 1.0;
         e.look_lut = greycard_edit::LookLut {
+            enabled: true,
             lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
             strength: 1.0,
         };
@@ -663,6 +664,7 @@ fn the_open_frame_s_keep_that_cannot_be_made_wears_the_warning() {
     bright.light.exposure = 1.0;
     let mut lost = bright.clone();
     lost.look_lut = greycard_edit::LookLut {
+        enabled: true,
         lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
         strength: 1.0,
     };

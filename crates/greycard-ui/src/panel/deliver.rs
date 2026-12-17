@@ -12,7 +12,8 @@ use greycard_edit::{Edit, WhiteBalance};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::panel::assets::{
-    another_lens_frame, offer_lenses_once, offer_model, show_lens_opened, show_looks, show_profiles,
+    another_lens_frame, offer_lenses_once, offer_model, show_lens_opened, show_looks_again,
+    show_profiles,
 };
 use crate::panel::browser::{
     chosen_frames, count_thumb, end_thumb_turn, file_name, release_thumbnails, show_no_thumb,
@@ -809,7 +810,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             crate::panel::assets::profiles_shown(&mut st, app);
             // After the directory is read, not before: `show_edit`
             // ran earlier in this arm, when there was nothing to list.
-            show_looks(&st, &st.develop.edit.look_lut, app);
+            show_looks_again(&st, app);
             app.set_shot_camera(shot.camera.as_str().into());
             app.set_shot_exposure(shot.exposure.as_str().into());
             // The camera's time from the decode, for a frame the index

@@ -108,6 +108,7 @@ fn a_renamed_look_makes_its_run_again_parents_and_all() {
     let named = |name: &str, stops: f32| {
         let mut e = exposed(stops);
         e.look_lut = LookLut {
+            enabled: true,
             lut: LutChoice::Named(name.into()),
             strength: 1.0,
         };
@@ -341,6 +342,7 @@ fn a_renamed_look_makes_again_only_what_was_made_from_it() {
     let named = |name: &str, stops: f32| {
         let mut e = exposed(stops);
         e.look_lut = LookLut {
+            enabled: true,
             lut: LutChoice::Named(name.into()),
             strength: 1.0,
         };

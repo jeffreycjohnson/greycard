@@ -145,6 +145,14 @@ pub const LEVELS: &[Level] = &[
         name: "Demosaic::Mimizan",
         holds: |e| e.demosaic == crate::Demosaic::Mimizan,
     },
+    // 2026-12-16: a look named with its section switched off. A build at
+    // 25 draws the frame through the look and would drop the switch.
+    // With no look named it holds no level: there is nothing to draw.
+    Level {
+        level: 26,
+        name: "look_lut.enabled",
+        holds: |e| !e.look_lut.enabled && !e.look_lut.lut.is_none(),
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -346,6 +354,21 @@ mod tests {
         edit.demosaic = crate::Demosaic::Mimizan;
         edit.film.enabled = true;
         assert_eq!(write_floor([&edit]), 25);
+    }
+
+    /// A look switched off holds level 26, at any strength; one on, or
+    /// the switch off with no look named, holds none.
+    #[test]
+    fn a_look_switched_off_holds_level_26() {
+        let mut edit = Edit::default();
+        edit.look_lut.enabled = false;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.look_lut.lut = crate::look::LutChoice::Named("warm".into());
+        assert_eq!(write_floor([&edit]), 26);
+        edit.look_lut.strength = 0.0;
+        assert_eq!(write_floor([&edit]), 26);
+        edit.look_lut.enabled = true;
+        assert_eq!(write_floor([&edit]), VERSION);
     }
 
     /// An edit with a Depth shape, switched off or not, holds level 12,

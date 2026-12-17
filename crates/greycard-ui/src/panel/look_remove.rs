@@ -20,7 +20,7 @@ use greycard_edit::look::{self, Entry};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::delete::{self, Deleted, Doomed, How, Offer, TRASH_SUPPORTED};
-use crate::panel::assets::show_looks;
+use crate::panel::assets::show_looks_again;
 use crate::{App, Shared, State, tr};
 
 /// The sheet's question while it is up.
@@ -168,9 +168,9 @@ pub(crate) fn uses_line(named: usize, pending: usize, place: &str) -> String {
         (0, _) => String::new(),
         (n, _) => tr!(
             "{n} picture {place} uses it; it will show the look as missing and render \
-             without it."
+             without it, unless its Look section is switched off."
                 | "{n} pictures {place} use it; they will show the look as missing and render \
-                   without it."
+                   without it, unless their Look section is switched off."
                     % n,
             place = place
         ),
@@ -581,7 +581,7 @@ pub(crate) fn land(st: &mut State, app: &App, done: Done) {
     st.develop.looks = list_in(store());
     greycard_edit_io::looks::forget();
     st.develop.look_for = None;
-    show_looks(st, &st.develop.edit.look_lut, app);
+    show_looks_again(st, app);
     crate::edited::looks_moved(st);
     app.window().request_redraw();
 }
@@ -620,6 +620,7 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+    use crate::panel::assets::show_looks;
     use crate::testing::{LOOK_STORE, click, press, state_for, window};
     use slint::Model;
     use slint::platform::Key;
@@ -851,6 +852,7 @@ mod tests {
         let (state, _worker) = state_for(&app, crate::testing::folder(5));
         let mut st = state.borrow_mut();
         let named = |n: &str| greycard_edit::look::LookLut {
+            enabled: true,
             lut: greycard_edit::look::LutChoice::Named(n.into()),
             strength: 1.0,
         };
@@ -893,6 +895,7 @@ mod tests {
                 let mut e = sidecar.current().clone();
                 {
                     e.look_lut = greycard_edit::look::LookLut {
+                        enabled: true,
                         lut: greycard_edit::look::LutChoice::Named(
                             if i == 1 { "Mono" } else { "Neon" }.into(),
                         ),
@@ -1004,6 +1007,7 @@ mod tests {
             st.develop.looks = list_in(Some(store.clone()));
             st.current = Some(0);
             st.develop.edit.look_lut = greycard_edit::look::LookLut {
+                enabled: true,
                 lut: greycard_edit::look::LutChoice::Named("Neon".into()),
                 strength: 1.0,
             };

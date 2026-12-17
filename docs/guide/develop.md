@@ -143,7 +143,12 @@ fitted to your camera's JPEGs.
   still needs them.
 - **Remove this look…** moves the chosen look's files to the trash,
   after you confirm.
-- **Reset** goes back to no look at full strength.
+- The switch at the title turns the look off and on, keeping the look
+  you chose and its strength. While it is off, the section is dimmed
+  and looks can't be previewed or picked; groups still fold. Turn it
+  back on to choose another.
+- **Reset**, or the reset arrow at the title, goes back to no look at
+  full strength, with the switch on.
 
 Looks fitted by the camera match are grouped by camera, with the
 open frame's camera first and marked "this camera". Each fitted look

@@ -1210,12 +1210,11 @@ pub fn needs(edit: &Edit, purpose: &Purpose) -> Needs {
             };
         }
     };
-    let look = match &edit.look_lut.lut {
-        greycard_edit::look::LutChoice::Named(name) if edit.look_lut.strength > 0.0 => {
-            Some(name.clone())
-        }
-        _ => None,
-    };
+    let look = edit
+        .look_lut
+        .acting()
+        .filter(|_| !edit.look_lut.is_off())
+        .map(str::to_string);
     let fills = !matches!(purpose, Purpose::ModelsSee | Purpose::Prefetch)
         && !edit.retouch.is_empty()
         && edit
@@ -2132,6 +2131,21 @@ mod tests {
             ..Patch::default()
         });
         edit
+    }
+
+    /// A job wants the look named while it would draw it: not switched
+    /// off, nor at no strength.
+    #[test]
+    fn a_look_switched_off_is_wanted_by_no_job() {
+        let mut edit = Edit::default();
+        edit.look_lut.lut = greycard_edit::look::LutChoice::Named("Warm".into());
+        let look = |e: &Edit| needs(e, &Purpose::Viewport).look;
+        assert_eq!(look(&edit).as_deref(), Some("Warm"));
+        edit.look_lut.enabled = false;
+        assert_eq!(look(&edit), None);
+        edit.look_lut.enabled = true;
+        edit.look_lut.strength = 0.0;
+        assert_eq!(look(&edit), None);
     }
 
     /// A DCP's look table is read where the render's baseline puts the

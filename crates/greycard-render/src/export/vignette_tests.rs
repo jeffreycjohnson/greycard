@@ -54,6 +54,7 @@ fn finishes() -> Vec<(Edit, finish::Source)> {
             let edit = Edit {
                 display_curve: curve,
                 look_lut: LookLut {
+                    enabled: true,
                     lut: if look {
                         LutChoice::Named("Film".into())
                     } else {

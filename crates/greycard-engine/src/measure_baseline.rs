@@ -397,6 +397,7 @@ pub(crate) fn measure(
         if let Some(look) = &line.look {
             let mut under = edit.clone();
             under.look_lut = LookLut {
+                enabled: true,
                 lut: LutChoice::Named(look.clone()),
                 strength: 1.0,
             };

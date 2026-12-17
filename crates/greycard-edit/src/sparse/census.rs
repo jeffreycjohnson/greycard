@@ -108,6 +108,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum HotPixels::Normal", 22, "variant"),
     ("enum HotPixels::Aggressive", 22, "variant"),
     ("enum Demosaic::Mimizan", 25, "variant"),
+    ("look.enabled", 26, "true"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -651,6 +652,7 @@ fn tint_tree(t: &Tint) -> Value {
 
 fn look_lut_tree(l: &LookLut) -> Value {
     take!(l, LookLut {
+        enabled,
         lut => en_of(lut_choice_enum),
         strength,
     })
@@ -1096,6 +1098,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         grain: false,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
+    e.look_lut.enabled = false;
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
     e.hot_pixels = HotPixels::Aggressive;
@@ -2009,6 +2012,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.lens_blur = Default::default();
         e.film = Default::default();
         e.hot_pixels = HotPixels::Normal;
+        e.look_lut.enabled = true;
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");

@@ -4402,6 +4402,7 @@ mod tests {
     fn a_look_renamed_reaches_every_state_and_chains_new_ids() {
         use crate::look::{LookLut, LutChoice};
         let named = |n: &str| LookLut {
+            enabled: true,
             lut: LutChoice::Named(n.into()),
             strength: 0.6,
         };

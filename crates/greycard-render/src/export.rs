@@ -2054,6 +2054,7 @@ mod tests {
                     tone_curve: curve,
                 },
                 look_lut: LookLut {
+                    enabled: true,
                     lut: look.map_or(LutChoice::None, |n| LutChoice::Named(n.into())),
                     strength: 1.0,
                 },
