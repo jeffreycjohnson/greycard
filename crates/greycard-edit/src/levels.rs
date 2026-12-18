@@ -193,6 +193,14 @@ pub const LEVELS: &[Level] = &[
         name: "look_lut.enabled",
         holds: |e| !e.look_lut.enabled && !e.look_lut.lut.is_none(),
     },
+    // 2026-12-16: a mode picked for the lateral aberration. An
+    // earlier build runs what the mode holds back, the aberration
+    // measured on the mosaic, and would drop the choice.
+    Level {
+        level: 29,
+        name: "Lens::ca_mode",
+        holds: |e| e.lens.ca_mode.is_some(),
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
