@@ -565,11 +565,32 @@ fn scan<const N: usize>(
                 let v = samples[i];
                 let near = &samples[i - 3 * width - 3..=i + 3 * width + 3];
                 let base = (3 * width + 3) as isize;
-                // The three brightest same-color neighbors and the
-                // darkest, over the site's own (not its padding).
-                let mut top = [f32::NEG_INFINITY; 3];
+                // The site's own same-color neighbors, not its padding.
+                let same = &site.same[..site.count];
+                // The darkest, and how many neighbors the site does not
+                // stand `ratio` above, without branches.
                 let mut mn = f32::INFINITY;
-                for &o in &site.same[..site.count] {
+                let mut level = 0u32;
+                for &o in same {
+                    let n = near[(base + o) as usize];
+                    mn = mn.min(n);
+                    level += u32::from(n * ratio >= v);
+                }
+                // Nearly every site fails both ratio tests, and they need
+                // neither the noise nor the three brightest, whose
+                // branches the processor mispredicts on noise: leave those
+                // first. A hot site's reference is the brightest, or with
+                // a cluster at least the third brightest, so it needs
+                // none, or fewer than three, of its neighbors at its
+                // level.
+                let hot_room = if cluster.ratio.is_finite() { 3 } else { 1 };
+                let may_be_dead = v * ratio < mn;
+                if level >= hot_room && !may_be_dead {
+                    continue;
+                }
+                // The three brightest.
+                let mut top = [f32::NEG_INFINITY; 3];
+                for &o in same {
                     let n = near[(base + o) as usize];
                     if n > top[2] {
                         top[2] = n;
@@ -580,7 +601,6 @@ fn scan<const N: usize>(
                             }
                         }
                     }
-                    mn = mn.min(n);
                 }
                 let c = site.color;
                 // A hot site is judged against its brightest same-color
