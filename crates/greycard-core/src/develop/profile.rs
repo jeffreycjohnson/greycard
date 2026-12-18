@@ -32,7 +32,7 @@
 use rayon::prelude::*;
 
 use crate::color::{CAT, WORKING_SPACE, apply3, srgb_decode, srgb_encode};
-use crate::dcp::{Encoding, HueSatMap};
+use crate::dcp::{Encoding, HueSatMap, wrap_degrees};
 use crate::error::{Error, Result};
 use crate::image::WorkingImage;
 use rawcolor::RgbSpace;
@@ -192,7 +192,17 @@ fn to_hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
     } else {
         4.0 + (r - g) / span
     };
-    (hue.rem_euclid(6.0) * 60.0, span / max, max)
+    // Within a turn of the six sectors, as the arms above leave it,
+    // the remainder is the hue or one sum: `rem_euclid` to the bit,
+    // without its `fmodf` (as [`wrap_degrees`] says).
+    let hue = if (0.0..6.0).contains(&hue) {
+        hue
+    } else if hue > -6.0 && hue < 0.0 {
+        hue + 6.0
+    } else {
+        hue.rem_euclid(6.0)
+    };
+    (hue * 60.0, span / max, max)
 }
 
 /// The way back.
@@ -203,7 +213,7 @@ fn to_hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
 /// shade under 0 degrees magenta.
 #[inline]
 fn from_hsv(hue: f32, sat: f32, val: f32) -> [f32; 3] {
-    let h = hue.rem_euclid(360.0) / 60.0;
+    let h = wrap_degrees(hue) / 60.0;
     let i = h.floor();
     let f = h - i;
     // 0 to 6 by construction, and 6 only where `rem_euclid` rounded a

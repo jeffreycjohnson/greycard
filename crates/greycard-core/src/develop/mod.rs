@@ -1069,7 +1069,15 @@ pub fn finish(
     settings: &DevelopSettings,
 ) -> Result<Developed> {
     let mut image = WorkingImage::from_data(prepared.width, prepared.height, rgb)?;
-    apply_matrix(&mut image.data, prepared.white_balance.matrix_f32());
+    // The matrix waits for the first stage that reads the working
+    // space; when none does, it goes in with the turn, one pass for
+    // both ([`orient_matrixed`]).
+    let mut matrix = Some(prepared.white_balance.matrix_f32());
+    let mut into_working = |image: &mut WorkingImage| {
+        if let Some(cols) = matrix.take() {
+            apply_matrix(&mut image.data, cols);
+        }
+    };
     // The profile's map, straight after the matrix it is defined
     // against, and before anything that moves a pixel: this is the
     // last of the camera's own color. A map that does nothing is not
@@ -1078,12 +1086,15 @@ pub fn finish(
         && let Some(map) = profile.map_at_cct(prepared.white_balance.temp_tint.cct)?
         && !map.is_identity()
     {
-        profile::MapStage::new(map)?.apply(&mut image);
+        let stage = profile::MapStage::new(map)?;
+        into_working(&mut image);
+        stage.apply(&mut image);
     }
     // The file's gain table map, where DNG puts it: after the profile's
     // map and before its look table, and before the turn, while the
     // picture is still the image the map is over.
     if let (Some(stops), Some(at)) = (settings.gain_table, &prepared.gain_table) {
+        into_working(&mut image);
         gain_table::apply(&mut image, at, stops);
     }
     // Then its look table, where DNG puts it: after the map and before
@@ -1096,9 +1107,14 @@ pub fn finish(
         && !look.is_identity()
     {
         let stops = settings.look_baseline + profile.baseline_exposure_offset.unwrap_or(0.0);
-        profile::MapStage::look((**look).clone(), stops)?.apply(&mut image);
+        let stage = profile::MapStage::look((**look).clone(), stops)?;
+        into_working(&mut image);
+        stage.apply(&mut image);
     }
-    let image = orient(image, prepared.orientation);
+    let image = match matrix {
+        Some(cols) => orient_matrixed(image, prepared.orientation, cols),
+        None => orient(image, prepared.orientation),
+    };
     let clip_level = prepared.ceiling * CLIP_FRACTION;
     Ok(Developed {
         image,
@@ -1837,8 +1853,39 @@ pub fn apply_matrix(rgb: &mut [f32], cols: [[f32; 3]; 3]) {
     });
 }
 
+/// One pixel through [`apply_matrix`]'s matrix, the same sums in the
+/// same order.
+#[inline]
+fn matrix_pixel(cols: [[f32; 3]; 3], [r, g, b]: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|ch| cols[0][ch] * r + cols[1][ch] * g + cols[2][ch] * b)
+}
+
 /// Rotate or flip an image into display orientation.
 pub fn orient(image: WorkingImage, orientation: Orientation) -> WorkingImage {
+    orient_through(image, orientation, |px| px)
+}
+
+/// [`apply_matrix`] then [`orient`], in one pass when there is a turn:
+/// the matrix is the pixel's alone, so it goes in as the turn copies.
+fn orient_matrixed(
+    mut image: WorkingImage,
+    orientation: Orientation,
+    cols: [[f32; 3]; 3],
+) -> WorkingImage {
+    if orientation == Orientation::Normal {
+        apply_matrix(&mut image.data, cols);
+        return image;
+    }
+    orient_through(image, orientation, |px| matrix_pixel(cols, px))
+}
+
+/// [`orient`] with each pixel taken through `f` on its way; `f` is not
+/// run when there is no turn.
+fn orient_through(
+    image: WorkingImage,
+    orientation: Orientation,
+    f: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+) -> WorkingImage {
     if orientation == Orientation::Normal {
         return image;
     }
@@ -1869,10 +1916,10 @@ pub fn orient(image: WorkingImage, orientation: Orientation) -> WorkingImage {
         .par_chunks_mut(ow * 3)
         .enumerate()
         .for_each(|(oy, row)| {
-            for ox in 0..ow {
+            for (ox, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let (sx, sy) = source(ox, oy);
-                let src = &image.data[(sy * w + sx) * 3..(sy * w + sx) * 3 + 3];
-                row[ox * 3..ox * 3 + 3].copy_from_slice(src);
+                let at = (sy * w + sx) * 3;
+                *px = f([image.data[at], image.data[at + 1], image.data[at + 2]]);
             }
         });
     out
@@ -2563,6 +2610,27 @@ pub(crate) mod tests {
         let cols = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]];
         apply_matrix(&mut rgb, cols);
         assert_eq!(rgb, vec![0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// The matrix taken in with the turn is the matrix and then the
+    /// turn, to the bit, for every tag.
+    #[test]
+    fn the_matrix_with_the_turn_is_the_matrix_then_the_turn() {
+        let data: Vec<f32> = (0..3 * 5 * 3).map(|i| (i as f32 * 0.37).sin()).collect();
+        let img = WorkingImage::from_data(5, 3, data).unwrap();
+        let cols = [[0.9, 0.1, -0.05], [0.2, 1.1, 0.03], [-0.1, -0.2, 1.3]];
+        for tag in (1..=8u16).map(|c| Orientation::from_exif(c).unwrap()) {
+            let mut matrixed = img.clone();
+            apply_matrix(&mut matrixed.data, cols);
+            let apart = orient(matrixed, tag);
+            let together = orient_matrixed(img.clone(), tag, cols);
+            assert_eq!(
+                (together.width, together.height),
+                (apart.width, apart.height),
+                "{tag:?}"
+            );
+            assert_eq!(together.data, apart.data, "{tag:?}");
+        }
     }
 
     #[test]

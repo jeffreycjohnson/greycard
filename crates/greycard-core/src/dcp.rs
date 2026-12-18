@@ -242,35 +242,47 @@ impl HueSatMap {
             .all(|e| e[0] == 0.0 && e[1] == 1.0 && e[2] == 1.0)
     }
 
-    #[inline]
-    fn at(&self, h: usize, s: usize, v: usize) -> [f32; 3] {
-        self.data[(v * self.hue_divisions + h) * self.sat_divisions + s]
-    }
-
     /// The entry for a color: hue in degrees, saturation and value in 0
     /// to 1, trilinear between the lattice's nodes and wrapping in hue.
     pub fn lookup(&self, hue: f32, sat: f32, val: f32) -> [f32; 3] {
-        let h = hue.rem_euclid(360.0) * (self.hue_divisions as f32 / 360.0);
-        let h0 = (h.floor() as usize) % self.hue_divisions;
-        let h1 = (h0 + 1) % self.hue_divisions;
-        let hf = h - h.floor();
+        let divisions = self.hue_divisions;
+        let h = wrap_degrees(hue) * (divisions as f32 / 360.0);
+        let floor = h.floor();
+        // Below `divisions` but where the scale rounds a hue a hair
+        // under 360 up to it: the modulo only then.
+        let mut h0 = floor as usize;
+        if h0 >= divisions {
+            h0 %= divisions;
+        }
+        let h1 = if h0 + 1 == divisions { 0 } else { h0 + 1 };
+        let hf = h - floor;
 
         let (s0, s1, sf) = span(sat, self.sat_divisions);
         let (v0, v1, vf) = span(val, self.val_divisions);
 
-        std::array::from_fn(|c| {
-            let plane = |v: usize| {
-                let lo = lerp(self.at(h0, s0, v)[c], self.at(h1, s0, v)[c], hf);
-                let hi = lerp(self.at(h0, s1, v)[c], self.at(h1, s1, v)[c], hf);
+        // Each corner read once, all three channels with it.
+        let plane = |v: usize| -> [f32; 3] {
+            let a = (v * divisions + h0) * self.sat_divisions;
+            let b = (v * divisions + h1) * self.sat_divisions;
+            let (a0, b0, a1, b1) = (
+                self.data[a + s0],
+                self.data[b + s0],
+                self.data[a + s1],
+                self.data[b + s1],
+            );
+            std::array::from_fn(|c| {
+                let lo = lerp(a0[c], b0[c], hf);
+                let hi = lerp(a1[c], b1[c], hf);
                 lerp(lo, hi, sf)
-            };
-            let near = plane(v0);
-            if v1 == v0 {
-                near
-            } else {
-                lerp(near, plane(v1), vf)
-            }
-        })
+            })
+        };
+        let near = plane(v0);
+        if v1 == v0 {
+            near
+        } else {
+            let far = plane(v1);
+            std::array::from_fn(|c| lerp(near[c], far[c], vf))
+        }
     }
 
     /// `weight` of `self` and the rest of `other`, entry by entry: how
@@ -295,6 +307,27 @@ impl HueSatMap {
                 .collect(),
             ..self.clone()
         })
+    }
+}
+
+/// `x.rem_euclid(360.0)`, to the bit, without the call to `fmodf` it
+/// makes for a hue within a turn of the circle, which is every hue a
+/// map reads but one already far out.
+///
+/// Within a turn the remainder is `x` itself (`fmod` is exact), and
+/// `x - 360` and `x + 360` round as `rem_euclid`'s own sum does: the
+/// first is exact (Sterbenz), the second is the sum `rem_euclid`
+/// makes. The ends are left to it, where a zero's sign is at stake.
+#[inline]
+pub(crate) fn wrap_degrees(x: f32) -> f32 {
+    if (0.0..360.0).contains(&x) {
+        x
+    } else if (360.0..720.0).contains(&x) {
+        x - 360.0
+    } else if x > -360.0 && x < 0.0 {
+        x + 360.0
+    } else {
+        x.rem_euclid(360.0)
     }
 }
 
@@ -1300,6 +1333,31 @@ pub(crate) mod tests {
             baseline_exposure_offset: Some(-0.25),
             look: None,
             tone_curve: None,
+        }
+    }
+
+    /// The wrap without `fmodf` is `rem_euclid` to the bit: at the
+    /// edges of each of its arms, a hair either side of them, both
+    /// zeros, the far values left to `rem_euclid`, and a sweep.
+    #[test]
+    fn the_quick_wrap_is_rem_euclid() {
+        let mut xs = vec![f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e9, -1e9];
+        for edge in [-720.0f32, -360.0, 0.0, 360.0, 720.0] {
+            xs.extend([edge, -edge, edge.next_up(), edge.next_down()]);
+            xs.extend([edge + 1e-5, edge - 1e-5]);
+        }
+        xs.extend([-0.0, -1e-30, 1e-30, -f32::MIN_POSITIVE]);
+        let mut x = -1500.0f32;
+        while x < 1500.0 {
+            xs.push(x);
+            x += 0.0137;
+        }
+        for x in xs {
+            let (quick, slow) = (wrap_degrees(x), x.rem_euclid(360.0));
+            assert!(
+                quick.to_bits() == slow.to_bits() || (quick.is_nan() && slow.is_nan()),
+                "{x:e}: {quick:e} against {slow:e}"
+            );
         }
     }
 

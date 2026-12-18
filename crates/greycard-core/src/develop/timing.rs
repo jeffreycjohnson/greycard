@@ -76,6 +76,88 @@ fn ops_alone() {
     apply_matrix(&mut image.data, prepared.white_balance.matrix_f32());
     println!("frame {w}x{h}, {} threads", rayon::current_num_threads());
 
+    // The move into the working space with no profile: as the frame
+    // stands, and turned a quarter. The mosaic is left out of the copy
+    // it is handed, so its drop is not timed.
+    for (name, orientation) in [
+        ("finish", Orientation::Normal),
+        ("finish_turned", Orientation::Rotate90),
+    ] {
+        if wants(name) {
+            let mut bare = prepared.clone();
+            bare.samples = Vec::new();
+            bare.orientation = orientation;
+            time(name, runs, || {
+                let (p, rgb) = (bare.clone(), camera.clone());
+                let t = Instant::now();
+                let d = finish(p, rgb, None, None, &settings).unwrap();
+                (t.elapsed(), d.image.data)
+            });
+        }
+    }
+    // The same with a profile's map and look table, at the sizes an
+    // Adobe profile's are (a 90x30x1 map, a 36x8x16 look), shifted so
+    // neither is passed over as doing nothing.
+    let shifted = |h, s, v| {
+        let mut map = crate::dcp::HueSatMap::identity(h, s, v);
+        for (i, e) in map.data.iter_mut().enumerate() {
+            *e = [(i % 7) as f32 - 3.0, 1.0 + (i % 5) as f32 * 0.02, 1.0];
+        }
+        map
+    };
+    let mut dcp = crate::dcp::tests::test_dcp(Some(shifted(90, 30, 1)), Some(shifted(90, 30, 1)));
+    dcp.look = Some(shifted(36, 8, 16));
+    let profiled = DevelopSettings {
+        profile: Some(std::sync::Arc::new(dcp.profile().unwrap())),
+        ..Default::default()
+    };
+    for (name, orientation) in [
+        ("finish_profiled", Orientation::Normal),
+        ("finish_profiled_turned", Orientation::Rotate90),
+    ] {
+        if wants(name) {
+            let mut bare = prepared.clone();
+            bare.samples = Vec::new();
+            bare.orientation = orientation;
+            time(name, runs, || {
+                let (p, rgb) = (bare.clone(), camera.clone());
+                let t = Instant::now();
+                let d = finish(p, rgb, None, None, &profiled).unwrap();
+                (t.elapsed(), d.image.data)
+            });
+        }
+    }
+    // The map and the look alone, on the picture in the working space.
+    let stages = [
+        (
+            "profile_map",
+            profile::MapStage::new(shifted(90, 30, 1)).unwrap(),
+        ),
+        (
+            "profile_look",
+            profile::MapStage::look(shifted(36, 8, 16), 0.0).unwrap(),
+        ),
+    ];
+    for (name, stage) in &stages {
+        if wants(name) {
+            time(name, runs, || {
+                let mut im = image.clone();
+                let t = Instant::now();
+                stage.apply(&mut im);
+                (t.elapsed(), im.data)
+            });
+        }
+    }
+    // What a pair's move copied of the prepared frame for its plain
+    // picture, the mosaic and all.
+    if wants("prepared_clone") {
+        time("prepared_clone", runs, || {
+            let t = Instant::now();
+            let p = prepared.clone();
+            let e = t.elapsed();
+            (e, p.samples[..16].to_vec())
+        });
+    }
     if wants("normalize") {
         time("normalize", runs, || {
             let t = Instant::now();

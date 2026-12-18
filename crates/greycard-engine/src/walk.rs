@@ -3101,6 +3101,9 @@ fn cpu_op(
                     plain,
                 } => {
                     prepared.orientation = *orientation;
+                    // The mosaic is the demosaic's and nothing in the
+                    // move reads it: dropped, not copied for the plain.
+                    prepared.samples = Vec::new();
                     let p = core_develop::finish(prepared.clone(), plain, None, None, &st.settings)
                         .map_err(failed)?;
                     let m = core_develop::finish(prepared, network, None, None, &st.settings)
