@@ -491,6 +491,50 @@ pub(crate) fn core_ml_plan(
     (None, own.to_string())
 }
 
+/// What [`Denoiser::from_store`] gives Core ML for `model` on
+/// `providers`: the tier's fp16 file, where it is here, Core ML is
+/// offered, fp16 is refused neither by [`FP32_VAR`] nor in this process
+/// ([`fp16_off`]), and Core ML has not failed the file on record; and
+/// the hash the load is remembered under. Also what the disk cache's
+/// key is made from before a load ([`crate::DenoiseCache::kept_runs`]),
+/// so the two cannot settle apart. The record is read, and ONNX Runtime
+/// started for it, only where the fp16 file is here and offered.
+pub(crate) fn core_ml_choice(
+    store: &Store,
+    model: &Model,
+    providers: &[Provider],
+) -> (Option<PathBuf>, String) {
+    let fp16 = crate::registry::core_ml_file(model).zip(store.core_ml_path(model));
+    core_ml_plan(
+        model.files[0].sha256,
+        fp16,
+        providers.contains(&Provider::CoreMl) && !fp32_refused() && !fp16_off(),
+        |both| runtime::remembered_failure(store.root(), both, Provider::CoreMl, providers),
+    )
+}
+
+/// The tile a load that settles on `provider` runs `tier` at, and why:
+/// [`choose_tile`] with what this machine says. Also what the disk
+/// cache's key is made from before a load
+/// ([`crate::DenoiseCache::kept_runs`]), so a record made on another
+/// card keys by this one's tile.
+pub(crate) fn tile_on(provider: Provider, tier: Tier) -> (usize, String) {
+    let webgpu = provider == Provider::WebGpu;
+    let adapter = webgpu.then(runtime::webgpu_adapter_kind).flatten();
+    let env = std::env::var("GREYCARD_DENOISE_TILE").ok();
+    choose_tile(
+        provider,
+        adapter,
+        tier,
+        webgpu.then(runtime::webgpu_memory).flatten(),
+        adapter
+            .is_some_and(runtime::AdapterKind::unified)
+            .then(crate::ram::physical)
+            .flatten(),
+        env.as_deref(),
+    )
+}
+
 /// The off-card gate every learned denoiser's load passes: refused
 /// ([`Error::OffCard`]), and said in the log with the record's path,
 /// where `off` finds a denoiser on the record under `store_root` for
@@ -741,13 +785,7 @@ impl Denoiser {
         if off && !fp32 {
             log::info!("fp16 was refused earlier this session: Core ML opens the tier's fp32 file");
         }
-        let fp16 = crate::registry::core_ml_file(model).zip(store.core_ml_path(model));
-        let (core_ml, hash) = core_ml_plan(
-            model.files[0].sha256,
-            fp16,
-            providers.contains(&Provider::CoreMl) && !fp32 && !off,
-            |both| runtime::remembered_failure(store.root(), both, Provider::CoreMl, providers),
-        );
+        let (core_ml, hash) = core_ml_choice(store, model, providers);
         let remember = runtime::Remembered {
             store_root: store.root(),
             model: model.id,
@@ -770,21 +808,7 @@ impl Denoiser {
     /// handed. `tier` is the model's, [`Tier::Best`] for a file named
     /// by path.
     fn choose(mut self, tier: Tier) -> Self {
-        let provider = self.provider();
-        let webgpu = provider == Provider::WebGpu;
-        let adapter = webgpu.then(runtime::webgpu_adapter_kind).flatten();
-        let env = std::env::var("GREYCARD_DENOISE_TILE").ok();
-        let (tile, why) = choose_tile(
-            provider,
-            adapter,
-            tier,
-            webgpu.then(runtime::webgpu_memory).flatten(),
-            adapter
-                .is_some_and(runtime::AdapterKind::unified)
-                .then(crate::ram::physical)
-                .flatten(),
-            env.as_deref(),
-        );
+        let (tile, why) = tile_on(self.provider(), tier);
         log::info!("denoiser tile {tile}: {why}");
         self.tiling.tile = tile;
         self

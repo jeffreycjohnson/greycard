@@ -606,6 +606,34 @@ impl Ai {
             .1)
     }
 
+    /// The providers a model is loaded on: those offered here, asked
+    /// the first time, or a test's.
+    pub fn providers(&mut self) -> &[Provider] {
+        if self.providers.is_empty() {
+            self.providers = Provider::available();
+        }
+        &self.providers
+    }
+
+    /// The disk cache's answer for `prepared` was read without loading
+    /// `model`: its Core ML fp16 file is fetched quietly where a load
+    /// would have fetched it ([`Ai::denoiser`]), so a session whose
+    /// frames are all answered does not leave the file unfetched.
+    pub fn denoiser_answered_unloaded(&mut self, model: &'static Model) {
+        if !self.quiet_fetch {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let wants = self.providers().contains(&Provider::CoreMl)
+            && !greycard_ai::denoise::fp32_refused()
+            && !greycard_ai::denoise::fp16_off();
+        if wants {
+            fetch_core_ml_quietly(&store, model);
+        }
+    }
+
     /// The tiling the learned denoiser `model` ran at, and what on,
     /// kept after its session is dropped: the disk cache's key, read
     /// without loading it again.

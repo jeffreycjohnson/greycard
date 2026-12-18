@@ -26,8 +26,9 @@ use greycard_core::develop::Prepared;
 use greycard_core::dng::{LinearDngOptions, write_linear_dng};
 use greycard_core::raw::{RawFrame, SensorLayout};
 
-use crate::denoise::{Runs, Tiling};
+use crate::denoise::{Runs, Tier, Tiling};
 use crate::registry::Model;
+use crate::runtime::Provider;
 use crate::store::{self, Store};
 
 #[derive(Debug, thiserror::Error)]
@@ -164,6 +165,83 @@ impl Cache {
 
     pub fn path(&self, key: Key) -> PathBuf {
         self.dir.join(format!("{}.dng", key.name()))
+    }
+
+    /// Where the provider `model`'s last load settled on is kept
+    /// ([`Cache::keep_runs`]).
+    fn runs_path(&self, model: &Model) -> PathBuf {
+        self.dir.join("runs").join(format!("{}.txt", model.id))
+    }
+
+    /// Keep the provider `model`'s load settled on, so the next process
+    /// can make its key and read its answers without loading it
+    /// ([`Cache::kept_runs`]). Best effort, like the rest of the cache.
+    pub fn keep_runs(&self, model: &Model, provider: Provider) {
+        let path = self.runs_path(model);
+        let line = format!("{} {}\n", model.files[0].sha256, provider.name());
+        if std::fs::read_to_string(&path).is_ok_and(|kept| kept == line) {
+            return;
+        }
+        let partial = path.with_extension("txt.partial");
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&partial, &line))
+            .and_then(|()| std::fs::rename(&partial, &path));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&partial);
+            log::debug!("denoise cache {}: {e}", path.display());
+        }
+    }
+
+    /// The tiling and fp16-ness a load of `model` from `store` on
+    /// `providers` would settle on now, were it to settle on the
+    /// provider its last load did ([`Cache::keep_runs`]): the key its
+    /// answers are read by before the model is loaded, so a frame
+    /// already answered loads nothing.
+    ///
+    /// Only the provider is taken from the record. The tile is chosen
+    /// for it on this machine as a load chooses it
+    /// ([`crate::denoise::tile_on`], `GREYCARD_DENOISE_TILE` included),
+    /// and whether the fp16 file runs is decided as a load decides it
+    /// ([`crate::denoise::core_ml_choice`]), so another card, the fp16
+    /// file come or gone, or fp16 refused keys as the load would.
+    /// `None` with no record, one of another file of the model's, or
+    /// one whose provider is no longer among `providers` (the models
+    /// moved to the CPU, say).
+    pub fn kept_runs(
+        &self,
+        store: &Store,
+        model: &Model,
+        providers: &[Provider],
+    ) -> Option<(Tiling, Runs)> {
+        let line = std::fs::read_to_string(self.runs_path(model)).ok()?;
+        let mut words = line.split_whitespace();
+        if words.next()? != model.files[0].sha256 {
+            return None;
+        }
+        let name = words.next()?;
+        let provider = [
+            Provider::Cuda,
+            Provider::CoreMl,
+            Provider::WebGpu,
+            Provider::Cpu,
+        ]
+        .into_iter()
+        .find(|p| p.name() == name)
+        .filter(|p| providers.contains(p))?;
+        let (tile, _) = crate::denoise::tile_on(provider, Tier::of(model));
+        let fp16 = provider == Provider::CoreMl
+            && crate::denoise::core_ml_choice(store, model, providers)
+                .0
+                .is_some();
+        Some((
+            Tiling {
+                tile,
+                ..Tiling::default()
+            },
+            Runs::new(fp16),
+        ))
     }
 
     /// The answer for `key`, in `prepared`'s units and size, if it is
@@ -609,6 +687,54 @@ mod tests {
         tight.write(key, &frame, &prepared, &rgb).unwrap();
         assert!(cache.path(key).is_file());
         assert!(!cache.path(other).is_file());
+        greycard_core::testing::remove_dir_retry(cache.dir());
+    }
+
+    /// The provider a load settled on is read back for the next
+    /// process's key, with the tile and fp16-ness that provider takes
+    /// here and now; for that model's file only, and only while the
+    /// provider is still offered. Nothing is read before a load.
+    #[test]
+    fn the_last_loads_provider_keys_the_next_process() {
+        let cache = temp_cache();
+        let store = Store::at(cache.dir().join("models"));
+        let model = model();
+        let on_cpu = [Provider::Cpu];
+        let cpu_tiling = Tiling {
+            tile: crate::denoise::tile_on(Provider::Cpu, Tier::of(&model)).0,
+            ..Tiling::default()
+        };
+        assert_eq!(cache.kept_runs(&store, &model, &on_cpu), None);
+        cache.keep_runs(&model, Provider::Cpu);
+        assert_eq!(
+            cache.kept_runs(&store, &model, &on_cpu),
+            Some((cpu_tiling, cpu()))
+        );
+        assert_eq!(
+            cache.kept_runs(&store, &crate::registry::DENOISE_BEST, &on_cpu),
+            None,
+            "another model's"
+        );
+        // Kept again over the old one: a provider not offered here now
+        // keys nothing.
+        cache.keep_runs(&model, Provider::WebGpu);
+        assert_eq!(cache.kept_runs(&store, &model, &on_cpu), None);
+        // Core ML with no fp16 file in the store runs the fp32 file.
+        cache.keep_runs(&model, Provider::CoreMl);
+        assert_eq!(
+            cache.kept_runs(&store, &model, &[Provider::CoreMl]),
+            Some((Tiling::default(), cpu())),
+        );
+        // Another file of the model's, a record of the older shape, and
+        // one that is not a record.
+        let path = cache.runs_path(&model);
+        let line = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, line.replacen(model.files[0].sha256, "0123", 1)).unwrap();
+        assert_eq!(cache.kept_runs(&store, &model, &[Provider::CoreMl]), None);
+        std::fs::write(&path, format!("{} 1024 96 0\n", model.files[0].sha256)).unwrap();
+        assert_eq!(cache.kept_runs(&store, &model, &on_cpu), None);
+        std::fs::write(&path, "garbage").unwrap();
+        assert_eq!(cache.kept_runs(&store, &model, &on_cpu), None);
         greycard_core::testing::remove_dir_retry(cache.dir());
     }
 

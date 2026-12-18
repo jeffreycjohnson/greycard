@@ -578,8 +578,6 @@ fn develop_learned(
         .into());
     }
     let model = model.map(|m| greycard_ai::for_mosaic(m, xtrans));
-    let start = std::time::Instant::now();
-    let providers = greycard_ai::Provider::available();
     // A registered tier goes through the store, so a provider's
     // answer for it is read from and written to the record
     // (`runtime::Remembered`); a bare path (an arbitrary model file
@@ -599,20 +597,59 @@ fn develop_learned(
         }
         _ => path.clone(),
     };
-    let mut denoiser = load_learned((&path, model), store.as_ref(), &providers)?;
-    tracing::info!(
-        "learned denoiser {} on {} ({:.1} s to load)",
-        denoiser.version(),
-        denoiser.label(),
-        start.elapsed().as_secs_f32()
-    );
-    let tiling = denoiser.tiling();
+    // A registered tier's answers are kept; a file named by path has no
+    // model to key them by.
+    let cache = model.and_then(|_| match greycard_ai::DenoiseCache::user() {
+        Ok(cache) => Some(cache),
+        Err(e) => {
+            tracing::warn!("no cache for the denoiser's answer: {e}");
+            None
+        }
+    });
+    // Loaded at the first prepare the cache has no answer for, so a
+    // frame already answered loads nothing: its key is made from what
+    // the last load settled on (`DenoiseCache::kept_runs`).
+    let mut denoiser: Option<greycard_ai::Denoiser> = None;
+    // Asked once, at the first that wants them: a hit with no record to
+    // read by asks nothing.
+    let providers = std::cell::OnceCell::new();
+    let providers = || {
+        providers
+            .get_or_init(greycard_ai::Provider::available)
+            .as_slice()
+    };
+    let load = || -> Result<greycard_ai::Denoiser> {
+        let start = std::time::Instant::now();
+        let denoiser = load_learned((&path, model), store.as_ref(), providers())?;
+        tracing::info!(
+            "learned denoiser {} on {} ({:.1} s to load)",
+            denoiser.version(),
+            denoiser.label(),
+            start.elapsed().as_secs_f32()
+        );
+        if let (Some(c), Some(m)) = (&cache, model) {
+            c.keep_runs(m, denoiser.provider());
+        }
+        Ok(denoiser)
+    };
+    let read = |m, tiling, runs, prepared: &_| {
+        let c = cache.as_ref()?;
+        let start = std::time::Instant::now();
+        let rgb = c.read(
+            greycard_ai::DenoiseCache::key(m, tiling, runs, prepared),
+            prepared,
+        )?;
+        tracing::info!(
+            "learned denoiser's answer from the cache in {:.1} s",
+            start.elapsed().as_secs_f32()
+        );
+        Some(rgb)
+    };
     // The answer for one prepare: from the cache when it is there, else
     // the network's, kept for the next run. The key covers the prepare,
     // so the DNG's unclipped samples are a run of their own. How the
-    // denoiser runs is read at each call, and again after a run: a run
-    // can turn fp16 off for the process, and its answer is then kept
-    // under the fp32 key, not the one read before it.
+    // denoiser runs is read at each call: a run can turn fp16 off for
+    // the process, and the next prepare reads and runs at fp32.
     let mut answer = |prepared: &greycard_core::develop::Prepared| -> Result<Vec<f32>> {
         let pattern = prepared
             .pattern
@@ -621,56 +658,61 @@ fn develop_learned(
         let noise = prepared
             .noise_model()
             .context("the learned denoiser needs the frame's noise model")?;
-        let cache = model.and_then(|m| match greycard_ai::DenoiseCache::user() {
-            Ok(cache) => Some((
-                cache,
-                greycard_ai::DenoiseCache::key(m, tiling, denoiser.runs(), prepared),
-            )),
-            Err(e) => {
-                tracing::warn!("no cache for the denoiser's answer: {e}");
-                None
-            }
-        });
+        let tried = match (&denoiser, model) {
+            (Some(d), _) => Some((d.tiling(), d.runs())),
+            (None, Some(m)) => cache
+                .as_ref()
+                .zip(store.as_ref())
+                .and_then(|(c, s)| c.kept_runs(s, m, providers())),
+            (None, None) => None,
+        };
+        if let (Some(m), Some((tiling, runs))) = (model, tried)
+            && let Some(rgb) = read(m, tiling, runs, prepared)
+        {
+            return Ok(rgb);
+        }
+        let denoiser = match &mut denoiser {
+            Some(d) => d,
+            empty => empty.insert(load()?),
+        };
+        let tiling = denoiser.tiling();
+        // Keyed by what it runs on before the run, as the window's
+        // answers are: an answer whose run turned fp16 off part way is
+        // kept as the fp16 run's, every tile of it checked, and an fp32
+        // run never reads it.
+        let runs = denoiser.runs();
+        // Read again where the load settled on another key than the
+        // one tried; compared as the key takes them, fp16 as it is now.
+        let key_of = |(t, r): (_, greycard_ai::denoise::Runs)| (t, r.fp16());
+        if let Some(m) = model
+            && tried.map(key_of) != Some(key_of((tiling, runs)))
+            && let Some(rgb) = read(m, tiling, runs, prepared)
+        {
+            return Ok(rgb);
+        }
         let start = std::time::Instant::now();
-        Ok(
-            match cache.as_ref().and_then(|(c, k)| c.read(*k, prepared)) {
-                Some(rgb) => {
-                    tracing::info!(
-                        "learned denoiser's answer from the cache in {:.1} s",
-                        start.elapsed().as_secs_f32()
-                    );
-                    rgb
+        let rgb = denoiser.run(
+            &prepared.samples,
+            prepared.width,
+            prepared.height,
+            pattern,
+            &noise,
+            tiling,
+        )?;
+        tracing::info!(
+            "learned denoiser ran in {:.1} s",
+            start.elapsed().as_secs_f32()
+        );
+        if let (Some(c), Some(m)) = (&cache, model) {
+            let k = greycard_ai::DenoiseCache::key(m, tiling, runs, prepared);
+            match c.write(k, frame, prepared, &rgb) {
+                Ok(()) => {
+                    tracing::info!("the denoiser's answer kept in {}", c.path(k).display())
                 }
-                None => {
-                    let rgb = denoiser.run(
-                        &prepared.samples,
-                        prepared.width,
-                        prepared.height,
-                        pattern,
-                        &noise,
-                        tiling,
-                    )?;
-                    tracing::info!(
-                        "learned denoiser ran in {:.1} s",
-                        start.elapsed().as_secs_f32()
-                    );
-                    if let (Some((c, _)), Some(m)) = (&cache, model) {
-                        let k =
-                            &greycard_ai::DenoiseCache::key(m, tiling, denoiser.runs(), prepared);
-                        match c.write(*k, frame, prepared, &rgb) {
-                            Ok(()) => {
-                                tracing::info!(
-                                    "the denoiser's answer kept in {}",
-                                    c.path(*k).display()
-                                )
-                            }
-                            Err(e) => tracing::warn!("not kept: {e}"),
-                        }
-                    }
-                    rgb
-                }
-            },
-        )
+                Err(e) => tracing::warn!("not kept: {e}"),
+            }
+        }
+        Ok(rgb)
     };
     develop_learned_with_answer(frame, settings, want_camera, &mut answer)
 }

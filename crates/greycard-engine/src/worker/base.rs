@@ -501,6 +501,52 @@ impl WorkerModels<'_> {
     ) -> Result<&mut greycard_ai::Denoiser, NoLearned> {
         self.ai.denoiser(model).map_err(|e| no_learned(e, model))
     }
+
+    /// [`cached`], with the read's time kept as the walk's report.
+    fn cached(
+        &mut self,
+        cache: &greycard_ai::DenoiseCache,
+        model: &'static greycard_ai::Model,
+        tiling: greycard_ai::denoise::Tiling,
+        runs: greycard_ai::denoise::Runs,
+        prepared: &Prepared,
+    ) -> Option<Vec<f32>> {
+        let start = Instant::now();
+        let rgb = cached(cache, model, tiling, runs, prepared)?;
+        self.learned = LearnedReport::Cached {
+            seconds: start.elapsed().as_secs_f64(),
+        };
+        Some(rgb)
+    }
+
+    /// The network's run for a frame the disk cache has no answer for,
+    /// once the card has the room.
+    fn denoise_run(
+        &mut self,
+        model: &'static greycard_ai::Model,
+        frame: &RawFrame,
+        prepared: &Prepared,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>, NoLearned> {
+        let cache = self.cache;
+        self.denoiser(model)?;
+        let on = match self.ai.denoise_room_for(model) {
+            Ok(on) => on,
+            Err(short) => {
+                if self.patient {
+                    self.short = Some(format!("the learned denoiser: {short}"));
+                }
+                return Err(NoLearned::Short(short.0));
+            }
+        };
+        // Loaded again when the card was given back on the way.
+        let denoiser = self.denoiser(model)?;
+        let tiling = run_tiling(on, denoiser.tiling());
+        let (rgb, report) = network(frame, prepared, model, denoiser, cache, tiling, stop)
+            .map_err(|e| learned_failure(&e))?;
+        self.learned = report;
+        Ok(rgb)
+    }
 }
 
 /// What the models' cache knows an export's picture by: each frame of
@@ -536,36 +582,36 @@ impl crate::walk::Models for WorkerModels<'_> {
         }
         let cache = self.cache;
         // The disk cache by the tier's tiling, kept when its session was
-        // dropped to give the card back: a hit loads nothing.
-        if self.ai.denoiser_tiling(model).is_none() {
-            self.denoiser(model)?;
-        }
-        if let (Some(c), Some((tiling, runs))) = (cache, self.ai.denoiser_tiling(model)) {
-            let start = Instant::now();
-            if let Some(rgb) = cached(c, model, tiling, runs, prepared) {
-                self.learned = LearnedReport::Cached {
-                    seconds: start.elapsed().as_secs_f64(),
-                };
-                return Ok(rgb);
-            }
-        }
-        self.denoiser(model)?;
-        let on = match self.ai.denoise_room_for(model) {
-            Ok(on) => on,
-            Err(short) => {
-                if self.patient {
-                    self.short = Some(format!("the learned denoiser: {short}"));
-                }
-                return Err(NoLearned::Short(short.0));
-            }
+        // dropped to give the card back, or, before this session has
+        // loaded it, as its last load settled (`kept_runs`): a hit
+        // loads nothing.
+        let Some(c) = cache else {
+            return self.denoise_run(model, frame, prepared, stop);
         };
-        // Loaded again when the card was given back on the way.
-        let denoiser = self.denoiser(model)?;
-        let tiling = run_tiling(on, denoiser.tiling());
-        let (rgb, report) = network(frame, prepared, model, denoiser, cache, tiling, stop)
-            .map_err(|e| learned_failure(&e))?;
-        self.learned = report;
-        Ok(rgb)
+        let held = self.ai.denoiser_tiling(model);
+        let kept = held.or_else(|| {
+            let store = self.ai.store()?.clone();
+            let providers = self.ai.providers().to_vec();
+            c.kept_runs(&store, model, &providers)
+        });
+        if let Some(rgb) = kept.and_then(|(t, r)| self.cached(c, model, t, r, prepared)) {
+            if held.is_none() {
+                self.ai.denoiser_answered_unloaded(model);
+            }
+            return Ok(rgb);
+        }
+        // Missed, or nothing to read by: loaded, the provider it settled
+        // on kept for the next process, and read again where the load
+        // settled on another key than the one tried.
+        let provider = self.denoiser(model)?.provider();
+        c.keep_runs(model, provider);
+        if let Some((tiling, runs)) = self.ai.denoiser_tiling(model)
+            && kept.map(key_of) != Some(key_of((tiling, runs)))
+            && let Some(rgb) = self.cached(c, model, tiling, runs, prepared)
+        {
+            return Ok(rgb);
+        }
+        self.denoise_run(model, frame, prepared, stop)
     }
 
     fn shown(&mut self, shown: Option<&crate::shown::Shown>) {
@@ -850,6 +896,15 @@ pub(crate) fn run_tiling(
     }
 }
 
+/// What of a tiling and a run the disk cache's key takes: the fp16-ness
+/// as it is now ([`greycard_ai::denoise::Runs::fp16`]), not as loaded,
+/// so two that key alike compare alike.
+pub(crate) fn key_of(
+    (tiling, runs): (greycard_ai::denoise::Tiling, greycard_ai::denoise::Runs),
+) -> (greycard_ai::denoise::Tiling, bool) {
+    (tiling, runs.fp16())
+}
+
 /// The learned denoiser's answer for `prepared` kept in `cache` at
 /// `tiling`, or at one of the smaller tiles a card short of it runs at
 /// ([`crate::ai::DENOISE_SMALLER_TILES`]): the same answer, kept under
@@ -1105,6 +1160,59 @@ mod learned_tests {
         crate::testing::remove_dir_retry(&dir);
         put(1024);
         assert!(cached(&cache, model, at(512), cpu, &prepared).is_none());
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame the disk cache has answered is read by the provider the
+    /// last load settled on, with nothing loaded: the store here holds
+    /// no model, so a load would fail. With no record the walk must load
+    /// to know the key, and so fails.
+    #[test]
+    fn an_answered_frame_loads_nothing() {
+        use crate::walk::Models as _;
+        let frame = frame(8);
+        let prepared = prepare(&frame, &DevelopSettings::default(), false).unwrap();
+        let model = &greycard_ai::registry::DENOISE_FAST;
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-learned-unloaded-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        crate::testing::remove_dir_retry(&dir);
+        let cache = greycard_ai::DenoiseCache::at(dir.join("denoise"));
+        let store = greycard_ai::Store::at(dir.join("models"));
+        let mut ai = Ai::for_test(store, vec![greycard_ai::Provider::Cpu]);
+        let deliver: Deliver = std::sync::Arc::new(|_| {});
+        let tiling = Tiling {
+            tile: greycard_ai::denoise::choose_tile(
+                greycard_ai::Provider::Cpu,
+                None,
+                greycard_ai::denoise::Tier::of(model),
+                None,
+                None,
+                std::env::var("GREYCARD_DENOISE_TILE").ok().as_deref(),
+            )
+            .0,
+            ..Tiling::default()
+        };
+        let cpu = greycard_ai::denoise::Runs::new(false);
+        let rgb = vec![0.25f32; prepared.width * prepared.height * 3];
+        let key = greycard_ai::DenoiseCache::key(model, tiling, cpu, &prepared);
+        cache.write(key, &frame, &prepared, &rgb).unwrap();
+
+        let mut models = WorkerModels::new(&mut ai, Some(&cache), &deliver, 0);
+        assert!(
+            models.denoise(model, &frame, &prepared).is_err(),
+            "no record: loaded, and the store has no model"
+        );
+
+        cache.keep_runs(model, greycard_ai::Provider::Cpu);
+        let mut models = WorkerModels::new(&mut ai, Some(&cache), &deliver, 0);
+        let back = models
+            .denoise(model, &frame, &prepared)
+            .expect("read by the record, nothing loaded");
+        assert_eq!(back.len(), rgb.len());
+        assert!(matches!(models.learned, LearnedReport::Cached { .. }));
         crate::testing::remove_dir_retry(&dir);
     }
 }
