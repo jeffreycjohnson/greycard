@@ -4,7 +4,7 @@
 use super::*;
 use crate::highlight_fill::KeptFill;
 use crate::stages::{Keep, LEARNED_DENOISER, Skip, Stage, Step};
-use crate::walk::{Buf, Hold, NoHold, NoLearned, Place, walk};
+use crate::walk::{Buf, Hold, NoHold, NoLearned, On, Place, StageTime, walk};
 
 /// [`develop_round`] with every fill made in the one walk, as the
 /// tests develop.
@@ -611,7 +611,7 @@ pub(super) fn develop_with(
     if fill_round && walked.is_ok() {
         h.from_shelf = false;
     }
-    let walked = match walked {
+    let mut walked = match walked {
         Ok(walked) => walked,
         Err(crate::walk::Stopped::GaveWay(stage)) => {
             tracing::debug!("the round gave way before or in the {stage}");
@@ -676,7 +676,10 @@ pub(super) fn develop_with(
     if turned {
         tracing::info!("base turned to {turn} quarter turns");
     }
-    let from = if made {
+    // A walk the device sent back to the CPU goes on from the base it
+    // had just made: made in this develop all the same.
+    let moved = |t: &StageTime| t.name == "move into the working space";
+    let from = if made || walked.seconds.iter().any(moved) {
         BaseFrom::Made
     } else if from_shelf {
         BaseFrom::Shelf
@@ -718,13 +721,15 @@ pub(super) fn develop_with(
             .iter()
             .position(|s| matches!(s, Step::Op(stage) if want(stage)))
     };
+    #[cfg(test)]
     let on_device = |i: usize| walked.places.get(i) == Some(&Place::Gpu);
+    #[cfg(test)]
     let seconds_of = |name: &str| {
         walked
             .seconds
             .iter()
-            .filter(|(n, _)| *n == name)
-            .map(|(_, s)| s)
+            .filter(|t| t.name == name)
+            .map(|t| t.seconds)
             .sum::<f64>()
     };
     h.on_gpu = crate::walk::base_on_device(&steps, &walked.places);
@@ -773,12 +778,7 @@ pub(super) fn develop_with(
             ctx.release_local_contrast();
         }
     }
-    let ca = at(&|s| matches!(s, Stage::Ca(_)))
-        .filter(|&i| i >= walked.begin)
-        .map(|i| {
-            let ran = if on_device(i) { CaRan::Gpu } else { CaRan::Cpu };
-            (ran, seconds_of("CA"))
-        });
+    #[cfg(test)]
     let detail_ran = at(&|s| matches!(s, Stage::LocalContrast(_))).map(|i| {
         if i < walked.begin {
             DetailRan::Kept
@@ -788,24 +788,13 @@ pub(super) fn develop_with(
             DetailRan::Cpu(seconds_of("local contrast"))
         }
     });
-    let dehaze_ran = at(&|s| matches!(s, Stage::Dehaze(_))).map(|i| {
-        if i < walked.begin {
-            DehazeRan::Kept
-        } else if on_device(i) {
-            DehazeRan::Gpu
-        } else {
-            DehazeRan::Cpu
-        }
-    });
-    let sharpened = at(&|s| matches!(s, Stage::Sharpen(..)))
-        .filter(|_| walked.sharpen.is_some())
-        .map(|i| {
-            if on_device(i) {
-                Sharpened::Gpu
-            } else {
-                Sharpened::Cpu
-            }
-        });
+    // What the picture took of a walk before: measured then, and said
+    // as kept.
+    let kept_op = |want: &dyn Fn(&Stage) -> bool| at(want).is_some_and(|i| i < walked.begin);
+    let kept_ops = (
+        kept_op(&|s| matches!(s, Stage::LocalContrast(_))),
+        kept_op(&|s| matches!(s, Stage::Dehaze(_))),
+    );
     let learned = learned_report(
         edit,
         &steps,
@@ -855,12 +844,7 @@ pub(super) fn develop_with(
     // The edit's pictures wait for the depth too: a picture without what
     // reads it is not the edit's.
     h.filling = !fills.pending.is_empty() || fills.depth == DepthReport::Pending;
-    let mut stages: Stages = walked
-        .seconds
-        .iter()
-        .filter(|(n, _)| !matches!(*n, "CA" | "local contrast" | "dehaze" | "sharpen"))
-        .copied()
-        .collect();
+    let mut stages: Stages = std::mem::take(&mut walked.seconds);
     let (image, picture) = match walked.buf {
         Buf::Texture(texture) => (Developed::Texture(texture), None),
         Buf::Working(image) => {
@@ -889,13 +873,10 @@ pub(super) fn develop_with(
         width,
         height,
         from,
-        ca,
         learned: &learned,
         fills: &fills,
         stages: &stages,
-        detail: detail_ran,
-        dehazed: walked.dehaze.and(dehaze_ran),
-        sharpened,
+        kept: kept_ops,
         stats: (walked.detail, walked.dehaze, walked.sharpen),
         card_free,
         total: seconds,
@@ -1031,20 +1012,6 @@ pub(super) fn stood_in_report(no: &NoLearned) -> LearnedReport {
     }
 }
 
-/// Where a develop's sharpen ran.
-#[derive(Clone, Copy)]
-enum Sharpened {
-    Cpu,
-    Gpu,
-}
-
-/// Where a base develop's CA correction ran.
-#[derive(Clone, Copy)]
-pub(super) enum CaRan {
-    Cpu,
-    Gpu,
-}
-
 /// Where a develop's base came from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum BaseFrom {
@@ -1062,13 +1029,12 @@ struct DevelopLog<'a> {
     width: u32,
     height: u32,
     from: BaseFrom,
-    ca: Option<(CaRan, f64)>,
     learned: &'a LearnedReport,
     fills: &'a FillReport,
     stages: &'a Stages,
-    detail: Option<DetailRan>,
-    dehazed: Option<DehazeRan>,
-    sharpened: Option<Sharpened>,
+    /// Whether the local contrast and the dehaze are of a walk before,
+    /// kept.
+    kept: (bool, bool),
     /// What the local contrast, the dehaze, and the sharpen measured.
     stats: (
         Option<LocalContrastStats>,
@@ -1093,7 +1059,12 @@ fn note_developed(log: &DevelopLog<'_>) {
 
 /// The learned denoiser's part of a develop's line: how its answer
 /// was had, and on which provider when it ran.
-pub(super) fn learned_part(learned: &LearnedReport) -> Option<String> {
+pub(super) fn learned_part(learned: &LearnedReport, stages: &[StageTime]) -> Option<String> {
+    // Its stage's steps say it, where it has any.
+    let ran = |t: &StageTime| t.name == "learned denoiser" && !t.steps.is_empty();
+    if stages.iter().any(ran) {
+        return None;
+    }
     Some(match learned {
         LearnedReport::Off => return None,
         LearnedReport::Ran {
@@ -1116,10 +1087,16 @@ pub(super) fn fill_parts(fills: &FillReport) -> Vec<String> {
     let mut parts = Vec::new();
     if !fills.made.is_empty() {
         parts.push(format!(
-            "{} fill(s) {:.2} s ({})",
+            "{} fill(s) {:.2} s of the retouch ({})",
             fills.made.len(),
             fills.seconds,
             fills.made.join(", ")
+        ));
+    }
+    if fills.failed_seconds >= StageTime::WORTH_SAYING {
+        parts.push(format!(
+            "failed fill(s) {:.2} s of the retouch",
+            fills.failed_seconds
         ));
     }
     if !fills.missing.is_empty() {
@@ -1173,28 +1150,45 @@ pub(super) fn warn_failed_fills(fills: &FillReport) {
     }
 }
 
-/// [`note_developed`]'s line: where the base came from, then the CA
-/// and the denoiser, then each stage this develop ran and its seconds
-/// (a fresh base's own, the retouch, and the picture's way to the
-/// viewport: its upload to the device or its half floats), then the
-/// fills and the ops after the base, and the total.
+/// [`note_developed`]'s line: where the base came from, then each stage
+/// this develop ran, in order, with where it ran, its seconds, and what
+/// it measured (the denoiser its provider; the local contrast, the
+/// dehaze, and the sharpen their radii, transmission, and coverage),
+/// then those of them kept from a develop before, the fills, the
+/// card's free memory, and what of the total went where ([`spent`]).
 fn developed_line(log: &DevelopLog<'_>) -> String {
     let &DevelopLog {
         width,
         height,
         from,
-        ca,
         learned,
         fills,
         stages,
-        detail,
-        dehazed,
-        sharpened,
+        kept,
         stats,
         card_free,
         total,
     } = log;
-    let (contrast, dehaze, sharpen) = stats;
+    let contrast = stats.0.map(|s| {
+        format!(
+            "local contrast at {} and {} px",
+            s.texture_radius, s.clarity_radius
+        )
+    });
+    let dehaze = stats.1.map(|d| {
+        format!(
+            "dehaze {:+.0} to a mean transmission of {:.2}",
+            d.amount * 100.0,
+            d.transmission_mean
+        )
+    });
+    let sharpen = stats.2.map(|s| {
+        format!(
+            "sharpen at radius {:.2} over {:.0}%",
+            s.radius,
+            s.blend_mean * 100.0
+        )
+    });
     let mut parts: Vec<String> = Vec::new();
     parts.push(
         match from {
@@ -1204,61 +1198,21 @@ fn developed_line(log: &DevelopLog<'_>) -> String {
         }
         .into(),
     );
-    match ca {
-        Some((CaRan::Gpu, s)) => parts.push(format!("CA on the GPU {s:.2} s")),
-        Some((CaRan::Cpu, s)) => parts.push(format!("CA {s:.2} s")),
-        None => {}
+    parts.extend(learned_part(learned, stages));
+    for t in stages {
+        let measured = match t.name {
+            _ if t.on == On::GivenUp => None,
+            "local contrast" => contrast.as_deref(),
+            "dehaze" => dehaze.as_deref(),
+            "sharpen" => sharpen.as_deref(),
+            _ => None,
+        };
+        parts.push(t.said_as(measured.unwrap_or(t.name)));
     }
-    parts.extend(learned_part(learned));
-    for (name, s) in stages {
-        parts.push(format!("{name} {s:.2} s"));
+    for (kept, op) in [(kept.0, contrast), (kept.1, dehaze)] {
+        parts.extend(op.filter(|_| kept).map(|op| format!("{op} kept")));
     }
     parts.extend(fill_parts(fills));
-    // Each op after the base with what it measured, where known: the
-    // radii, the transmission, and the sharpen's radius and coverage.
-    let lc = contrast
-        .map(|s| {
-            format!(
-                "local contrast at {} and {} px",
-                s.texture_radius, s.clarity_radius
-            )
-        })
-        .unwrap_or_else(|| "local contrast".into());
-    match detail {
-        Some(DetailRan::Gpu) => parts.push(format!("{lc} on the GPU")),
-        Some(DetailRan::Cpu(s)) => parts.push(format!("{lc} {s:.2} s")),
-        Some(DetailRan::Kept) if contrast.is_some() => parts.push(format!("{lc} kept")),
-        Some(DetailRan::Kept) | None => {}
-    }
-    let dh = dehaze
-        .map(|d| {
-            format!(
-                "dehaze {:+.0} to a mean transmission of {:.2}",
-                d.amount * 100.0,
-                d.transmission_mean
-            )
-        })
-        .unwrap_or_else(|| "dehaze".into());
-    match dehazed {
-        Some(DehazeRan::Gpu) => parts.push(format!("{dh} on the GPU")),
-        Some(DehazeRan::Cpu) => parts.push(dh),
-        Some(DehazeRan::Kept) if dehaze.is_some() => parts.push(format!("{dh} kept")),
-        Some(DehazeRan::Kept) | None => {}
-    }
-    let sh = sharpen
-        .map(|s| {
-            format!(
-                "sharpen at radius {:.2} over {:.0}%",
-                s.radius,
-                s.blend_mean * 100.0
-            )
-        })
-        .unwrap_or_else(|| "sharpen".into());
-    match sharpened {
-        Some(Sharpened::Cpu) => parts.push(sh),
-        Some(Sharpened::Gpu) => parts.push(format!("{sh} on the GPU")),
-        None => {}
-    }
     if let Some((before, after)) = card_free {
         let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
         parts.push(format!(
@@ -1268,8 +1222,9 @@ fn developed_line(log: &DevelopLog<'_>) -> String {
         ));
     }
     format!(
-        "developed {width}x{height}: {}, total {total:.2} s",
-        parts.join(", ")
+        "developed {width}x{height}: {}; {}",
+        parts.join(", "),
+        spent(stages, fills.seconds + fills.failed_seconds, total)
     )
 }
 
@@ -1378,129 +1333,103 @@ mod tests {
         );
     }
 
-    /// A fresh base's line names each of its stages with its seconds,
-    /// the prepare after the CA, between the parts it had before; a
-    /// base from the shelf says so, with its upload; a kept one is the
-    /// line it was.
-    #[test]
-    fn the_develop_s_line_times_its_stages() {
-        let stages: Stages = vec![
-            ("prepare", 0.31),
-            ("demosaic", 0.92),
-            ("finish", 0.204),
-            ("guide", 0.02),
-            ("upload", 0.12),
-        ];
-        let line = developed_line(&DevelopLog {
-            width: 8192,
-            height: 5464,
-            from: BaseFrom::Made,
-            ca: Some((CaRan::Gpu, 0.25)),
-            learned: &LearnedReport::Off,
-            fills: &FillReport::default(),
-            stages: &stages,
-            detail: None,
-            dehazed: None,
-            sharpened: Some(Sharpened::Gpu),
-            stats: (None, None, None),
-            card_free: None,
-            total: 2.5,
-        });
-        assert_eq!(
-            line,
-            "developed 8192x5464: base made, CA on the GPU 0.25 s, prepare 0.31 s, \
-             demosaic 0.92 s, finish 0.20 s, guide 0.02 s, upload 0.12 s, \
-             sharpen on the GPU, total 2.50 s"
-        );
+    fn at(name: &'static str, on: On, seconds: f64) -> StageTime {
+        StageTime {
+            name,
+            on,
+            seconds,
+            steps: Vec::new(),
+        }
+    }
 
-        let line = developed_line(&DevelopLog {
-            width: 8192,
-            height: 5464,
-            from: BaseFrom::Shelf,
-            ca: None,
-            learned: &LearnedReport::Kept,
-            fills: &FillReport::default(),
-            stages: &vec![("upload", 0.118)],
-            detail: None,
-            dehazed: None,
-            sharpened: Some(Sharpened::Gpu),
-            stats: (None, None, None),
-            card_free: None,
-            total: 0.4,
-        });
-        assert_eq!(
-            line,
-            "developed 8192x5464: base from the shelf, denoiser kept, upload 0.12 s, \
-             sharpen on the GPU, total 0.40 s"
-        );
-        // The card's free memory around a develop on it, where known.
-        let line = developed_line(&DevelopLog {
-            width: 8192,
-            height: 5464,
-            from: BaseFrom::Shelf,
-            ca: None,
-            learned: &LearnedReport::Kept,
-            fills: &FillReport::default(),
-            stages: &vec![("upload", 0.118)],
-            detail: None,
-            dehazed: None,
-            sharpened: Some(Sharpened::Gpu),
-            stats: (None, None, None),
-            card_free: Some((9 << 29, 3 << 30)),
-            total: 0.4,
-        });
-        assert!(
-            line.ends_with(
-                "sharpen on the GPU, the card 4.50 GiB free before, 3.00 after, total 0.40 s"
-            ),
-            "{line}"
-        );
-
-        // The demosaic on the device carries its seconds, as the CPU's
-        // does, so a tester's log shows it.
-        let line = developed_line(&DevelopLog {
-            width: 8192,
-            height: 5464,
-            from: BaseFrom::Made,
-            ca: Some((CaRan::Gpu, 0.05)),
-            learned: &LearnedReport::Off,
-            fills: &FillReport::default(),
-            stages: &vec![
-                ("prepare", 0.31),
-                ("demosaic on the GPU", 0.094),
-                ("finish", 0.2),
-            ],
-            detail: None,
-            dehazed: None,
-            sharpened: Some(Sharpened::Gpu),
-            stats: (None, None, None),
-            card_free: None,
-            total: 0.9,
-        });
-        assert_eq!(
-            line,
-            "developed 8192x5464: base made, CA on the GPU 0.05 s, prepare 0.31 s, \
-             demosaic on the GPU 0.09 s, finish 0.20 s, sharpen on the GPU, total 0.90 s"
-        );
-
-        let line = developed_line(&DevelopLog {
+    /// A develop of `stages` with nothing else to say.
+    fn log<'a>(stages: &'a Stages, fills: &'a FillReport, total: f64) -> DevelopLog<'a> {
+        DevelopLog {
             width: 300,
             height: 200,
-            from: BaseFrom::Kept,
-            ca: None,
+            from: BaseFrom::Made,
             learned: &LearnedReport::Off,
-            fills: &FillReport::default(),
-            stages: &Stages::new(),
-            detail: Some(DetailRan::Cpu(0.5)),
-            dehazed: Some(DehazeRan::Cpu),
-            sharpened: Some(Sharpened::Cpu),
+            fills,
+            stages,
+            kept: (false, false),
             stats: (None, None, None),
             card_free: None,
-            total: 0.75,
+            total,
+        }
+    }
+
+    /// The line names each stage in the order it ran, with where it ran
+    /// and its seconds, a try the device gave up too, and adds up what
+    /// went where, the time in no stage as well.
+    #[test]
+    fn the_develop_s_line_times_its_stages() {
+        let none = FillReport::default();
+        let stages = vec![
+            at("prepare", On::Cpu, 0.31),
+            at("CA", On::Gpu, 0.25),
+            at("demosaic", On::GivenUp, 0.1),
+            at("demosaic", On::Cpu, 0.92),
+            at("upload", On::Queued, 0.12),
+            at("sharpen", On::Gpu, 0.05),
+        ];
+        assert_eq!(
+            developed_line(&log(&stages, &none, 2.0)),
+            "developed 300x200: base made, prepare on the CPU 0.31 s, CA on the GPU 0.25 s, \
+             demosaic given up on the GPU after 0.10 s, demosaic on the CPU 0.92 s, \
+             upload queued on the GPU in 0.12 s, sharpen on the GPU 0.05 s; \
+             1.23 s on the CPU, 0.40 s on the GPU, \
+             0.12 s queuing for the GPU, 0.25 s between stages, total 2.00 s"
+        );
+
+        // From the shelf, with the card's free memory around it.
+        let stages = vec![at("upload", On::Queued, 0.118)];
+        let line = developed_line(&DevelopLog {
+            from: BaseFrom::Shelf,
+            learned: &LearnedReport::Kept,
+            card_free: Some((9 << 29, 3 << 30)),
+            ..log(&stages, &none, 0.12)
         });
         assert_eq!(
             line,
-            "developed 300x200: base kept, local contrast 0.50 s, dehaze, sharpen, total 0.75 s"
+            "developed 300x200: base from the shelf, denoiser kept, \
+             upload queued on the GPU in 0.12 s, \
+             the card 4.50 GiB free before, 3.00 after; 0.12 s queuing for the GPU, total 0.12 s"
+        );
+    }
+
+    /// A model's seconds are neither processor's: the denoiser's are
+    /// said with its steps, and a fill's are taken out of the
+    /// retouch's.
+    #[test]
+    fn the_develop_s_line_tells_the_models_apart() {
+        let fills = FillReport {
+            made: vec!["Fill 1".into()],
+            seconds: 1.0,
+            failed_seconds: 0.5,
+            ..FillReport::default()
+        };
+        let stages = vec![
+            StageTime {
+                steps: vec![
+                    ("model loaded".into(), 0.5),
+                    ("denoiser cached".into(), 2.5),
+                ],
+                ..at("learned denoiser", On::Model, 3.0)
+            },
+            at("plain demosaic", On::Gpu, 0.25),
+            at("retouch", On::Cpu, 1.75),
+        ];
+        let line = developed_line(&DevelopLog {
+            learned: &LearnedReport::Cached { seconds: 2.5 },
+            ..log(&stages, &fills, 5.0)
+        });
+        assert_eq!(
+            line,
+            "developed 300x200: base made, learned denoiser 3.00 s (model loaded 0.50 s, denoiser cached 2.50 s), \
+             plain demosaic on the GPU 0.25 s, \
+             retouch on the CPU 1.75 s, 1 fill(s) 1.00 s of the retouch (Fill 1), \
+             failed fill(s) 0.50 s of the retouch; \
+             0.25 s on the CPU, 0.25 s on the GPU, 4.50 s in models, total 5.00 s"
         );
     }
 
@@ -1538,52 +1467,27 @@ mod tests {
                 iterations: 10,
             }),
         );
+        let stages = vec![
+            at("retouch", On::Cpu, 1.5),
+            at("local contrast", On::Queued, 0.02),
+            at("sharpen", On::Gpu, 0.03),
+        ];
         let line = developed_line(&DevelopLog {
-            width: 5568,
-            height: 3712,
             from: BaseFrom::Kept,
-            ca: None,
             learned: &LearnedReport::Unavailable("no version for it"),
-            fills: &fills,
-            stages: &Stages::new(),
-            detail: Some(DetailRan::Gpu),
-            dehazed: Some(DehazeRan::Kept),
-            sharpened: Some(Sharpened::Gpu),
+            kept: (false, true),
             stats,
-            card_free: None,
-            total: 1.18,
+            ..log(&stages, &fills, 1.55)
         });
         assert_eq!(
             line,
-            "developed 5568x3712: base kept, no learned denoiser: no version for it, \
-             1 fill(s) 1.50 s (Fill 1), 1 fill(s) need a GPU (Fill 2), \
-             local contrast at 3 and 139 px on the GPU, \
+            "developed 300x200: base kept, no learned denoiser: no version for it, \
+             retouch on the CPU 1.50 s, \
+             local contrast at 3 and 139 px queued on the GPU in 0.02 s, \
+             sharpen at radius 0.77 over 48% on the GPU 0.03 s, \
              dehaze +28 to a mean transmission of 0.95 kept, \
-             sharpen at radius 0.77 over 48% on the GPU, total 1.18 s"
-        );
-
-        // On the CPU: the local contrast with its seconds, the dehaze
-        // and the sharpen with no place named.
-        let line = developed_line(&DevelopLog {
-            width: 300,
-            height: 200,
-            from: BaseFrom::Kept,
-            ca: None,
-            learned: &LearnedReport::Off,
-            fills: &FillReport::default(),
-            stages: &Stages::new(),
-            detail: Some(DetailRan::Cpu(0.5)),
-            dehazed: Some(DehazeRan::Cpu),
-            sharpened: Some(Sharpened::Cpu),
-            stats,
-            card_free: None,
-            total: 0.75,
-        });
-        assert_eq!(
-            line,
-            "developed 300x200: base kept, local contrast at 3 and 139 px 0.50 s, \
-             dehaze +28 to a mean transmission of 0.95, \
-             sharpen at radius 0.77 over 48%, total 0.75 s"
+             1 fill(s) 1.50 s of the retouch (Fill 1), 1 fill(s) need a GPU (Fill 2); \
+             0.03 s on the GPU, 0.02 s queuing for the GPU, 1.50 s in models, total 1.55 s"
         );
     }
 }

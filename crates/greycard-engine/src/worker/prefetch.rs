@@ -29,7 +29,6 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::develop::CaRan;
 use super::engine::file_label;
 use super::shelf::{FileKey, Shelf};
 use super::*;
@@ -1142,26 +1141,7 @@ pub(super) fn prefetch(
         }
         Err(Stopped::Failed(e)) => return skipped(format!("its base failed: {e}")),
     };
-    let ca = steps
-        .steps
-        .iter()
-        .zip(&walked.places)
-        .find(|(s, _)| matches!(s, Step::Op(Stage::Ca(_))))
-        .map(|(_, place)| {
-            let ran = if *place == Place::Gpu {
-                CaRan::Gpu
-            } else {
-                CaRan::Cpu
-            };
-            let s = walked
-                .seconds
-                .iter()
-                .filter(|(n, _)| *n == "CA")
-                .map(|(_, s)| s)
-                .sum::<f64>();
-            (ran, s)
-        });
-    stages_ran.extend(walked.seconds.iter().filter(|(n, _)| *n != "CA").copied());
+    stages_ran.extend(walked.seconds.iter().cloned());
     let mut held = FrameKept::new(&facts);
     held.on_gpu = crate::walk::base_on_device(&steps, &walked.places);
     held.kept = kept;
@@ -1191,7 +1171,6 @@ pub(super) fn prefetch(
     note(prefetched_line(
         &name,
         side,
-        ca,
         &stages_ran,
         started.elapsed().as_secs_f64(),
         &shelf.said(),
@@ -1213,35 +1192,21 @@ pub(super) fn base_estimate(facts: &Facts) -> u64 {
 }
 
 /// The line for a prefetch landed, on the develop line's shape: the
-/// frame, then its CA and each stage with its seconds, the total, and
-/// the shelf as it now stands.
+/// frame, then each stage, its decode first, with where it ran and its
+/// seconds, what went where, the total, and the shelf as it now stands.
 fn prefetched_line(
     name: &str,
     side: &str,
-    ca: Option<(CaRan, f64)>,
     stages: &Stages,
     total: f64,
     shelf: &str,
     gone: usize,
 ) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let mut stages = stages.iter();
-    // The decode first, as it ran, then the CA, which ran inside the
-    // prepare after it.
-    if let Some((name, s)) = stages.next() {
-        parts.push(format!("{name} {s:.2} s"));
-    }
-    match ca {
-        Some((CaRan::Gpu, s)) => parts.push(format!("CA on the GPU {s:.2} s")),
-        Some((CaRan::Cpu, s)) => parts.push(format!("CA {s:.2} s")),
-        None => {}
-    }
-    for (name, s) in stages {
-        parts.push(format!("{name} {s:.2} s"));
-    }
+    let parts: Vec<String> = stages.iter().map(|t| t.to_string()).collect();
     format!(
-        "prefetched {name}, the {side} frame: {}, total {total:.2} s; the shelf: {shelf}{}",
+        "prefetched {name}, the {side} frame: {}; {}; the shelf: {shelf}{}",
         parts.join(", "),
+        spent(stages, 0.0, total),
         if gone > 0 {
             format!(", {gone} let go")
         } else {
@@ -2088,35 +2053,42 @@ mod tests {
         );
     }
 
-    /// The landed line names the frame, its CA after its decode, each
-    /// stage with its seconds, the total, and the shelf.
+    /// The landed line names the frame, each stage with where it ran
+    /// and its seconds from the decode on, the total, and the shelf.
     #[test]
     fn the_prefetch_s_line_times_its_stages() {
+        use crate::walk::{On, StageTime};
+        let at = |name, on, seconds| StageTime {
+            name,
+            on,
+            seconds,
+            steps: Vec::new(),
+        };
         let stages: Stages = vec![
-            ("decode", 0.25),
-            ("prepare", 0.19),
-            ("demosaic", 1.14),
-            ("finish", 0.07),
-            ("lens", 0.7),
-            ("guide", 0.02),
+            at("decode", On::Cpu, 0.25),
+            at("prepare", On::Cpu, 0.19),
+            at("CA", On::Gpu, 0.1),
+            at("demosaic", On::Cpu, 1.14),
+            at("lens", On::Gpu, 0.7),
+            at("guide", On::Cpu, 0.02),
         ];
         assert_eq!(
             prefetched_line(
                 "B.CR3",
                 "next",
-                Some((CaRan::Gpu, 0.1)),
                 &stages,
                 2.47,
                 "2 base(s), 1030 MB of 4096 MB",
                 0
             ),
-            "prefetched B.CR3, the next frame: decode 0.25 s, CA on the GPU 0.10 s, \
-             prepare 0.19 s, demosaic 1.14 s, finish 0.07 s, lens 0.70 s, guide 0.02 s, \
-             total 2.47 s; the shelf: 2 base(s), 1030 MB of 4096 MB"
+            "prefetched B.CR3, the next frame: decode on the CPU 0.25 s, \
+             prepare on the CPU 0.19 s, CA on the GPU 0.10 s, demosaic on the CPU 1.14 s, \
+             lens on the GPU 0.70 s, guide on the CPU 0.02 s; \
+             1.60 s on the CPU, 0.80 s on the GPU, 0.07 s between stages, total 2.47 s; \
+             the shelf: 2 base(s), 1030 MB of 4096 MB"
         );
         assert!(
-            prefetched_line("C.CR3", "previous", None, &stages, 2.0, "x", 1)
-                .ends_with(", 1 let go")
+            prefetched_line("C.CR3", "previous", &stages, 2.47, "x", 1).ends_with(", 1 let go")
         );
     }
 

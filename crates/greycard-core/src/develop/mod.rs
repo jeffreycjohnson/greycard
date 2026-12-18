@@ -45,6 +45,7 @@ pub mod warp;
 pub mod xtrans;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use rayon::prelude::*;
 
@@ -603,6 +604,31 @@ pub struct Prepared {
     /// ([`DevelopSettings::gain_table`]). A bin of the buffer says so
     /// here.
     pub gain_table: Option<gain_table::PlacedGainTable>,
+    /// The seconds each step of the prepare took, in the order they
+    /// ran, for a consumer's log.
+    pub seconds: Vec<(&'static str, f64)>,
+}
+
+/// A clock read at the end of each step of a prepare.
+struct Laps {
+    from: Instant,
+    laps: Vec<(&'static str, f64)>,
+}
+
+impl Laps {
+    fn start() -> Self {
+        Self {
+            from: Instant::now(),
+            laps: Vec::new(),
+        }
+    }
+
+    /// The step `name` ended now, and the next begins.
+    fn lap(&mut self, name: &'static str) {
+        let now = Instant::now();
+        self.laps.push((name, (now - self.from).as_secs_f64()));
+        self.from = now;
+    }
 }
 
 impl Prepared {
@@ -690,6 +716,7 @@ fn prepare_inner(
     clip: bool,
     ca_follows: bool,
 ) -> Result<Prepared> {
+    let mut laps = Laps::start();
     let settings = &resolve_settings(frame, settings);
     // At the door, before the levels are normalized and the frame is
     // copied: preparing a 101 MP mosaic this build cannot demosaic
@@ -723,6 +750,7 @@ fn prepare_inner(
         measure_noise || wants_noise(settings),
         settings.hot_pixels,
         headroom,
+        &mut laps,
     )?;
 
     // The mosaic's point spread, from its sharpest green pair, before
@@ -737,12 +765,14 @@ fn prepare_inner(
             gains[1] * CLIP_FRACTION,
         )
     });
+    laps.lap("sharpen radius");
 
     // Read before opposed rewrites the clipped photosites, at its clips.
     let clip_codes = pattern
         .as_ref()
         .filter(|_| settings.clip_codes)
         .map(|p| clipcodes::clip_codes(&samples, width, height, p, gains, headroom));
+    laps.lap("clip map");
 
     // A DNG whose warps correct each color has corrected its lateral
     // aberration itself: the warp after the demosaic is the authority.
@@ -827,6 +857,7 @@ fn prepare_inner(
     } else {
         ceiling = gains.iter().copied().fold(1.0, f32::max);
     }
+    laps.lap("highlights");
 
     let mut prepared = Prepared {
         samples,
@@ -849,6 +880,7 @@ fn prepare_inner(
         monochrome: frame.layout == SensorLayout::Monochrome,
         clip_codes,
         gain_table: gain_table::placed_of(frame),
+        seconds: Vec::new(),
     };
     if let (Some(pattern), Some(options)) = (&prepared.pattern, &settings.chromatic_aberration)
         && ca_runs(pattern)
@@ -863,7 +895,9 @@ fn prepare_inner(
             _ => correct_prepared_ca(&mut prepared, options)?,
         };
         prepared.chromatic_aberration = Some(s);
+        laps.lap("CA");
     }
+    prepared.seconds = laps.laps;
     Ok(prepared)
 }
 
@@ -1178,6 +1212,7 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
         wants_noise(settings),
         settings.hot_pixels,
         1.0,
+        &mut Laps::start(),
     )?;
     let mut rgb = match &pattern {
         Some(pattern) => {
@@ -1309,22 +1344,27 @@ type BalancedSamples = (
 /// interleaved RGB with no pattern, and monochrome ones as three equal
 /// channels. With `estimate_noise`, a Bayer or
 /// X-Trans frame's noise is measured before the gains go on, and with
-/// `hot_pixels` the defects are repaired against it.
+/// `hot_pixels` the defects are repaired against it. Each step's end is
+/// read on `laps`.
 fn balanced_samples(
     frame: &RawFrame,
     gains: [f32; 3],
     estimate_noise: bool,
     hot_pixels: Option<hotpixels::HotPixelOptions>,
     top: f32,
+    laps: &mut Laps,
 ) -> Result<BalancedSamples> {
     let normalized = normalize_levels_to(frame, top);
+    laps.lap("levels");
     let crop = frame.effective_crop();
     let (mut samples, width, height) = crop_samples(&normalized, frame.width, frame.channels, crop);
     drop(normalized);
+    laps.lap("crop");
     // A DNG's first two opcode lists go on the linear samples before
     // anything reads them, as the specification runs them: the noise
     // measured and every pass after see the mosaic the file meant.
     apply_dng_mosaic(frame, &mut samples, width, height, crop);
+    laps.lap("DNG opcodes");
 
     let mut noise = None;
     let mut hot = None;
@@ -1348,6 +1388,7 @@ fn balanced_samples(
                 let read: &[f32] = cut.as_deref().unwrap_or(&samples);
                 noise = Some(noise::estimate_noise(read, width, height, &pattern)?);
             }
+            laps.lap("noise");
             if let (Some(options), Some(estimate)) = (hot_pixels, &noise)
                 && hotpixels::repairs(&pattern)
             {
@@ -1375,7 +1416,9 @@ fn balanced_samples(
                 });
             }
             drop(cut);
+            laps.lap("hot pixels");
             apply_gains_cfa(&mut samples, width, &pattern, gains);
+            laps.lap("white balance");
             Some(pattern)
         }
         SensorLayout::Linear => {
@@ -1394,6 +1437,7 @@ fn balanced_samples(
                 });
             }
             apply_gains_rgb(&mut samples, gains);
+            laps.lap("white balance");
             None
         }
         SensorLayout::Monochrome => {
@@ -1415,6 +1459,7 @@ fn balanced_samples(
             } else if estimate_noise {
                 noise = Some(noise::estimate_noise(&samples, width, height, &plane)?.pooled());
             }
+            laps.lap("noise");
             if let (Some(options), Some(estimate), false) = (hot_pixels, &noise, merged) {
                 hot = Some(hotpixels::fix_hot_pixels(
                     &mut samples,

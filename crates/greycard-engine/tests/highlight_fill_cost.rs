@@ -158,8 +158,8 @@ fn seconds(walked: &Walked, stage: &str) -> f64 {
     walked
         .seconds
         .iter()
-        .filter(|(s, _)| *s == stage)
-        .map(|(_, s)| s)
+        .filter(|t| t.name == stage)
+        .map(|t| t.seconds)
         .sum()
 }
 
@@ -185,7 +185,7 @@ fn measure(input: &Input) {
     drop(off);
     let (walked, on_peak) = to_base(&on, input);
     let filled = walked.filled.clone().expect("the fill ran");
-    let total: f64 = walked.seconds.iter().map(|(_, s)| s).sum();
+    let total: f64 = walked.seconds.iter().map(|t| t.seconds).sum();
     eprintln!(
         "{} threads: the fill {:.3} s of {total:.3} s to the base, {} pixels changed, \
          range shift {:?}; peak {:.0} MB on, {:.0} MB off, +{:.0} MB",

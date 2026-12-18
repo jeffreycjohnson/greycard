@@ -6,18 +6,50 @@ use greycard_edit::retouch::Patch;
 
 use super::*;
 use crate::stages::{Facts, Keep, Purpose, Step, Steps, stages};
-use crate::walk::{Kept, Meta, NoLearned, Place};
+use crate::walk::{Kept, Meta, NoLearned, On, Place, StageTime, StepTimes};
 
-/// The seconds each stage of a develop took, in the order they ran,
-/// for its log line ([`super::develop`]'s `note_developed`).
-pub(super) type Stages = Vec<(&'static str, f64)>;
+/// The seconds each stage of a develop took and where, in the order
+/// they ran, for its log line ([`super::develop`]'s `note_developed`).
+pub(super) type Stages = Vec<StageTime>;
 
-/// `run`, its seconds noted in `stages` as `name`.
+/// `run`, its seconds on the CPU noted in `stages` as `name`.
 pub(super) fn timed<T>(stages: &mut Stages, name: &'static str, run: impl FnOnce() -> T) -> T {
     let started = Instant::now();
     let out = run();
-    stages.push((name, started.elapsed().as_secs_f64()));
+    stages.push(StageTime::since(name, On::Cpu, started));
     out
+}
+
+/// The end of a develop's line: how much of its `total` seconds went on
+/// the CPU, on the GPU, queuing work for the GPU, in models (`fills` of
+/// them in the retouch, made or failed, which is the CPU's but for
+/// them), and in none of its `stages`, and the total. What would show as no time is left out.
+pub(super) fn spent(stages: &[StageTime], fills: f64, total: f64) -> String {
+    let sum = |of: &[On]| {
+        stages
+            .iter()
+            .filter(|t| of.contains(&t.on))
+            .map(|t| t.seconds)
+            .sum::<f64>()
+    };
+    let cpu = sum(&[On::Cpu]) - fills;
+    let gpu = sum(&[On::Gpu, On::GivenUp]);
+    let queued = sum(&[On::Queued]);
+    let models = sum(&[On::Model]) + fills;
+    let parts = [
+        (cpu, "on the CPU"),
+        (gpu, "on the GPU"),
+        (queued, "queuing for the GPU"),
+        (models, "in models"),
+        (total - cpu - gpu - queued - models, "between stages"),
+    ];
+    let mut said: Vec<String> = parts
+        .iter()
+        .filter(|(s, _)| *s >= StageTime::WORTH_SAYING)
+        .map(|(s, at)| format!("{s:.2} s {at}"))
+        .collect();
+    said.push(format!("total {total:.2} s"));
+    said.join(", ")
 }
 
 /// A frame's develop as its walks kept it: the points they kept, and
@@ -338,6 +370,9 @@ pub(super) struct WorkerModels<'a> {
     pub turn: u8,
     /// How the learned denoiser's answer was had, for the log line.
     pub learned: LearnedReport,
+    /// What the learned denoiser's last ask spent its time on
+    /// ([`Models::denoise_steps`]).
+    denoise_steps: StepTimes,
     pub fills: FillReport,
     /// Each learned mask not made, in words.
     pub masks: Vec<String>,
@@ -380,6 +415,7 @@ impl<'a> WorkerModels<'a> {
             edit: Edit::default(),
             turn: 0,
             learned: LearnedReport::Off,
+            denoise_steps: Vec::new(),
             fills: FillReport::default(),
             masks: Vec::new(),
             run_unmade: false,
@@ -502,7 +538,8 @@ impl WorkerModels<'_> {
         self.ai.denoiser(model).map_err(|e| no_learned(e, model))
     }
 
-    /// [`cached`], with the read's time kept as the walk's report.
+    /// [`cached`], with the read's time kept as the walk's report and a
+    /// step of the denoise, a miss's too.
     fn cached(
         &mut self,
         cache: &greycard_ai::DenoiseCache,
@@ -512,10 +549,15 @@ impl WorkerModels<'_> {
         prepared: &Prepared,
     ) -> Option<Vec<f32>> {
         let start = Instant::now();
-        let rgb = cached(cache, model, tiling, runs, prepared)?;
+        let Some(rgb) = cached(cache, model, tiling, runs, prepared) else {
+            let looked = start.elapsed().as_secs_f64();
+            self.denoise_steps.push(("cache missed".into(), looked));
+            return None;
+        };
         self.learned = LearnedReport::Cached {
             seconds: start.elapsed().as_secs_f64(),
         };
+        self.denoise_steps.extend(learned_step(&self.learned));
         Some(rgb)
     }
 
@@ -529,7 +571,7 @@ impl WorkerModels<'_> {
         stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>, NoLearned> {
         let cache = self.cache;
-        self.denoiser(model)?;
+        self.load_denoiser(model)?;
         let on = match self.ai.denoise_room_for(model) {
             Ok(on) => on,
             Err(short) => {
@@ -540,12 +582,46 @@ impl WorkerModels<'_> {
             }
         };
         // Loaded again when the card was given back on the way.
+        self.load_denoiser(model)?;
         let denoiser = self.denoiser(model)?;
         let tiling = run_tiling(on, denoiser.tiling());
-        let (rgb, report) = network(frame, prepared, model, denoiser, cache, tiling, stop)
-            .map_err(|e| learned_failure(&e))?;
+        let started = Instant::now();
+        let ran = network(frame, prepared, model, denoiser, cache, tiling, stop);
+        if ran.is_err() {
+            let seconds = started.elapsed().as_secs_f64();
+            self.denoise_steps.push(("network failed".into(), seconds));
+        }
+        let (rgb, report) = ran.map_err(|e| learned_failure(&e))?;
+        self.denoise_steps.extend(learned_step(&report));
         self.learned = report;
         Ok(rgb)
+    }
+
+    /// [`WorkerModels::denoiser`], its time a step of the denoise.
+    fn load_denoiser(&mut self, model: &'static greycard_ai::Model) -> Result<(), NoLearned> {
+        let started = Instant::now();
+        let loaded = self.denoiser(model).map(|_| ());
+        let seconds = started.elapsed().as_secs_f64();
+        let step = match loaded {
+            Ok(()) => "model loaded",
+            Err(_) => "model not loaded",
+        };
+        self.denoise_steps.push((step.into(), seconds));
+        loaded
+    }
+}
+
+/// The network's run, or its answer read from the cache, as a step of
+/// the denoise.
+fn learned_step(report: &LearnedReport) -> Option<(std::borrow::Cow<'static, str>, f64)> {
+    match report {
+        LearnedReport::Ran {
+            version,
+            provider,
+            seconds,
+        } => Some((format!("denoiser {version} on {provider}").into(), *seconds)),
+        LearnedReport::Cached { seconds } => Some(("denoiser cached".into(), *seconds)),
+        _ => None,
     }
 }
 
@@ -581,6 +657,7 @@ impl crate::walk::Models for WorkerModels<'_> {
             return Err(NoLearned::Short(why.clone()));
         }
         let cache = self.cache;
+        self.denoise_steps.clear();
         // The disk cache by the tier's tiling, kept when its session was
         // dropped to give the card back, or, before this session has
         // loaded it, as its last load settled (`kept_runs`): a hit
@@ -603,6 +680,7 @@ impl crate::walk::Models for WorkerModels<'_> {
         // Missed, or nothing to read by: loaded, the provider it settled
         // on kept for the next process, and read again where the load
         // settled on another key than the one tried.
+        self.load_denoiser(model)?;
         let provider = self.denoiser(model)?.provider();
         c.keep_runs(model, provider);
         if let Some((tiling, runs)) = self.ai.denoiser_tiling(model)
@@ -612,6 +690,10 @@ impl crate::walk::Models for WorkerModels<'_> {
             return Ok(rgb);
         }
         self.denoise_run(model, frame, prepared, stop)
+    }
+
+    fn denoise_steps(&mut self) -> StepTimes {
+        std::mem::take(&mut self.denoise_steps)
     }
 
     fn shown(&mut self, shown: Option<&crate::shown::Shown>) {
@@ -704,6 +786,10 @@ impl crate::walk::Models for WorkerModels<'_> {
             && let Some(b) = self.budget.as_mut()
         {
             *b = b.saturating_sub(1);
+        }
+        // One that ran and failed took the model's time too.
+        if !kept && short.is_none() && matches!(fill, Err(NoFill::Failed(_))) {
+            self.fills.failed_seconds += started.elapsed().as_secs_f64();
         }
         match fill {
             Ok((data, engine)) => {
@@ -1214,5 +1300,31 @@ mod learned_tests {
         assert_eq!(back.len(), rgb.len());
         assert!(matches!(models.learned, LearnedReport::Cached { .. }));
         crate::testing::remove_dir_retry(&dir);
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    /// The denoiser's answer is a step of its stage, by the words its
+    /// report has: the network with its version and provider, or the
+    /// cache.
+    #[test]
+    fn the_denoiser_s_answer_is_a_step() {
+        let ran = LearnedReport::Ran {
+            version: "3".into(),
+            provider: "WebGPU",
+            seconds: 4.0,
+        };
+        assert_eq!(
+            learned_step(&ran),
+            Some(("denoiser 3 on WebGPU".into(), 4.0))
+        );
+        assert_eq!(
+            learned_step(&LearnedReport::Cached { seconds: 0.5 }),
+            Some(("denoiser cached".into(), 0.5))
+        );
+        assert_eq!(learned_step(&LearnedReport::Kept), None);
     }
 }

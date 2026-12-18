@@ -66,7 +66,7 @@ use self::decode::open;
 #[cfg(test)]
 use self::develop::develop_job;
 use self::{
-    base::{FrameKept, KeptMaskPicture, Stages, WorkerModels, timed, window_steps},
+    base::{FrameKept, KeptMaskPicture, Stages, WorkerModels, spent, timed, window_steps},
     decode::{lens_report, open_told, timed_open},
     develop::{Round, develop_aside, develop_round},
     engine::{left_out_of, left_out_words, run},
@@ -390,6 +390,8 @@ pub struct FillReport {
     /// Patches made up this develop, and the seconds they took together.
     pub made: Vec<String>,
     pub seconds: f64,
+    /// The seconds of the fills whose model ran and failed.
+    pub failed_seconds: f64,
     /// Patches left as they were, and the model each waits on: it is
     /// not in the store.
     pub missing: Vec<(String, &'static greycard_ai::Model)>,
@@ -1574,19 +1576,11 @@ impl Input {
     }
 }
 
-/// Where a develop's dehaze ran, as [`DetailRan`] says it of the
-/// local contrast, for the log.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum DehazeRan {
-    Cpu,
-    Gpu,
-    Kept,
-}
-
 /// Where a develop's local contrast ran: on the CPU, in so many
 /// seconds; on the GPU, where the time to submit is not the time it
 /// takes, so none is given (as for the sharpen); or not in this
 /// develop, the picture after it kept from the last.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DetailRan {
     Cpu(f64),

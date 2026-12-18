@@ -448,22 +448,21 @@ pub(super) fn walk_for_export(
     };
     // The develop's line, its denoiser and fills in its words.
     super::develop::warn_failed_fills(&fills);
-    let parts: Vec<String> = super::develop::learned_part(&learned)
+    let parts: Vec<String> = super::develop::learned_part(&learned, &walked.seconds)
         .into_iter()
-        .chain(
-            walked
-                .seconds
-                .iter()
-                .map(|(stage, s)| format!("{stage} {s:.2} s")),
-        )
+        .chain(walked.seconds.iter().map(|t| t.to_string()))
         .chain(super::develop::fill_parts(&fills))
         .collect();
     tracing::info!(
-        "developed {}x{} for the export: {}, total {:.2} s",
+        "developed {}x{} for the export: {}; {}",
         image.width,
         image.height,
         parts.join(", "),
-        started.elapsed().as_secs_f64()
+        super::base::spent(
+            &walked.seconds,
+            fills.seconds + fills.failed_seconds,
+            started.elapsed().as_secs_f64()
+        )
     );
     Ok((image, finish, left_out))
 }

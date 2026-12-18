@@ -84,7 +84,7 @@ fn the_fill_moves_only_clipped_cells_and_is_cores_by_hand() {
     let filled = walked.filled.clone().expect("the fill ran");
     assert_eq!(filled.version, "hl-1");
     assert_eq!(filled.look_scale, 1.0);
-    assert!(walked.seconds.iter().any(|(s, _)| *s == "highlight fill"));
+    assert!(walked.seconds.iter().any(|t| t.name == "highlight fill"));
     let (off_base, on_base) = (base(&off_kept), base(&on_kept));
 
     let steps = stages::stages(&on(plain()), &Purpose::Viewport, &input.facts(0), None);
@@ -467,7 +467,7 @@ fn the_fill_follows_the_devices_demosaic_in_every_plan() {
             walked
                 .seconds
                 .iter()
-                .any(|(name, _)| *name == "demosaic on the GPU")
+                .any(|t| t.name == "demosaic" && t.on == On::Gpu)
         );
         let mut prefetch = Kept::new();
         go(&Purpose::Prefetch, &mut prefetch, &mut gpu);

@@ -487,8 +487,8 @@ fn walk_reduced(
             )
         })
         .count();
-    let develop = walked.seconds.iter().take(to_base).map(|(_, s)| s).sum();
-    let rest = walked.seconds.iter().skip(to_base).map(|(_, s)| s).sum();
+    let develop = walked.seconds.iter().take(to_base).map(|t| t.seconds).sum();
+    let rest = walked.seconds.iter().skip(to_base).map(|t| t.seconds).sum();
     let white = walked.meta.white_shift();
     // Let go of every other hold on the picture, so it is not copied.
     drop(input);
