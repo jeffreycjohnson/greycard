@@ -67,8 +67,8 @@ under Lucide's ISC license above.
 `mask-linear.svg` and `mask-radial.svg`, and the crop guides'
 `guide-thirds.svg`, `guide-diagonals.svg`, `guide-triangles.svg`,
 `guide-golden-ratio.svg`, `guide-golden-spiral.svg`,
-`guide-horizontals.svg`, and `guide-verticals.svg`, are not Lucide
-icons either: they are drawn for greycard in the same shape and
-conventions, each a small picture of the mask or the guide it turns
-on. They are this repository's to license as well, GPL-3.0-or-later
-with the rest of it.
+`guide-horizontals.svg`, `guide-verticals.svg`, and
+`guide-four-lines.svg`, are not Lucide icons either: they are drawn
+for greycard in the same shape and conventions, each a small picture
+of the mask or the guide it turns on. They are this repository's to
+license as well, GPL-3.0-or-later with the rest of it.

@@ -694,6 +694,159 @@ fn the_guides_first_stroke_is_kept_on_its_release() {
     assert_eq!(app.get_guide_mode(), "Vertical", "the tool still in hand");
 }
 
+/// Four lines: each stroke before the last is kept and on show, and
+/// the last sets the turn, both tilts, and the shear, with all four
+/// lines then true on the view.
+#[test]
+fn four_guide_strokes_straighten_both_ways() {
+    let (app, state, _worker) = developed();
+    app.set_panel_tab("Crop".into());
+    app.set_crop_mode(true);
+    app.invoke_crop_toggled();
+    lay_out(&app, &state);
+    app.set_guide_mode("Four".into());
+    let strokes = [
+        [(450.0, 250.0), (420.0, 650.0)],
+        [(800.0, 300.0), (850.0, 620.0)],
+        [(450.0, 260.0), (800.0, 310.0)],
+        [(430.0, 640.0), (840.0, 600.0)],
+    ];
+    // The ends in the masks' units, which the edit does not move.
+    let source = strokes.map(|s| {
+        s.map(|(x, y): (f32, f32)| {
+            crate::panel::viewport::view_to_source(&state.borrow(), &app, x, y)
+        })
+    });
+    for (n, [from, to]) in strokes.into_iter().enumerate() {
+        assert_eq!(app.get_guide_mode(), "Four", "in hand before stroke {n}");
+        app.invoke_guide_stroke(from.0, from.1, to.0, to.1);
+        let kept = slint::Model::row_count(&*state.borrow().develop.guide_kept);
+        assert_eq!(kept, if n < 3 { 2 * (n + 1) } else { 0 }, "stroke {n}");
+    }
+    assert_eq!(app.get_guide_mode(), "", "the tool let go");
+    for v in [
+        app.get_geo_vertical(),
+        app.get_geo_horizontal(),
+        app.get_geo_shear(),
+    ] {
+        assert!(v != 0.0);
+    }
+    lay_out(&app, &state);
+    for (n, ends) in source.into_iter().enumerate() {
+        let [a, b] =
+            ends.map(|(u, v)| crate::panel::viewport::source_to_view(&state.borrow(), &app, u, v));
+        let off = if n < 2 { a.0 - b.0 } else { a.1 - b.1 };
+        assert!(off.abs() < 0.5, "line {n} is {off} px out: {a:?} {b:?}");
+    }
+}
+
+/// Four lines refused: the sliders stay, the tool stays in hand, and
+/// what was good is kept. One upright edge twice is said at once, one
+/// level edge twice leaves the uprights, and lines past the limits
+/// start over.
+#[test]
+fn four_guide_strokes_refused_change_nothing() {
+    let (app, state, _worker) = developed();
+    app.set_panel_tab("Crop".into());
+    app.set_crop_mode(true);
+    app.invoke_crop_toggled();
+    lay_out(&app, &state);
+    app.set_guide_mode("Four".into());
+    let draw = |s: [(f32, f32); 2]| app.invoke_guide_stroke(s[0].0, s[0].1, s[1].0, s[1].1);
+    let kept = || slint::Model::row_count(&*state.borrow().develop.guide_kept);
+    let untouched = || {
+        assert_eq!(app.get_guide_mode(), "Four", "the tool still in hand");
+        let set = [
+            app.get_geo_angle(),
+            app.get_geo_vertical(),
+            app.get_geo_horizontal(),
+            app.get_geo_shear(),
+        ];
+        assert_eq!(set, [0.0; 4]);
+    };
+    let upright = [
+        [(450.0, 250.0), (420.0, 650.0)],
+        [(800.0, 300.0), (850.0, 620.0)],
+    ];
+    let level = [
+        [(450.0, 260.0), (800.0, 310.0)],
+        [(430.0, 640.0), (840.0, 600.0)],
+    ];
+    draw(upright[0]);
+    draw(upright[0]);
+    assert_eq!(kept(), 0, "one upright twice");
+    untouched();
+    // The pairs the wrong way round.
+    for s in [level[0], level[1], upright[0], upright[1]] {
+        draw(s);
+    }
+    assert_eq!(kept(), 0, "past the limits");
+    untouched();
+    for s in [upright[0], upright[1], level[0], level[0]] {
+        draw(s);
+    }
+    assert_eq!(kept(), 4, "the uprights kept");
+    untouched();
+    level.into_iter().for_each(draw);
+    assert_eq!(app.get_guide_mode(), "", "the tool let go");
+    assert!(app.get_geo_vertical() != 0.0 && app.get_geo_horizontal() != 0.0);
+}
+
+/// A turn between two strokes, the frame's own or the edit's, drops
+/// the kept one: it was drawn for the way up the picture was.
+#[test]
+fn a_turn_drops_the_guides_kept_stroke() {
+    for frames in [true, false] {
+        let (app, state, _worker) = developed();
+        app.set_panel_tab("Crop".into());
+        app.set_crop_mode(true);
+        app.invoke_crop_toggled();
+        lay_out(&app, &state);
+        app.set_guide_mode("Vertical".into());
+        app.invoke_guide_stroke(600.0, 200.0, 640.0, 700.0);
+        assert_eq!(state.borrow().develop.guiding.kept.len(), 1);
+        if frames {
+            app.invoke_frame_turned(1);
+        } else {
+            app.invoke_geometry_turned(1);
+        }
+        assert!(state.borrow().develop.guiding.kept.is_empty(), "{frames}");
+    }
+}
+
+/// Four lines stands beside Verticals and Horizontals where the panel
+/// has room for the three, and under them where it has not.
+#[test]
+fn the_four_lines_button_joins_the_row_when_it_fits() {
+    let (app, state, _worker) = developed();
+    app.set_panel_tab("Crop".into());
+    for (wide, one_row) in [(280.0, false), (480.0, true), (280.0, false)] {
+        app.set_right_size(wide);
+        lay_out(&app, &state);
+        // Each lookup leaves the panel at a scroll of its own: taken
+        // off, so the three are measured in the same place.
+        let at = |id: &str| {
+            let (mut at, size) = crate::testing::by_id(&app, &format!("PerspectiveSection::{id}"));
+            at.y = (at.y - app.get_panel_scroll()).round();
+            (at, size)
+        };
+        let (first, first_size) = at("verticals-button");
+        let (second, second_size) = at("horizontals-button");
+        let (four, four_size) = at("four-lines-button");
+        assert_eq!(first.y, second.y, "{wide}");
+        assert!(second.x >= first.x + first_size.width, "{wide}");
+        if one_row {
+            assert_eq!(four.y, first.y, "{wide}");
+            assert!(four.x >= second.x + second_size.width, "{wide}");
+        } else {
+            assert!(four.y >= first.y + first_size.height, "{wide}");
+            assert_eq!(four.x, first.x, "{wide}");
+            let row = second.x + second_size.width - first.x;
+            assert!((four_size.width - row).abs() < 1.0, "{wide}");
+        }
+    }
+}
+
 /// The frame's own turn is the frame menu's: Turn left and Turn right
 /// there, each the turn [ and ] make.
 #[test]

@@ -460,10 +460,28 @@ export component PerspectiveSection inherits Section {
         spacing: Theme.space-2;
         // The guide: two strokes along lines of the
         // picture that should run one way give the
-        // turn and that way's keystone at once.
-        HorizontalLayout {
-            spacing: Theme.space-2;
+        // turn and that way's keystone at once; four,
+        // two each way, give both keystones and the
+        // shear between them.
+        // The three stand in one row where their words fit,
+        // which the narrower padding has them do at the
+        // panel's own width in English, else Four lines has a row of its own beneath.
+        guides := Rectangle {
+            property <length> pair-width: verticals-button.preferred-width + Theme.space-2
+                + horizontals-button.preferred-width;
+            property <length> row-width: self.pair-width + Theme.space-2 + four-lines-button.preferred-width;
+            property <bool> one-row: self.width >= self.row-width;
+            // What each button in the first row takes past its words.
+            property <length> spare: self.one-row
+                ? (self.width - self.row-width) / 3
+                : (self.width - self.pair-width) / 2;
+            min-width: verticals-button.min-width + Theme.space-2 + horizontals-button.min-width;
+            height: self.one-row ? Theme.input-height : 2 * Theme.input-height + Theme.space-2;
             verticals-button := PanelButton {
+                x: 0;
+                y: 0;
+                width: self.preferred-width + guides.spare;
+                side-padding: Theme.space-2;
                 // Perspective section: the slider
                 text: @tr("Verticals");
                 icon: @image-url("../icons/guide-verticals.svg");
@@ -477,6 +495,10 @@ export component PerspectiveSection inherits Section {
                 }
             }
             horizontals-button := PanelButton {
+                x: verticals-button.width + Theme.space-2;
+                y: 0;
+                width: self.preferred-width + guides.spare;
+                side-padding: Theme.space-2;
                 // Perspective section: the slider
                 text: @tr("Horizontals");
                 icon: @image-url("../icons/guide-horizontals.svg");
@@ -486,6 +508,23 @@ export component PerspectiveSection inherits Section {
                     root.level-mode = false;
                     root.guide-dropped();
                     root.guide-mode = root.guide-mode == "Horizontal" ? "" : "Horizontal";
+                    root.focus-keys();
+                }
+            }
+            four-lines-button := PanelButton {
+                x: guides.one-row ? parent.width - self.width : 0;
+                y: parent.height - self.height;
+                width: guides.one-row ? self.preferred-width + guides.spare : parent.width;
+                side-padding: Theme.space-2;
+                // Perspective guide: trace four lines, two upright and two level
+                text: @tr("Four lines");
+                icon: @image-url("../icons/guide-four-lines.svg");
+                primary: root.guide-mode == "Four";
+                clicked => {
+                    if (!root.crop-mode) { root.crop-mode = true; root.crop-toggled(); }
+                    root.level-mode = false;
+                    root.guide-dropped();
+                    root.guide-mode = root.guide-mode == "Four" ? "" : "Four";
                     root.focus-keys();
                 }
             }

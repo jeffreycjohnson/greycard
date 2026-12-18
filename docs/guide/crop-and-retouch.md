@@ -130,6 +130,21 @@ the two lines tell it nothing (the same line twice, for example), the
 status line says "the guide needs two different lines" and the tool
 stays in your hand. Escape puts **Level** or a guide down.
 
+**Four lines** corrects both ways at once, for a facade shot from below
+and from one side:
+
+1. Click **Four lines**.
+2. Drag along two edges that should run straight up.
+3. Drag along two edges that should run straight across.
+
+This sets the angle, **Vertical**, **Horizontal**, and **Shear**
+together, so that all four lines run true. **Stretch** stays where you
+set it. The line at the top of the picture says which edge is wanted
+next. If the lines cannot be used, the status line says why and you can
+draw again; when only the second pair was at fault, the first is kept.
+A tilt past 40° stops there, and the pair that asked for it still leans
+a little.
+
 A strong correction can leave the picture out of proportion, a tower
 too tall for the building under it. Two more sliders put that right:
 

@@ -1548,7 +1548,8 @@ export component App inherits Window {
     in-out property <bool> crop-mode: false;
     in-out property <bool> level-mode: false;
     // The perspective guide: "" when it is not in hand, else the way
-    // the two lines being traced should run, "Vertical" or "Horizontal".
+    // the two lines being traced should run, "Vertical" or "Horizontal",
+    // or "Four" for two of each.
     in-out property <string> guide-mode: "";
     // The crop's Draw in hand: the next drag on the picture draws a
     // fresh crop wherever it starts. Put down on leaving crop mode,
@@ -2437,15 +2438,15 @@ export component App inherits Window {
     callback level-end(length, length, length, length);
     /// The Straighten button: the picture's dominant line leveled.
     callback straightened();
-    /// A stroke of the perspective guide, its two ends. The first is
-    /// kept by Rust in source pixels, not here in view pixels: the
-    /// view can zoom, pan or change file between the two strokes.
+    /// A stroke of the perspective guide, its two ends. Those before
+    /// the last are kept by Rust in source pixels, not here in view
+    /// pixels: the view can zoom, pan or change file between strokes.
     callback guide-stroke(length, length, length, length);
-    /// Drop a half-finished pair: the tool put down, or pointed at the
-    /// other axis, which its first stroke does not belong to.
+    /// Drop a half-finished set: the tool put down, or another guide
+    /// taken up, which its strokes do not belong to.
     callback guide-dropped();
-    /// The kept first stroke's two ends, where they are in the view
-    /// now; empty when there is none.
+    /// The kept strokes' ends, two a stroke, where they are in the
+    /// view now; empty when there are none.
     in property <[Pt]> guide-kept: [];
     // The color mixer: per-band arrays, and the chosen band's values
     // on the sliders.

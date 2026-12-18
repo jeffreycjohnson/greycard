@@ -814,6 +814,11 @@ msgstr "竖直线"
 msgid "Horizontals"
 msgstr "水平线"
 
+#. Perspective guide: trace four lines, two upright and two level
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Four lines"
+msgstr ""
+
 #. Perspective section: the slider
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Vertical"
@@ -6550,6 +6555,13 @@ msgstr "智能收藏夹只能从根文件夹的视图保存，不能从收藏夹
 #: crates/greycard-ui/src/panel/crop.rs
 msgid "the guide needs two different lines"
 msgstr "参考线需要两条不同的线"
+
+#. The Four lines guide, past what Angle or Shear can do.
+#: crates/greycard-ui/src/panel/crop.rs
+msgid ""
+"these lines need more turn or shear than there is; draw the two upright ones "
+"first"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/cull.rs
 #, fuzzy

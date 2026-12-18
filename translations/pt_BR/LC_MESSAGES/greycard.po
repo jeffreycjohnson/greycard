@@ -822,6 +822,11 @@ msgstr "Verticais"
 msgid "Horizontals"
 msgstr "Horizontais"
 
+#. Perspective guide: trace four lines, two upright and two level
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Four lines"
+msgstr ""
+
 #. Perspective section: the slider
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Vertical"
@@ -6768,6 +6773,13 @@ msgstr ""
 #: crates/greycard-ui/src/panel/crop.rs
 msgid "the guide needs two different lines"
 msgstr "a guia precisa de duas linhas diferentes"
+
+#. The Four lines guide, past what Angle or Shear can do.
+#: crates/greycard-ui/src/panel/crop.rs
+msgid ""
+"these lines need more turn or shear than there is; draw the two upright ones "
+"first"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/cull.rs
 #, fuzzy

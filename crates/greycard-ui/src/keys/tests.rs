@@ -2136,6 +2136,10 @@ fn escape_after_a_click_on_level_or_a_guide_puts_it_down() {
     assert_eq!(app.get_guide_mode(), "Horizontal");
     press(&app, Key::Escape);
     assert_eq!(app.get_guide_mode(), "");
+    click_on(&app, "PerspectiveSection::four-lines-button");
+    assert_eq!(app.get_guide_mode(), "Four");
+    press(&app, Key::Escape);
+    assert_eq!(app.get_guide_mode(), "");
     click_on(&app, "CropSection::draw-button");
     assert!(app.get_crop_draw_armed());
     press(&app, Key::Escape);

@@ -818,6 +818,11 @@ msgstr "수직선"
 msgid "Horizontals"
 msgstr "수평선"
 
+#. Perspective guide: trace four lines, two upright and two level
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Four lines"
+msgstr ""
+
 #. Perspective section: the slider
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Vertical"
@@ -6632,6 +6637,13 @@ msgstr "스마트 컬렉션은 컬렉션 보기가 아니라 루트 폴더 보�
 #: crates/greycard-ui/src/panel/crop.rs
 msgid "the guide needs two different lines"
 msgstr "안내선에는 서로 다른 선 두 개가 필요합니다"
+
+#. The Four lines guide, past what Angle or Shear can do.
+#: crates/greycard-ui/src/panel/crop.rs
+msgid ""
+"these lines need more turn or shear than there is; draw the two upright ones "
+"first"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/cull.rs
 #, fuzzy

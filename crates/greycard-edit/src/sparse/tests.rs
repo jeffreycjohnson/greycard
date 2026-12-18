@@ -679,10 +679,11 @@ curve.rs: pub rgb: Vec<Point>,
 edit.rs: pub adjustments: Vec<Adjustment>,
 geometry.rs: #[serde(tag = \"kind\", rename_all = \"snake_case\")] pub enum Aspect
 geometry.rs: enum Aspect: struct variant Ratio
-geometry.rs: pub axis: Option<Guide>,
+geometry.rs: enum Guides: struct variant Four
 geometry.rs: pub crop: Option<Crop>,
 geometry.rs: pub facing: Option<Facing>,
-geometry.rs: pub first: Option<GuideStroke>,
+geometry.rs: pub kept: Vec<GuideStroke>,
+geometry.rs: pub tool: Option<GuideTool>,
 look.rs: enum Row: struct variant Heading
 look.rs: enum Row: struct variant Look
 look.rs: pub variant: Option<DisplayCurve>,

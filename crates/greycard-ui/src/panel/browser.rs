@@ -904,6 +904,9 @@ pub(crate) fn turn_frames(
             show_edit(st, &edit, app, st.develop.target);
             app.set_panel_tab(tab);
             st.develop.edit = edit;
+            // A guide's kept lines are in the pixels of the way up the
+            // frame was: dropped, rather than read in the new ones.
+            st.develop.guiding.clear();
             // The developed size stands on end now, and the develop
             // that will say so is a second away: a second turn
             // pressed before it lands would otherwise measure the

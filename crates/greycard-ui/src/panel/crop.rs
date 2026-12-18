@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::tr;
 use greycard_edit::geometry::{
-    self, Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
+    self, Aspect, Crop, FourRefused, Geometry, Guide, GuideStroke, GuideTool, Guides, Handle,
+    MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -33,25 +34,28 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
 }
 
-/// The guide's kept stroke on the view: held in source pixels and
-/// mapped through the view in force, so a zoom or a pan between the two
-/// strokes moves the line with the picture. Each frame calls this, and
-/// so does the stroke that keeps or drops the line: a model changed
+/// The guide's kept strokes on the view, two points each: held in
+/// source pixels and mapped through the view in force, so a zoom or a
+/// pan between two strokes moves the lines with the picture. Each frame
+/// calls this, and so does the stroke that keeps or drops a line: a model changed
 /// only from the frame's own callback shows a frame late, and nothing
 /// asks for that frame on every platform.
 pub(crate) fn show_guide_kept(st: &State, app: &App) {
-    let kept: Vec<crate::Pt> = match st.develop.guiding.first {
-        Some(ends) if !app.get_guide_mode().is_empty() && source_known(st) => {
+    let strokes = &st.develop.guiding.kept;
+    let kept: Vec<crate::Pt> =
+        if strokes.is_empty() || app.get_guide_mode().is_empty() || !source_known(st) {
+            Vec::new()
+        } else {
             let sw = st.develop.source_size.0 as f32;
-            ends.iter()
+            strokes
+                .iter()
+                .flatten()
                 .map(|&(x, y)| {
                     let (vx, vy) = source_to_view(st, app, x / sw, y / sw);
                     crate::Pt { x: vx, y: vy }
                 })
                 .collect()
-        }
-        _ => Vec::new(),
-    };
+        };
     crate::panel::startup::sync_rows(&st.develop.guide_kept, kept);
 }
 
@@ -1373,6 +1377,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     crate::panel::viewport::camera_crop(&st),
                 )
             };
+            // A guide's kept lines were drawn for the way up it was.
+            state.borrow_mut().develop.guiding.clear();
             show_geometry(&read_geometry(&app).turned(quarters), &app);
             refit_crop(&app, sw, sh, settled, camera);
             app.invoke_view_changed();
@@ -1427,7 +1433,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     // The perspective guide. Each stroke goes to source pixels as it
     // is released, against the view it was drawn on; Rust holds the
-    // first one, so which of the two a stroke is is settled in one
+    // ones before the last, so which a stroke is is settled in one
     // place. The ends are read through the geometry in force, so the
     // answer does not depend on what the picture has been turned by.
     {
@@ -1436,10 +1442,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let Some(axis) = Guide::from_name(app.get_guide_mode().as_str()) else {
+            let Some(tool) = GuideTool::from_name(app.get_guide_mode().as_str()) else {
                 return;
             };
-            let (sw, sh, settled, camera, pair) = {
+            let (sw, sh, settled, camera, guides) = {
                 let mut st = state.borrow_mut();
                 let (sw, sh) = (
                     st.develop.source_size.0 as f32,
@@ -1457,31 +1463,81 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 };
                 let ends = [at(&st, x0, y0), at(&st, x1, y1)];
                 let camera = crate::panel::viewport::camera_crop(&st);
-                let pair = st.develop.guiding.stroke(axis, ends);
+                let guides = st.develop.guiding.stroke(tool, ends);
                 // The line kept, or let go, from this release on.
                 show_guide_kept(&st, &app);
-                (sw, sh, settled, camera, pair)
+                (sw, sh, settled, camera, guides)
             };
-            let Some((a, b)) = pair else {
-                // The first of the two: it is drawn from now on.
+            let now = read_geometry(&app);
+            // Lines that say nothing (the same line twice, a pair
+            // crossing at the center, or four that no turn and shear
+            // in range make true) keep the tool in hand, rather than
+            // setting a wrong angle silently. Of four, an upright pair
+            // that was good is kept.
+            let refuse = |why: String, upright: Option<[GuideStroke; 2]>| {
+                let mut st = state.borrow_mut();
+                match upright {
+                    Some(pair) => st.develop.guiding.keep_upright(pair),
+                    None => st.develop.guiding.clear(),
+                }
+                show_guide_kept(&st, &app);
+                app.set_status(why.into());
+                app.window().request_redraw();
+            };
+            let Some(guides) = guides else {
+                // Four lines' upright pair is read as it is drawn,
+                // before two more are asked for.
+                let pair = match state.borrow().develop.guiding.kept[..] {
+                    [a, b] => Some([a, b]),
+                    _ => None,
+                };
+                if pair.is_some_and(|pair| !now.guides_read(pair, sw, sh)) {
+                    refuse(tr!("the guide needs two different lines"), None);
+                    return;
+                }
+                // More to come: this one is drawn from now on.
                 app.window().request_redraw();
                 return;
             };
-            let Some(got) = read_geometry(&app).guided_by(a, b, axis, sw, sh) else {
-                // Two lines that say nothing: the same line twice, or a
-                // pair crossing at the center. Keep the tool in hand
-                // rather than setting a wrong angle silently.
-                app.set_status(tr!("the guide needs two different lines").into());
-                app.window().request_redraw();
-                return;
-            };
+            match guides {
+                Guides::Pair(axis, [a, b]) => {
+                    let Some(got) = now.guided_by(a, b, axis, sw, sh) else {
+                        refuse(tr!("the guide needs two different lines"), None);
+                        return;
+                    };
+                    app.set_geo_angle(got.angle);
+                    match axis {
+                        Guide::Vertical => app.set_geo_vertical(got.tilt),
+                        Guide::Horizontal => app.set_geo_horizontal(got.tilt),
+                    }
+                }
+                Guides::Four { upright, level } => {
+                    let got = match now.guided_by_four(upright, level, sw, sh) {
+                        Ok(got) => got,
+                        Err(FourRefused::PastLimits) => {
+                            refuse(
+                                // The Four lines guide, past what Angle or Shear can do.
+                                tr!(
+                                    "these lines need more turn or shear than there is; draw the two upright ones first"
+                                ),
+                                None,
+                            );
+                            return;
+                        }
+                        Err(why) => {
+                            let kept = (why == FourRefused::Level).then_some(upright);
+                            refuse(tr!("the guide needs two different lines"), kept);
+                            return;
+                        }
+                    };
+                    app.set_geo_angle(got.angle);
+                    app.set_geo_vertical(got.vertical);
+                    app.set_geo_horizontal(got.horizontal);
+                    app.set_geo_shear(got.shear);
+                }
+            }
             app.set_guide_mode("".into());
             state.borrow_mut().develop.guiding.clear();
-            app.set_geo_angle(got.angle);
-            match axis {
-                Guide::Vertical => app.set_geo_vertical(got.tilt),
-                Guide::Horizontal => app.set_geo_horizontal(got.tilt),
-            }
             refit_crop(&app, sw, sh, settled, camera);
             app.invoke_view_changed();
         });

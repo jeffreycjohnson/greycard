@@ -297,9 +297,9 @@ open folder's too; a raw with an edit keeps its own. See
 #### Crop
 
 The aspect a frame's crop opens at when the frame has no crop of its
-own: as you press **Crop**, **Draw**, **Level**, **Verticals** or
-**Horizontals** on the Crop tab, or move to another frame while you
-crop.
+own: as you press **Crop**, **Draw**, **Level**, **Verticals**,
+**Horizontals**, or **Four lines** on the Crop tab, or move to another
+frame while you crop.
 
 | Choice | The crop opens at |
 |---|---|

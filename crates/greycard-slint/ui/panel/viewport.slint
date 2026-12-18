@@ -1660,11 +1660,12 @@ export component Viewport inherits Rectangle {
         }
     }
     // The perspective guide: two strokes along lines that
-    // should stand up, or lie flat. The first is kept in
+    // should stand up, or lie flat, or four, two of each in
+    // that order. The ones before the last are kept in
     // source pixels by Rust and drawn back through the view
     // each frame, so a zoom or a pan between the strokes
-    // moves the line with the picture rather than under it;
-    // the pair gives the turn and the keystone at once, and
+    // moves the lines with the picture rather than under it;
+    // the last gives the turn and the keystone at once, and
     // the tool lets go.
     if root.guide-mode != "" && !root.bare: guider := Rectangle {
         // The stroke in hand.
@@ -1707,8 +1708,8 @@ export component Viewport inherits Rectangle {
                     // A stroke too short to say which way a
                     // line runs is no stroke at all.
                     if (abs(self.mouse-x - guider.x0) + abs(self.mouse-y - guider.y0) < 12px) { return; }
-                    // Which of the two this is, Rust says:
-                    // it holds the first one.
+                    // Which of the set this is, Rust says:
+                    // it holds the ones before.
                     root.guide-stroke(guider.x0, guider.y0, self.mouse-x, self.mouse-y);
                 }
             }
@@ -1716,7 +1717,7 @@ export component Viewport inherits Rectangle {
                 if (self.pressed) { guider.x1 = self.mouse-x; guider.y1 = self.mouse-y; }
             }
         }
-        if root.guide-kept.length == 2: Path {
+        for i in floor(root.guide-kept.length / 2): Path {
             width: 100%;
             height: 100%;
             viewbox-x: 0;
@@ -1725,8 +1726,8 @@ export component Viewport inherits Rectangle {
             viewbox-height: self.height / 1px;
             stroke: Theme.overlay;
             stroke-width: 2px;
-            MoveTo { x: root.guide-kept[0].x; y: root.guide-kept[0].y; }
-            LineTo { x: root.guide-kept[1].x; y: root.guide-kept[1].y; }
+            MoveTo { x: root.guide-kept[2 * i].x; y: root.guide-kept[2 * i].y; }
+            LineTo { x: root.guide-kept[2 * i + 1].x; y: root.guide-kept[2 * i + 1].y; }
         }
         if guider.dragging: Path {
             width: 100%;
@@ -1748,9 +1749,12 @@ export component Viewport inherits Rectangle {
             border-radius: Theme.radius-md;
             background: root.plate-ground;
             hint := Text {
-                text: root.guide-kept.length == 2
+                // Two points a kept line; four lines are the
+                // uprights, then the levels.
+                text: root.guide-kept.length == 2 || root.guide-kept.length == 6
                     ? @tr("Now the second line")
                     : root.guide-mode == "Vertical"
+                            || (root.guide-mode == "Four" && root.guide-kept.length == 0)
                         ? @tr("Drag along two lines that should stand upright")
                         : @tr("Drag along two lines that should lie flat");
                 color: #ffffff;

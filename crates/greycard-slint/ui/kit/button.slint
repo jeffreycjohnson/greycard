@@ -87,6 +87,9 @@ export component PanelButton inherits Rectangle {
     in property <bool> destructive: false;
     /// Borderless and transparent at rest (for quiet toolbar icon buttons).
     in property <bool> quiet: false;
+    /// The room at each side of a worded button: less where several
+    /// share a row.
+    in property <length> side-padding: Theme.space-3;
     property <color> ink: !root.enabled ? Theme.text-muted : root.primary && root.destructive ? Theme.on-warn : root.primary ? Theme.on-accent : root.destructive ? Theme.warn-red : Theme.text;
     /// What it does needs a download first: a small mark at its right
     /// edge, and the words at the pointer say so.
@@ -135,8 +138,8 @@ export component PanelButton inherits Rectangle {
     HorizontalLayout {
         alignment: center;
         spacing: Theme.space-2;
-        padding-left: root.text == "" ? 0 : Theme.space-3;
-        padding-right: root.text == "" ? 0 : root.has-menu ? root.chevron-w : Theme.space-3;
+        padding-left: root.text == "" ? 0 : root.side-padding;
+        padding-right: root.text == "" ? 0 : root.has-menu ? root.chevron-w : root.side-padding;
         if root.icon.width > 0: Image {
             source: root.icon;
             colorize: root.icon-color;

@@ -2016,6 +2016,59 @@ impl Geometry {
         h: f32,
     ) -> Option<Guided> {
         let (pw, ph) = self.plane_size(w, h);
+        let [wx, wy, far] = self.vanishing(a, b, w, h)?;
+        // The plane's axis where the stretch and the shear place it:
+        // the axis itself with neither.
+        let skew = self.skew().map(|row| row.map(f64::from));
+        let (ax, ay) = match axis {
+            Guide::Vertical => (skew[0][1], skew[1][1]),
+            Guide::Horizontal => (skew[0][0], skew[1][0]),
+        };
+        // The turn that puts the point on that axis, taken the way
+        // round that turns least: a line is the same line either way
+        // up.
+        let mut t = match axis {
+            Guide::Vertical => (-wx).atan2(wy) - (-ax).atan2(ay),
+            Guide::Horizontal => wy.atan2(wx) - ay.atan2(ax),
+        };
+        while t > std::f64::consts::FRAC_PI_2 {
+            t -= std::f64::consts::PI;
+        }
+        while t <= -std::f64::consts::FRAC_PI_2 {
+            t += std::f64::consts::PI;
+        }
+        let (s, c) = t.sin_cos();
+        // The point with the turn undone lies along the placed axis,
+        // the turn being rigid, at that axis over the row's dot with
+        // it: so the dot is the axis's square over its dot with the
+        // point.
+        let (ux, uy) = (c * wx + s * wy, c * wy - s * wx);
+        let dot = (ax * ax + ay * ay) * far / (ax * ux + ay * uy);
+        // The tilt is the one whose row gives that dot with the other
+        // axis's tilt held, half a side and a sign apart.
+        let held = self.tilts(w, h).map(f64::from);
+        let tan = match axis {
+            Guide::Vertical => -f64::from(ph) / 2.0 * (dot - held[0] * ax) / ay,
+            Guide::Horizontal => f64::from(pw) / 2.0 * (dot - held[1] * ay) / ax,
+        };
+        Some(Guided {
+            angle: (t.to_degrees() as f32).clamp(-MAX_ANGLE, MAX_ANGLE),
+            tilt: (tan.atan().to_degrees() as f32).clamp(-MAX_TILT, MAX_TILT),
+        })
+    }
+
+    /// Whether two strokes say which way their lines run, as
+    /// [`Self::guided_by`] needs them to.
+    pub fn guides_read(&self, [a, b]: [GuideStroke; 2], w: f32, h: f32) -> bool {
+        self.vanishing(a, b, w, h).is_some()
+    }
+
+    /// Where two strokes' lines meet, homogeneous about the source's
+    /// center, with the matrix's quarter turns and mirror undone: the
+    /// fine turn, the stretch, and the shear are what is left between
+    /// it and the plane's axis. `None` for strokes that say nothing
+    /// ([`Self::guided_by`]).
+    fn vanishing(&self, a: GuideStroke, b: GuideStroke, w: f32, h: f32) -> Option<[f64; 3]> {
         // A stroke as the line through its ends, about the source's
         // center and with a unit normal, so the cross product below is
         // the sine of the angle between the two and the arithmetic
@@ -2057,43 +2110,105 @@ impl Geometry {
             2 => (-vx, -v[1]),
             _ => (-v[1], vx),
         };
-        // The plane's axis where the stretch and the shear place it:
-        // the axis itself with neither.
-        let skew = self.skew().map(|row| row.map(f64::from));
-        let (ax, ay) = match axis {
-            Guide::Vertical => (skew[0][1], skew[1][1]),
-            Guide::Horizontal => (skew[0][0], skew[1][0]),
+        Some([wx, wy, v[2]])
+    }
+
+    /// The turn, both keystones, and the shear that make four lines of
+    /// the source true at once: `upright`'s two stand up and `level`'s
+    /// two lie flat, each a stroke as [`Self::guided_by`] takes it.
+    ///
+    /// Each pair's vanishing point is two conditions, so the two pairs
+    /// are four and settle four numbers. A turn and the two tilts are
+    /// only three: with those alone the pairs each ask for a turn of
+    /// their own. The shear is the fourth, the lean left between the
+    /// two directions once the tilts have sent both points to
+    /// infinity, so nothing has to be weighed and all four lines come
+    /// out true.
+    ///
+    /// The stretch moves no line off its axis, so four lines say
+    /// nothing of it, and the one in force is kept. The turns and the
+    /// mirror are read from `self` as well, and nothing else is: the
+    /// answer replaces the turn, the tilts, and the shear in force.
+    /// Refused when either pair says nothing, as for `guided_by`, and
+    /// when the lines ask for a turn or a shear past its limit, where
+    /// the nearest one allowed would leave them all crooked. A tilt
+    /// past its limit is held at it, as a pair's is, and the other is
+    /// solved with it held, so its own pair still comes out true.
+    pub fn guided_by_four(
+        &self,
+        upright: [GuideStroke; 2],
+        level: [GuideStroke; 2],
+        w: f32,
+        h: f32,
+    ) -> Result<GuidedFour, FourRefused> {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let (pw, ph) = self.plane_size(w, h);
+        let up = self
+            .vanishing(upright[0], upright[1], w, h)
+            .ok_or(FourRefused::Upright)?;
+        let flat = self
+            .vanishing(level[0], level[1], w, h)
+            .ok_or(FourRefused::Level)?;
+        let unsheared = Geometry {
+            shear: 0.0,
+            ..self.clone()
         };
-        // The turn that puts the point on that axis, taken the way
-        // round that turns least: a line is the same line either way
-        // up.
-        let mut t = match axis {
-            Guide::Vertical => (-wx).atan2(wy) - (-ax).atan2(ay),
-            Guide::Horizontal => wy.atan2(wx) - ay.atan2(ax),
-        };
-        while t > std::f64::consts::FRAC_PI_2 {
-            t -= std::f64::consts::PI;
+        let skew = unsheared.skew();
+        let (ax, ay) = (f64::from(skew[0][0]), f64::from(skew[1][1]));
+        // The plane's axes are placed at (ax, c) and (c, ay), c the
+        // shear's tangent, and the turn is rigid: so the angle between
+        // the two points falls short of a quarter turn by the leans
+        // atan(c / ax) and atan(c / ay) together. Lines have no sign,
+        // so that angle is read within a half turn.
+        let along = flat[1].atan2(flat[0]);
+        let lean = FRAC_PI_2 - (up[1].atan2(up[0]) - along).rem_euclid(PI);
+        // The tangent of that sum solved for c: a quadratic, its root
+        // that is zero with no lean.
+        let t = lean.tan();
+        let sum = 1.0 / ax + 1.0 / ay;
+        let c = 2.0 * t / (sum + (sum * sum + 4.0 * t * t / (ax * ay)).sqrt());
+        let shear = c.atan().to_degrees() as f32;
+        // The turn the way round that turns least.
+        let mut turn = (along - c.atan2(ax)).rem_euclid(PI);
+        if turn > FRAC_PI_2 {
+            turn -= PI;
         }
-        while t <= -std::f64::consts::FRAC_PI_2 {
-            t += std::f64::consts::PI;
+        let angle = turn.to_degrees() as f32;
+        // A hair of room for the rounding of an answer at the limit.
+        let within = |v: f32, max: f32| v.abs() <= max + 0.01;
+        if !within(angle, MAX_ANGLE) || !within(shear, MAX_SHEAR) {
+            return Err(FourRefused::PastLimits);
         }
-        let (s, c) = t.sin_cos();
-        // The point with the turn undone lies along the placed axis,
-        // the turn being rigid, at that axis over the row's dot with
-        // it: so the dot is the axis's square over its dot with the
-        // point.
-        let (ux, uy) = (c * wx + s * wy, c * wy - s * wx);
-        let dot = (ax * ax + ay * ay) * v[2] / (ax * ux + ay * uy);
-        // The tilt is the one whose row gives that dot with the other
-        // axis's tilt held, half a side and a sign apart.
-        let held = self.tilts(w, h).map(f64::from);
-        let tan = match axis {
-            Guide::Vertical => -f64::from(ph) / 2.0 * (dot - held[0] * ax) / ay,
-            Guide::Horizontal => f64::from(pw) / 2.0 * (dot - held[1] * ay) / ax,
+        // Each axis's dot with the tilts' row, as a pair has it, then
+        // the row itself from the two.
+        let (s, cos) = turn.sin_cos();
+        let dot = |axis: (f64, f64), v: [f64; 3]| {
+            let (ux, uy) = (cos * v[0] + s * v[1], cos * v[1] - s * v[0]);
+            (axis.0 * axis.0 + axis.1 * axis.1) * v[2] / (axis.0 * ux + axis.1 * uy)
         };
-        Some(Guided {
-            angle: (t.to_degrees() as f32).clamp(-MAX_ANGLE, MAX_ANGLE),
-            tilt: (tan.atan().to_degrees() as f32).clamp(-MAX_TILT, MAX_TILT),
+        let (dh, dv) = (dot((ax, c), flat), dot((c, ay), up));
+        let det = ax * ay - c * c;
+        let mut row = [(ay * dh - c * dv) / det, (ax * dv - c * dh) / det];
+        // The shear ties each pair to both tilts: one held at its
+        // limit moves what the other pair asks of the other tilt.
+        let steepest = f64::from(MAX_TILT).to_radians().tan();
+        let most = [
+            steepest / (f64::from(pw) / 2.0),
+            steepest / (f64::from(ph) / 2.0),
+        ];
+        if row[1].abs() > most[1] {
+            row[1] = row[1].clamp(-most[1], most[1]);
+            row[0] = (dh - c * row[1]) / ax;
+        } else if row[0].abs() > most[0] {
+            row[0] = row[0].clamp(-most[0], most[0]);
+            row[1] = (dv - c * row[0]) / ay;
+        }
+        let tilt = |tan: f64| (tan.atan().to_degrees() as f32).clamp(-MAX_TILT, MAX_TILT);
+        Ok(GuidedFour {
+            angle: angle.clamp(-MAX_ANGLE, MAX_ANGLE),
+            vertical: tilt(-f64::from(ph) / 2.0 * row[1]),
+            horizontal: tilt(f64::from(pw) / 2.0 * row[0]),
+            shear: shear.clamp(-MAX_SHEAR, MAX_SHEAR),
         })
     }
 }
@@ -2108,51 +2223,84 @@ pub enum Guide {
     Horizontal,
 }
 
-/// The perspective guide between its two strokes. The first stroke is
-/// kept here, in source pixels, rather than in the overlay in view
-/// pixels: between the two the user can zoom with the wheel or a key,
+/// What the perspective guide in hand traces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuideTool {
+    /// Two lines that should run one way.
+    Pair(Guide),
+    /// Four lines: two that should stand upright, then two that should
+    /// lie flat.
+    Four,
+}
+
+/// The perspective guide between its strokes. The strokes before the
+/// last are kept here, in source pixels, rather than in the overlay in
+/// view pixels: between two the user can zoom with the wheel or a key,
 /// pan, or step to another file, and a line held in view pixels would
 /// then be read against a view — or a picture — that is not the one it
-/// was drawn on. It also remembers which axis it was drawn for, so a
-/// half-finished pair can never be completed on the other one.
+/// was drawn on. It also remembers which tool they were drawn for, so
+/// a half-finished set can never be completed on another one.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Guiding {
-    pub axis: Option<Guide>,
-    pub first: Option<GuideStroke>,
+    pub tool: Option<GuideTool>,
+    pub kept: Vec<GuideStroke>,
 }
 
 /// A guide stroke: its two ends, in source pixels.
 pub type GuideStroke = [(f32, f32); 2];
 
+/// The strokes of a guide that has all it needs, in the order drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Guides {
+    Pair(Guide, [GuideStroke; 2]),
+    Four {
+        upright: [GuideStroke; 2],
+        level: [GuideStroke; 2],
+    },
+}
+
 impl Guiding {
-    /// A stroke released for `axis`, in source pixels: the pair when it
-    /// completes one, else nothing and this stroke is kept. A stroke
-    /// kept for another axis is dropped rather than paired.
-    pub fn stroke(&mut self, axis: Guide, s: GuideStroke) -> Option<(GuideStroke, GuideStroke)> {
-        let first = self.first.take().filter(|_| self.axis == Some(axis));
-        self.axis = Some(axis);
-        match first {
-            Some(a) => Some((a, s)),
-            None => {
-                self.first = Some(s);
-                None
-            }
+    /// A stroke released for `tool`, in source pixels: the whole set
+    /// when it completes one, else nothing and this stroke is kept.
+    /// Strokes kept for another tool are dropped rather than used.
+    pub fn stroke(&mut self, tool: GuideTool, s: GuideStroke) -> Option<Guides> {
+        if self.tool != Some(tool) {
+            self.kept.clear();
         }
+        self.tool = Some(tool);
+        self.kept.push(s);
+        let done = match (tool, self.kept.as_slice()) {
+            (GuideTool::Pair(axis), &[a, b]) => Guides::Pair(axis, [a, b]),
+            (GuideTool::Four, &[a, b, c, d]) => Guides::Four {
+                upright: [a, b],
+                level: [c, d],
+            },
+            _ => return None,
+        };
+        self.kept.clear();
+        Some(done)
+    }
+
+    /// The upright pair of four kept again, the level pair refused
+    /// ([`FourRefused::Level`]): only those two are drawn again.
+    pub fn keep_upright(&mut self, upright: [GuideStroke; 2]) {
+        self.tool = Some(GuideTool::Four);
+        self.kept = upright.to_vec();
     }
 
     /// Nothing in hand: the tool put down, or the picture changed.
     pub fn clear(&mut self) {
-        self.axis = None;
-        self.first = None;
+        *self = Self::default();
     }
 }
 
-impl Guide {
-    /// The axis a guide button asks for, none when the tool is down.
+impl GuideTool {
+    /// The tool a guide button asks for, none when it is down.
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
-            "Vertical" => Some(Guide::Vertical),
-            "Horizontal" => Some(Guide::Horizontal),
+            "Vertical" => Some(GuideTool::Pair(Guide::Vertical)),
+            "Horizontal" => Some(GuideTool::Pair(Guide::Horizontal)),
+            "Four" => Some(GuideTool::Four),
             _ => None,
         }
     }
@@ -2165,6 +2313,29 @@ impl Guide {
 pub struct Guided {
     pub angle: f32,
     pub tilt: f32,
+}
+
+/// What four guided strokes ask for, as [`Guided`] is for two: the
+/// turn, both keystones, and the shear, each the value its slider
+/// takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GuidedFour {
+    pub angle: f32,
+    pub vertical: f32,
+    pub horizontal: f32,
+    pub shear: f32,
+}
+
+/// Why four strokes give no answer ([`Geometry::guided_by_four`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FourRefused {
+    /// The upright pair says nothing: one line twice, say.
+    Upright,
+    /// The level pair says nothing.
+    Level,
+    /// They ask for a turn or a shear past its limit, as the pairs
+    /// drawn in the wrong order do.
+    PastLimits,
 }
 
 /// The handles of a crop, clockwise from the top left, and the whole.
@@ -2351,38 +2522,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_guide_pairs_two_strokes_of_one_axis_and_no_others() {
+    fn the_guide_completes_a_set_for_one_tool_and_no_other() {
         let a = [(100.0, 200.0), (120.0, 900.0)];
         let b = [(500.0, 200.0), (480.0, 900.0)];
+        let upright = GuideTool::Pair(Guide::Vertical);
+        let flat = GuideTool::Pair(Guide::Horizontal);
         let mut g = Guiding::default();
         // The first is kept, the second completes the pair, in order.
-        assert_eq!(g.stroke(Guide::Vertical, a), None);
-        assert_eq!(g.first, Some(a));
-        assert_eq!(g.stroke(Guide::Vertical, b), Some((a, b)));
+        assert_eq!(g.stroke(upright, a), None);
+        assert_eq!(g.kept, [a]);
+        assert_eq!(
+            g.stroke(upright, b),
+            Some(Guides::Pair(Guide::Vertical, [a, b]))
+        );
         // And nothing is left over for a third stroke to pair with.
-        assert_eq!(g.first, None);
-        assert_eq!(g.stroke(Guide::Vertical, a), None);
+        assert!(g.kept.is_empty());
+        assert_eq!(g.stroke(upright, a), None);
 
         // A stroke drawn for one axis never completes a pair on the
         // other: it is dropped, and the new one becomes the first.
         let mut g = Guiding::default();
-        assert_eq!(g.stroke(Guide::Vertical, a), None);
-        assert_eq!(g.stroke(Guide::Horizontal, b), None);
-        assert_eq!(g.first, Some(b));
-        assert_eq!(g.axis, Some(Guide::Horizontal));
-        assert_eq!(g.stroke(Guide::Horizontal, a), Some((b, a)));
+        assert_eq!(g.stroke(upright, a), None);
+        assert_eq!(g.stroke(flat, b), None);
+        assert_eq!(g.kept, [b]);
+        assert_eq!(g.tool, Some(flat));
+        assert_eq!(
+            g.stroke(flat, a),
+            Some(Guides::Pair(Guide::Horizontal, [b, a]))
+        );
+
+        // Four lines are the uprights, then the levels, and a pair's
+        // own first is not taken for one of them.
+        let (c, d) = ([(0.0, 10.0), (900.0, 20.0)], [(0.0, 800.0), (900.0, 790.0)]);
+        let mut g = Guiding::default();
+        assert_eq!(g.stroke(upright, d), None);
+        for (n, s) in [a, b, c].into_iter().enumerate() {
+            assert_eq!(g.stroke(GuideTool::Four, s), None);
+            assert_eq!(g.kept.len(), n + 1);
+        }
+        assert_eq!(
+            g.stroke(GuideTool::Four, d),
+            Some(Guides::Four {
+                upright: [a, b],
+                level: [c, d]
+            })
+        );
+        assert!(g.kept.is_empty());
 
         // The tool put down, or the picture changed: the kept stroke
         // goes with it.
         let mut g = Guiding::default();
-        assert_eq!(g.stroke(Guide::Vertical, a), None);
+        assert_eq!(g.stroke(upright, a), None);
         g.clear();
         assert_eq!(g, Guiding::default());
-        assert_eq!(g.stroke(Guide::Vertical, b), None);
+        assert_eq!(g.stroke(upright, b), None);
 
-        assert_eq!(Guide::from_name("Vertical"), Some(Guide::Vertical));
-        assert_eq!(Guide::from_name("Horizontal"), Some(Guide::Horizontal));
-        assert_eq!(Guide::from_name(""), None);
+        assert_eq!(GuideTool::from_name("Vertical"), Some(upright));
+        assert_eq!(GuideTool::from_name("Horizontal"), Some(flat));
+        assert_eq!(GuideTool::from_name("Four"), Some(GuideTool::Four));
+        assert_eq!(GuideTool::from_name(""), None);
     }
 
     #[test]
@@ -3418,6 +3616,149 @@ mod tests {
                     }
                 }
                 assert!(worst < 0.05, "worst {worst} for {axis:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn four_guided_strokes_give_the_turn_both_tilts_and_the_shear() {
+        let based = |turns, flip, stretch| Geometry {
+            turns,
+            flip,
+            stretch,
+            ..Default::default()
+        };
+        let mut cases = Vec::new();
+        for angle in [-30.0f32, -6.5, 0.0, 10.0] {
+            for vertical in [-30.0f32, 0.0, 18.0] {
+                for horizontal in [-18.0f32, 0.0, 30.0] {
+                    for shear in [-15.0f32, 0.0, 6.0] {
+                        cases.push([angle, vertical, horizontal, shear]);
+                    }
+                }
+            }
+        }
+        for base in [
+            based(0, false, 0.0),
+            based(1, false, 0.0),
+            based(0, true, 0.0),
+            based(3, true, 0.0),
+            // A stretch in force is kept, and allowed for.
+            based(0, false, 60.0),
+            based(1, true, -90.0),
+        ] {
+            let set = |[angle, vertical, horizontal, shear]: [f32; 4]| Geometry {
+                angle,
+                vertical,
+                horizontal,
+                shear,
+                ..base.clone()
+            };
+            // What else is in force when they are drawn does not come
+            // into the answer.
+            let drawn_on = set([3.0, -7.0, 11.0, 4.0]);
+            for &want in &cases {
+                let g = set(want);
+                let (a, b) = strokes(&g, Guide::Vertical, W, H);
+                let (c, d) = strokes(&g, Guide::Horizontal, W, H);
+                let got = drawn_on
+                    .guided_by_four([a, b], [c, d], W, H)
+                    .expect("a solution");
+                let got = [got.angle, got.vertical, got.horizontal, got.shear];
+                for (got, want) in got.iter().zip(want) {
+                    assert!((got - want).abs() < 0.05, "{got}, not {want}: {g:?}");
+                }
+                // All four lines true at once.
+                let fixed = set(got);
+                let ends = |s: Stroke| s.map(|p| fixed.to_plane(p, W, H));
+                for [p, q] in [a, b].map(ends) {
+                    assert!((p.0 - q.0).abs() < 2.0, "{p:?} {q:?} {g:?}");
+                }
+                for [p, q] in [c, d].map(ends) {
+                    assert!((p.1 - q.1).abs() < 2.0, "{p:?} {q:?} {g:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn four_strokes_out_of_reach_are_refused() {
+        let g = Geometry::default();
+        let upright = [
+            [(1000.0, 500.0), (1000.0, 3500.0)],
+            [(5000.0, 500.0), (5000.0, 3500.0)],
+        ];
+        let level = [
+            [(500.0, 1000.0), (5500.0, 1000.0)],
+            [(500.0, 3000.0), (5500.0, 3000.0)],
+        ];
+        // True already: nothing to do.
+        let got = g.guided_by_four(upright, level, W, H).expect("a solution");
+        for v in [got.angle, got.vertical, got.horizontal, got.shear] {
+            assert!(v.abs() < 1e-4, "{got:?}");
+        }
+        // One line twice, in either pair.
+        let refused = |a, b| g.guided_by_four(a, b, W, H).unwrap_err();
+        assert!(g.guides_read(upright, W, H) && !g.guides_read([upright[0]; 2], W, H));
+        assert_eq!(refused([upright[0]; 2], level), FourRefused::Upright);
+        assert_eq!(refused(upright, [level[0]; 2]), FourRefused::Level);
+        // The pairs the wrong way round: a quarter turn.
+        assert_eq!(refused(level, upright), FourRefused::PastLimits);
+        // All four one way, and two ways 45 degrees apart: a shear
+        // past its limit.
+        assert_eq!(refused(upright, upright), FourRefused::PastLimits);
+        let slanted = [
+            [(1000.0, 1000.0), (3000.0, 3000.0)],
+            [(3000.0, 1000.0), (5000.0, 3000.0)],
+        ];
+        assert_eq!(refused(slanted, level), FourRefused::PastLimits);
+    }
+
+    #[test]
+    fn a_tilt_past_its_limit_leaves_the_other_pair_true() {
+        // Strokes half of the way from two corners to where the lines
+        // meet, `to` from the center.
+        let toward = |to: (f32, f32), from: [(f32, f32); 2]| {
+            let to = (W / 2.0 + to.0, H / 2.0 + to.1);
+            from.map(|p| [p, ((p.0 + to.0) / 2.0, (p.1 + to.1) / 2.0)])
+        };
+        let out = |g: &Geometry, s: Stroke| {
+            let [p, q] = s.map(|p| g.to_plane(p, W, H));
+            ((p.0 - q.0).abs(), (p.1 - q.1).abs())
+        };
+        let feet = [(1500.0, 3500.0), (4500.0, 3500.0)];
+        let sides = [(1000.0, 500.0), (1000.0, 3500.0)];
+        // A vertical tilt of about 50 degrees, and then a horizontal
+        // one, the other well inside its limit and a shear between.
+        for (up, flat, vertical_held) in [
+            ((-400.0, -1678.0), (8242.0, 600.0), true),
+            ((-1300.0, -5495.0), (2517.0, 183.0), false),
+        ] {
+            let (upright, level) = (toward(up, feet), toward(flat, sides));
+            let got = Geometry::default()
+                .guided_by_four(upright, level, W, H)
+                .expect("a solution");
+            let held = if vertical_held {
+                (got.vertical, got.horizontal)
+            } else {
+                (got.horizontal, got.vertical)
+            };
+            assert!(
+                held.0.abs() == MAX_TILT && held.1.abs() < MAX_TILT,
+                "{got:?}"
+            );
+            assert!(got.shear.abs() > 2.0, "{got:?}");
+            let fixed = Geometry {
+                angle: got.angle,
+                vertical: got.vertical,
+                horizontal: got.horizontal,
+                shear: got.shear,
+                ..Default::default()
+            };
+            if vertical_held {
+                assert!(level.iter().all(|&s| out(&fixed, s).1 < 2.0), "{got:?}");
+            } else {
+                assert!(upright.iter().all(|&s| out(&fixed, s).0 < 2.0), "{got:?}");
             }
         }
     }
