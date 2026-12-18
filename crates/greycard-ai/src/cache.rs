@@ -24,7 +24,8 @@ use std::time::SystemTime;
 use greycard_core::CameraImage;
 use greycard_core::develop::Prepared;
 use greycard_core::dng::{LinearDngOptions, write_linear_dng};
-use greycard_core::raw::{RawFrame, SensorLayout};
+use greycard_core::raw::{RawFrame, Samples, SensorLayout};
+use rayon::prelude::*;
 
 use crate::denoise::{Runs, Tier, Tiling};
 use crate::registry::Model;
@@ -374,12 +375,45 @@ fn answer(path: &Path, prepared: &Prepared) -> Option<Vec<f32>> {
         headroom(prepared) * prepared.gains[c] / (white - black).max(f32::EPSILON)
     });
     let black: [f32; 3] = std::array::from_fn(|c| frame.levels.black.at(0, 0, c));
-    let mut rgb = frame.samples.to_f32();
-    for (i, v) in rgb.iter_mut().enumerate() {
-        let c = i % 3;
-        *v = (*v - black[c]) * scale[c];
+    Some(native_to_prepared(frame.samples, black, scale))
+}
+
+/// Pixels a parallel chunk of [`native_to_prepared`] takes.
+const CHUNK_PIXELS: usize = 16 * 1024;
+
+/// Interleaved RGB `samples` less `black`, times `scale`, a channel
+/// each: one parallel pass that converts and scales together, writing
+/// the samples in place when they are floats already. A 40 MP answer
+/// is 120 M samples, and two serial passes over them were most of a
+/// cache hit's time once the file was decoded.
+fn native_to_prepared(samples: Samples, black: [f32; 3], scale: [f32; 3]) -> Vec<f32> {
+    let one = |px: &mut [f32; 3], v: [f32; 3]| {
+        px[0] = (v[0] - black[0]) * scale[0];
+        px[1] = (v[1] - black[1]) * scale[1];
+        px[2] = (v[2] - black[2]) * scale[2];
+    };
+    match samples {
+        Samples::U16(v) => {
+            let mut rgb = vec![0.0f32; v.len()];
+            rgb.par_chunks_mut(CHUNK_PIXELS * 3)
+                .zip(v.par_chunks(CHUNK_PIXELS * 3))
+                .for_each(|(out, inp)| {
+                    let (out, inp) = (out.as_chunks_mut::<3>().0, inp.as_chunks::<3>().0);
+                    for (o, i) in out.iter_mut().zip(inp) {
+                        one(o, [f32::from(i[0]), f32::from(i[1]), f32::from(i[2])]);
+                    }
+                });
+            rgb
+        }
+        Samples::F32(mut rgb) => {
+            rgb.par_chunks_mut(CHUNK_PIXELS * 3).for_each(|out| {
+                for o in out.as_chunks_mut::<3>().0 {
+                    one(o, *o);
+                }
+            });
+            rgb
+        }
     }
-    Some(rgb)
 }
 
 /// A hash over words that is the same on every build: what a key
@@ -736,6 +770,31 @@ mod tests {
         std::fs::write(&path, "garbage").unwrap();
         assert_eq!(cache.kept_runs(&store, &model, &on_cpu), None);
         greycard_core::testing::remove_dir_retry(cache.dir());
+    }
+
+    /// The one parallel pass gives what converting and then scaling
+    /// sample by sample gave, from integers and floats, over a length
+    /// that does not fill its last chunk.
+    #[test]
+    fn the_parallel_pass_is_the_serial_one() {
+        let n = (CHUNK_PIXELS * 2 + 5) * 3;
+        let ints: Vec<u16> = (0..n).map(|i| (i * 7919 % 65536) as u16).collect();
+        let black = [100.0, 120.0, 90.0];
+        let scale = [1.5e-4, 2.0e-4, 3.5e-4];
+        let serial: Vec<f32> = ints
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| (f32::from(v) - black[i % 3]) * scale[i % 3])
+            .collect();
+        assert_eq!(
+            native_to_prepared(Samples::U16(ints.clone()), black, scale),
+            serial
+        );
+        let floats = ints.iter().map(|&v| f32::from(v)).collect();
+        assert_eq!(
+            native_to_prepared(Samples::F32(floats), black, scale),
+            serial
+        );
     }
 
     #[test]
