@@ -100,6 +100,10 @@ design note behind it.
   ([§917](https://github.com/jessolmstead/greycard/blob/master/docs/notes/917-the-film-tab-and-the-first-cuts-leftovers.md)).
 - The Film tab offers the slide films too (Velvia 100, Provia 100F, Ektachrome 100, Kodachrome 64), scanned with no paper
   ([§953](https://github.com/jessolmstead/greycard/blob/master/docs/notes/953-the-films-slides-and-black-and-white.md)).
+- The Film tab has three black and white stocks, Double-X 5222, Tri-X Reversal 7266, and print film 2302, printed neutral; press Download again to get them
+  ([§958](https://github.com/jessolmstead/greycard/blob/master/docs/notes/958-the-black-and-white-stocks-fetched-beside-the-film-data.md)).
+- The Film tab has a **Filter** menu for a colored filter on the lens: yellow, orange, red, green, or blue
+  ([§955](https://github.com/jessolmstead/greycard/blob/master/docs/notes/955-a-filter-on-the-lens-and-a-neutral-black-and-white-print.md)).
 - A large fill over a plain backdrop or sky, as at a frame's corner, comes out as that smooth surface, without a ghost of what was removed; kept fills are made again once
   ([§943](https://github.com/jessolmstead/greycard/blob/master/docs/notes/943-a-deep-hole-over-a-smooth-surface.md)).
 - A Best fill wider than 4,096 pixels, as on a 100 MP frame, is made by the generative remove where it gave blurred blocks before
@@ -122,6 +126,10 @@ design note behind it.
   [§948](https://github.com/jessolmstead/greycard/blob/master/docs/notes/948-the-denoise-cache-read-in-one-pass.md))!
 - Developing a turned frame, or one with a camera profile, is faster: up to 45% off the move into the working space. Thanks to @jeffreycjohnson (PR 730,
   [§949](https://github.com/jessolmstead/greycard/blob/master/docs/notes/949-a-faster-move-into-the-working-space.md))!
+- Stepping back to a recent frame, or onto one developed ahead, no longer decodes its raw file again. Thanks to @Ragua1 (PR 740,
+  [§956](https://github.com/jessolmstead/greycard/blob/master/docs/notes/956-the-decode-kept-on-the-shelf.md))!
+- The lens correction on the CPU no longer copies the picture when it corrects only the vignetting. Thanks to @Ragua1 (PR 741,
+  [§957](https://github.com/jessolmstead/greycard/blob/master/docs/notes/957-the-lens-correction-without-a-copy.md))!
 
 ### Library
 
@@ -172,6 +180,9 @@ design note behind it.
   [§919](https://github.com/jessolmstead/greycard/blob/master/docs/notes/919-persistent-date-sequences-for-import-names.md))!
 - On a network share, a picked frame shows its own preview at once, or an empty view, never another frame's picture (issues 615, 648).
 - A build with Nikon HE support indexes an HE frame from its head again, not the whole file (issue 716).
+- Removing a frame from the open collection, by the menu or **B**, moves on to the next frame, not back to the first (issue 742).
+- A file with a damaged directory no longer takes tens of GB as the library reads it; it is listed as unreadable (issue 328,
+  [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
 
 ### Camera match
 

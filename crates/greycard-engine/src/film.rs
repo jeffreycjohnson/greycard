@@ -13,9 +13,11 @@
 //! On a device where the walk has one ([`apply_on_device`]), the CPU's
 //! ([`apply`]) its fallback and its reference.
 //!
-//! The pack is the user's cache's (`greycard_film::Store::user`),
-//! read once, and again after a download ([`reload`]); without it, or for a stock it lacks, the develop leaves
-//! the film out and says why in its skips, and the edit keeps the names.
+//! The pack is the user's cache's (`greycard_film::Store::user`), with
+//! the black and white profiles when they are there too, read once,
+//! and again after a download ([`reload`]); without it, or for a stock
+//! it lacks, the develop leaves the film out and says why in its
+//! skips, and the edit keeps the names.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -30,7 +32,8 @@ use greycard_film::exposure::{self, GreyMatch};
 use greycard_film::frame::pixel_um;
 use greycard_film::spatial::Rect;
 use greycard_film::{
-    Film, Image, Model, ModelCache, Params, Path, SPEKTRAFILM, SpatialParams, Store,
+    EXTRA_PROFILES, Film, Image, LensFilter, Model, ModelCache, Params, Path, SPEKTRAFILM,
+    SpatialParams, Store,
 };
 
 /// The format the passes' microns are laid on: a 35 mm frame's long
@@ -112,7 +115,9 @@ fn read_pack() -> Option<Arc<Pack>> {
         tracing::info!("film: no pack in {}", store.root().display());
         return None;
     }
-    match store.load(&SPEKTRAFILM) {
+    // The black and white profiles join it when they are here whole
+    // (`Store::load_with`); without them it is the pack as before.
+    match store.load_with(&SPEKTRAFILM, EXTRA_PROFILES) {
         Ok(p) => {
             tracing::info!(
                 "film: pack {} ({}) read in {:.2} s: {} films, {} papers",
@@ -387,8 +392,8 @@ pub fn default_negative(pack: &Pack) -> Option<String> {
 /// white stock), the first offered of the film's own kind, black and
 /// white for black and white, [`DEFAULT_PAPER`] first for color; else
 /// the first offered. darktable's three tiers (`_auto_paper_entry` in
-/// its `src/iop/spektrafilm.c`): a black and white negative on a color
-/// paper prints with a cast the pack's neutral filters do not take out.
+/// its `src/iop/spektrafilm.c`). One chosen on a color paper prints
+/// grey there too (`greycard_film`'s `bw_print`).
 pub fn default_paper(pack: &Pack, negative: &str) -> Option<String> {
     let all = papers(pack);
     let offered = |id: &str| all.iter().any(|s| s.id == id);
@@ -431,9 +436,27 @@ fn params(scene_stops: f32, print_stops: f32, scan: bool) -> Params {
     }
 }
 
-/// [`params`] of a stage.
+/// [`params`] of a stage, with its filter in front of the lens. The
+/// grey match is made without one: the filter's exposure is metered
+/// so a neutral grey exposes the film as without it.
 fn stage_params(stage: &FilmStage) -> Params {
-    params(stage.scene_stops, stage.print_stops, stage.scan)
+    Params {
+        lens_filter: stage.filter,
+        ..params(stage.scene_stops, stage.print_stops, stage.scan)
+    }
+}
+
+/// The film model's filter for the edit's.
+pub fn lens_filter(f: greycard_edit::LensFilter) -> LensFilter {
+    use greycard_edit::LensFilter as E;
+    match f {
+        E::None => LensFilter::None,
+        E::Yellow => LensFilter::Yellow,
+        E::Orange => LensFilter::Orange,
+        E::Red => LensFilter::Red,
+        E::Green => LensFilter::Green,
+        E::Blue => LensFilter::Blue,
+    }
 }
 
 /// The models' parts of one pack, kept between builds.
@@ -577,6 +600,8 @@ pub struct FilmStage {
     /// The film is a slide, scanned rather than printed: the paper
     /// stands down ([`scans`]).
     pub scan: bool,
+    /// The filter in front of the lens.
+    pub filter: LensFilter,
     pub halation: bool,
     pub grain: bool,
     /// The size the print is made at, laid back on the frame's after:
@@ -649,6 +674,7 @@ pub fn stage_with(
             base - film.exposure_held()
         },
         scan,
+        filter: lens_filter(film.filter),
         halation: film.halation,
         grain: film.grain,
         size: None,

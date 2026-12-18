@@ -135,6 +135,12 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("lens.ca_mode", 29, "null"),
     ("enum LensMode::Auto", 29, "variant"),
     ("enum LensMode::Manual", 29, "variant"),
+    ("enum LensFilter::None", 32, "variant"),
+    ("enum LensFilter::Yellow", 32, "variant"),
+    ("enum LensFilter::Orange", 32, "variant"),
+    ("enum LensFilter::Red", 32, "variant"),
+    ("enum LensFilter::Green", 32, "variant"),
+    ("enum LensFilter::Blue", 32, "variant"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -847,8 +853,21 @@ fn film_tree(f: &crate::Film) -> Value {
             exposure,
             halation,
             grain,
+            filter => en_of(lens_filter_enum),
         }
     )
+}
+
+fn lens_filter_enum() -> Enum<crate::LensFilter> {
+    use crate::LensFilter;
+    variants!("LensFilter", LensFilter {
+        LensFilter::None => "None",
+        LensFilter::Yellow => "Yellow",
+        LensFilter::Orange => "Orange",
+        LensFilter::Red => "Red",
+        LensFilter::Green => "Green",
+        LensFilter::Blue => "Blue",
+    })
 }
 
 fn lens_blur_shape_enum() -> Enum<crate::lens_blur::Shape> {
@@ -1174,6 +1193,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         exposure: 0.25,
         halation: false,
         grain: false,
+        filter: crate::LensFilter::Red,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.enabled = false;
@@ -1863,6 +1883,17 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
                 ("Manual", "`manual`"),
                 ("Fallback", "`fallback`"),
                 ("Unknown", "unknown base source"),
+            ],
+        ),
+        "LensFilter" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("None", "`none`"),
+                ("Yellow", "`yellow`"),
+                ("Orange", "`orange`"),
+                ("Red", "`red`"),
+                ("Green", "`green`"),
+                ("Blue", "`blue`"),
             ],
         ),
         "lens_blur::Shape" => (

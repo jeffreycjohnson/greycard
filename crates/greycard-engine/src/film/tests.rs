@@ -154,6 +154,55 @@ fn the_stage_prints_as_greycard_film_renders() {
     assert_ne!(out.data, img.data);
 }
 
+/// The edit's filter reaches the stage and the model: the print is
+/// greycard-film's render with that filter in front of the lens, and
+/// another picture than without it; none is the stage as before.
+#[test]
+fn the_filter_prints_as_greycard_film_renders_it() {
+    let pack = test_pack();
+    let mut f = film(&pack);
+    f.grain = false;
+    let plain = stage_with(&pack, &f, 0.0).unwrap();
+    assert_eq!(plain.filter, LensFilter::None);
+    f.filter = greycard_edit::LensFilter::Red;
+    let stage = stage_with(&pack, &f, 0.0).unwrap();
+    assert_eq!(stage.filter, LensFilter::Red);
+    assert_eq!(stage.print_stops, plain.print_stops, "the same grey match");
+    let img = frame(40, 30);
+    let print = |s: &FilmStage| match apply_with(&pack, img.clone(), s, &|| false).unwrap() {
+        Applied::Printed(out) => out,
+        Applied::GaveWay => panic!("gave way unasked"),
+    };
+    let out = print(&stage);
+    let p = Params {
+        lens_filter: LensFilter::Red,
+        print_exposure: 2f64.powf(stage.print_stops as f64),
+        ..Params::new()
+    };
+    let profile = pack.profile(&stage.negative).unwrap();
+    let mut sp = SpatialParams::for_film(profile, pixel_um(FORMAT_MM, 40, 30), SEED);
+    sp.grain = None;
+    let direct = Film::new(&pack, &stage.negative, &stage.paper, &p, &sp)
+        .unwrap()
+        .render(
+            &Image {
+                w: 40,
+                h: 30,
+                data: img.data.clone(),
+            },
+            PATH,
+            3,
+        );
+    assert_eq!(out.data, direct.data);
+    assert_ne!(out.data, print(&plain).data);
+    for each in greycard_edit::LensFilter::ALL {
+        assert_eq!(
+            lens_filter(*each) == LensFilter::None,
+            *each == greycard_edit::LensFilter::None
+        );
+    }
+}
+
 /// The grey match lands mid grey where our display curve puts it: a
 /// flat 0.18 frame, at no exposure, prints at that luminance, the
 /// grain and the halation off.
@@ -369,6 +418,33 @@ fn the_stage_prints_on_a_device_as_on_the_cpu() {
             print!("grain {grain}, slide {slide}, {size:?}: ");
             assert_device_print(&pack, &stage, &img, &dev, &cpu);
         }
+    }
+}
+
+/// A filter in front of the lens prints on a device as on the CPU: the
+/// filter is in the film's exposing table, which the device reads.
+#[test]
+fn a_filtered_stage_prints_on_a_device_as_on_the_cpu() {
+    let Some(ctx) = gpu() else { return };
+    let pack = test_pack();
+    let mut f = film(&pack);
+    f.grain = false;
+    for filter in [
+        greycard_edit::LensFilter::Red,
+        greycard_edit::LensFilter::Blue,
+    ] {
+        f.filter = filter;
+        let stage = stage_with(&pack, &f, 0.5).unwrap();
+        let img = frame(160, 120);
+        let Applied::Printed(cpu) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+        else {
+            panic!("gave way unasked")
+        };
+        let Applied::Printed(dev) = apply_on_device(&ctx, &img, &stage, &|| false).unwrap() else {
+            panic!("gave way unasked")
+        };
+        print!("{filter:?}: ");
+        assert_device_print(&pack, &stage, &img, &dev, &cpu);
     }
 }
 
@@ -1025,4 +1101,59 @@ fn time_the_print() {
         quick_round.as_secs_f64(),
         worst.as_secs_f64() * 1e3
     );
+}
+
+/// A color negative printed on a black and white print film, as the
+/// paper menu now offers 2302 to any negative: it is not refused but
+/// develops, a finite picture that rises with the light (gently, on the
+/// made-up stocks) and is grey, as a black and white print is,
+/// whatever the negative's colors.
+#[test]
+fn a_color_negative_prints_on_a_black_and_white_print_film() {
+    let pack = Arc::new(greycard_film::testing::synthetic_pack_bw());
+    assert!(papers(&pack).iter().any(|s| s.id == "test_bw_print"));
+    let f = greycard_edit::Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_bw_print".into(),
+        grain: false,
+        halation: false,
+        ..Default::default()
+    };
+    let stage = with_read(Some(Some(pack.clone())), || {
+        assert_eq!(acts_here(&f), Some(true));
+        stage_with(&pack, &f, 0.0).unwrap()
+    });
+    assert!(!stage.scan);
+    let img = frame(40, 60);
+    let Applied::Printed(out) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap() else {
+        panic!("printed")
+    };
+    assert!(out.data.iter().all(|v| v.is_finite()));
+    let luma = |px: &[f32]| 0.2627 * px[0] + 0.6780 * px[1] + 0.0593 * px[2];
+    let (lo, hi) = out
+        .data
+        .chunks(3)
+        .map(luma)
+        .fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+    assert!(hi - lo > 0.05, "a picture, not a flat field: {lo} to {hi}");
+    let worst = out
+        .data
+        .chunks(3)
+        .map(|v| {
+            v.iter().fold(f32::MIN, |a, b| a.max(*b)) - v.iter().fold(f32::MAX, |a, b| a.min(*b))
+        })
+        .fold(0.0f32, f32::max);
+    assert!(worst < 1e-2, "grey: {worst}");
+    // Brighter light prints lighter.
+    let grey = |level: f32| {
+        let mut img = WorkingImage::new(8, 8);
+        img.data.fill(level);
+        let Applied::Printed(out) = apply_with(&pack, img, &stage, &|| false).unwrap() else {
+            panic!("printed")
+        };
+        luma(&out.data[(4 * 8 + 4) * 3..][..3])
+    };
+    let (dark, light) = (grey(0.05), grey(0.5));
+    assert!(light > dark + 0.01, "{dark} {light}");
 }

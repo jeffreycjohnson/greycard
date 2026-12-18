@@ -229,6 +229,43 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Develop tools and film
 
+- [ ] The film data's download says why it failed in English, from the
+      engine (film_fetch.rs), on the Settings line: the reason belongs
+      in the log
+- [ ] Someone with the film data and not its black and white stocks
+      (§958) is told only in Settings, not in the Film tab
+- [ ] All of the film data in the installer, so the Film tab needs no
+      download: we would then redistribute it, license and credit with it
+- [ ] Toning for a black and white print (§955): selenium, sepia, a
+      cold or warm paper base, added after the print's color is dropped
+- [ ] A black and white paper of our own with a grade, 0 to 5, as a
+      variable-contrast paper: no black and white paper data exists
+- [ ] A negative scanned and turned, with no paper, as slides are
+      scanned (§953): a black and white one turns neutral; a color
+      one wants each layer's slope balanced, as a lab scanner does
+- [ ] Dodge and burn in the print's light: a mask changes the
+      enlarger's exposure before the paper's curve, so highlights roll
+      off as a burned print's do
+- [ ] A film look fitted to a reference scan, as the camera match fits
+      a camera's picture: exposure, filtration, and paper
+- [ ] Push and pull: development changes contrast and grain together;
+      ours to model if the data has no curves for it
+- [ ] A film format (35mm, 120, 4x5): grain and halation keep their
+      size on the film, so they scale against the frame; the format
+      is fixed at 35 mm today, and two of the grain's blurs are sized
+      in pixels
+- [ ] More filters on the lens (§955): the green and blue filters'
+      far-red leak; warming, cooling, and conversion filters act as
+      white balance does, since the white is adapted to the film's
+      light. The tungsten stocks (Vision3 200T, 500T) are in the data
+      and not offered: their light's spectrum is missing
+- [ ] What the film's model has that the edit does not offer: the
+      enlarger's own yellow and magenta, a preflash, the print curve's
+      contrast, diffusion on the lens and the enlarger, the push
+      profiles' development for black and white
+- [ ] Preflash and fog: a small even exposure before the picture, as
+      expired film or a flashed print
+- [ ] Other film and paper profiles brought in by the user
 - [ ] Presets compared before applying: two or four applied side by
       side for a moment, or a before/after split for one (issue 419)
 - [ ] A Reset that keeps the crop, straighten, and other geometry,
@@ -421,6 +458,14 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] A count while Add in place reads its folder, and files done of the
+      total on a root's index row in Jobs (issue 744)
+- [ ] The directories rawler parses on its own (CR3 boxes, maker note
+      sub-directories, RAF, RW2, Kodak, SR2) are not judged by §954;
+      a byte budget for each directory goes upstream to rawler
+- [ ] Removing a virtual copy from the open collection lands on the
+      next file's first cell, not its matching copy: the reopen selects
+      by file, not by cell (issue 742)
 - [ ] A sidecar removed by another program is walked as a folder gone,
       over a second each, and the index is not told the frame lost its
       edit; the watcher should know a sidecar's name (issue 714)

@@ -907,7 +907,7 @@ const STALE: &[u8] = br#"{"saved": 1}"#;
 fn a_newer_build_s_orphan_is_neither_written_over_nor_taken_away() {
     let (dir, rejects) = shoot_with_rejects("newer-orphan");
     let hidden = greycard_edit::SIDECAR_FOLDER;
-    let newer = r#"{"floors": {"read": 10, "write": 30}, "current": {"version": 30}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 33}, "current": {"version": 33}}"#;
     for (name, orphan, body) in [
         ("A.CR3", rejects.join("A.CR3.gcd"), newer.as_bytes()),
         (
@@ -1700,4 +1700,22 @@ fn a_step_beside_a_kept_frame_goes_past_it() {
     assert_eq!(nearest_beside(&shown, 5, 6), Some(3));
     assert_eq!(nearest_beside(&shown, 8, 8), Some(2), "else before");
     assert_eq!(nearest_beside(&[8], 8, 8), None);
+}
+
+#[test]
+fn the_frame_after_those_gone_stands_in_else_the_one_before() {
+    // Cells 1, 3, and 5 hidden by a filter.
+    let shown = [0, 2, 4, 6, 7];
+    let none = |_: usize| false;
+    assert_eq!(stand_in_row(&shown, 2, none), Some(2), "the next shown");
+    let gone = |c: usize| c == 4 || c == 6;
+    assert_eq!(stand_in_row(&shown, 2, gone), Some(4), "past those going");
+    assert_eq!(
+        stand_in_row(&shown, 7, none),
+        Some(3),
+        "else the one before"
+    );
+    let gone = |c: usize| c == 6 || c == 4;
+    assert_eq!(stand_in_row(&shown, 7, gone), Some(1), "before those going");
+    assert_eq!(stand_in_row(&shown, 0, |c| c != 0), None, "nothing left");
 }
