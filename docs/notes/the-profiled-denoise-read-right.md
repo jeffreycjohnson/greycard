@@ -289,12 +289,12 @@ For the noise line on textured frames:
 
 ## What changes for stored edits
 
-- **Process 10.** An edit with the profiled denoise on renders
+- **Process 11.** An edit with the profiled denoise on renders
   differently under the kept share. The engine's edit recipes go to
   0x8013 and 0x8014, and the pictures' key goes with them
-  (`PROCESS_KEYED` 10). The render gate's kept pictures stay within its
+  (`PROCESS_KEYED` 11). The render gate's kept pictures stay within its
   tolerance; its one profiled case is a small synthetic frame at low
-  noise, so the set is renewed under process 10 without a picture
+  noise, so the set is renewed under process 11 without a picture
   rewritten.
 - **`DEVELOP_RECIPE` 9.** The hot-pixel repair, the dual demosaic's
   automatic threshold, and both denoisers read the noise line by

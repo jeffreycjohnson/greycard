@@ -2725,21 +2725,28 @@ export component App inherits Window {
     in-out property <bool> lens-profile-on: true;
     in-out property <bool> lens-distortion: true;
     in-out property <bool> lens-ca: true;
-    // The frame's aberration is measured on its mosaic, and the
-    // profile's stands down: the switch has nothing to do.
+    // The frame's aberration can be measured on its mosaic: the
+    // automatic correction there, whatever the profile has.
     in property <bool> lens-ca-measured: false;
     in-out property <bool> lens-vignetting: true;
-    // Which corrections the profile picked has for the frame: a switch
-    // with nothing to apply stands down, its setting kept.
+    // Which corrections the profile picked has for the frame: Auto with
+    // nothing to apply cannot be picked, its setting kept.
     in property <bool> lens-has-distortion: true;
     in property <bool> lens-has-ca: true;
     in property <bool> lens-has-vignetting: true;
     in-out property <float> lens-manual: 0;
     in-out property <float> lens-ca-red: 0;
     in-out property <float> lens-ca-blue: 0;
+    // The aberration's corrections picked, auto or manual; empty for
+    // none picked, which is auto: the automatic one and the amounts.
+    in-out property <string> lens-ca-mode: "";
     in-out property <bool> lens-auto-scale: true;
     in-out property <float> lens-scale: 1;
     in-out property <bool> lens-defringe: false;
+    // Its hue windows shown: the window's, not the edit's.
+    in-out property <bool> lens-defringe-advanced: false;
+    in-out property <bool> lens-picker-open: true;
+    in-out property <bool> lens-picker-set: false;
     in-out property <float> lens-defringe-radius: 2;
     in-out property <float> lens-defringe-threshold: 13;
     // The two hue windows the pass is gated on: a center on the Oklab
@@ -2807,6 +2814,7 @@ export component App inherits Window {
     // The chosen profile carries a tone curve, and whether it renders
     // in the display curve's place (the edit's `camera.tone_curve`).
     in property <bool> camera-profile-has-curve;
+    in property <bool> camera-profile-own-render;
     in-out property <bool> camera-tone-curve;
     callback camera-profile-picked();
     callback camera-profile-group-toggled(string);
@@ -4586,12 +4594,23 @@ export component App inherits Window {
                 if (!e.repeat) { root.import-stop(); }
                 return accept;
             }
-            // Last of Escape's: the chosen linear or radial's handles
-            // put down, so the picture is seen without them.
+            // The chosen linear or radial's handles put down, so the
+            // picture is seen without them.
             if (chord == "Esc" && !root.handles-down && root.mask-handles.length > 0
                 && (root.mask-kind == "Linear" || root.mask-kind == "Radial")
                 && !root.tool-in-hand() && !Typing.editing && !root.sheet-open() && !root.grid-open) {
                 root.handles-down = true;
+                return accept;
+            }
+            // Last of Escape's: with the handles away (or a shape with
+            // none), step out of the chosen mask back to Global, staying
+            // on the Masks tab. Held, one press at a time so putting a
+            // tool or the handles down does not jump straight to Global.
+            if (chord == "Esc" && root.target > 0 && root.panel-tab == "Masks"
+                && !root.tool-in-hand() && !root.menu-shown()
+                && !Typing.editing && Typing.boxes == 0
+                && !root.sheet-open() && !root.grid-open) {
+                if (!e.repeat) { root.target-changed(0); }
                 return accept;
             }
             // C, Lightroom's Compare key: from the grid, the lightbox,
@@ -6083,9 +6102,13 @@ export component App inherits Window {
                                     lens-manual <=> root.lens-manual;
                                     lens-ca-red <=> root.lens-ca-red;
                                     lens-ca-blue <=> root.lens-ca-blue;
+                                    lens-ca-mode <=> root.lens-ca-mode;
                                     lens-auto-scale <=> root.lens-auto-scale;
                                     lens-scale <=> root.lens-scale;
                                     lens-defringe <=> root.lens-defringe;
+                                    lens-defringe-advanced <=> root.lens-defringe-advanced;
+                                    lens-picker-open <=> root.lens-picker-open;
+                                    lens-picker-set <=> root.lens-picker-set;
                                     lens-defringe-radius <=> root.lens-defringe-radius;
                                     lens-defringe-threshold <=> root.lens-defringe-threshold;
                                     lens-defringe-purple-center <=> root.lens-defringe-purple-center;

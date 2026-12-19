@@ -52,6 +52,39 @@ impl LensChoice {
     }
 }
 
+/// Which corrections of the lateral aberration run, where the edit
+/// picks ([`Lens::ca_mode`]). Either has the amounts by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LensMode {
+    /// The automatic one, measured on the mosaic or the profile's, with
+    /// the amounts by hand on top: as with none picked, which is how
+    /// the panel writes it.
+    Auto,
+    /// The amounts by hand alone; at zero, no correction. "off" is what
+    /// test builds wrote for that.
+    #[serde(alias = "off")]
+    Manual,
+}
+
+impl LensMode {
+    /// The mode as a panel holds it: empty for none picked.
+    pub fn key(mode: Option<LensMode>) -> &'static str {
+        match mode {
+            None => "",
+            Some(LensMode::Auto) => "auto",
+            Some(LensMode::Manual) => "manual",
+        }
+    }
+
+    /// The mode from [`LensMode::key`]: anything else is none picked.
+    pub fn from_key(key: &str) -> Option<LensMode> {
+        [LensMode::Auto, LensMode::Manual]
+            .into_iter()
+            .find(|&m| LensMode::key(Some(m)) == key)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lens {
@@ -78,6 +111,15 @@ pub struct Lens {
     /// pulls a channel that landed too far out back in.
     pub ca_red: f32,
     pub ca_blue: f32,
+    /// Which corrections of the lateral chromatic aberration run, where
+    /// one is picked. On a mosaic the automatic one is measured there,
+    /// and has no other switch: it runs unless this is Manual. None is
+    /// every edit from before the choice, and Auto: the automatic one
+    /// with the amounts on top. Not written then, so such a sidecar
+    /// writes back as it was, and keeps its develop key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::meta::newer_loose")]
+    pub ca_mode: Option<LensMode>,
     /// Show the smallest magnification that leaves no edge empty.
     pub auto_scale: bool,
     /// The magnification otherwise, one for the source's own.
@@ -116,6 +158,7 @@ impl Default for Lens {
             manual: 0.0,
             ca_red: 0.0,
             ca_blue: 0.0,
+            ca_mode: None,
             auto_scale: true,
             scale: 1.0,
             defringe: false,
@@ -131,21 +174,28 @@ impl Default for Lens {
     }
 }
 
-/// What a file's own correction of its lens covers: a DNG's warps (its
-/// `OpcodeList3`) correct the distortion, and with a set of
-/// coefficients a color its lateral chromatic aberration too.
+/// What a file's own correction of its lens covers: a DNG's warps
+/// (`OpcodeList3`) correct distortion, and with a set of coefficients
+/// per color its lateral chromatic aberration too; a `GainMap`
+/// (`OpcodeList2` or `OpcodeList3`) corrects its vignetting/shading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FileCorrects {
     pub distortion: bool,
     pub chromatic_aberration: bool,
+    pub vignetting: bool,
 }
 
 impl FileCorrects {
-    /// What the warps `warps` correct.
-    pub fn of(warps: &[greycard_core::opcodes::Warp]) -> Self {
+    /// What the file's `OpcodeList3` ops and mosaic/post shading maps
+    /// correct.
+    pub fn of(ops: &[greycard_core::opcodes::PostOp], shading: bool) -> Self {
+        use greycard_core::opcodes::PostOp;
         Self {
-            distortion: !warps.is_empty(),
-            chromatic_aberration: warps.iter().any(|w| w.planes.len() > 1),
+            distortion: ops.iter().any(|op| matches!(op, PostOp::Warp(_))),
+            chromatic_aberration: ops
+                .iter()
+                .any(|op| matches!(op, PostOp::Warp(w) if w.planes.len() > 1)),
+            vignetting: shading || ops.iter().any(|op| matches!(op, PostOp::GainMap(_))),
         }
     }
 }
@@ -158,17 +208,32 @@ pub const MAX_MANUAL: f32 = 0.5;
 pub const MAX_MANUAL_CA: f32 = 0.01;
 
 impl Lens {
+    /// Whether the lateral aberration is measured and corrected on the
+    /// mosaic, where there is one: unless it is set by hand alone. The
+    /// section's own switch has no say, as it never had: the measurement
+    /// is the raw's develop's, not the profile's.
+    pub fn measures_ca(&self) -> bool {
+        self.ca_mode != Some(LensMode::Manual)
+    }
+
+    /// Whether the profile's lateral aberration is to run.
+    fn profile_ca(&self) -> bool {
+        self.chromatic_aberration && self.measures_ca()
+    }
+
     /// The section as it applies over a file that corrects its own lens
     /// as `file` says: the file's lens's profile leaves the distortion,
-    /// and the lateral aberration when the file corrects each color, to
-    /// the file, which is the authority on its own lens, and keeps its
-    /// vignetting. A lens picked by hand keeps all it asks for, and the
-    /// corrections set by hand are kept either way.
+    /// the lateral aberration when the file corrects each color, and
+    /// the vignetting when the file carries a shading map, to the file,
+    /// which is the authority on its own lens. A lens picked by hand
+    /// keeps all it asks for, and the corrections set by hand are kept
+    /// either way.
     pub fn over_file(&self, file: FileCorrects) -> Lens {
         let mut out = self.clone();
         if self.chosen.is_from_file() {
             out.distortion &= !file.distortion;
             out.chromatic_aberration &= !file.chromatic_aberration;
+            out.vignetting &= !file.vignetting;
         }
         out
     }
@@ -201,9 +266,7 @@ impl Lens {
 
     /// Whether the edit wants anything of a profile.
     pub fn wants_profile(&self) -> bool {
-        self.enabled
-            && self.profile
-            && (self.distortion || self.chromatic_aberration || self.vignetting)
+        self.enabled && self.profile && (self.distortion || self.profile_ca() || self.vignetting)
     }
 
     /// Whether the edit moves or shades a pixel at all, given whether
@@ -278,7 +341,7 @@ impl Lens {
             if !self.distortion {
                 p.distortion = None;
             }
-            if !self.chromatic_aberration {
+            if !self.profile_ca() {
                 p.chromatic_aberration = None;
             }
             if !self.vignetting {
@@ -371,6 +434,7 @@ mod tests {
         let distortion = FileCorrects {
             distortion: true,
             chromatic_aberration: false,
+            vignetting: false,
         };
         let c = lens.over_file(distortion).corrections(Some(profile));
         assert_eq!(c.len(), 1);
@@ -380,10 +444,19 @@ mod tests {
         let both = FileCorrects {
             distortion: true,
             chromatic_aberration: true,
+            vignetting: false,
         };
         let c = lens.over_file(both).corrections(Some(profile));
         assert!(c[0].distortion.is_none() && c[0].chromatic_aberration.is_none());
         assert!(c[0].vignetting.is_some());
+        let shaded = FileCorrects {
+            distortion: true,
+            chromatic_aberration: false,
+            vignetting: true,
+        };
+        let c = lens.over_file(shaded).corrections(Some(profile));
+        assert!(c[0].distortion.is_none() && c[0].vignetting.is_none());
+        assert!(c[0].chromatic_aberration.is_some());
         assert_eq!(lens.over_file(FileCorrects::default()), lens);
         let manual = Lens {
             manual: -0.1,
@@ -396,6 +469,7 @@ mod tests {
             ..lens
         };
         assert_eq!(picked.over_file(both), picked);
+        assert_eq!(picked.over_file(shaded), picked);
     }
 
     /// Over a mosaic whose aberration the develop measures, the
@@ -539,6 +613,67 @@ mod tests {
         );
         // And it says nothing about whether the geometry moves.
         assert!(on.is_identity(false));
+    }
+
+    /// The aberration by hand alone stands the measurement and the
+    /// profile's down, and leaves the profile's distortion. None is
+    /// Auto, as before there were modes.
+    #[test]
+    fn a_mode_picks_what_runs() {
+        let profile = LensCorrection {
+            distortion: Some(Distortion::Poly3 { k1: 0.01 }),
+            chromatic_aberration: Some(ChromaticAberration::IDENTITY.scaled(1.001, 0.999)),
+            ..Default::default()
+        };
+        let with = |ca_mode, ca_red| Lens {
+            ca_red,
+            ca_mode,
+            ..Lens::default()
+        };
+        let none = with(None, 0.002);
+        let auto = with(Some(LensMode::Auto), 0.002);
+        assert!(none.measures_ca() && auto.measures_ca());
+        let both = none.corrections(Some(profile));
+        assert_ne!(both[0].chromatic_aberration, none.manual_ca());
+        assert_eq!(auto.corrections(Some(profile)), both);
+
+        let manual = with(Some(LensMode::Manual), 0.002);
+        assert!(!manual.measures_ca());
+        let c = manual.corrections(Some(profile));
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].distortion, profile.distortion);
+        assert_eq!(c[0].chromatic_aberration, manual.manual_ca());
+
+        // At zero, no correction at all.
+        let zero = with(Some(LensMode::Manual), 0.0);
+        let c = zero.corrections(Some(profile));
+        assert!(c[0].chromatic_aberration.is_none() && !zero.measures_ca());
+        let alone = Lens {
+            distortion: false,
+            vignetting: false,
+            ..zero
+        };
+        assert!(!alone.wants_profile() && alone.is_identity(true));
+    }
+
+    /// A mode is written once picked and read back; none is not
+    /// written, so an old sidecar is unchanged.
+    #[test]
+    fn a_mode_is_written_only_once_picked() {
+        let plain = serde_json::to_string(&Lens::default()).unwrap();
+        assert!(!plain.contains("mode"), "{plain}");
+        for mode in [LensMode::Auto, LensMode::Manual] {
+            let lens = Lens {
+                ca_mode: Some(mode),
+                ..Lens::default()
+            };
+            let text = serde_json::to_string(&lens).unwrap();
+            assert_eq!(serde_json::from_str::<Lens>(&text).unwrap(), lens);
+            assert_eq!(LensMode::from_key(LensMode::key(Some(mode))), Some(mode));
+        }
+        assert_eq!(LensMode::from_key(LensMode::key(None)), None);
+        let off: Lens = serde_json::from_str(r#"{"ca_mode": "off"}"#).unwrap();
+        assert_eq!(off.ca_mode, Some(LensMode::Manual));
     }
 
     /// A sidecar written before the defringe existed reads with it off

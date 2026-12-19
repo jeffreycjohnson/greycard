@@ -2350,8 +2350,16 @@ msgid "Close the keys"
 msgstr "De sneltoetsen sluiten"
 
 #: crates/greycard-slint/ui/panel/lens.slint
+msgid "Manual"
+msgstr "Handmatig"
+
+#: crates/greycard-slint/ui/panel/lens.slint
 msgid "LENS"
 msgstr "LENS"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Lens"
+msgstr "Lens"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Maker"
@@ -2362,14 +2370,17 @@ msgid "Find a lens"
 msgstr "Een lens zoeken"
 
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Lens"
-msgstr "Lens"
-
-#: crates/greycard-slint/ui/panel/lens.slint
 msgid "Get lens profiles"
 msgstr "Lensprofielen ophalen"
 
-#. Lens section: a greyed correction switch's hover text
+#. Lens section: why Auto cannot be picked, at the pointer
+#: crates/greycard-slint/ui/panel/lens.slint
+#, fuzzy
+#| msgid "Get lens profiles"
+msgid "No lens profile"
+msgstr "Lensprofielen ophalen"
+
+#. Lens section: why Auto cannot be picked, at the pointer
 #: crates/greycard-slint/ui/panel/lens.slint
 #, fuzzy
 #| msgid "Not in the lens profile."
@@ -2380,18 +2391,31 @@ msgstr "Niet in het lensprofiel."
 msgid "Distortion"
 msgstr "Vervorming"
 
+#. Lens section: an amount on top of the automatic correction
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Chromatic aberration"
-msgstr "Chromatische aberratie"
+msgid "Extra"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale to fit"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale"
+msgstr "Schaal"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Vignetting"
 msgstr "Vignettering"
 
-#. Lens section: the heading over the corrections set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Manual"
-msgstr "Handmatig"
+msgid "Chromatic aberration"
+msgstr "Chromatische aberratie"
+
+#. Lens section: the chromatic aberration slider set by hand
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Extra red"
+msgstr ""
 
 #. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2403,17 +2427,24 @@ msgstr "Rood / cyaan"
 msgid "Blue / yellow"
 msgstr "Blauw / geel"
 
+#. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Auto scale"
-msgstr "Automatisch schalen"
-
-#: crates/greycard-slint/ui/panel/lens.slint
-msgid "Scale"
-msgstr "Schaal"
+#, fuzzy
+msgid "Extra blue"
+msgstr "blauw"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Defringe"
 msgstr "Randen verwijderen"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "On"
+msgstr ""
+
+#. Defringe: shows the controls of its colors
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Advanced options"
+msgstr ""
 
 #. Defringe: the slider for the hue it centers on
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -7937,6 +7968,37 @@ msgstr "de wachtrij loopt; stop hem eerst"
 msgid "export queue cleared ({sets})"
 msgstr "exportwachtrij gewist ({sets})"
 
+#. Film tab: a heading in the film stock menu over the color negative films
+#: crates/greycard-ui/src/panel/film.rs
+#: crates/greycard-ui/src/panel/film/tests.rs
+#, fuzzy
+#| msgid "COLOR GRADING"
+msgid "COLOR NEGATIVE"
+msgstr "KLEURGRADATIE"
+
+#. Film tab: a heading in the film stock menu over the slide films
+#: crates/greycard-ui/src/panel/film.rs
+#: crates/greycard-ui/src/panel/film/tests.rs
+msgid "SLIDE"
+msgstr ""
+
+#. Film tab: a heading in the paper menu over the color papers
+#: crates/greycard-ui/src/panel/film.rs
+msgid "PAPER"
+msgstr ""
+
+#. Film tab: a heading in the paper menu over the color print films
+#: crates/greycard-ui/src/panel/film.rs
+msgid "PRINT FILM"
+msgstr ""
+
+#. Film tab: a heading in the film stock and paper menus over the black and white stocks
+#: crates/greycard-ui/src/panel/film.rs
+#, fuzzy
+#| msgid "BLACK & WHITE"
+msgid "BLACK AND WHITE"
+msgstr "ZWART-WIT"
+
 #. Settings, Models: the film data's licenses. The first is
 #. the film and paper profiles' own; the second is the
 #. license of the repository the other files sit in, which
@@ -11445,6 +11507,9 @@ msgstr "Controleren..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "de releasepagina is geopend in de browser: {url}"
+
+#~ msgid "Auto scale"
+#~ msgstr "Automatisch schalen"
 
 #~ msgid "not deleted: a capture, an export or a timing run never deletes"
 #~ msgstr ""
