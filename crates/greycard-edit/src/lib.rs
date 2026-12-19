@@ -171,9 +171,12 @@ pub const VERSION: u32 = 10;
 /// of the noise each channel kept through the demosaic, measured for
 /// the frame's pattern and method, where it corrected for all of it and
 /// lifted every level, the shadows most (a sigma of 0.05 at mid grey
-/// lifted mid grey 1% and a level of 0.01 a tenth), 2026-12-18. An edit
-/// with the profiled denoise off, or a monochrome file, renders as at
-/// 10.
+/// lifted mid grey 1% and a level of 0.01 a tenth); and a mosaic whose
+/// bins climb as texture does has its noise line held under its quiet
+/// bins, which the hot-pixel repair and the dual demosaic's automatic
+/// threshold read too, 2026-12-18. So a textured frame can move with
+/// the profiled denoise off. A frame whose line is not held renders as
+/// at 10 with the profiled denoise off or on a monochrome sensor.
 pub const PROCESS: u32 = 11;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
