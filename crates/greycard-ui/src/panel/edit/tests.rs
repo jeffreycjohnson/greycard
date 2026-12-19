@@ -973,6 +973,41 @@ fn the_wheel_lets_go_of_a_section_being_brought_into_view() {
     assert_eq!(app.get_panel_scroll(), 0.0, "and it stays there");
 }
 
+/// X-Trans's six methods, with the blends' long names, take two rows
+/// of three, Markesteijn's over Mimizan's; Bayer's six and a resting
+/// menu's one stay on one line.
+#[test]
+fn the_x_trans_demosaics_take_two_rows() {
+    use crate::panel::browser::OpenMosaic;
+    use greycard_core::raw::Mosaic;
+    let app = window(1);
+    show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::default(), &app);
+    assert_eq!(app.get_demosaics_per_row(), 3);
+    // The blends' shorter words on the menu; the names stay the values.
+    let labels: Vec<String> = app
+        .get_demosaic_labels()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "markesteijn-dual",
+            "markesteijn-3",
+            "markesteijn-1",
+            "mimizan-dual",
+            "mimizan",
+            "bilinear"
+        ]
+    );
+    assert_eq!(app.get_demosaic(), "markesteijn-3-bilinear");
+    show_demosaic(OpenMosaic::Known(Mosaic::Bayer), Demosaic::default(), &app);
+    assert_eq!(app.get_demosaics().row_count(), 6);
+    assert_eq!(app.get_demosaics_per_row(), 0);
+    show_demosaic(OpenMosaic::Unknown, Demosaic::Markesteijn3Bilinear, &app);
+    assert_eq!(app.get_demosaics_per_row(), 0);
+}
+
 /// The DEMOSAIC menu lists the open raw's mosaic's methods and
 /// selects what its develop runs; read back untouched it keeps the
 /// stored choice; a pick through the window's callback is stored,
@@ -988,15 +1023,22 @@ fn the_demosaic_menu_follows_the_open_raw_s_mosaic() {
     show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::Amaze, &app);
     assert_eq!(
         names(&app),
-        ["markesteijn-3", "markesteijn-1", "mimizan", "bilinear"]
+        [
+            "markesteijn-3-bilinear",
+            "markesteijn-3",
+            "markesteijn-1",
+            "mimizan-bilinear",
+            "mimizan",
+            "bilinear"
+        ]
     );
-    assert_eq!(app.get_demosaic(), "markesteijn-3");
+    assert_eq!(app.get_demosaic(), "markesteijn-3-bilinear");
     assert_eq!(app.get_demosaic_hint(), "");
     // Opening, or another slider: the stored choice stays.
     assert_eq!(read_demosaic(&app), Demosaic::Amaze);
     // A click on the method already shown stores it.
-    app.invoke_demosaic_picked("markesteijn-3".into());
-    assert_eq!(read_demosaic(&app), Demosaic::Markesteijn3);
+    app.invoke_demosaic_picked("markesteijn-3-bilinear".into());
+    assert_eq!(read_demosaic(&app), Demosaic::Markesteijn3Bilinear);
     // One, then three: three.
     app.invoke_demosaic_picked("markesteijn-1".into());
     app.invoke_demosaic_picked("markesteijn-3".into());

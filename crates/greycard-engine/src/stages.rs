@@ -807,7 +807,9 @@ impl Stage {
     /// Whether the stage is a demosaic with a device version: every one
     /// but bilinear. The viewport, the prefetch, and the export run
     /// it there, so a base the one makes is the same demosaic the others
-    /// would.
+    /// would. Markesteijn blended with bilinear runs its Markesteijn
+    /// there and its blend on the CPU (`walk::demosaic_on_device`), and
+    /// Mimizan blended with bilinear likewise.
     pub fn demosaics_on_device(&self) -> bool {
         matches!(
             self,
@@ -819,7 +821,9 @@ impl Stage {
                     | DemosaicMethod::AmazeVng4
                     | DemosaicMethod::Markesteijn1
                     | DemosaicMethod::Markesteijn3
-                    | DemosaicMethod::Mimizan,
+                    | DemosaicMethod::Markesteijn3Bilinear
+                    | DemosaicMethod::Mimizan
+                    | DemosaicMethod::MimizanBilinear,
                 _
             )
         )
@@ -3462,6 +3466,18 @@ mod tests {
         assert_eq!(on, Place::Gpu, "Markesteijn has a device version");
         assert!(matches!(
             stage,
+            Step::Op(Stage::Demosaic(DemosaicMethod::Markesteijn3Bilinear, _))
+        ));
+        let (on, stage) = place(
+            &with(Demosaic::Markesteijn3),
+            &Purpose::Viewport,
+            &xtrans(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(on, Place::Gpu);
+        assert!(matches!(
+            stage,
             Step::Op(Stage::Demosaic(DemosaicMethod::Markesteijn3, _))
         ));
         let (on, stage) = place(
@@ -4182,7 +4198,7 @@ mod tests {
                 Stage::Demosaic(m, _) => Some(*m),
                 _ => None,
             });
-            assert_eq!(method, Some(DemosaicMethod::Markesteijn3));
+            assert_eq!(method, Some(DemosaicMethod::Markesteijn3Bilinear));
             assert!(stand_in.ops().any(Stage::demosaics_on_device));
         }
         let reduced = stages(&edit, &Purpose::Reduced, &xtrans(), None);

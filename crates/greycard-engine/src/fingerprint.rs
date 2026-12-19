@@ -524,9 +524,10 @@ mod tests {
         use greycard_render::export::Space;
         // sRGB's prints as they were before the rule (94376f17e^), on
         // and off: no sRGB export is written again. They hold the
-        // version (`SOFTWARE`), which a bump changes for every print
-        // alike, so they are held at the version they were taken at.
-        if greycard_render::export::SOFTWARE == "greycard 0.14.1" {
+        // version (`SOFTWARE`) and the process, which a bump of either
+        // changes for every print alike, so they are held at the version
+        // and process they were taken at.
+        if greycard_render::export::SOFTWARE == "greycard 0.14.1" && greycard_edit::PROCESS == 9 {
             assert_eq!(
                 embed(Space::Srgb, true),
                 "1f19f0ffddb612c85f3c5c83b1096bd3e209a35ea5ea1db27855754738e2b373"

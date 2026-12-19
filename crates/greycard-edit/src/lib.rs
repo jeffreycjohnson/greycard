@@ -161,7 +161,14 @@ pub const VERSION: u32 = 10;
 /// difference by less than green changes there above its noise,
 /// 2026-12-15. A Bayer or monochrome file, or an X-Trans one with the
 /// correction off, renders as at 8.
-pub const PROCESS: u32 = 9;
+///
+/// 10: an X-Trans frame whose demosaic is left at its default develops
+/// with Markesteijn's three passes where there is detail and bilinear
+/// where there is only noise (`markesteijn-3-bilinear`), so flat noise
+/// loses the colored strokes along the rows and columns that
+/// Markesteijn alone draws in it, 2026-12-18. A Bayer or monochrome
+/// file, or an X-Trans one with a demosaic chosen, renders as at 9.
+pub const PROCESS: u32 = 10;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

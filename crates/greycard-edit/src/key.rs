@@ -88,7 +88,10 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// 9: the X-Trans CA's shift fitted as a lens and its guards widened
 /// above green's noise, by the engine's recipes (0x8011 and 0x8012), as
 /// at 7.
-pub const PROCESS_KEYED: u32 = 9;
+/// 10: the X-Trans default demosaic blended with bilinear where the
+/// picture is flat, by the engine's recipes (0x8013 and 0x8014), as at
+/// 7.
+pub const PROCESS_KEYED: u32 = 10;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the

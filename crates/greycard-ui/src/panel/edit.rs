@@ -909,9 +909,43 @@ pub(crate) fn show_demosaic(
             .map(|d| slint::SharedString::from(d.name()))
             .collect::<Vec<_>>(),
     )));
+    app.set_demosaic_labels(ModelRc::new(VecModel::from(
+        choices
+            .iter()
+            .map(|d| slint::SharedString::from(demosaic_label(*d)))
+            .collect::<Vec<_>>(),
+    )));
+    app.set_demosaics_per_row(demosaics_per_row(&choices));
     app.set_demosaic(shown.name().into());
     app.set_demosaic_hint(hint.into());
     app.set_demosaic_stored(stored.name().into());
+}
+
+/// The words the menu shows for `d`: its name, but for the blends with
+/// bilinear, shorter there (`markesteijn-dual`, `mimizan-dual`). The
+/// edit, presets and the command line keep the full names.
+pub(crate) fn demosaic_label(d: Demosaic) -> &'static str {
+    match d {
+        Demosaic::Markesteijn3Bilinear => "markesteijn-dual",
+        Demosaic::MimizanBilinear => "mimizan-dual",
+        _ => d.name(),
+    }
+}
+
+/// The most letters of labels one row of the menu holds at the panel's
+/// width: Bayer's six (38) and X-Trans's four before its blends (41)
+/// fit; X-Trans's six with the blends (69) do not.
+const DEMOSAIC_ROW_LETTERS: usize = 48;
+
+/// How many of `choices` a row of the menu holds: all of them where
+/// their labels fit on one line (0, one row), else half, in two rows.
+pub(crate) fn demosaics_per_row(choices: &[Demosaic]) -> i32 {
+    let letters: usize = choices.iter().map(|d| demosaic_label(*d).len()).sum();
+    if letters <= DEMOSAIC_ROW_LETTERS {
+        0
+    } else {
+        choices.len().div_ceil(2) as i32
+    }
 }
 
 /// The menu's choices, its selection and its hint for `stored` on a
