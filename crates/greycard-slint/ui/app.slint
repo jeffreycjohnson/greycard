@@ -2782,8 +2782,6 @@ export component App inherits Window {
     // How many of them a row holds where their names are too long for
     // one line (X-Trans's, with its blends); 0 for one row.
     in property <int> demosaics-per-row: 0;
-    // The words shown for them, by index: the blends' shorter names.
-    in property <[string]> demosaic-labels;
     // What the edit stores. The menu shows the choice resolved for the
     // open raw's mosaic; only a pick changes what is stored.
     in-out property <string> demosaic-stored: "amaze-vng4";
@@ -6259,7 +6257,6 @@ export component App inherits Window {
                                     demosaic <=> root.demosaic;
                                     demosaics: root.demosaics;
                                     per-row: root.demosaics-per-row;
-                                    labels: root.demosaic-labels;
                                     menu-hint: root.demosaic-hint;
                                     picked(v) => { root.demosaic-picked(v); }
                                     hot-pixels <=> root.hot-pixels;

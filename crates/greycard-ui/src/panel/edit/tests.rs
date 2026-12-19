@@ -974,9 +974,9 @@ fn the_wheel_lets_go_of_a_section_being_brought_into_view() {
     assert_eq!(app.get_panel_scroll(), 0.0, "and it stays there");
 }
 
-/// X-Trans's six methods, with the blends' long names, take two rows
-/// of three, Markesteijn's over Mimizan's; Bayer's six and a resting
-/// menu's one stay on one line.
+/// X-Trans's six methods take two rows of three, Markesteijn's over
+/// Mimizan's, each shown by the name presets and the command line use;
+/// Bayer's six and a resting menu's one stay on one line.
 #[test]
 fn the_x_trans_demosaics_take_two_rows() {
     use crate::panel::browser::OpenMosaic;
@@ -984,19 +984,14 @@ fn the_x_trans_demosaics_take_two_rows() {
     let app = window(1);
     show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::default(), &app);
     assert_eq!(app.get_demosaics_per_row(), 3);
-    // The blends' shorter words on the menu; the names stay the values.
-    let labels: Vec<String> = app
-        .get_demosaic_labels()
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let shown: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
     assert_eq!(
-        labels,
+        shown,
         [
-            "markesteijn-dual",
+            "markesteijn-3-bilinear",
             "markesteijn-3",
             "markesteijn-1",
-            "mimizan-dual",
+            "mimizan-bilinear",
             "mimizan",
             "bilinear"
         ]
@@ -1007,6 +1002,53 @@ fn the_x_trans_demosaics_take_two_rows() {
     assert_eq!(app.get_demosaics_per_row(), 0);
     show_demosaic(OpenMosaic::Unknown, Demosaic::Markesteijn3Bilinear, &app);
     assert_eq!(app.get_demosaics_per_row(), 0);
+}
+
+/// The X-Trans menu's names, drawn in the panel's font, fit their rows
+/// at the panel's narrowest and widest: no option runs past the
+/// panel's view.
+#[test]
+fn the_x_trans_demosaics_fit_the_panel() {
+    use crate::panel::browser::OpenMosaic;
+    use greycard_core::raw::Mosaic;
+    use i_slint_backend_testing::ElementHandle;
+    crate::testing::drawing_backend();
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let _st = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    for (_, _, set) in FOLDS {
+        set(&app, true);
+    }
+    app.set_collapsed_demosaic(false);
+    app.set_raw_input(true);
+    show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::default(), &app);
+    let names: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
+    for width in [280.0, 334.0] {
+        app.set_right_size(width);
+        crate::testing::settle(&app);
+        let view = ElementHandle::find_by_element_id(&app, "App::panel-view")
+            .next()
+            .expect("the panel's view");
+        let right = view.absolute_position().x + view.size().width;
+        let options: Vec<_> = ElementHandle::find_by_element_id(&app, "Segmented::seg")
+            .filter(|e| {
+                e.accessible_label()
+                    .is_some_and(|l| names.contains(&l.to_string()))
+            })
+            .collect();
+        assert_eq!(options.len(), names.len(), "every method drawn at {width}");
+        for e in options {
+            let end = e.absolute_position().x + e.size().width;
+            assert!(
+                end <= right + 0.5,
+                "{:?} ends at {end}, past the panel's {right}, at {width}",
+                e.accessible_label()
+            );
+        }
+    }
 }
 
 /// The DEMOSAIC menu lists the open raw's mosaic's methods and
