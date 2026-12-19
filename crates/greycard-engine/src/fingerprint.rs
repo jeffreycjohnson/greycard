@@ -524,16 +524,17 @@ mod tests {
         use greycard_render::export::Space;
         // sRGB's prints as they were before the rule (94376f17e^), on
         // and off: no sRGB export is written again. They hold the
-        // version (`SOFTWARE`), which a bump changes for every print
-        // alike, so they are held at the version they were taken at.
-        if greycard_render::export::SOFTWARE == "greycard 0.14.1" {
+        // version (`SOFTWARE`) and the process, which a bump of either
+        // changes for every print alike, so they are held at the ones
+        // they were taken at (taken again at process 10).
+        if greycard_render::export::SOFTWARE == "greycard 0.14.1" && greycard_edit::PROCESS == 10 {
             assert_eq!(
                 embed(Space::Srgb, true),
-                "1f19f0ffddb612c85f3c5c83b1096bd3e209a35ea5ea1db27855754738e2b373"
+                "34ad29bf435ba24f8fa4c08145db09234bd74c6457e0818285282ab4e68966ca"
             );
             assert_eq!(
                 embed(Space::Srgb, false),
-                "33817f1e5f9f3fae1b598b179c3ac3bb772bfbcbedbe46d64f78be767963b294"
+                "eab6429e76e7566abc58775933a0fda61e28785e415d91ab153a1397eb707ae3"
             );
         }
         for space in Space::ALL.into_iter().chain(Space::GREY) {
