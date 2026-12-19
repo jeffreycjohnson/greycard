@@ -2319,7 +2319,15 @@ msgid "Close the keys"
 msgstr "단축키 닫기"
 
 #: crates/greycard-slint/ui/panel/lens.slint
+msgid "Manual"
+msgstr "수동"
+
+#: crates/greycard-slint/ui/panel/lens.slint
 msgid "LENS"
+msgstr "렌즈"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Lens"
 msgstr "렌즈"
 
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2331,14 +2339,17 @@ msgid "Find a lens"
 msgstr "렌즈 찾기"
 
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Lens"
-msgstr "렌즈"
-
-#: crates/greycard-slint/ui/panel/lens.slint
 msgid "Get lens profiles"
 msgstr "렌즈 프로필 받기"
 
-#. Lens section: a greyed correction switch's hover text
+#. Lens section: why Auto cannot be picked, at the pointer
+#: crates/greycard-slint/ui/panel/lens.slint
+#, fuzzy
+#| msgid "Get lens profiles"
+msgid "No lens profile"
+msgstr "렌즈 프로필 받기"
+
+#. Lens section: why Auto cannot be picked, at the pointer
 #: crates/greycard-slint/ui/panel/lens.slint
 #, fuzzy
 #| msgid "Not in the lens profile."
@@ -2349,18 +2360,31 @@ msgstr "렌즈 프로필에 없습니다."
 msgid "Distortion"
 msgstr "왜곡"
 
+#. Lens section: an amount on top of the automatic correction
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Chromatic aberration"
-msgstr "색수차"
+msgid "Extra"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale to fit"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Scale"
+msgstr "비율"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Vignetting"
 msgstr "주변 광량"
 
-#. Lens section: the heading over the corrections set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Manual"
-msgstr "수동"
+msgid "Chromatic aberration"
+msgstr "색수차"
+
+#. Lens section: the chromatic aberration slider set by hand
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Extra red"
+msgstr ""
 
 #. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -2372,17 +2396,24 @@ msgstr "빨강 / 청록"
 msgid "Blue / yellow"
 msgstr "파랑 / 노랑"
 
+#. Lens section: the chromatic aberration slider set by hand
 #: crates/greycard-slint/ui/panel/lens.slint
-msgid "Auto scale"
-msgstr "자동 비율"
-
-#: crates/greycard-slint/ui/panel/lens.slint
-msgid "Scale"
-msgstr "비율"
+#, fuzzy
+msgid "Extra blue"
+msgstr "파랑"
 
 #: crates/greycard-slint/ui/panel/lens.slint
 msgid "Defringe"
 msgstr "언저리 제거"
+
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "On"
+msgstr ""
+
+#. Defringe: shows the controls of its colors
+#: crates/greycard-slint/ui/panel/lens.slint
+msgid "Advanced options"
+msgstr ""
 
 #. Defringe: the slider for the hue it centers on
 #: crates/greycard-slint/ui/panel/lens.slint
@@ -7696,6 +7727,37 @@ msgstr "대기열이 실행 중입니다. 먼저 중지하십시오"
 msgid "export queue cleared ({sets})"
 msgstr "내보내기 대기열을 비웠습니다({sets})"
 
+#. Film tab: a heading in the film stock menu over the color negative films
+#: crates/greycard-ui/src/panel/film.rs
+#: crates/greycard-ui/src/panel/film/tests.rs
+#, fuzzy
+#| msgid "COLOR GRADING"
+msgid "COLOR NEGATIVE"
+msgstr "컬러 그레이딩"
+
+#. Film tab: a heading in the film stock menu over the slide films
+#: crates/greycard-ui/src/panel/film.rs
+#: crates/greycard-ui/src/panel/film/tests.rs
+msgid "SLIDE"
+msgstr ""
+
+#. Film tab: a heading in the paper menu over the color papers
+#: crates/greycard-ui/src/panel/film.rs
+msgid "PAPER"
+msgstr ""
+
+#. Film tab: a heading in the paper menu over the color print films
+#: crates/greycard-ui/src/panel/film.rs
+msgid "PRINT FILM"
+msgstr ""
+
+#. Film tab: a heading in the film stock and paper menus over the black and white stocks
+#: crates/greycard-ui/src/panel/film.rs
+#, fuzzy
+#| msgid "BLACK & WHITE"
+msgid "BLACK AND WHITE"
+msgstr "흑백"
+
 #. Settings, Models: the film data's licenses. The first is
 #. the film and paper profiles' own; the second is the
 #. license of the repository the other files sit in, which
@@ -11048,6 +11110,9 @@ msgstr "확인 중..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "브라우저에서 릴리스 페이지를 열었습니다: {url}"
+
+#~ msgid "Auto scale"
+#~ msgstr "자동 비율"
 
 #~ msgid "not deleted: a capture, an export or a timing run never deletes"
 #~ msgstr ""

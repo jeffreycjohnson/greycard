@@ -215,6 +215,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: false,
                 headroom: 0.0,
                 makers: None,
@@ -498,6 +499,9 @@ mod tests {
                 }
             }),
             moved("lens", &|e| e.lens.manual += 0.1),
+            moved("aberration by hand", &|e| {
+                e.lens.ca_mode = Some(greycard_edit::LensMode::Manual)
+            }),
             moved("defringe", &|e| e.lens.defringe = false),
             moved("denoise", &|e| e.noise.strength += 0.1),
             moved("demosaic", &|e| e.demosaic = greycard_edit::Demosaic::Vng4),

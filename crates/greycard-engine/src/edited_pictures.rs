@@ -103,13 +103,18 @@ use crate::worker::ThumbCache;
 /// 0x800d's reason: the CA is before the masks' tap, so a learned
 /// mask's raster of an X-Trans frame keeps its key.
 ///
-/// 0x8013: the X-Trans default demosaic blends Markesteijn with
-/// bilinear where the picture is flat (process 10), 2026-12-18. Here
+/// 0x8013: the profiled denoise's inverse corrects for the share of
+/// the noise the demosaic kept (process 11), 2026-12-18. Here for
+/// 0x800d's reason: the denoise is before the masks' tap, so a learned
+/// mask's raster of a denoised frame keeps its key.
+///
+/// 0x8015: the X-Trans default demosaic blends Markesteijn with
+/// bilinear where the picture is flat (process 12), 2026-12-18. Here
 /// for 0x800d's reason: the demosaic is before the masks' tap, so a
 /// learned mask's raster of an X-Trans frame keeps its key.
 ///
 /// On a Mac it also carries [`FP16_CHECKED_MAC`].
-pub const EDITED_RECIPE: u16 = 0x8013 | FP16_CHECKED_MAC;
+pub const EDITED_RECIPE: u16 = 0x8015 | FP16_CHECKED_MAC;
 
 /// What a Mac's [`EDITED_RECIPE`] carries beside the low bits: the
 /// learned denoiser's fp16 file, which ran on Core ML only, answered
@@ -128,8 +133,8 @@ pub const FP16_CHECKED_MAC: u16 = if cfg!(target_os = "macos") { 0x4000 } else {
 /// [`EDITED_RECIPE`]'s, but made from the binned mosaic with no capture
 /// sharpen and no denoise. The open frame's develop makes the edit's
 /// pictures under [`EDITED_RECIPE`] when the frame is opened, and they
-/// take these ones' place. 0x8014 with [`EDITED_RECIPE`]'s 0x8013.
-pub const REDUCED_RECIPE: u16 = 0x8014;
+/// take these ones' place. 0x8016 with [`EDITED_RECIPE`]'s 0x8015.
+pub const REDUCED_RECIPE: u16 = 0x8016;
 
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
@@ -137,14 +142,14 @@ pub const REDUCED_RECIPE: u16 = 0x8014;
 /// this with it. One re-keyed by the DNG decode alone
 /// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`) leaves both.
 #[cfg(test)]
-const RECIPE_FOR_PROCESS: (u32, u16) = (10, 0x8013);
+const RECIPE_FOR_PROCESS: (u32, u16) = (12, 0x8015);
 
 /// The values the two recipes held before, never used again: a picture
 /// kept under one is never asked for.
 #[cfg(test)]
-const RETIRED_RECIPES: [u16; 18] = [
+const RETIRED_RECIPES: [u16; 20] = [
     0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009, 0x800a, 0x800b, 0x800c,
-    0x800d, 0x800e, 0x800f, 0x8010, 0x8011, 0x8012,
+    0x800d, 0x800e, 0x800f, 0x8010, 0x8011, 0x8012, 0x8013, 0x8014,
 ];
 
 /// Both recipes of the edit's pictures, in the order they are looked
@@ -1793,10 +1798,31 @@ pub fn factor_for(
     ((long / BIG as f32).floor() as usize).max(1)
 }
 
-/// The viewport's texture read back `factor` times smaller each way, a
-/// band of rows at a time so the whole picture is never held at full
-/// size on the CPU.
+/// The viewport's texture read back `factor` times smaller each way:
+/// shrunk on the card and the reduced picture read back, an eighth or
+/// less of the bytes of the texture's halves. Where the card cannot
+/// (no room for the reduced picture, a pipeline it will not build), the
+/// texture is read back whole and reduced on the CPU, a band of rows at
+/// a time ([`read_back_reduced_on_cpu`]).
 pub fn read_back_reduced(
+    ctx: &greycard_gpu::Context,
+    texture: &greycard_gpu::wgpu::Texture,
+    factor: usize,
+) -> Result<WorkingImage, String> {
+    match ctx.read_viewport_shrunk(texture, factor.max(1) as u32) {
+        Ok(reduced) => Ok(reduced),
+        Err(e @ greycard_gpu::Error::Lost(_)) => Err(e.to_string()),
+        Err(e) => {
+            tracing::debug!("the edit's pictures: the shrink on the card failed ({e}); on the CPU");
+            read_back_reduced_on_cpu(ctx, texture, factor)
+        }
+    }
+}
+
+/// [`read_back_reduced`] with the reduction on the CPU: the texture
+/// read back a band of rows at a time, so the whole picture is never
+/// held at full size here, each band averaged as it lands.
+pub fn read_back_reduced_on_cpu(
     ctx: &greycard_gpu::Context,
     texture: &greycard_gpu::wgpu::Texture,
     factor: usize,
@@ -3709,5 +3735,71 @@ pub mod tests {
         assert!(name.starts_with(&format!("{} 1700000000 ", dir.display())));
         assert!(name.ends_with(&format!("matching {}", greycard_lens::MATCHING)));
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The viewport's texture shrunk on the card is the CPU's reduction
+    /// of it read back whole (`reduce_halves`, the reference), to
+    /// rounding: at sides the factor does not divide, over values from
+    /// below zero to past one, the alpha (the op's mask) left out.
+    /// Skipped where no adapter is, unless GREYCARD_REQUIRE_GPU says
+    /// one must be.
+    #[test]
+    fn the_shrink_on_the_card_is_the_cpus() {
+        use greycard_gpu::wgpu;
+        let ctx = match greycard_gpu::Context::own() {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "no device for the shrink ({e}) and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("SKIPPED: no device for the shrink ({e})");
+                return;
+            }
+        };
+        let (w, h) = (1031u32, 677u32);
+        let halves: Vec<half::f16> = (0..w * h * 4)
+            .map(|i| {
+                let x = i.wrapping_mul(2_654_435_761) >> 8;
+                half::f16::from_f32((x % 5000) as f32 / 2000.0 - 0.5)
+            })
+            .collect();
+        let texture = ctx.viewport_texture(w, h).unwrap();
+        ctx.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&halves),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 8),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        for factor in [1, 2, 3, 5] {
+            let card = ctx.read_viewport_shrunk(&texture, factor as u32).unwrap();
+            let cpu = read_back_reduced_on_cpu(&ctx, &texture, factor).unwrap();
+            assert_eq!((card.width, card.height), (cpu.width, cpu.height));
+            assert_eq!(
+                (card.width, card.height),
+                ((w as usize) / factor, (h as usize) / factor)
+            );
+            for (i, (a, b)) in card.data.iter().zip(&cpu.data).enumerate() {
+                assert!(
+                    (a - b).abs() <= 1e-6 * b.abs().max(1.0),
+                    "factor {factor}, value {i}: {a} on the card, {b} on the CPU"
+                );
+            }
+        }
+        // A factor past the picture's side is refused, on both.
+        assert!(read_back_reduced(&ctx, &texture, 2000).is_err());
     }
 }

@@ -1208,6 +1208,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         manual: app.get_lens_manual(),
         ca_red: app.get_lens_ca_red(),
         ca_blue: app.get_lens_ca_blue(),
+        ca_mode: greycard_edit::LensMode::from_key(app.get_lens_ca_mode().as_str()),
         auto_scale: app.get_lens_auto_scale(),
         scale: app.get_lens_scale(),
         defringe: app.get_lens_defringe(),
@@ -1289,13 +1290,19 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.camera.tone_curve = app.get_camera_tone_curve()
         && app.get_camera_profile_has_curve()
         && !edit.camera.profile.is_embedded();
-    // On the file's own profile, shown, the switch is the frame's own
-    // render (`assets::tone_switch`); written only where it moved, so
-    // an edit that never had the render keeps none.
+    // On the file's own profile, shown: when the frame carries a full
+    // own render (gain table map + tone curve), the switch controls
+    // `edit.own_render` (written only where it moved, so an edit that
+    // never had the render keeps none). On a DNG with a curve alone,
+    // the switch controls `edit.own_tone_curve`.
     if was_embedded && edit.camera.profile.is_embedded() && app.get_camera_profile_has_curve() {
         let on = app.get_camera_tone_curve();
-        if on != edit.wants_own_render() {
-            edit.own_render = Some(on);
+        if app.get_camera_profile_own_render() || base.own_render.is_some() {
+            if on != edit.wants_own_render() {
+                edit.own_render = Some(on);
+            }
+        } else {
+            edit.own_tone_curve = on;
         }
     }
     edit.look_lut.enabled = app.get_look_enabled();
@@ -1530,6 +1537,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_lens_manual(edit.lens.manual);
     app.set_lens_ca_red(edit.lens.ca_red);
     app.set_lens_ca_blue(edit.lens.ca_blue);
+    app.set_lens_ca_mode(greycard_edit::LensMode::key(edit.lens.ca_mode).into());
     app.set_lens_auto_scale(edit.lens.auto_scale);
     app.set_lens_scale(edit.lens.scale);
     app.set_lens_defringe(edit.lens.defringe);

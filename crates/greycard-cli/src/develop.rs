@@ -375,6 +375,9 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         // The develop tool tones with its own curves: a phone's own
         // render is the editor's and the export's.
         gain_table: None,
+        // The tool has no vignetting switch: a file's own shading
+        // correction runs, as the editor's Auto has it.
+        file_shading: true,
         // Settled per file once its mosaic is known
         // (`demosaic_for`).
         demosaic: demosaic.unwrap_or_default(),
@@ -427,6 +430,8 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
                 center_weight: nlm_center,
             },
             hybrid_from,
+            // The develop sets it for the demosaic it runs.
+            kept: [1.0; 3],
         }),
         // The file's own tag: the CLI develops a frame, not a
         // sidecar, so there are no quarter turns to put on it.
@@ -747,12 +752,12 @@ fn develop_learned_with_answer(
     if want_camera {
         let dng_prepared = prepare_unclipped(frame, &dng_settings, true)?;
         let dng_rgb = answer(&dng_prepared)?;
-        let camera = camera_image(frame, &dng_prepared, &dng_rgb)?;
+        let camera = camera_image(frame, &dng_prepared, &dng_rgb, settings.file_shading)?;
         // The display develop, whose rendering the DNG's preview carries.
         let prepared = prepare(frame, settings, true)?;
         let same = same_input(&prepared, &dng_prepared);
         drop(dng_prepared);
-        let rgb = if same {
+        let mut rgb = if same {
             dng_rgb
         } else {
             drop(dng_rgb);
@@ -767,12 +772,34 @@ fn develop_learned_with_answer(
             );
             answer(&prepared)?
         };
+        warp_answer(frame, &prepared, &mut rgb, settings.file_shading);
         Ok((finish(prepared, rgb, None, None, settings)?, Some(camera)))
     } else {
         let prepared = prepare(frame, settings, true)?;
-        let rgb = answer(&prepared)?;
+        let mut rgb = answer(&prepared)?;
+        warp_answer(frame, &prepared, &mut rgb, settings.file_shading);
         Ok((finish(prepared, rgb, None, None, settings)?, None))
     }
+}
+
+/// The file's gain maps and warps on the network's answer, as core's
+/// develop runs them between its demosaic and its finish: the profile's
+/// vignetting stands down for a file with gain maps, so a develop that
+/// left them out would correct the shading nowhere.
+fn warp_answer(
+    frame: &RawFrame,
+    prepared: &greycard_core::develop::Prepared,
+    rgb: &mut Vec<f32>,
+    shading: bool,
+) {
+    apply_dng_warps(
+        frame,
+        rgb,
+        (prepared.width, prepared.height),
+        1,
+        prepared.warp_limit(),
+        shading,
+    );
 }
 
 /// Whether two prepares give the network the same input: the mosaic to
@@ -796,10 +823,11 @@ fn camera_image(
     frame: &RawFrame,
     prepared: &greycard_core::develop::Prepared,
     rgb: &[f32],
+    shading: bool,
 ) -> Result<CameraImage> {
     let (w, h) = (prepared.width, prepared.height);
     let mut rgb = rgb.to_vec();
-    apply_dng_warps(frame, &mut rgb, w, h, 1);
+    apply_dng_warps(frame, &mut rgb, (w, h), 1, prepared.gains, shading);
     apply_gains_rgb(&mut rgb, prepared.gains.map(|g| 1.0 / g));
     for s in &mut rgb {
         *s = s.clamp(0.0, 1.0);
@@ -1352,7 +1380,10 @@ fn run_develop(
     // the aberration measured on the mosaic over the profile's, as in
     // the editor.
     let lens = &lens
-        .over_file(greycard_edit::lens::FileCorrects::of(&frame.dng.warps))
+        .over_file(greycard_edit::lens::FileCorrects::of(
+            &frame.dng.post,
+            frame.dng.has_gain_maps(),
+        ))
         .over_measured_ca(developed.chromatic_aberration.is_some());
     let sharpened = correct_and_sharpen(
         &mut developed.image,
@@ -2685,5 +2716,54 @@ mod tests {
         let (_, camera) =
             develop_learned_with_answer(&frame, &settings, true, &mut answer).unwrap();
         assert_eq!(&camera.unwrap().data[..3], &[1.0, 1.0, 1.0]);
+    }
+
+    /// The learned path runs the file's gain maps on the network's
+    /// answer, as core's develop does on its demosaic: the profile's
+    /// vignetting stands down for such a file, so leaving them out
+    /// corrects the shading nowhere. A map of one and a half over the
+    /// whole frame lifts every sample by it, with a DNG or without.
+    #[test]
+    fn the_learned_path_runs_the_files_gain_maps() {
+        use greycard_core::opcodes::{GainMap, PostOp};
+        let plain = flat_frame();
+        let mut shaded = plain.clone();
+        shaded.dng.post = vec![PostOp::GainMap(GainMap {
+            top: 0,
+            left: 0,
+            bottom: 16,
+            right: 16,
+            plane: 0,
+            planes: 3,
+            row_pitch: 1,
+            col_pitch: 1,
+            points_v: 1,
+            points_h: 1,
+            spacing_v: 1.0,
+            spacing_h: 1.0,
+            origin_v: 0.0,
+            origin_h: 0.0,
+            map_planes: 1,
+            gains: vec![1.5],
+        })];
+        let settings = DevelopSettings {
+            chromatic_aberration: None,
+            ..DevelopSettings::default()
+        };
+        let lifted = |got: &[f32], want: &[f32], how: &str| {
+            assert_eq!(got.len(), want.len());
+            for (i, (g, w)) in got.iter().zip(want).enumerate() {
+                assert!(
+                    (g - 1.5 * w).abs() <= 1e-4 * w.abs().max(1.0),
+                    "{how}: sample {i} is {g}, want {}",
+                    1.5 * w
+                );
+            }
+        };
+        let base = develop_alone(&plain, &settings);
+        assert!(base.data.iter().any(|v| *v > 0.01), "a picture to lift");
+        lifted(&develop_alone(&shaded, &settings).data, &base.data, "alone");
+        let (with_dng, _, _) = develop_with_dng(&shaded, &settings);
+        lifted(&with_dng.image.data, &base.data, "with a DNG");
     }
 }

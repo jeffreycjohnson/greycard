@@ -186,11 +186,9 @@ What we mean to build, in no order within a theme.
 - [ ] A DNG's own embedded hue map and look table on the embedded
       route, which reads the matrices only (§639); a Pixel 9's own
       render stays 9 to 13 ΔE00 from its preview without it (§808).
-      With it, a DNG's tone curve offered where the file has no gain
-      table, and a GainMap in OpcodeList3 applied after the demosaic:
-      Adobe-converted drone DNGs open flat and green without the
-      three (issue 422; PR 438 builds the tone curve and the
-      GainMap). An Oppo's linear DNG, likely a gain table with no
+      The tone curve alone and the GainMap in OpcodeList3 are in
+      (§962); the hue map and look table are what is left of issue
+      422. An Oppo's linear DNG, likely a gain table with no
       tone curve as a Galaxy's is (§839), wants checking on a file
       (issue 222)
 - [ ] The monitor's own profile on Windows: read it from WCS, so
@@ -1015,9 +1013,6 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 
 ### Color, tone, and camera matching
 
-- [ ] System and File display profiles differ with the same profile
-      picked (issue 53): waits on the reporter's profile; a table-based
-      monitor profile is the lead
 - [ ] A DNG's forward matrix dropped when it contradicts its color
       matrix and the file has no profile tables, in place of naming
       CHDK (issue 201); waits on Adobe-converted DNGs to calibrate

@@ -169,17 +169,17 @@ for when that is what a develop waits on.
 
 `markesteijn-3-bilinear` and `mimizan-bilinear` are new values of the
 edit's `demosaic`, both at feature level 33 (32 is the film's filter, and
-29 to 31 are promised elsewhere): an earlier build reads
+23 and 31 are promised elsewhere): an earlier build reads
 the name as its default and opens the file read-only. The default
 resolving to the first stores nothing.
 A sync from an X-Trans frame carries its demosaic as it runs, so a
 sync of a frame never changed now stores the new name, and its targets
 hold 33, unless the method is the target's default: a sync stores
 that as the edit's default, which holds nothing. The newer-build
-fixtures move to 34.
+fixtures follow it, a level past the last known.
 
-Process 10: an X-Trans frame at its default demosaic renders
-differently, the edited pictures' recipes move to 0x8013 and 0x8014,
+Process 12: an X-Trans frame at its default demosaic renders
+differently, the edited pictures' recipes move to 0x8015 and 0x8016,
 and the thumbnail recipe to 6 for a raw developed for its thumbnail.
 As with the X-Trans CA (process 9), a learned mask's raster keeps its
 key.

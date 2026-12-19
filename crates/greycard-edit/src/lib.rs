@@ -71,7 +71,7 @@ pub use geometry::Geometry;
 pub use grading::Grading;
 pub use grain::{Grain, LocalGrain};
 pub use history::{describe, describe_step};
-pub use lens::{Lens, LensChoice};
+pub use lens::{Lens, LensChoice, LensMode};
 pub use lens_blur::LensBlur;
 pub use look::LookLut;
 pub use mask::Mask;
@@ -162,13 +162,29 @@ pub const VERSION: u32 = 10;
 /// 2026-12-15. A Bayer or monochrome file, or an X-Trans one with the
 /// correction off, renders as at 8.
 ///
-/// 10: an X-Trans frame whose demosaic is left at its default develops
+/// 10: a DNG's `OpcodeList3` gain maps applied after the demosaic, a
+/// clipped sample held at its clip, and the lens profile's vignetting
+/// standing down for a file that corrects its own shading (a gain map
+/// in either list), 2026-12-17. Any other file renders as at 9.
+///
+/// 11: the profiled denoise's unbiased inverse corrects for the share
+/// of the noise each channel kept through the demosaic, measured for
+/// the frame's pattern and method, where it corrected for all of it and
+/// lifted every level, the shadows most (a sigma of 0.05 at mid grey
+/// lifted mid grey 1% and a level of 0.01 a tenth); and a mosaic whose
+/// bins climb as texture does has its noise line held under its quiet
+/// bins, which the hot-pixel repair and the dual demosaic's automatic
+/// threshold read too, 2026-12-18. So a textured frame can move with
+/// the profiled denoise off. A frame whose line is not held renders as
+/// at 10 with the profiled denoise off or on a monochrome sensor.
+///
+/// 12: an X-Trans frame whose demosaic is left at its default develops
 /// with Markesteijn's three passes where there is detail and bilinear
 /// where there is only noise (`markesteijn-3-bilinear`), so flat noise
 /// loses the colored strokes along the rows and columns that
 /// Markesteijn alone draws in it, 2026-12-18. A Bayer or monochrome
-/// file, or an X-Trans one with a demosaic chosen, renders as at 9.
-pub const PROCESS: u32 = 10;
+/// file, or an X-Trans one with a demosaic chosen, renders as at 11.
+pub const PROCESS: u32 = 12;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

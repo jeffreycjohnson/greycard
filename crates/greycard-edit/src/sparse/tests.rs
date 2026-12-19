@@ -120,7 +120,7 @@ fn a_state_always_says_its_version() {
         assert!(edit.get("version").is_some(), "{edit}");
     }
     assert_eq!(
-        serde_json::to_string(&written_value(&Edit::default().with_iterations_left_out())).unwrap(),
+        serde_json::to_string(&written_value(&Edit::default().with_left_out())).unwrap(),
         format!(
             r#"{{"process":{},"version":{}}}"#,
             crate::PROCESS,
@@ -130,7 +130,7 @@ fn a_state_always_says_its_version() {
     assert_eq!(
         serde_json::to_string(&written_value(&Edit::default())).unwrap(),
         format!(
-            r#"{{"process":{},"sharpen":{{"iterations":10}},"version":{}}}"#,
+            r#"{{"noise":{{"strength":1.0}},"process":{},"sharpen":{{"iterations":10}},"version":{}}}"#,
             crate::PROCESS,
             crate::VERSION
         )
@@ -265,6 +265,7 @@ pub(crate) fn golden_edits() -> Vec<(&'static str, Edit)> {
     for (_, e) in &mut out {
         e.process = 1;
         e.sharpen.iterations = crate::Sharpen::ITERATIONS_LEFT_OUT;
+        e.noise.strength = crate::Noise::STRENGTH_LEFT_OUT;
     }
     out
 }
@@ -422,6 +423,7 @@ fn ids_now() -> String {
 fn process_written_is_the_states_own() {
     for ((name, at_one), (_, mut now)) in golden_edits().into_iter().zip(golden_edits_now()) {
         now.sharpen.iterations = at_one.sharpen.iterations;
+        now.noise.strength = at_one.noise.strength;
         let (a, b) = (written_text(&at_one), written_text(&now));
         assert_eq!(
             a.replace(
@@ -684,6 +686,7 @@ geometry.rs: pub crop: Option<Crop>,
 geometry.rs: pub facing: Option<Facing>,
 geometry.rs: pub kept: Vec<GuideStroke>,
 geometry.rs: pub tool: Option<GuideTool>,
+lens.rs: pub ca_mode: Option<LensMode>,
 look.rs: enum Row: struct variant Heading
 look.rs: enum Row: struct variant Look
 look.rs: pub variant: Option<DisplayCurve>,

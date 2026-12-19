@@ -28,7 +28,6 @@ use greycard_core::develop::negative::{self, NegativeOptions};
 use greycard_core::develop::reduced;
 use greycard_core::develop::sharpen::SharpenOptions;
 use greycard_core::develop::{DemosaicMethod, DevelopSettings, HighlightMode};
-use greycard_core::opcodes::Warp;
 use greycard_core::raw::{CfaPattern, Orientation, RawFrame, SensorLayout, Shot};
 use greycard_edit::geometry::{Crop, Geometry};
 use greycard_edit::lens::FileCorrects;
@@ -156,9 +155,14 @@ pub enum InputKind {
         crop: (usize, usize),
         /// The camera's orientation tag.
         tag: Orientation,
-        /// The warps a DNG corrects its lens with, and where the crop
-        /// sits in their image; none for every other raw.
+        /// The `OpcodeList3` gain maps and warps a DNG corrects its
+        /// lens with, and where the crop sits in their image; none for
+        /// every other raw.
         warp: Option<Box<WarpOptions>>,
+        /// The file carries its own shading map (`GainMap` in
+        /// `OpcodeList2` or `OpcodeList3`), so the lens profile's
+        /// vignetting stands down.
+        shading: bool,
         /// A merge of ours: its noise is no one frame's, so the
         /// denoisers stand down on it.
         merged: bool,
@@ -249,10 +253,11 @@ impl Facts {
                 tag: frame.orientation,
                 warp: greycard_core::develop::warp::area_of(frame).map(|area| {
                     Box::new(WarpOptions {
-                        warps: frame.dng.warps.clone(),
+                        ops: greycard_core::develop::warp::post_ops_of(frame).into_owned(),
                         area,
                     })
                 }),
+                shading: frame.dng.has_gain_maps(),
                 merged: frame.dng.merged.is_some(),
                 headroom: greycard_edit::baseline::headroom(frame),
                 makers: greycard_edit::baseline::makers(frame),
@@ -300,10 +305,13 @@ impl Facts {
         matches!(self.input, InputKind::Raw { .. })
     }
 
-    /// What the file's own warps correct of its lens.
+    /// What the file's own opcodes correct of its lens.
     pub fn file_corrects(&self) -> FileCorrects {
         match &self.input {
-            InputKind::Raw { warp: Some(w), .. } => FileCorrects::of(&w.warps),
+            InputKind::Raw { warp, shading, .. } => FileCorrects::of(
+                warp.as_ref().map(|w| w.ops.as_slice()).unwrap_or(&[]),
+                *shading,
+            ),
             _ => FileCorrects::default(),
         }
     }
@@ -520,6 +528,7 @@ impl PartialEq for PrepareOptions {
             orientation,
             clip_codes,
             gain_table,
+            file_shading,
         } = &self.settings;
         let b = &other.settings;
         same_profile(profile, &b.profile)
@@ -536,6 +545,7 @@ impl PartialEq for PrepareOptions {
             && *orientation == b.orientation
             && *clip_codes == b.clip_codes
             && *gain_table == b.gain_table
+            && *file_shading == b.file_shading
             && self.measure_noise == other.measure_noise
             && self.clip == other.clip
             && self.ca_follows == other.ca_follows
@@ -565,12 +575,27 @@ fn one_profile(a: &Arc<Profile>, b: &Arc<Profile>) -> bool {
     Arc::ptr_eq(a, b) || **a == **b
 }
 
-/// A DNG's rectilinear warps and where the develop's crop sits in the
-/// image they are defined over, at the full develop's scale.
+/// A DNG's `OpcodeList3` gain maps and rectilinear warps in file order,
+/// and where the develop's crop sits in the image they are defined over,
+/// at the full develop's scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WarpOptions {
-    pub warps: Vec<Warp>,
+    pub ops: Vec<greycard_core::opcodes::PostOp>,
     pub area: MapPlacement,
+}
+
+/// The stage of the file's own `OpcodeList3`, as the edit takes it:
+/// without its gain maps where the edit leaves the file's shading
+/// ([`DevelopSettings::file_shading`]), and none where nothing is left.
+fn file_warp(warp: Option<&WarpOptions>, shading: bool) -> Option<Stage> {
+    let warp = warp?;
+    let ops = greycard_core::develop::warp::shaded(&warp.ops, shading);
+    (!ops.is_empty()).then(|| {
+        Stage::Warp(Box::new(WarpOptions {
+            ops: ops.into_owned(),
+            area: warp.area,
+        }))
+    })
 }
 
 /// One transform, its options resolved from the edit.
@@ -1409,6 +1434,9 @@ pub fn stages(
     let mut s = Steps::default();
     let fill = highlight_fill(edit, facts, &mut s);
     let mut settings = edit.settings(&stores());
+    // A file with no gain map has nothing for Vignetting Off to leave:
+    // its prepare is the same under Off and Auto, and shared.
+    settings.file_shading |= !facts.file_corrects().vignetting;
     // A converting Negative's scan develops at As shot white, raw or
     // picture: the panel's white balance acts on the positive
     // (`white_stage`), never on the scan the base was sampled from.
@@ -1534,7 +1562,7 @@ pub fn stages(
             // The file's own correction of its lens, on the camera's
             // geometry: after the denoise, which reads the demosaic's
             // noise as measured, and before the turn.
-            s.op_if(warp.clone().map(Stage::Warp));
+            s.op_if(file_warp(warp.as_deref(), settings.file_shading));
             s.op(Stage::IntoWorking {
                 profile: settings.profile.clone().map(ProfileRef),
                 profile_look: settings.profile_look,
@@ -2037,8 +2065,13 @@ fn strength_alone(k: &DenoiseOptions, n: &DenoiseOptions) -> bool {
         chroma,
         nlm,
         hybrid_from,
+        kept,
     } = k;
-    *method == n.method && *chroma == n.chroma && *nlm == n.nlm && *hybrid_from == n.hybrid_from
+    *method == n.method
+        && *chroma == n.chroma
+        && *nlm == n.nlm
+        && *hybrid_from == n.hybrid_from
+        && *kept == n.kept
 }
 
 /// A merge's frame: the prepare with nothing clipped after the gains,
@@ -2069,7 +2102,12 @@ fn merge_input(edit: &Edit, merge: &MergeInput, facts: &Facts) -> Steps {
     let InputKind::Raw { pattern, warp, .. } = &facts.input else {
         return s;
     };
-    let settings = edit.settings(&stores());
+    let mut settings = edit.settings(&stores());
+    // A merge reads its frames with their own shading maps whatever the
+    // reference edit's Vignetting says: its file carries none, so a map
+    // left out here could never be had back on the merged picture, and
+    // a panorama's seams want the frames' corners evened.
+    settings.file_shading = true;
     s.op(Stage::Prepare(Box::new(PrepareOptions {
         settings: DevelopSettings {
             white_point: merge
@@ -2125,7 +2163,7 @@ fn merge_input(edit: &Edit, merge: &MergeInput, facts: &Facts) -> Steps {
     if !matches!(s.ops().last(), Some(Stage::Learned(_))) {
         s.op(Stage::Demosaic(settings.demosaic, settings.dual_contrast));
     }
-    s.op_if(warp.clone().map(Stage::Warp));
+    s.op_if(file_warp(warp.as_deref(), settings.file_shading));
     if !merge.lens.is_empty() {
         s.op(Stage::Lens(merge.lens.clone()));
     }
@@ -2269,6 +2307,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: false,
                 headroom: 0.0,
                 makers: None,
@@ -2334,6 +2373,7 @@ mod tests {
                 crop: (7728, 5152),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: false,
                 headroom: 0.0,
                 makers: None,
@@ -2434,6 +2474,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: true,
                 headroom: 2.0,
                 makers: None,
@@ -2472,6 +2513,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: true,
                 headroom,
                 makers: None,
@@ -3733,12 +3775,14 @@ mod tests {
         let mut lens = greycard_core::opcodes::WarpPlane::identity();
         lens.radial[2] = 0.03;
         *warp = Some(Box::new(WarpOptions {
-            warps: vec![Warp {
-                planes: vec![lens],
-                center_x: 0.5,
-                center_y: 0.5,
-                reciprocal: false,
-            }],
+            ops: vec![greycard_core::opcodes::PostOp::Warp(
+                greycard_core::opcodes::Warp {
+                    planes: vec![lens],
+                    center_x: 0.5,
+                    center_y: 0.5,
+                    reciprocal: false,
+                },
+            )],
             area: MapPlacement {
                 x: 8,
                 y: 8,
@@ -3747,6 +3791,84 @@ mod tests {
             },
         }));
         facts
+    }
+
+    /// Vignetting Off takes the file's gain maps out of its prepare and
+    /// its warp, so a base made with them is never another's; on a
+    /// file with none, Off and Auto share one, and on a file whose
+    /// list is its map alone, Off has no warp step.
+    #[test]
+    fn vignetting_off_moves_the_base_of_a_file_with_a_gain_map_only() {
+        let auto = everything();
+        let mut off = everything();
+        off.lens.vignetting = false;
+        let map = greycard_core::opcodes::GainMap {
+            top: 0,
+            left: 0,
+            bottom: 4016,
+            right: 6016,
+            plane: 0,
+            planes: 3,
+            row_pitch: 1,
+            col_pitch: 1,
+            points_v: 1,
+            points_h: 1,
+            spacing_v: 1.0,
+            spacing_h: 1.0,
+            origin_v: 0.0,
+            origin_h: 0.0,
+            map_planes: 1,
+            gains: vec![1.5],
+        };
+        let mut shaded = phone();
+        let InputKind::Raw { warp, shading, .. } = &mut shaded.input else {
+            unreachable!()
+        };
+        let w = warp.as_mut().unwrap();
+        w.ops
+            .insert(0, greycard_core::opcodes::PostOp::GainMap(map.clone()));
+        *shading = true;
+        assert!(!same_base(&auto, &off, &shaded, None));
+        assert!(same_base(&auto, &off, &phone(), None));
+        assert!(same_base(&auto, &off, &raw(0), None));
+        assert!(same_base(&auto, &off, &picture(0), None));
+        let warp_of = |e: &Edit, f: &Facts| {
+            stages(e, &Purpose::Viewport, f, None)
+                .ops()
+                .find_map(|s| match s {
+                    Stage::Warp(w) => Some(w.ops.clone()),
+                    _ => None,
+                })
+        };
+        assert_eq!(warp_of(&auto, &shaded).unwrap().len(), 2);
+        assert_eq!(warp_of(&off, &shaded), warp_of(&auto, &phone()));
+        let mut map_alone = shaded.clone();
+        let InputKind::Raw { warp, .. } = &mut map_alone.input else {
+            unreachable!()
+        };
+        warp.as_mut().unwrap().ops.truncate(1);
+        assert!(warp_of(&auto, &map_alone).is_some());
+        assert!(warp_of(&off, &map_alone).is_none());
+
+        // A merge reads its frames with their maps whatever the
+        // reference edit's Vignetting says.
+        let merge = Purpose::MergeInput(MergeInput {
+            white: None,
+            reconstruct: true,
+            denoiser: None,
+            ca: MergeCa::Own,
+            lens: Vec::new(),
+        });
+        let merged = stages(&off, &merge, &shaded, None);
+        assert_eq!(merged, stages(&auto, &merge, &shaded, None));
+        let Some(Stage::Prepare(prepare)) = merged.ops().next() else {
+            unreachable!("a raw's list starts at its prepare")
+        };
+        assert!(prepare.settings.file_shading);
+        assert!(merged.ops().any(|s| matches!(
+            s,
+            Stage::Warp(w) if w.ops.iter().any(|op| matches!(op, greycard_core::opcodes::PostOp::GainMap(_)))
+        )));
     }
 
     /// The file's warp runs on camera RGB: after the demosaic and the
@@ -3789,7 +3911,7 @@ mod tests {
         assert!(at(&stages(&edit, &Purpose::Viewport, &raw(0), None)).is_none());
         assert!(
             !Stage::Warp(Box::new(WarpOptions {
-                warps: vec![],
+                ops: vec![],
                 area: MapPlacement {
                     x: 0,
                     y: 0,
@@ -3896,6 +4018,48 @@ mod tests {
         assert!(!s.ops().any(|o| matches!(o, Stage::Ca(_))));
     }
 
+    /// The aberration's mode says which corrections of it run: by
+    /// hand, the amounts alone, neither the measurement nor the
+    /// profile's; Auto, both, as with no mode. The profile's other corrections
+    /// stay through each, and a merge's frame follows it too.
+    #[test]
+    fn the_aberrations_mode_turns_the_measurement_off() {
+        use greycard_edit::LensMode;
+        let (db, shot) = rf50();
+        let mut facts = raw(0);
+        facts.identity.shot = shot;
+        let merge = Purpose::MergeInput(MergeInput {
+            white: None,
+            reconstruct: false,
+            denoiser: None,
+            ca: MergeCa::Own,
+            lens: Vec::new(),
+        });
+        let measures = |s: &Steps| s.ops().any(|o| matches!(o, Stage::Ca(_)));
+        for (mode, measured) in [
+            (None, true),
+            (Some(LensMode::Auto), true),
+            (Some(LensMode::Manual), false),
+        ] {
+            let mut edit = Edit::default();
+            edit.lens.ca_red = 0.001;
+            edit.lens.ca_mode = mode;
+            let s = stages(&edit, &Purpose::Viewport, &facts, Some(&db));
+            assert_eq!(measures(&s), measured, "{mode:?}");
+            let lens = s
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Lens(c) => c.first().copied(),
+                    _ => None,
+                })
+                .expect("the profile's correction");
+            assert!(lens.distortion.is_some() && lens.vignetting.is_some());
+            assert_eq!(lens.chromatic_aberration, edit.lens.manual_ca(), "{mode:?}");
+            let s = stages(&edit, &merge, &facts, None);
+            assert_eq!(measures(&s), measured, "a merge's frame, {mode:?}");
+        }
+    }
+
     /// A file that corrects its own lens has the last word on it: under
     /// the file's own lens, its profile gives up the distortion to a
     /// warp, and the lateral aberration (the profile's and the automatic
@@ -3947,13 +4111,26 @@ mod tests {
         let InputKind::Raw { warp: Some(w), .. } = &mut each.input else {
             unreachable!()
         };
-        let plane = w.warps[0].planes[0].clone();
-        w.warps[0].planes = vec![plane.clone(), plane.clone(), plane];
+        let greycard_core::opcodes::PostOp::Warp(first_warp) = &mut w.ops[0] else {
+            unreachable!()
+        };
+        let plane = first_warp.planes[0].clone();
+        first_warp.planes = vec![plane.clone(), plane.clone(), plane];
         let (colors, ca) = lens_of(&each);
         let colors = colors.expect("the vignetting stays");
         assert!(colors.distortion.is_none() && colors.chromatic_aberration.is_none());
         assert!(colors.vignetting.is_some());
         assert!(!ca, "the file corrects each color");
+
+        // A file with a gain map stands the profile's vignetting down.
+        let mut shaded = with_shot(raw(0));
+        if let InputKind::Raw { shading, .. } = &mut shaded.input {
+            *shading = true;
+        }
+        let (shaded_lens, _) = lens_of(&shaded);
+        let shaded_lens = shaded_lens.expect("distortion stays");
+        assert!(shaded_lens.distortion.is_some());
+        assert!(shaded_lens.vignetting.is_none());
 
         // A lens picked by hand keeps all it asks for.
         let mut picked = Edit::default();
@@ -4348,6 +4525,7 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged,
                 headroom: 0.0,
                 makers: None,

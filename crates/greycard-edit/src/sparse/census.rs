@@ -56,9 +56,10 @@ use crate::retouch::{self, Patch, Retouch};
 use crate::sections::{WhiteMode, WhiteOffset, WhiteWire};
 use crate::{
     Adjustment, BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Edit, Effects,
-    Grading, HotPixels, Learned, Lens, LensChoice, Light, LocalGrain, LocalWhite, Look, LookLut,
-    Mixer, Noise, OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette, WhiteBalance,
-    camera::ProfileChoice, grading::Wheel, grain::Grain, levels::NEGATIVE_LEVEL, look::LutChoice,
+    Grading, HotPixels, Learned, Lens, LensChoice, LensMode, Light, LocalGrain, LocalWhite, Look,
+    LookLut, Mixer, Noise, OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette,
+    WhiteBalance, camera::ProfileChoice, grading::Wheel, grain::Grain, levels::NEGATIVE_LEVEL,
+    look::LutChoice,
 };
 
 /// The fields and variants added since schema 10, each with the
@@ -131,6 +132,10 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Demosaic::Mimizan", 25, "variant"),
     ("vignette.center", 26, "[0.5,0.5]"),
     ("look.enabled", 28, "true"),
+    ("lens.ca_mode", 29, "null"),
+    ("enum LensMode::Auto", 29, "variant"),
+    ("enum LensMode::Manual", 29, "variant"),
+    ("own_tone_curve", 30, "false"),
     ("enum LensFilter::None", 32, "variant"),
     ("enum LensFilter::Yellow", 32, "variant"),
     ("enum LensFilter::Orange", 32, "variant"),
@@ -359,6 +364,17 @@ fn lens_choice_enum() -> Enum<LensChoice> {
     })
 }
 
+fn lens_mode_enum() -> Enum<LensMode> {
+    variants!("LensMode", LensMode {
+        LensMode::Auto => "Auto",
+        LensMode::Manual => "Manual",
+    })
+}
+
+fn lens_mode_tree(m: &LensMode) -> Value {
+    en_of(lens_mode_enum)(m)
+}
+
 fn lut_choice_enum() -> Enum<LutChoice> {
     variants!("LutChoice", LutChoice {
         LutChoice::None => "None",
@@ -519,6 +535,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         retouch => retouch_tree,
         lift,
         own_render,
+        own_tone_curve,
         placed_under,
     } never { unturned })
 }
@@ -739,6 +756,7 @@ fn lens_tree(l: &Lens) -> Value {
         manual,
         ca_red,
         ca_blue,
+        ca_mode => opt_of(lens_mode_tree),
         auto_scale,
         scale,
         defringe,
@@ -1185,11 +1203,13 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.enabled = false;
+    e.lens.ca_mode = Some(LensMode::Manual);
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
     e.hot_pixels = HotPixels::Aggressive;
     e.lift = Some(2.0);
     e.own_render = Some(false);
+    e.own_tone_curve = true;
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
     e.geometry.past_edge = true;
@@ -1759,6 +1779,7 @@ fn preset_reference_names_every_edit_field_it_can_carry() {
         "placed_under",
         "lift",
         "own_render",
+        "own_tone_curve",
         "light.baseline",
         "adjustments[].look.light.baseline",
         "noise.learned",
@@ -1908,6 +1929,10 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
                 ("Database", "\"database\""),
                 ("Lcp", "\"lcp\""),
             ],
+        ),
+        "LensMode" => (
+            "### Lens, camera, look, and finish",
+            &[("Auto", "`auto`"), ("Manual", "`manual`")],
         ),
         "LutChoice" => (
             "### Lens, camera, look, and finish",
@@ -2136,6 +2161,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
         e.own_render = None;
+        e.own_tone_curve = false;
         e.geometry.past_edge = false;
         e.effects = Effects::default();
         e.lens_blur = Default::default();
@@ -2146,6 +2172,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // The census's own edit holds the Negative level on its own;
         // this test is about the lift, so it goes out with it.
         e.negative = Default::default();
+        e.lens.ca_mode = None;
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");
