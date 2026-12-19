@@ -11,6 +11,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] 'System' follows the monitor the window is on, for two monitors
+      with different profiles (issue 53, 2026-10-29)
 - [ ] Ricoh GR, the rest (§891): the monotones, Bleach Bypass, HDR
       Tone, and Cross Processing keep their settings in a layout we
       do not read; a Vivid and a Retro frame at the camera's
@@ -456,6 +458,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] A rating or label changed on a JPEG or TIFF written into the XMP
+      inside the file rather than a sidecar beside it, for library tools
+      that ignore sidecars (issue 768)
 - [ ] A count while Add in place reads its folder, and files done of the
       total on a root's index row in Jobs (issue 744)
 - [ ] The directories rawler parses on its own (CR3 boxes, maker note
@@ -891,6 +896,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### The interface
 
+- [ ] Opening the crop keeps the current zoom and position, so Draw can
+      start a crop at that magnification (issue 770)
 - [ ] Rulers along the picture's edges with guides dragged from them,
       hidden or cleared at will, and the crop's margins read in pixels
       or percent (discussion 759)
@@ -1171,6 +1178,16 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] An HDR, a focus stack, and `--dng` output bake the source's gain
+      maps in and say nothing, so the profile's vignetting runs again
+      on the file: a `shading=corrected` line in the merge's tag, a
+      marker for `--dng`, and what the Vignetting row shows there (§962)
+- [ ] The Lens section's switch leaves a row's Off in force, for the
+      measured CA and the file's gain map alike; decide whether section
+      off means no choice was made (§959)
+- [ ] Vignetting Off on a phone's DNG brings back the corners' color
+      shading with the darkening; a switch of its own for the file's
+      map, as RawTherapee and darktable have, if asked for (§962)
 - [ ] A HEIF whose embedded preview will not decode, what is left (issue
       479): each tile decodes the whole picture, 2.5 s and 500 to 770 MB
       for a 33 MP frame, eight at once on a 16-thread machine; the next
@@ -1730,9 +1747,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] An AVX2-and-FMA path for the wavelet chain's taps behind a
       feature check: about as much again on a desktop, nothing on the
       Mac; the first x86 assumption, declined twice (§128, §164)
-- [ ] `stack.rs` and `register.rs` warps: rows written the way the lens
-      correction's were, with captured models re-read per pixel; the
-      lens gain (§165) says they are the next place to look
+- [ ] `stack.rs`'s warp: rows written the way the lens correction's and
+      `register.rs`'s (§963) were, with captured models re-read per
+      pixel
 
 - [ ] The lens blur's longest submission on an integrated card is a
       third of a second against the quarter aimed at (§922): its
