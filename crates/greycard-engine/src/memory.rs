@@ -594,6 +594,7 @@ mod tests {
                 crop: (60, 40),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: false,
                 headroom: 0.0,
                 makers: None,
