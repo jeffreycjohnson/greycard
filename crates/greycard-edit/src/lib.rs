@@ -39,6 +39,7 @@ pub mod negative;
 pub mod output_sharpen;
 pub mod preset;
 pub mod retouch;
+pub mod setting;
 pub mod sync;
 pub mod tint;
 pub mod tool_result;
@@ -87,7 +88,8 @@ pub use white::{LocalWhite, WhiteShift};
 
 pub use edit::{Adjustment, DetailWants, Edit, Look, MAX_MASKS, overlay_changes};
 pub use frames::{
-    apply_preset_into, apply_preset_to_line, meta_into, sync_into, sync_learned, turn_into,
+    apply_preset_into, apply_preset_to_line, meta_each_into, meta_into, sync_into, sync_learned,
+    turn_into,
 };
 pub use line::{
     Exported, HISTORY, HandedOver, HeadAt, Line, Measured, Order, Row, Snapshot, Step, TOMBSTONES,

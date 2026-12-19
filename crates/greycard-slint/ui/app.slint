@@ -14,7 +14,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
@@ -49,6 +49,7 @@ import { MoveConfirmSheet } from "panel/move-confirm-sheet.slint";
 import { LocalPreviewsSheet } from "panel/local-previews-sheet.slint";
 import { LookRenameSheet } from "panel/look-rename-sheet.slint";
 import { TimeShiftSheet } from "panel/time-shift-sheet.slint";
+import { GeotagSheet } from "panel/geotag-sheet.slint";
 import { OverwriteSheet } from "panel/overwrite-sheet.slint";
 import { ArchiveSheet } from "panel/archive-sheet.slint";
 import { JobCard } from "panel/job-card.slint";
@@ -286,6 +287,15 @@ export component App inherits Window {
     /// whether it has something to clear.
     in property <bool> menu-can-clear-history: false;
     callback menu-clear-history();
+    /// The frame menu's Copy position, when the frame right-clicked
+    /// shows one; Paste position, when one is copied; Clear position,
+    /// when a frame chosen has one set here.
+    in property <bool> menu-position-copy: false;
+    in property <bool> menu-position-paste: false;
+    in property <bool> menu-position-clear: false;
+    callback menu-copy-position();
+    callback menu-paste-position();
+    callback menu-clear-position();
     /// The Settings sheet's Edit in list, every app added, by name;
     /// its Add..., and its × on the app at a place.
     in property <[string]> edit-in-list: [];
@@ -1122,6 +1132,10 @@ export component App inherits Window {
     in property <bool> frame-meta-on: false;
     in property <FrameTexts> frame-texts;
     in property <FrameMarks> frame-texts-mixed;
+    /// The selection's position in words, for the METADATA section's
+    /// read-only line: the one every frame chosen shows, empty for
+    /// none, Mixed where two differ (`panel::position`).
+    in property <string> frame-position: "";
     in property <[KeywordChip]> frame-keywords: [];
     /// The text fields' texts and which were typed in since Rust last
     /// put them out (`panel/words.rs` owns both, and which frames the
@@ -2442,6 +2456,9 @@ export component App inherits Window {
     callback level-end(length, length, length, length);
     /// The Straighten button: the picture's dominant line leveled.
     callback straightened();
+    /// The PERSPECTIVE section's Auto button: the turn, the tilts, and
+    /// the shear set from the picture's own lines.
+    callback perspective-auto();
     /// A stroke of the perspective guide, its two ends. Those before
     /// the last are kept by Rust in source pixels, not here in view
     /// pixels: the view can zoom, pan or change file between strokes.
@@ -2922,6 +2939,29 @@ export component App inherits Window {
     in property <bool> time-shift-can-clear;
     callback time-shift-edited();
     callback time-shift-answered(int);
+    /// The Geotag from GPX sheet over the selection, from the frame menu
+    /// (panel/geotag-sheet.slint, `panel::geotag`): Choose files...
+    /// asks for the tracks, a field changed shows the plan anew, and its
+    /// answer is false Cancel, true Geotag.
+    callback geotag-asked();
+    in-out property <bool> geotag-open: false;
+    in property <string> geotag-title;
+    in property <string> geotag-track;
+    in property <[string]> geotag-zones: [];
+    in-out property <int> geotag-zone-index: 0;
+    in-out property <string> geotag-correction: "+0:00:00";
+    in property <[string]> geotag-withins: [];
+    in-out property <int> geotag-within-index: 0;
+    in-out property <bool> geotag-replace: false;
+    in property <string> geotag-refusal;
+    in property <string> geotag-summary;
+    in property <[GeotagRow]> geotag-rows: [];
+    callback geotag-row-clicked(int);
+    in property <int> geotag-count: 0;
+    in property <bool> geotag-ready: false;
+    callback geotag-choose();
+    callback geotag-edited();
+    callback geotag-answered(bool);
     /// An export about to write over files that are there, under the
     /// Overwrite policy: every one of them, until answered (0 no, 1
     /// keep both, 2 overwrite).
@@ -3114,6 +3154,12 @@ export component App inherits Window {
     /// viewport take a denser scrim, so they read on it as on black.
     property <bool> canvas-light: root.canvas-colors[root.canvas-choice].to-hsv().value > 0.5;
     callback canvas-changed();
+    /// The canvas's keys: 0 the next shade, 1 white and back, 2 black
+    /// and back (`panel::viewport::canvas_keyed`).
+    callback canvas-key(int);
+    /// The shade a white or black key goes back to, -1 for none: set
+    /// by those keys, let go of by any other choice of the canvas.
+    in-out property <int> canvas-back: -1;
     /// Picture pixels past 100% drawn as blocks, at whole zooms only;
     /// off, the view past 100% is smooth.
     in-out property <bool> actual-pixels: false;
@@ -4079,7 +4125,7 @@ export component App inherits Window {
     public pure function sheet-open() -> bool {
         return root.export-open || root.fetch-open || root.preset-open || root.rejects-open
             || root.delete-open || root.look-remove-open || root.move-confirm-open || root.local-previews-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
-            || root.time-shift-open
+            || root.time-shift-open || root.geotag-open
             || root.settings-open || root.sync-open || root.import-open || root.match-open
             || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.preset-report-open
             || root.lr-open || root.rt-open || root.keys-open;
@@ -4148,6 +4194,7 @@ export component App inherits Window {
     changed local-previews-open => { if (!root.local-previews-open && !root.sheet-open()) { keys.focus(); } }
     changed look-rename-open => { if (!root.look-rename-open && !root.sheet-open()) { keys.focus(); } }
     changed time-shift-open => { if (!root.time-shift-open && !root.sheet-open()) { keys.focus(); } }
+    changed geotag-open => { if (!root.geotag-open && !root.sheet-open()) { keys.focus(); } }
     changed overwrite-open => { if (!root.overwrite-open && !root.sheet-open()) { keys.focus(); } }
     changed archive-open => { if (root.archive-open || !root.sheet-open()) { keys.focus(); } }
     changed archive-rejects-open => {
@@ -4174,6 +4221,7 @@ export component App inherits Window {
         + (root.look-remove-open ? 1 : 0) + (root.move-confirm-open ? 1 : 0) + (root.local-previews-open ? 1 : 0) + (root.look-rename-open ? 1 : 0)
         + (root.overwrite-open ? 1 : 0) + (root.archive-open ? 1 : 0)
         + (root.archive-rejects-open ? 1 : 0) + (root.time-shift-open ? 1 : 0)
+        + (root.geotag-open ? 1 : 0)
         + (root.settings-open ? 1 : 0) + (root.sync-open ? 1 : 0) + (root.import-open ? 1 : 0)
         + (root.match-open ? 1 : 0) + (root.root-sheet-open ? 1 : 0)
         + (root.collection-picker-open ? 1 : 0) + (root.choice-sheet-open ? 1 : 0)
@@ -4336,6 +4384,7 @@ export component App inherits Window {
                 return accept;
             }
             if (chord == "Esc" && root.time-shift-open) { root.time-shift-answered(0); return accept; }
+            if (chord == "Esc" && root.geotag-open) { root.geotag-answered(false); return accept; }
             if (chord == "Esc" && root.overwrite-open) { root.overwrite-answered(0); return accept; }
             if (chord == "Esc" && root.archive-open) { root.archive-answered(false); return accept; }
             if (chord == "Esc" && root.archive-rejects-open) { root.archive-rejects-answered(0); return accept; }
@@ -4395,6 +4444,16 @@ export component App inherits Window {
             // chosen where it cannot be seen.
             if (chord == "Esc" && root.set-count > 1 && !root.sheet-open()) {
                 if (!e.repeat) { root.set-collapsed(); }
+                return accept;
+            }
+            // The canvas's shades, wherever it is the surround: the
+            // Loupe, Develop, Compare, and the lightbox, not the grid,
+            // which has its own ground. Once for a held key.
+            if ((chord == "Shift+L" || chord == "Ctrl+B" || chord == "Ctrl+Shift+B")
+                && !root.sheet-open() && (!root.grid-open || root.lightbox)) {
+                if (!e.repeat) {
+                    root.canvas-key(chord == "Shift+L" ? 0 : chord == "Ctrl+B" ? 1 : 2);
+                }
                 return accept;
             }
             // The lightbox: L in and out, Return to the loupe on the
@@ -5495,6 +5554,7 @@ export component App inherits Window {
                                     frame-meta-on: root.frame-meta-on;
                                     frame-texts: root.frame-texts;
                                     frame-texts-mixed: root.frame-texts-mixed;
+                                    frame-position: root.frame-position;
                                     texts-typed <=> root.texts-typed;
                                     texts-dirty <=> root.texts-dirty;
                                     frame-keywords: root.frame-keywords;
@@ -6376,6 +6436,7 @@ export component App inherits Window {
                                     geometry-changed => { root.geometry-changed(); }
                                     geometry-reset => { root.geometry-reset(); }
                                     guide-dropped => { root.guide-dropped(); }
+                                    perspective-auto => { root.perspective-auto(); }
                                     focus-keys => { keys.focus(); }
                                 }
                             }
@@ -6650,6 +6711,7 @@ export component App inherits Window {
                                 frame-meta-on: root.frame-meta-on;
                                 frame-texts: root.frame-texts;
                                 frame-texts-mixed: root.frame-texts-mixed;
+                                frame-position: root.frame-position;
                                 texts-typed <=> root.texts-typed;
                                 texts-dirty <=> root.texts-dirty;
                                 frame-keywords: root.frame-keywords;
@@ -6998,6 +7060,7 @@ export component App inherits Window {
                     frame-meta-on: root.frame-meta-on;
                     frame-texts: root.frame-texts;
                     frame-texts-mixed: root.frame-texts-mixed;
+                    frame-position: root.frame-position;
                     texts-typed <=> root.texts-typed;
                     texts-dirty <=> root.texts-dirty;
                     frame-keywords: root.frame-keywords;
@@ -7920,6 +7983,31 @@ export component App inherits Window {
         }
     }
 
+    // The Geotag from GPX sheet over the selection. The keys go back to
+    // the window after.
+    if root.geotag-open: GeotagSheet {
+        geotag-title: root.geotag-title;
+        geotag-track: root.geotag-track;
+        geotag-zones: root.geotag-zones;
+        geotag-zone-index <=> root.geotag-zone-index;
+        geotag-correction <=> root.geotag-correction;
+        geotag-withins: root.geotag-withins;
+        geotag-within-index <=> root.geotag-within-index;
+        geotag-replace <=> root.geotag-replace;
+        geotag-refusal: root.geotag-refusal;
+        geotag-summary: root.geotag-summary;
+        geotag-rows: root.geotag-rows;
+        geotag-row-clicked(row) => { root.geotag-row-clicked(row); }
+        geotag-count: root.geotag-count;
+        geotag-ready: root.geotag-ready;
+        geotag-choose => { root.geotag-choose(); }
+        geotag-edited => { root.geotag-edited(); }
+        geotag-answered(yes) => {
+            root.geotag-answered(yes);
+            if (!root.geotag-open) { keys.focus(); }
+        }
+    }
+
     // The overwrite sheet: the files an export would write over, and
     // keep both or overwrite. The keys go back to the window after.
     if root.overwrite-open: OverwriteSheet {
@@ -8483,6 +8571,11 @@ export component App inherits Window {
             if (!root.sheet-open()) { root.time-shift-asked(); }
             if (!root.time-shift-open) { root.menu-done(); }
         }
+        // The sheet takes the focus itself, as the time shift's does.
+        geotag => {
+            if (!root.sheet-open()) { root.geotag-asked(); }
+            if (!root.geotag-open) { root.menu-done(); }
+        }
         reveal => { root.menu-reveal(); root.menu-done(); }
         go-to-folder-offered: root.menu-go-to-folder;
         go-to-folder => { root.menu-go-to-folder-asked(); root.menu-done(); }
@@ -8496,6 +8589,12 @@ export component App inherits Window {
         reset => { root.menu-reset(); root.menu-done(); }
         can-clear-history: root.menu-can-clear-history;
         clear-history => { root.menu-clear-history(); root.menu-done(); }
+        can-copy-position: root.menu-position-copy;
+        can-paste-position: root.menu-position-paste;
+        can-clear-position: root.menu-position-clear;
+        copy-position => { root.menu-copy-position(); root.menu-done(); }
+        paste-position => { root.menu-paste-position(); root.menu-done(); }
+        clear-position => { root.menu-clear-position(); root.menu-done(); }
         // The sheet takes the focus itself, as the time shift's does.
         export => {
             root.menu-export();
