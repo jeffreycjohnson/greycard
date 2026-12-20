@@ -1156,20 +1156,25 @@ pub(crate) fn show_demosaic(
     app.set_demosaic_stored(stored.name().into());
 }
 
-/// The most letters of names one row of the menu holds at the panel's
-/// width: Bayer's six (38) and X-Trans's four before its blends (41)
-/// fit; X-Trans's six with the blends (79) do not, and in two rows of
-/// three the longer row is 48.
-const DEMOSAIC_ROW_LETTERS: usize = 48;
+/// The most letters of names one row of the menu takes: at the
+/// panel's narrowest a row of 48 (X-Trans's Markesteijns) fills it to
+/// the pixel in one font and runs past it in a wider one, so a row is
+/// held to 40, a sixth under, and the names wrap onto more rows. Bayer's
+/// six (38) stay on one line.
+const DEMOSAIC_ROW_LETTERS: usize = 40;
 
-/// How many of `choices` a row of the menu holds: all of them where
-/// their names fit on one line (0, one row), else half, in two rows.
+/// How many of `choices` a row of the menu holds: the most whose rows,
+/// filled in order, each keep to [`DEMOSAIC_ROW_LETTERS`]; 0 when that
+/// is all of them, one row.
 pub(crate) fn demosaics_per_row(choices: &[Demosaic]) -> i32 {
-    let letters: usize = choices.iter().map(|d| d.name().len()).sum();
-    if letters <= DEMOSAIC_ROW_LETTERS {
-        0
-    } else {
-        choices.len().div_ceil(2) as i32
+    let fits = |per: usize| {
+        choices
+            .chunks(per)
+            .all(|row| row.iter().map(|d| d.name().len()).sum::<usize>() <= DEMOSAIC_ROW_LETTERS)
+    };
+    match (1..=choices.len()).rev().find(|&per| fits(per)) {
+        Some(per) if per < choices.len() => per as i32,
+        _ => 0,
     }
 }
 

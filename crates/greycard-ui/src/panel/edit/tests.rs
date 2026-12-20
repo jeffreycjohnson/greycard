@@ -974,16 +974,16 @@ fn the_wheel_lets_go_of_a_section_being_brought_into_view() {
     assert_eq!(app.get_panel_scroll(), 0.0, "and it stays there");
 }
 
-/// X-Trans's six methods take two rows of three, Markesteijn's over
-/// Mimizan's, each shown by the name presets and the command line use;
-/// Bayer's six and a resting menu's one stay on one line.
+/// X-Trans's six methods take three rows of two, each shown by the
+/// name presets and the command line use; Bayer's six and a resting
+/// menu's one stay on one line.
 #[test]
-fn the_x_trans_demosaics_take_two_rows() {
+fn the_x_trans_demosaics_take_three_rows() {
     use crate::panel::browser::OpenMosaic;
     use greycard_core::raw::Mosaic;
     let app = window(1);
     show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::default(), &app);
-    assert_eq!(app.get_demosaics_per_row(), 3);
+    assert_eq!(app.get_demosaics_per_row(), 2);
     let shown: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
     assert_eq!(
         shown,
@@ -1004,11 +1004,12 @@ fn the_x_trans_demosaics_take_two_rows() {
     assert_eq!(app.get_demosaics_per_row(), 0);
 }
 
-/// The X-Trans menu's names, drawn in the panel's font, fit their rows
-/// at the panel's narrowest and widest: no option runs past the
-/// panel's view.
+/// The X-Trans menu, its names drawn in the panel's font, fits the
+/// panel at its narrowest and widest with room to spare: no option runs
+/// past the panel's view, and each row's names at their own width take
+/// at most 90% of the row, so a font a tenth wider still fits.
 #[test]
-fn the_x_trans_demosaics_fit_the_panel() {
+fn the_x_trans_demosaics_fit_the_panel_with_room() {
     use crate::panel::browser::OpenMosaic;
     use greycard_core::raw::Mosaic;
     use i_slint_backend_testing::ElementHandle;
@@ -1024,29 +1025,73 @@ fn the_x_trans_demosaics_fit_the_panel() {
     }
     app.set_collapsed_demosaic(false);
     app.set_raw_input(true);
-    show_demosaic(OpenMosaic::Known(Mosaic::XTrans), Demosaic::default(), &app);
-    let names: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
-    for width in [280.0, 334.0] {
-        app.set_right_size(width);
-        crate::testing::settle(&app);
-        let view = ElementHandle::find_by_element_id(&app, "App::panel-view")
-            .next()
-            .expect("the panel's view");
-        let right = view.absolute_position().x + view.size().width;
-        let options: Vec<_> = ElementHandle::find_by_element_id(&app, "Segmented::seg")
+    // The options drawn for `names`, in the menu's order.
+    let drawn = |names: &[String]| -> Vec<ElementHandle> {
+        let mut found: Vec<_> = ElementHandle::find_by_element_id(&app, "Segmented::seg")
             .filter(|e| {
                 e.accessible_label()
                     .is_some_and(|l| names.contains(&l.to_string()))
             })
             .collect();
-        assert_eq!(options.len(), names.len(), "every method drawn at {width}");
-        for e in options {
-            let end = e.absolute_position().x + e.size().width;
-            assert!(
-                end <= right + 0.5,
-                "{:?} ends at {end}, past the panel's {right}, at {width}",
-                e.accessible_label()
+        found.sort_by(|a, b| {
+            let at = |e: &ElementHandle| (e.absolute_position().y, e.absolute_position().x);
+            at(a).partial_cmp(&at(b)).unwrap()
+        });
+        found
+    };
+    let mosaic = Mosaic::XTrans;
+    {
+        for width in [280.0, 334.0] {
+            app.set_right_size(width);
+            show_demosaic(OpenMosaic::Known(mosaic), Demosaic::default(), &app);
+            crate::testing::settle(&app);
+            let names: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
+            let per = match app.get_demosaics_per_row() {
+                0 => names.len(),
+                n => n as usize,
+            };
+            let view = ElementHandle::find_by_element_id(&app, "App::panel-view")
+                .next()
+                .expect("the panel's view");
+            let right = view.absolute_position().x + view.size().width;
+            let options = drawn(&names);
+            assert_eq!(
+                options.len(),
+                names.len(),
+                "{mosaic:?}: every method drawn at {width}"
             );
+            for e in &options {
+                let end = e.absolute_position().x + e.size().width;
+                assert!(
+                    end <= right + 0.5,
+                    "{:?} ends at {end}, past the panel's {right}, at {width}",
+                    e.accessible_label()
+                );
+            }
+            // Each row as laid out spans the menu's width; its options
+            // at their own width are what a row of them alone, past a
+            // name too long for any row, gives each: the least.
+            let spans: Vec<f32> = options
+                .chunks(per)
+                .map(|row| {
+                    let (first, last) = (&row[0], &row[row.len() - 1]);
+                    last.absolute_position().x + last.size().width - first.absolute_position().x
+                })
+                .collect();
+            for (row, span) in names.chunks(per).zip(spans) {
+                let mut alone: Vec<slint::SharedString> =
+                    row.iter().map(|n| n.as_str().into()).collect();
+                alone.push("w".repeat(120).into());
+                app.set_demosaics(slint::ModelRc::new(slint::VecModel::from(alone)));
+                app.set_demosaics_per_row(0);
+                crate::testing::settle(&app);
+                let least: f32 = drawn(row).iter().map(|e| e.size().width + 2.0).sum::<f32>() - 2.0;
+                assert!(
+                    least <= 0.9 * span,
+                    "{mosaic:?} at {width}: {row:?} want {least} of the row's {span}, \
+                     over 90%"
+                );
+            }
         }
     }
 }
