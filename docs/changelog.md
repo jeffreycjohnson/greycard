@@ -62,6 +62,8 @@ design note behind it.
 
 ### Develop
 
+- The Linear mask has a **Curvature** that bends its gradient into an arc, by its slider or the wheel over the middle handle (issue 512). Thanks to @haecksenwerk (PR 743, [§974](https://github.com/jessolmstead/greycard/blob/master/docs/notes/974-a-curvature-on-the-linear-mask.md))!
+- A Depth shape's Near and Far are one **Range** row with two handles, and the Negative section's Black and White one **Points** row. Thanks to @TobiasGrothmann (PR 751, [§975](https://github.com/jessolmstead/greycard/blob/master/docs/notes/975-a-range-slider.md))!
 - A Nikon Z6III raw from firmware 2.01 opens: its file ends in a block of zeros that was taken for a half-copied file (issue 760).
 - Develop has a Negative section that turns a camera scan of a color or black and white negative into a positive, from a sampled film base. Thanks to @nickwoo (PR 690, [§937](https://github.com/jessolmstead/greycard/blob/master/docs/notes/937-negative-conversion.md))!
 - **Four lines** in Perspective straightens uprights and levels at once, setting the angle, both tilts, and the shear (issue 630). Thanks to @jeffreycjohnson (PR 722, [§944](https://github.com/jessolmstead/greycard/blob/master/docs/notes/944-a-guide-of-four-lines.md))!
@@ -148,6 +150,8 @@ design note behind it.
 
 ### Library
 
+- Keywords nest as paths such as **Places/Scotland/Skye**, read from and written to the XMP of Lightroom, digiKam, and darktable, and to exports (issue 505, [§973](https://github.com/jessolmstead/greycard/blob/master/docs/notes/973-keyword-paths-in-xmp-and-exports.md)).
+- An export written beside its raw is told from the camera's JPEG, so pairing, delete, and move treat it as an export (issue 469, [§972](https://github.com/jessolmstead/greycard/blob/master/docs/notes/972-greycards-own-exports-told-from-a-cameras-jpeg.md)).
 - **Geotag from GPX** on the frame menu places the selected frames from a GPS track, with a preview of every match first; positions can be copied, pasted, and cleared (issue 318). Thanks to @arnold-c (PR 619, [§969](https://github.com/jessolmstead/greycard/blob/master/docs/notes/969-geotagging-from-a-gpx-track.md))!
 - A DNG's thumbnail and preview read only the preview's part of the file, about a twentieth of it, which is quicker over a network share
   ([§952](https://github.com/jessolmstead/greycard/blob/master/docs/notes/952-a-dngs-preview-read-by-its-pieces.md)).
@@ -223,6 +227,7 @@ design note behind it.
 
 ### Export
 
+- An export from a PNG keeps the 35 mm equivalent focal length when the PNG's metadata carries one. Thanks to @julianajuliano (PR 773)!
 - An export in a wide or grey color space always carries its profile, so it no longer looks flat elsewhere; **Embed profile** decides only for sRGB (issue 555)
   ([§951](https://github.com/jessolmstead/greycard/blob/master/docs/notes/951-the-profile-always-embedded-outside-srgb.md)).
 - An **Export** button in the top bar opens quick JPEG exports, recent presets, and the Export menu from any module; Develop's **Export...** button is gone. Thanks to @alanqchen (PR 685, [§945](https://github.com/jessolmstead/greycard/blob/master/docs/notes/945-the-export-menu-in-the-top-bar.md))!

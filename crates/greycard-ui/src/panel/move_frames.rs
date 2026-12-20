@@ -419,6 +419,9 @@ pub(crate) struct Job {
     dest: PathBuf,
     apart: bool,
     far: bool,
+    /// What the index knew of the frames' folders when the move was
+    /// asked for.
+    marks: Option<HashMap<PathBuf, greycard_library::Mark>>,
     cancel: Arc<AtomicBool>,
     done: Arc<AtomicUsize>,
     bytes: Arc<AtomicU64>,
@@ -442,6 +445,7 @@ impl Job {
             bytes: Some(&self.bytes),
             beat,
             on_moved,
+            marks: self.marks.as_ref(),
             ..MoveOptions::default()
         };
         move_frames::move_into(
@@ -547,6 +551,7 @@ pub(crate) fn start_move(
     app.set_status(tr!("moving {n} frame..." | "moving {n} frames..." % n).into());
 
     let job = Job {
+        marks: crate::delete::marks_of(st.views.index_reader.as_ref(), &frames),
         chosen: frames,
         listed: st.files.clone(),
         dest,
@@ -629,7 +634,13 @@ fn send_off(_app: &App, job: Job) -> bool {
 fn flush_detached_save(st: &State, target: &Path, mut pending: PendingSave) {
     if pending.xmp_sidecars {
         let taken = pending.taken;
-        match xmp::save_dated(target, &pending.sidecar.meta, pending.turn, || taken) {
+        match xmp::save_dated(
+            target,
+            &pending.sidecar.meta,
+            pending.turn,
+            || taken,
+            pending.sidecar.xmp.as_ref(),
+        ) {
             Ok(Some(mark)) => pending.sidecar.xmp = Some(mark),
             Ok(None) => {}
             Err(e) => tracing::warn!("{}: xmp not written: {e}", file_name(target)),

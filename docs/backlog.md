@@ -11,6 +11,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] Camera match: why a fit's lightness falls at mid-grey at all (a
+      Classic Neg set at DR100 refused at 0.0052 against the 0.005
+      limit) when the current fit should fall by none; waits on more
+      Classic Neg sets from testers (PR 715, 2026-12-18)
 - [ ] 'System' follows the monitor the window is on, for two monitors
       with different profiles (issue 53, 2026-10-29)
 - [ ] Ricoh GR, the rest (§891): the monotones, Bleach Bypass, HDR
@@ -207,10 +211,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A large generative fill beside film grain: scaled into the
       1024 window and back, it comes out softer than the scan around
       it (discussion 59, 2026-11-23)
-- [ ] A Curvature on the Linear mask that bends the gradient into an arc
-      with the fade following it, set by a slider or the wheel over the
-      middle handle, zero as today, as darktable's gradient mask has
-      (issue 512)
 - [ ] A Remove for each downloaded model in Settings, Models, to free
       its space (issue 378)
 - [ ] A Cancel for a model download under way, which today cannot be
@@ -226,6 +226,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       it, in place of brushing the frame in (pixls, 2026-12-18)
 - [ ] A mask's Opacity set from the masks list, without opening the mask
       (pixls, 2026-12-18)
+- [ ] An Object shape pasted or synced finds the thing it picked on
+      the other frame, rather than the same spots (issue 770)
 
 ### Develop tools and film
 
@@ -673,6 +675,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       raw's sidecar; a stable person ID behind the names; scanning
       apart from labeling, unknown apart from unconfirmed, bulk
       confirms that never freeze the window (issue 351, 2026-12-19)
+- [ ] A choice of the name a new XMP sidecar gets, IMG_0001.xmp or
+      IMG_0001.ext.xmp as digiKam and darktable write; one already
+      there keeps its name (issue 779)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -709,8 +714,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       `.greycard` where nothing there would be mistaken for it or
       written over, or by a setting (issues 343 and 468). Such a
       JPEG beside its raw is then one frame with it under Raw + JPEG's
-      One frame, which pairs by name alone: the pairing has to tell
-      an export from the camera's JPEG first (issue 469)
+      One frame, which pairs by name alone; the pairing tells an
+      export from the camera's JPEG since §972 (issue 469)
 - [ ] Edit in with a set of frames, for an outside focus stacker
       (Helicon Focus, Shine Stacker), and its result back beside them
       as a merge's DNG is (asked by a tester; a small audience)
@@ -800,6 +805,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Exported keywords also written where Immich reads tags
       (TagsList, HierarchicalSubject, IPTC Keywords), checked against
       Immich first (issue 351)
+- [ ] Several export presets checked at once in the Export menu, each
+      written as its own set on the selection (discussion 774)
 
 ### Speed and memory
 
@@ -891,6 +898,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       keeps settings, library, cache, models, and logs in a Data folder
       there; the library's roots are full paths, so a new drive letter
       still means adding them again (issue 687)
+- [ ] On Windows, the engine's ai::card test
+      an_export_waits_for_1024_before_it_falls_to_512 fails and the
+      headless export tests lock up in one process (pull request 773)
 
 ### The interface
 
@@ -1110,6 +1120,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A translation file loaded at startup in place of the built-in
       catalog, so a translator can see their work in the program without
       a build (an email, 2026-12-16)
+- [ ] A crop shrunk by a turn grows back to the size set when the
+      angle comes back and it fits again (issue 770)
+- [ ] Tabs of one's own in Develop, named, with sections chosen from
+      Edit, Effects, and Film, built-in tabs hidden, and the tabs
+      reordered (discussion 788)
 
 ## Leftovers
 
@@ -1680,8 +1695,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] An export's History record matched by the state's id, not by
       the edit as shown: a frame turned after it was queued gets no
       record today (history-step-back's reviews)
-- [ ] The 35 mm equivalent focal length kept from HEIC and PNG sources,
-      and carried by merges and stacks (pull request 454)
+- [ ] The 35 mm equivalent focal length kept from HEIC sources, and
+      carried by merges and stacks (pull request 454)
 - [ ] `with_packet` writes an XMP packet's length as a `u16` unchecked:
       the fields' bounds keep it under 65,504 bytes today, and a guard
       would hold it there whatever is added (issue 498's review)
