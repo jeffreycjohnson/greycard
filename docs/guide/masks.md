@@ -139,6 +139,12 @@ moves the picture. Hold **Shift** during the drag, placing it or
 moving an end, to keep its angle to steps of 15 degrees.
 Pressing the **middle button** during the drag does the same.
 
+**Curvature** (0 to start, from -100 to +100) bends the gradient into
+an arc, to follow a hill or a shoreline, and the fade follows the
+curve. Or point at the middle handle and turn the scroll wheel; hold
+**Shift** for finer steps. A negative value bends it the other way. On
+a steep curve the fade looks slightly narrower.
+
 ### Radial
 
 Press at the center and drag outward. Drag anywhere inside the
@@ -335,17 +341,25 @@ runs, not in the edit.
 
 ### Depth
 
-A depth shape takes the part of the picture between its **Near** and
-**Far** distance, fading out over **Near fade** nearer than Near and
+A depth shape takes the part of the picture between its Near and
+Far distance, fading out over **Near fade** nearer than Near and
 **Far fade** farther than Far. A new one takes 0 to 30, with a Far
 fade of 10: the near part of the picture, where a subject usually is.
+
+Near and Far are the two handles of one slider, **Range**: the left
+handle is Near, the right is Far, and each has its number beside its
+end of the track. Each handle works as any slider does: drag it,
+click the track to bring the nearer handle there, click its number
+to type one, or give it the keys and use the arrows. Double-click a
+handle to put it back where a new shape has it, or the word Range
+for both.
 
 The scale runs from 0, the nearest thing in the frame, to 100, the
 farthest; the sky is always 100. It is the frame's own: 50 is halfway
 through that frame's depth, not a distance, so the same numbers can
 take different things on two pictures. A Near of 0 takes in the
 nearest, and a Far of 100 everything out to the sky, whatever the
-fades. Dragging Near past Far pushes Far along, and the other way
+fades. Moving Near past Far pushes Far along, and the other way
 round.
 
 Depth uses a learned model, which reads one depth map for the whole

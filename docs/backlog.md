@@ -426,9 +426,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       selected frames (issue 106)
 - [ ] A strength for a preset, 0 to 100, taking each slider it carries
       part way from the frame's value (issue 222)
-- [ ] Perspective from four lines at once, both axes in one guide, or
-      detected lines with a choice of vertical, horizontal, or full
-      (issue 630)
 - [ ] While cropping at Free, the crop's current ratio shown and the
       nearest common one named, and more named ratios in the Aspect
       list, such as the golden ratio (discussion 588)
@@ -541,13 +538,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A click that zooms to 1:1 in Cull's loupe and compare, as it
       does in Develop (asked by a tester); in compare a click chooses
       the frame today, so the zoom needs a gesture of its own there
-- [ ] Geotagging from a GPX track: the camera's UTC offset, a manual
-      offset for a clock left on the wrong time, a matching tolerance,
-      the position written to the sidecar and the XMP, as digiKam and
-      darktable do; a preview of the matches before anything is
-      written, the position shown in the info panel, and a position
-      copied to other frames from the frame menu; no map at first
-      (issue 318)
 - [ ] The sidecar written at the oldest schema that holds the edit,
       so an older build reads a newer build's file until a field it
       lacks is used; today a newer version is refused outright
@@ -678,6 +668,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Sigma X3F raws (the Merrills) listed in the Library by their
       embedded preview, though not developed, so a folder of them never
       looks empty (issue 706)
+- [ ] People, from issue 351's notes: face regions (MWG, box and name)
+      written into exports as an option, off by default, never the
+      raw's sidecar; a stable person ID behind the names; scanning
+      apart from labeling, unknown apart from unconfirmed, bulk
+      confirms that never freeze the window (issue 351, 2026-12-19)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -802,6 +797,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The Export menu kept off the picture or made movable: today it
       sits over the frame in the middle of the window, with no drag
       (Facebook, 2026-12-17)
+- [ ] Exported keywords also written where Immich reads tags
+      (TagsList, HierarchicalSubject, IPTC Keywords), checked against
+      Immich first (issue 351)
 
 ### Speed and memory
 
@@ -898,6 +896,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 - [ ] Opening the crop keeps the current zoom and position, so Draw can
       start a crop at that magnification (issue 770)
+- [ ] A Favorites tab: a star in a section's heading puts it in a tab
+      of the user's own, in an order of its own, remembered between
+      sessions (discussion 771)
 - [ ] Rulers along the picture's edges with guides dragged from them,
       hidden or cleared at will, and the crop's margins read in pixels
       or percent (discussion 759)
@@ -1082,9 +1083,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       through the window, with or beside the Mac's menu bar (issue 647)
 - [ ] Why V does nothing in Cull on Developed told to the user; new
       words (issue 643)
-- [ ] A key and a button that switch the canvas between the chosen
-      color and White, for checking an edit against a white page
-      (issue 569)
 - [ ] Cull as a mode of its own beside Library and Loupe, with the
       grid's double-click opening whichever the user picks (discussion
       602; PR 638 reworks this)

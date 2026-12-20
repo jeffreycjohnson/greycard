@@ -168,8 +168,8 @@ for when that is what a develop waits on.
 ## The edit
 
 `markesteijn-3-bilinear` and `mimizan-bilinear` are new values of the
-edit's `demosaic`, both at feature level 33 (32 is the film's filter, and
-31 is promised elsewhere): an earlier build reads
+edit's `demosaic`, both at feature level 33 (31 is a gradient's curvature
+and 32 the film's filter): an earlier build reads
 the name as its default and opens the file read-only. The default
 resolving to the first stores nothing.
 A sync from an X-Trans frame carries its demosaic as it runs, so a

@@ -7,6 +7,7 @@ design note behind it.
 
 ### Interface
 
+- On Windows, **System** in the Monitor section reads the display's own color profile, where it showed sRGB before (issue 53, [§968](https://github.com/jessolmstead/greycard/blob/master/docs/notes/968-the-monitors-profile-on-windows.md)).
 - Resizing the window while the first photo develops no longer leaves letters missing from the interface until a restart (issue 737)
 - The filmstrip gains a bar with its source, a count, marks for the selection, and the filter, and shows under Library's grid. Thanks to @alanqchen (PR 650, [§926](https://github.com/jessolmstead/greycard/blob/master/docs/notes/926-the-filmstrip-bar.md))!
 - Moving diagonally into a submenu no longer closes it, it waits a moment before closing, and one opened by a click stays open. Thanks to @alanqchen (PR 649, [§930](https://github.com/jessolmstead/greycard/blob/master/docs/notes/930-submenu-aim-and-pinning.md))!
@@ -57,9 +58,11 @@ design note behind it.
 - **Hide panel arrows until hovered** is gone from Settings, since no arrow floats over the picture anymore (PR 680).
 - The app's words are held to one vocabulary: frame, folder, keyword, menu, panel, selected, delete, offline, and full words in place of contractions.
 - Escape with no tool in hand and no mask handles showing steps out of the mask to Global. Thanks to @BartTheeuwes (PR 747, issue 686)!
+- **Shift+L** steps the canvas through its shades, and **Ctrl+B** and **Ctrl+Shift+B** set white and black and go back on a second press (issue 569). Thanks to @jcl4e (PR 738, [§965](https://github.com/jessolmstead/greycard/blob/master/docs/notes/965-the-canvas-from-the-keys.md))!
 
 ### Develop
 
+- A Nikon Z6III raw from firmware 2.01 opens: its file ends in a block of zeros that was taken for a half-copied file (issue 760).
 - Develop has a Negative section that turns a camera scan of a color or black and white negative into a positive, from a sampled film base. Thanks to @nickwoo (PR 690, [§937](https://github.com/jessolmstead/greycard/blob/master/docs/notes/937-negative-conversion.md))!
 - **Four lines** in Perspective straightens uprights and levels at once, setting the angle, both tilts, and the shear (issue 630). Thanks to @jeffreycjohnson (PR 722, [§944](https://github.com/jessolmstead/greycard/blob/master/docs/notes/944-a-guide-of-four-lines.md))!
 - The develop log times every stage, says where it ran, and sums the processor, GPU, and model time. Thanks to @jeffreycjohnson (PR 723, [§946](https://github.com/jessolmstead/greycard/blob/master/docs/notes/946-the-develop-line-times-every-stage.md))!
@@ -126,6 +129,7 @@ design note behind it.
 - A color Lightroom preset laid over a black and white picture turns it back to color, as in Lightroom; import older presets again to get this (issue 712, [§941](https://github.com/jessolmstead/greycard/blob/master/docs/notes/941-a-lightroom-presets-color-treatment-carried.md)).
 - Under a camera profile's tone curve, Whites near +2 no longer overflows into white or black patches; it stops just short. Thanks to @Ragua1 (PR 644, issue 640)!
 - The view and the export agree again at two edges: Whites near its top on a very bright frame, and a black with a hue under a color curve or a look table, which now stays black.
+- The profiled denoise no longer lifts the shadows, reads a textured frame's noise lower, and starts at a gentler Strength; edits already made keep theirs. Thanks to @jeffreycjohnson (PR 763, [§964](https://github.com/jessolmstead/greycard/blob/master/docs/notes/964-the-profiled-denoise-read-right.md))!
 - On an AMD or Intel integrated GPU the learned denoiser works in smaller tiles, which should stop it losing the graphics device (issues 625, 663).
 - A develop whose learned denoiser's answer is already cached reads it about a third faster. Thanks to @jeffreycjohnson (PR 731,
   [§948](https://github.com/jessolmstead/greycard/blob/master/docs/notes/948-the-denoise-cache-read-in-one-pass.md))!
@@ -139,9 +143,12 @@ design note behind it.
   [§959](https://github.com/jessolmstead/greycard/blob/master/docs/notes/959-a-row-for-each-lens-fault.md))!
 - Saving an edit of the open frame holds up the next slider move for less time: its preview and thumbnails are shrunk on the graphics card first. Thanks to @jeffreycjohnson (PR 754,
   [§960](https://github.com/jessolmstead/greycard/blob/master/docs/notes/960-the-edits-pictures-shrunk-on-the-card.md))!
+- **Auto** in PERSPECTIVE sets the correction from the picture's own straight lines, upright and level (issue 630). Thanks to @jeffreycjohnson (PR 755, [§966](https://github.com/jessolmstead/greycard/blob/master/docs/notes/966-perspective-from-the-pictures-own-lines.md))!
+- Moving two sliders one after the other records two history steps, so Undo takes back one at a time (issue 436). Thanks to @iblazhko (PR 745, [§967](https://github.com/jessolmstead/greycard/blob/master/docs/notes/967-one-setting-a-history-step.md))!
 
 ### Library
 
+- **Geotag from GPX** on the frame menu places the selected frames from a GPS track, with a preview of every match first; positions can be copied, pasted, and cleared (issue 318). Thanks to @arnold-c (PR 619, [§969](https://github.com/jessolmstead/greycard/blob/master/docs/notes/969-geotagging-from-a-gpx-track.md))!
 - A DNG's thumbnail and preview read only the preview's part of the file, about a twentieth of it, which is quicker over a network share
   ([§952](https://github.com/jessolmstead/greycard/blob/master/docs/notes/952-a-dngs-preview-read-by-its-pieces.md)).
 - A folder added to the library is indexed right away, ahead of the launch's re-check of large folders already known (issue 389)
