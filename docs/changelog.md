@@ -62,10 +62,14 @@ design note behind it.
 
 ### Develop
 
+- X-Trans frames develop without colored streaks in flat skies and walls by default, and a Mimizan blend joins the **Demosaic** menu. Thanks to @jeffreycjohnson (PR 764, [§979](https://github.com/jessolmstead/greycard/blob/master/docs/notes/979-the-x-trans-demosaic-blended-where-flat.md))!
+- The **Demosaic** menu lays its methods out in rows of two, the same on Bayer and X-Trans raws.
+- Sony raws saved at the M or S size develop at the camera's white balance; saturated warm colors came out red or pink before.
 - The Linear mask has a **Curvature** that bends its gradient into an arc, by its slider or the wheel over the middle handle (issue 512). Thanks to @haecksenwerk (PR 743, [§974](https://github.com/jessolmstead/greycard/blob/master/docs/notes/974-a-curvature-on-the-linear-mask.md))!
 - A Depth shape's Near and Far are one **Range** row with two handles, and the Negative section's Black and White one **Points** row. Thanks to @TobiasGrothmann (PR 751, [§975](https://github.com/jessolmstead/greycard/blob/master/docs/notes/975-a-range-slider.md))!
+- A damaged DNG or NEF whose thumbnail claims an impossible size is passed over; it could close greycard without a word.
 - A Nikon Z6III raw from firmware 2.01 opens: its file ends in a block of zeros that was taken for a half-copied file (issue 760).
-- Develop has a Negative section that turns a camera scan of a color or black and white negative into a positive, from a sampled film base. Thanks to @nickwoo (PR 690, [§937](https://github.com/jessolmstead/greycard/blob/master/docs/notes/937-negative-conversion.md))!
+- The Film tab has a Negative section that turns a camera scan of a color or black and white negative into a positive, from a sampled film base. Thanks to @nickwoo (PR 690, [§937](https://github.com/jessolmstead/greycard/blob/master/docs/notes/937-negative-conversion.md), [§982](https://github.com/jessolmstead/greycard/blob/master/docs/notes/982-the-negative-section-in-the-film-tab.md))!
 - **Four lines** in Perspective straightens uprights and levels at once, setting the angle, both tilts, and the shear (issue 630). Thanks to @jeffreycjohnson (PR 722, [§944](https://github.com/jessolmstead/greycard/blob/master/docs/notes/944-a-guide-of-four-lines.md))!
 - The develop log times every stage, says where it ran, and sums the processor, GPU, and model time. Thanks to @jeffreycjohnson (PR 723, [§946](https://github.com/jessolmstead/greycard/blob/master/docs/notes/946-the-develop-line-times-every-stage.md))!
 - The Look section has a switch in its header that turns the look off and keeps your choice and strength. Thanks to @jeffreycjohnson (PR 703, [§938](https://github.com/jessolmstead/greycard/blob/master/docs/notes/938-a-switch-on-the-look-section.md))!
@@ -139,6 +143,8 @@ design note behind it.
   [§949](https://github.com/jessolmstead/greycard/blob/master/docs/notes/949-a-faster-move-into-the-working-space.md))!
 - Stepping back to a recent frame, or onto one developed ahead, no longer decodes its raw file again. Thanks to @Ragua1 (PR 740,
   [§956](https://github.com/jessolmstead/greycard/blob/master/docs/notes/956-the-decode-kept-on-the-shelf.md))!
+- Frames left under the learned denoiser take 63% less memory when it runs short, so more frames stay ready. Thanks to @Ragua1 (PR 789,
+  [§978](https://github.com/jessolmstead/greycard/blob/master/docs/notes/978-the-shelf-without-the-learned-pair.md), [§980](https://github.com/jessolmstead/greycard/blob/master/docs/notes/980-the-pair-kept-while-the-shelf-has-room.md))!
 - The lens correction on the CPU no longer copies the picture when it corrects only the vignetting. Thanks to @Ragua1 (PR 741,
   [§957](https://github.com/jessolmstead/greycard/blob/master/docs/notes/957-the-lens-correction-without-a-copy.md))!
 - The LENS section has a row for each lens fault with its own Auto, Manual, or Off, and chromatic aberration correction can be turned off. Thanks to @jeffreycjohnson (PR 732,
@@ -204,6 +210,7 @@ design note behind it.
 - The jobs list keeps showing Index Photos while a slow network share's folders are still being read, instead of dropping the row early.
 - A file with a damaged directory no longer takes tens of GB as the library reads it; it is listed as unreadable (issue 328,
   [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
+- A keyword with a `|` inside it keeps its parent across a reload, and its path goes into an export's metadata.
 
 ### Camera match
 

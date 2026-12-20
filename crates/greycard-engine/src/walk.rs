@@ -1280,17 +1280,17 @@ impl Kept {
         }
     }
 
-    /// What a frame left behind keeps: the base and the patched
-    /// picture, in memory. Everything on the device goes, which it
-    /// would hold for a frame not on screen, and the masks' bands,
-    /// which are made again beside the develop and cost as much as the
-    /// base. The learned denoiser's pair goes too: it is two pictures
-    /// the size of the base, and a move of the strength after the
-    /// return makes it again.
+    /// What a frame left behind keeps: the base, the patched picture,
+    /// and the learned denoiser's pair, in memory. Everything on the
+    /// device goes, which it would hold for a frame not on screen, and
+    /// the masks' bands, which are made again beside the develop and
+    /// cost as much as the base. The pair is two pictures the size of
+    /// the base, kept only while the shelf has room for it
+    /// ([`Kept::drop_pair`]).
     pub fn shelve(&mut self) {
         self.forget_device();
         self.points
-            .retain(|p| matches!(p.keep, Keep::Base | Keep::Patched));
+            .retain(|p| matches!(p.keep, Keep::Pair | Keep::Base | Keep::Patched));
         self.planes = None;
         self.sharpen = None;
         self.mask_picture = None;
@@ -1304,6 +1304,25 @@ impl Kept {
         }) {
             self.fill = None;
         }
+    }
+
+    /// Let go of the learned denoiser's pair: a move of the strength
+    /// after makes it again, from the denoiser's answer.
+    pub fn drop_pair(&mut self) {
+        self.points.retain(|p| p.keep != Keep::Pair);
+        self.drop_orphaned_upload();
+    }
+
+    /// The bytes [`Kept::drop_pair`] would let go: the pair's pictures
+    /// less any the points kept after it share (a base blended at an
+    /// end of the strength is one of the pair).
+    pub fn pair_bytes(&self) -> u64 {
+        if !self.holds(Keep::Pair) {
+            return 0;
+        }
+        let mut bare = self.clone();
+        bare.drop_pair();
+        self.bytes() - bare.bytes()
     }
 
     /// Let go of the camera picture kept before the highlight fill: the
@@ -3459,7 +3478,9 @@ fn cpu_op(
         }
         Stage::Negative(options) => {
             let mut image = owned(working(&mut st.buf));
-            walked.negative = Some(negative::negative(&mut image, options));
+            let stats = negative::negative(&mut image, options);
+            log_negative(&stats, image.width, image.height);
+            walked.negative = Some(stats);
             st.buf = Buf::Working(Arc::new(image));
         }
         Stage::Dehaze(options) => {
@@ -3568,6 +3589,36 @@ fn cpu_op(
         }
     }
     Ok(())
+}
+
+/// What the Negative stage used, in one line of the log: the base,
+/// the points, and, for auto points, what the measure read and left
+/// out.
+fn log_negative(stats: &NegativeStats, width: usize, height: usize) {
+    let round = |v: [f32; 3]| v.map(|x| (x * 1000.0).round() / 1000.0);
+    let measured = stats.measured.map_or(String::new(), |m| {
+        format!(
+            "; read {} of {}x{} cells, left out {} outside the crop, {} holder, \
+             {} light past the film, {} outside the picture area {:?}",
+            m.cells,
+            m.grid.0,
+            m.grid.1,
+            m.outside_crop,
+            m.holder,
+            m.bright,
+            m.border,
+            m.area.map(|a| a.map(|x| (x * 1000.0).round() / 1000.0)),
+        )
+    });
+    tracing::info!(
+        "negative at {width}x{height}: base {:?}, {} black {:?}, white {:?}, \
+         {} pixels at the floor{measured}",
+        round(stats.base),
+        if stats.auto { "auto" } else { "manual" },
+        round(stats.black),
+        round(stats.white),
+        stats.clipped,
+    );
 }
 
 /// `corrections` made of camera RGB `rgb`, `width` by `height`, in

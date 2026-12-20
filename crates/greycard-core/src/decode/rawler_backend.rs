@@ -733,6 +733,9 @@ fn preview_source(source: &RawSource, thumbnail: bool, want: PreviewSize) -> Res
     let decoder = decoder_of(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
     let thumb = || {
+        if !thumbnail_believed(decoder.as_ref(), source) {
+            return None;
+        }
         decoder
             .thumbnail_image(source, &params)
             .ok()
@@ -753,7 +756,12 @@ fn preview_source(source: &RawSource, thumbnail: bool, want: PreviewSize) -> Res
             .map(|i| i.to_rgb8());
         pef_preview(source.buf(), theirs, want).or_else(|| thumbnail.then(thumb).flatten())
     } else {
-        match decoder.preview_image(source, &params) {
+        let theirs = if preview_believed(decoder.as_ref(), source) {
+            decoder.preview_image(source, &params)
+        } else {
+            Ok(None)
+        };
+        match theirs {
             Ok(Some(i)) => Some(i.to_rgb8()),
             _ if thumbnail => thumb(),
             _ => None,
@@ -1159,16 +1167,146 @@ fn sample_strip_pieces(
 /// the file is read whole.
 const MAX_THUMBNAIL_PIECES: usize = 4096;
 
+/// The most pixels a picture rawler's `dynamic_image_from_ifd` decodes
+/// for us (a DNG's root thumbnail, a NEF's root) is believed for: a
+/// full-size picture's, where a thumbnail is a few hundred pixels on
+/// its edge.
+/// Its buffer, at most 3 samples of 4 bytes a pixel, stays under
+/// 200 MB.
+const MAX_THUMBNAIL_PIXELS: u64 = 16 << 20;
+
+/// Whether rawler's `dynamic_image_from_ifd` may be handed `ifd` of a
+/// file `len` bytes long, or why not. rawler sizes its buffer by the
+/// tags (`plain_image_from_ifd` through `decode_strips` or
+/// `decode_tiles`) before it looks at a byte of the samples, so a
+/// damaged width asks for tens of GB, an abort and no error (the
+/// weekly fuzz run's, 2026-12-20). Passed over, all of which it fails
+/// on anyway after the allocation: a size or sample count missing,
+/// samples a pixel neither 1 nor 3, uncompressed samples more than the
+/// file holds; and beside those, past [`MAX_THUMBNAIL_PIXELS`] (tiles
+/// counted whole, as rawler's buffer holds them).
+fn ifd_image_believed(
+    ifd: &::rawler::formats::tiff::IFD,
+    len: u64,
+) -> std::result::Result<(), String> {
+    use ::rawler::tags::TiffCommonTag;
+    let first = |tag| tag_values(ifd, tag).first().copied();
+    let (Some(w), Some(h), Some(spp), Some(bits)) = (
+        first(TiffCommonTag::ImageWidth),
+        first(TiffCommonTag::ImageLength),
+        first(TiffCommonTag::SamplesPerPixel),
+        first(TiffCommonTag::BitsPerSample),
+    ) else {
+        return Err("no size, samples, or bits".into());
+    };
+    if !matches!(spp, 1 | 3) {
+        return Err(format!("{spp} samples a pixel"));
+    }
+    let tiles = !ifd.has_entry(TiffCommonTag::StripOffsets);
+    let (w, h) = if tiles {
+        let (Some(tw), Some(th)) = (
+            first(TiffCommonTag::TileWidth),
+            first(TiffCommonTag::TileLength),
+        ) else {
+            return Err("tiles of no size".into());
+        };
+        if tw == 0 || th == 0 {
+            return Err("tiles of no size".into());
+        }
+        (
+            w.div_ceil(tw).saturating_mul(tw),
+            h.div_ceil(th).saturating_mul(th),
+        )
+    } else {
+        (w, h)
+    };
+    let pixels = w.saturating_mul(h);
+    if pixels == 0 || pixels > MAX_THUMBNAIL_PIXELS {
+        return Err(format!("{w}x{h} pixels"));
+    }
+    let compression = first(TiffCommonTag::Compression).unwrap_or(1);
+    let bytes = pixels
+        .saturating_mul(spp)
+        .saturating_mul(bits.max(1))
+        .div_ceil(8);
+    if compression == 1 && bytes > len {
+        return Err(format!("{bytes} bytes of samples in a file of {len}"));
+    }
+    Ok(())
+}
+
+/// Whether rawler's `thumbnail_image` may be called on `source`: a
+/// DNG's is its root decoded when the root is a thumbnail, by
+/// [`ifd_image_believed`]; another format's is let through.
+///
+/// Not judged: a Sinar STI's, its eighth directory decoded alike, and
+/// a raw's own samples (`raw_image`), which rawler sizes by their tags
+/// as well: rawler's to bound (owed upstream).
+fn thumbnail_believed(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> bool {
+    let Some(root) = dng_ifd(decoder, source, ::rawler::decoders::WellKnownIFD::Root) else {
+        return true;
+    };
+    if !is_thumbnail(&root) {
+        return true;
+    }
+    match ifd_image_believed(&root, source.buf().len() as u64) {
+        Ok(()) => true,
+        Err(why) => {
+            log::debug!("DNG thumbnail passed over: {why}");
+            false
+        }
+    }
+}
+
+/// Whether rawler's `preview_image` may be called on `source`, of
+/// another format than a DNG or a PEF: a NEF's with no JPEG preview
+/// decodes its root's samples, by [`ifd_image_believed`]; a NEF's JPEG,
+/// read by its length within the file, and another format's preview
+/// are let through.
+fn preview_believed(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> bool {
+    if decoder.format_hint() != ::rawler::decoders::FormatHint::NEF {
+        return true;
+    }
+    let Some(ifd) = decoder
+        .ifd(
+            source,
+            &RawDecodeParams::default(),
+            ::rawler::decoders::WellKnownIFD::Preview,
+        )
+        .ok()
+        .flatten()
+    else {
+        return true;
+    };
+    // rawler's pick of a JPEG: a reduced picture with a JPEG's length.
+    if is_thumbnail(&ifd) && ifd.has_entry(::rawler::tags::ExifTag::JPEGInterchangeFormatLength) {
+        return true;
+    }
+    match ifd_image_believed(&ifd, source.buf().len() as u64) {
+        Ok(()) => true,
+        Err(why) => {
+            log::debug!("NEF preview passed over: {why}");
+            false
+        }
+    }
+}
+
+/// Whether a directory is a reduced picture (`NewSubFileType` 1), as
+/// rawler asks of a DNG's root and a NEF's JPEG.
+fn is_thumbnail(root: &::rawler::formats::tiff::IFD) -> bool {
+    root.get_entry(::rawler::tags::TiffCommonTag::NewSubFileType)
+        .map(|e| e.force_u16(0))
+        == Some(1)
+}
+
 /// The file's bytes rawler's `thumbnail_image` reads of a DNG whose
 /// root is `root`: the root's strips or tiles when the root is a
-/// thumbnail, else none. `None` for more than [`MAX_THUMBNAIL_PIECES`].
-fn dng_thumbnail_pieces(root: &::rawler::formats::tiff::IFD) -> Option<Vec<(u64, u64)>> {
+/// thumbnail rawler is let decode ([`ifd_image_believed`] in a file
+/// `len` bytes long), else none. `None` for more than
+/// [`MAX_THUMBNAIL_PIECES`].
+fn dng_thumbnail_pieces(root: &::rawler::formats::tiff::IFD, len: u64) -> Option<Vec<(u64, u64)>> {
     use ::rawler::tags::TiffCommonTag;
-    let thumbnail = root
-        .get_entry(TiffCommonTag::NewSubFileType)
-        .map(|e| e.force_u16(0))
-        == Some(1);
-    if !thumbnail {
+    if !is_thumbnail(root) || ifd_image_believed(root, len).is_err() {
         return Some(Vec::new());
     }
     let values = |tag| tag_values(root, tag);
@@ -1256,7 +1394,7 @@ fn dng_plan(source: &RawSource, want: PreviewSize) -> Option<DngPlan> {
     Some(DngPlan {
         sizes: previews.iter().map(|p| (p.width, p.height)).collect(),
         tries,
-        thumbnail: dng_thumbnail_pieces(&root)?,
+        thumbnail: dng_thumbnail_pieces(&root, len)?,
     })
 }
 
@@ -1310,6 +1448,7 @@ fn dng_step(source: &RawSource, want: PreviewSize, plan: &DngPlan, at: Option<us
     }
     let image = match at {
         Some(i) => dng_preview_tried(&previews[i], source, want),
+        None if !thumbnail_believed(decoder.as_ref(), source) => None,
         None => decoder
             .thumbnail_image(source, &RawDecodeParams::default())
             .ok()
@@ -1516,9 +1655,10 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     let up_front = refuse_a_half_copy(source.buf(), || raf_shape(source))?;
     let decoder = decoder_of(source).map_err(decoder_error)?;
     let params = RawDecodeParams::default();
-    let image = decoder
+    let mut image = decoder
         .raw_image(source, &params, false)
         .map_err(decoder_error)?;
+    with_camera_balance(decoder.format_hint(), &mut image, source.buf());
     let metadata = metadata_of(decoder.as_ref(), source, &params).map_err(decoder_error)?;
     let active_area = image.active_area.map(|r| Rect {
         x: r.p.x,
@@ -2628,6 +2768,48 @@ fn as_shot_of(image: &RawImage) -> Option<[f64; 3]> {
         Some([1.0; 3])
     } else {
         as_shot(image.wb_coeffs)
+    }
+}
+
+/// Whether rawler hands `image` out balanced by the camera, with the
+/// camera's gains dropped: a Sony ARW of three samples a pixel that is
+/// not a pixel shift merge (the M and S sizes, stored as YCbCr), whose
+/// as-shot gains rawler sets to one, unmarked by NaN in the fourth.
+/// An image that already carries an analog balance, or gains of its
+/// own, is not one: rawler has said what it knows.
+fn balanced_by_camera(hint: ::rawler::decoders::FormatHint, image: &RawImage) -> bool {
+    let [r, g, b, e] = image.wb_coeffs;
+    hint == ::rawler::decoders::FormatHint::ARW
+        && image.cpp == 3
+        && matches!(image.photometric, RawPhotometricInterpretation::LinearRaw)
+        && image.analog_balance.is_none()
+        && [r, g, b] == [1.0; 3]
+        && e.is_nan()
+}
+
+/// Give an image the camera balanced ([`balanced_by_camera`]) the gains
+/// it was balanced by, read from `file`, as its analog balance: DNG's
+/// form of samples scaled before they were stored. The samples stay as
+/// they are and its as-shot gains stay one, while its matrices take the
+/// gains in (`xyz_to_camera`), so the white they make of the as-shot
+/// gains is the scene's, the matrices are mixed for that white, and a
+/// white chosen by temperature is the gains on the balanced samples it
+/// would be on the sensor's. A file whose gains will not read is left
+/// as rawler gives it, with a warning.
+fn with_camera_balance(hint: ::rawler::decoders::FormatHint, image: &mut RawImage, file: &[u8]) {
+    if !balanced_by_camera(hint, image) {
+        return;
+    }
+    match super::sony::sr2_gains(file) {
+        Some(gains) => {
+            log::info!(
+                "balanced by the camera: gains R {:.4} G 1 B {:.4} read from SR2",
+                gains[0],
+                gains[2]
+            );
+            image.analog_balance = Some(gains.to_vec());
+        }
+        None => log::warn!("balanced by the camera, and its gains will not read from SR2"),
     }
 }
 
@@ -5306,6 +5488,160 @@ mod tests {
             assert!((got.cct - file.cct).abs() < 1.0, "{got:?} != {file:?}");
             assert!((got.duv - file.duv).abs() < 1e-4, "{got:?} != {file:?}");
         }
+    }
+
+    /// A pair of matrices, under illuminant A and D65, for the tests of
+    /// a raw the camera balanced.
+    fn a_and_d65_profile() -> ::rawler::camera_profile::CameraProfile {
+        use ::rawler::imgop::xyz::Illuminant;
+        ::rawler::camera_profile::CameraProfile {
+            calibration_illuminant: [Some(Illuminant::A), Some(Illuminant::D65), None],
+            color_matrix: [
+                Some(vec![
+                    1.0426, -0.4594, -0.0588, -0.3576, 1.2977, 0.0571, -0.03, 0.1922, 0.6598,
+                ]),
+                Some(vec![
+                    0.7107, -0.0861, -0.1265, -0.5989, 1.571, -0.0016, -0.2112, 0.4405, 0.4113,
+                ]),
+                None,
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// Only a Sony linear raw that rawler set to gains of one, unmarked,
+    /// is taken as balanced by the camera: not a linear DNG, not a pixel
+    /// shift merge (which keeps its gains), not a mosaic, and not an
+    /// image with an analog balance already.
+    #[test]
+    fn only_a_sony_linear_raw_with_its_gains_dropped_is_balanced_by_the_camera() {
+        use ::rawler::decoders::FormatHint;
+        use ::rawler::rawimage::BlackLevel;
+        let linear = a_linear();
+        assert!(balanced_by_camera(FormatHint::ARW, &linear));
+        assert!(!balanced_by_camera(FormatHint::DNG, &linear));
+        let mut arq = a_linear();
+        arq.wb_coeffs = [2.1, 1.0, 1.6, f32::NAN];
+        assert!(!balanced_by_camera(FormatHint::ARW, &arq));
+        let mut analog = a_linear();
+        analog.analog_balance = Some(vec![2.0, 1.0, 1.5]);
+        assert!(!balanced_by_camera(FormatHint::ARW, &analog));
+        let mut mosaic = a_mosaic(BlackLevel::new(&[100u16], 1, 1, 1));
+        mosaic.wb_coeffs = [1.0, 1.0, 1.0, f32::NAN];
+        assert!(!balanced_by_camera(FormatHint::ARW, &mosaic));
+
+        // A DNG is left as it is, SR2 or not.
+        let arw = super::super::sony::an_arw_with_levels(0x7313, [2048, 1024, 1024, 1536]);
+        let mut dng = a_linear();
+        with_camera_balance(FormatHint::DNG, &mut dng, &arw);
+        assert_eq!(dng.analog_balance, None);
+    }
+
+    /// A Sony raw the camera balanced before it stored it (the M and S
+    /// sizes) develops each pixel as the sensor's own samples of the
+    /// scene would at the camera's gains: the same scene white, the
+    /// matrices mixed for it, the same camera to working matrix with
+    /// the gains taken out, at As shot and at a temperature chosen, and
+    /// its greys grey. Read with rawler's gains of one, its white was
+    /// some two thousand kelvin off, far below the locus.
+    #[test]
+    fn a_raw_the_camera_balanced_develops_as_its_sensor_would() {
+        use crate::color::{
+            WhitePoint, as_shot_temp_tint, matrix_rows, primary_weight, profile_from_frame,
+            resolve_white_balance, white_balance_at,
+        };
+        use ::rawler::decoders::FormatHint;
+
+        let truth = rawcolor::TempTint {
+            cct: 4300.0,
+            duv: 0.004,
+        };
+        let mut sensor = a_linear();
+        sensor.camera_profiles = vec![a_and_d65_profile()];
+        let mut sensor = frame_from_rawler(sensor).unwrap();
+        let profile = profile_from_frame(&sensor).unwrap();
+        let g = white_balance_at(&profile, truth).unwrap().coefficients.0;
+        // The camera's levels, as Sony writes them, green at 1024.
+        let levels = g.map(|v| (v * 1024.0).round() as u16);
+        let g = levels.map(|l| f64::from(l) / 1024.0);
+        sensor.as_shot_coefficients = Some(g);
+
+        let arw = super::super::sony::an_arw_with_levels(
+            0x7313,
+            [levels[0], levels[1], levels[1], levels[2]],
+        );
+        let mut camera = a_linear();
+        camera.camera_profiles = vec![a_and_d65_profile()];
+        let rawlers = frame_from_rawler(camera.clone()).unwrap();
+        with_camera_balance(FormatHint::ARW, &mut camera, &arw);
+        let camera = frame_from_rawler(camera).unwrap();
+        assert_eq!(camera.as_shot_coefficients, Some([1.0; 3]));
+
+        let camera_profile = profile_from_frame(&camera).unwrap();
+        let white = as_shot_temp_tint(&camera, &camera_profile).unwrap();
+        let sensors = as_shot_temp_tint(&sensor, &profile).unwrap();
+        assert!(
+            (white.cct - sensors.cct).abs() < 1.0,
+            "{white:?} != {sensors:?}"
+        );
+        assert!(
+            (white.duv - sensors.duv).abs() < 1e-5,
+            "{white:?} != {sensors:?}"
+        );
+        assert!(
+            (white.cct - truth.cct).abs() < 25.0,
+            "{white:?} != {truth:?}"
+        );
+        assert!(
+            (primary_weight(&camera_profile, white.cct) - primary_weight(&profile, sensors.cct))
+                .abs()
+                < 1e-4
+        );
+        let unread = as_shot_temp_tint(&rawlers, &profile_from_frame(&rawlers).unwrap()).unwrap();
+        assert!((unread.cct - truth.cct).abs() > 1000.0, "{unread:?}");
+
+        // Balanced samples to working space, against the sensor's
+        // samples to working space with the camera's gains divided out.
+        for point in [
+            WhitePoint::AsShot,
+            WhitePoint::TempTint(rawcolor::TempTint {
+                cct: 3000.0,
+                duv: 0.0,
+            }),
+            WhitePoint::TempTint(rawcolor::TempTint {
+                cct: 7500.0,
+                duv: -0.006,
+            }),
+        ] {
+            let ours = resolve_white_balance(&camera, &camera_profile, point).unwrap();
+            let theirs = resolve_white_balance(&sensor, &profile, point).unwrap();
+            let (m, c) = (matrix_rows(&ours), ours.coefficients.0);
+            let (n, d) = (matrix_rows(&theirs), theirs.coefficients.0);
+            if point == WhitePoint::AsShot {
+                for v in c {
+                    assert!((v - 1.0).abs() < 1e-6, "{c:?}");
+                }
+            }
+            for r in 0..3 {
+                for k in 0..3 {
+                    let ours = m[r][k] as f64 * c[k];
+                    let theirs = n[r][k] as f64 * d[k] / g[k];
+                    assert!(
+                        (ours - theirs).abs() < 1e-4 * theirs.abs().max(1.0),
+                        "{point:?} [{r}][{k}]: {ours} != {theirs}"
+                    );
+                }
+            }
+        }
+
+        // A grey the camera stored is grey.
+        let wb = resolve_white_balance(&camera, &camera_profile, WhitePoint::AsShot).unwrap();
+        let c = wb.coefficients_f32();
+        let grey = crate::color::apply3(&matrix_rows(&wb), [0.4 * c[0], 0.4 * c[1], 0.4 * c[2]]);
+        assert!(
+            (grey[0] - grey[1]).abs() < 1e-5 && (grey[2] - grey[1]).abs() < 1e-5,
+            "{grey:?}"
+        );
     }
 
     /// A DNG with a white for each of two illuminants reads its
@@ -8251,8 +8587,11 @@ impl CameraWhite {
 
 /// The camera's as-shot white and its calibrations, from rawler's
 /// dummy image as [`stance_path`] reads the crop: what a frame that is
-/// not open needs for the kelvin its As shot means. The same answer
-/// [`frame_from_rawler`] gives the decoded frame.
+/// not open needs for the kelvin its As shot means, when a preset's or
+/// a Sync's white balance lands on it (the engine's
+/// `preset_fit::as_shot_at`). The
+/// same answer [`frame_from_rawler`] gives the decoded frame, a Sony
+/// reduced-size raw's camera balance taken in alike.
 pub fn white_path(path: &Path) -> Result<CameraWhite> {
     guarded(|| half_copy_at(path), || white_unguarded(path))
 }
@@ -8260,9 +8599,10 @@ pub fn white_path(path: &Path) -> Result<CameraWhite> {
 fn white_unguarded(path: &Path) -> Result<CameraWhite> {
     let source = mapped(path)?;
     let decoder = decoder_of(&source).map_err(decoder_error)?;
-    let image = decoder
+    let mut image = decoder
         .raw_image(&source, &RawDecodeParams::default(), true)
         .map_err(decoder_error)?;
+    with_camera_balance(decoder.format_hint(), &mut image, source.buf());
     let mut calibrations = calibrations_of(&image);
     with_forward_matrices(
         &mut calibrations,

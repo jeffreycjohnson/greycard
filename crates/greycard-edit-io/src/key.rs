@@ -10,8 +10,8 @@ use std::time::SystemTime;
 use greycard_edit::camera::ProfileChoice;
 use greycard_edit::key::{
     ASPECT_FRAME, CROP_DECIDED, DEVELOP_RECIPE, HIGHLIGHT_FILL, LANDSCAPE_PIPELINE, LINEAR_RAMP,
-    LOOK_READ, MIDTONES_SHAPE, OUTPUT_SHARPEN, PART_PIPELINE, PERSON_EDGE, Read, SHARPEN_GUIDE,
-    SKY_PIPELINE, WHITES_SHAPE,
+    LOOK_READ, MIDTONES_SHAPE, NEGATIVE_MEASURE, OUTPUT_SHARPEN, PART_PIPELINE, PERSON_EDGE, Read,
+    SHARPEN_GUIDE, SKY_PIPELINE, WHITES_SHAPE,
 };
 use greycard_edit::{Edit, LensChoice};
 
@@ -120,9 +120,11 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// develop's size ([`CROP_DECIDED`]), the output sharpen's radius
 /// ([`OUTPUT_SHARPEN`]), the highlight fill's
 /// implementation ([`HIGHLIGHT_FILL`]), how a look table is read
-/// ([`LOOK_READ`]), the saturation table's version
+/// ([`LOOK_READ`]), how the Negative section measures its points
+/// ([`NEGATIVE_MEASURE`]), the saturation table's version
 /// ([`greycard_core::decode::HEADROOM`]), how a DNG is read
-/// ([`greycard_core::decode::DNG_DECODE`]), the lens
+/// ([`greycard_core::decode::DNG_DECODE`]), how a Sony ARW is read
+/// ([`greycard_core::decode::SONY_DECODE`]), the lens
 /// database's name as the caller gives
 /// it, and the look and profile directories as they stand (each file's
 /// name, length and modification time, the looks' subfolders included;
@@ -197,10 +199,11 @@ pub fn keys_made_under_in(
     format!(
         "recipe {DEVELOP_RECIPE}; masks {SKY_PIPELINE} {LANDSCAPE_PIPELINE} {PART_PIPELINE} \
          {PERSON_EDGE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
-         {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; {LOOK_READ}; {}; {}; \
-         lenses {lenses:?}; files {}",
+         {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; {LOOK_READ}; \
+         {NEGATIVE_MEASURE}; {}; {}; {}; lenses {lenses:?}; files {}",
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
+        greycard_core::decode::SONY_DECODE,
         &files.to_hex()[..16]
     )
 }
@@ -336,8 +339,10 @@ mod tests {
             OUTPUT_SHARPEN,
             HIGHLIGHT_FILL,
             LOOK_READ,
+            NEGATIVE_MEASURE,
             greycard_core::decode::HEADROOM,
             greycard_core::decode::DNG_DECODE,
+            greycard_core::decode::SONY_DECODE,
         ] {
             assert!(first.contains(&format!("; {part};")), "{part}: {first}");
         }
