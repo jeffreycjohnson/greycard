@@ -182,6 +182,15 @@ pub fn prepare_scaled(
 ) -> Result<Prepared> {
     let s = settings(HighlightMode::Clip, demosaic, white);
     let mut prepared = prepare_unclipped(frame, &s, false)?;
+    // At the true level and cut at zero, as every prepare was before
+    // the pedestal: the bench swaps in mosaics of its own (the truth,
+    // each method's) and cuts them at a true ceiling, which a mosaic
+    // carrying a pedestal would not meet.
+    prepared
+        .samples
+        .iter_mut()
+        .for_each(|v| *v = (*v - prepared.pedestal).max(0.0));
+    prepared.pedestal = 0.0;
     if scale != 1.0 {
         prepared.samples.iter_mut().for_each(|v| *v *= scale);
         prepared.ceiling *= scale;

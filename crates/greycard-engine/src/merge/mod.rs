@@ -552,11 +552,15 @@ fn walk_loaded(
         _ => bail!("{name}: the walk did not end at camera RGB"),
     };
     let gains = prepared.gains;
+    let pedestal = prepared.pedestal;
+    // The pedestal off, and what is then under black cut at zero, as a
+    // frame's camera RGB was before the pedestal: the merge's exposure
+    // match and clip mask read levels over zero.
     let unbalanced = |mut v: Vec<f32>| {
         use rayon::prelude::*;
         v.par_chunks_mut(3).for_each(|p| {
             for c in 0..3 {
-                p[c] /= gains[c];
+                p[c] = (p[c] - pedestal).max(0.0) / gains[c];
             }
         });
         v

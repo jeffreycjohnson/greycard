@@ -31,17 +31,28 @@ pub struct Camera {
     pub ceiling: f32,
     /// [`Prepared::headroom`].
     pub headroom: f32,
+    /// [`Prepared::pedestal`]: taken off a pixel before it is read into
+    /// the working space, as `finish` takes it off, and put back on
+    /// what the fill writes.
+    pub pedestal: f32,
 }
 
 impl Camera {
     /// The prepared frame's: the matrix `finish` applies, its ceiling,
-    /// and its headroom.
+    /// its headroom, and its pedestal.
     pub fn of(prepared: &Prepared) -> Self {
         Self {
             matrix: prepared.white_balance.matrix_f32(),
             ceiling: prepared.ceiling,
             headroom: prepared.headroom,
+            pedestal: prepared.pedestal,
         }
+    }
+
+    /// A camera pixel at its true level: the pedestal off.
+    #[inline]
+    pub fn true_level(&self, rgb: [f32; 3]) -> [f32; 3] {
+        rgb.map(|v| v - self.pedestal)
     }
 
     /// The fill's unit in the picture's: ceiling × headroom, in f32.
@@ -120,7 +131,10 @@ impl PixelSource for Through<'_> {
         // headroom matches the oracle to its tolerance, not to the bit.
         let s = self.scale;
         self.camera
-            .working([self.rgb[p], self.rgb[p + 1], self.rgb[p + 2]])
+            .working(
+                self.camera
+                    .true_level([self.rgb[p], self.rgb[p + 1], self.rgb[p + 2]]),
+            )
             .map(|v| v / s)
     }
 }
@@ -509,7 +523,10 @@ impl CameraFill {
                     let Some((gain, dab)) = self.fields.upsampled(px, py) else {
                         continue;
                     };
-                    let x = self.camera.working(*out).map(|v| v / scale);
+                    let x = self
+                        .camera
+                        .working(self.camera.true_level(*out))
+                        .map(|v| v / scale);
                     // A fill that leaves x as it was writes nothing: the
                     // round trip alone would move the bits.
                     let Some(filled) =
@@ -518,8 +535,9 @@ impl CameraFill {
                         continue;
                     };
                     let [r, g, b] = filled.map(|v| v * scale);
-                    let back: [f32; 3] =
-                        std::array::from_fn(|c| inv[0][c] * r + inv[1][c] * g + inv[2][c] * b);
+                    let back: [f32; 3] = std::array::from_fn(|c| {
+                        inv[0][c] * r + inv[1][c] * g + inv[2][c] * b + self.camera.pedestal
+                    });
                     if back.map(f32::to_bits) == out.map(f32::to_bits) {
                         continue;
                     }

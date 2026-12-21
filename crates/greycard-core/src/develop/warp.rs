@@ -148,6 +148,26 @@ pub fn apply_post_ops(
     limit: [f32; 3],
     ops: &[PostOp],
 ) {
+    apply_post_ops_lifted(rgb, width, height, area, bin, limit, 0.0, ops);
+}
+
+/// [`apply_post_ops`] on camera RGB that carries a
+/// [`Prepared::pedestal`](super::Prepared::pedestal), `limit` in the
+/// same lifted units: each gain map goes on the true level (the
+/// pedestal off, and on again after), so its gain does not multiply
+/// the pedestal too. A warp resamples with weights that sum to one,
+/// which carry a level the same everywhere through as it is.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_post_ops_lifted(
+    rgb: &mut Vec<f32>,
+    width: usize,
+    height: usize,
+    area: MapPlacement,
+    bin: usize,
+    limit: [f32; 3],
+    pedestal: f32,
+    ops: &[PostOp],
+) {
     let at = WarpPlacement::binned(area, bin);
     let mut warps: Vec<Warp> = Vec::new();
     for op in ops {
@@ -158,7 +178,10 @@ pub fn apply_post_ops(
                     apply_warps(rgb, width, height, at, &warps);
                     warps.clear();
                 }
+                super::drop_pedestal(rgb, pedestal);
+                let limit = limit.map(|l| l - pedestal);
                 apply_gain_maps_rgb(rgb, width, area, bin, limit, std::slice::from_ref(map));
+                super::drop_pedestal(rgb, -pedestal);
             }
         }
     }
@@ -550,6 +573,37 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0f32, f32::max);
         assert!(max_diff > 0.02, "expected order to matter: {max_diff}");
+    }
+
+    /// On RGB carrying a pedestal, a map and a warp leave what they
+    /// leave on the true level, the pedestal on again: the map's gain
+    /// does not multiply it, and values under zero stay under.
+    #[test]
+    fn post_ops_on_a_pedestal_are_the_true_levels_plus_it() {
+        let (w, h, pedestal) = (16, 16, 0.01f32);
+        let truth: Vec<f32> = (0..w * h * 3)
+            .map(|i| ((i * 37) % 11) as f32 * 0.002 - 0.006)
+            .collect();
+        let map = crate::opcodes::even_map(w as u32, h as u32, 2, 2, |v, h| {
+            1.0 + (v + 2 * h) as f32 * 0.5
+        });
+        let lens = warp(vec![radial(&[(0, 0.9), (2, 0.1)])]);
+        let area = MapPlacement {
+            x: 0,
+            y: 0,
+            image_width: w,
+            image_height: h,
+        };
+        let ops = [PostOp::GainMap(map), PostOp::Warp(lens)];
+        let mut want = truth.clone();
+        apply_post_ops(&mut want, w, h, area, 1, [2.0; 3], &ops);
+        assert!(want.iter().any(|v| *v < 0.0), "under zero stays under");
+        let mut lifted: Vec<f32> = truth.iter().map(|v| v + pedestal).collect();
+        let limit = [2.0 + pedestal; 3];
+        apply_post_ops_lifted(&mut lifted, w, h, area, 1, limit, pedestal, &ops);
+        for (got, want) in lifted.iter().zip(&want) {
+            assert!((got - pedestal - want).abs() < 1e-6, "{got} {want}");
+        }
     }
 
     /// A monochrome frame's RGB is its one plane three times: a gain map

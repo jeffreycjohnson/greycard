@@ -33,16 +33,19 @@ fn cameras() -> Vec<Camera> {
             matrix: id,
             ceiling: 1.0,
             headroom: 1.0,
+            pedestal: 0.0,
         },
         Camera {
             matrix: warm(),
             ceiling: 2.1,
             headroom: 1.0,
+            pedestal: 0.0,
         },
         Camera {
             matrix: warm(),
             ceiling: 2.1,
             headroom: 1.123,
+            pedestal: 0.0,
         },
     ]
 }
@@ -727,6 +730,7 @@ fn a_binned_picture_fills_as_the_oracle_s_reduced_input() {
         matrix: warm(),
         ceiling: 2.1,
         headroom: 1.0,
+        pedestal: 0.0,
     };
     for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
         let (w, h) = (331, 223);

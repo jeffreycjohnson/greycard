@@ -131,6 +131,7 @@ fn camera() -> Camera {
         matrix: std::array::from_fn(|c| std::array::from_fn(|r| rows[r][c])),
         ceiling: 2.1,
         headroom: 1.123,
+        pedestal: 0.0,
     }
 }
 

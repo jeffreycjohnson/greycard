@@ -618,6 +618,14 @@ pub struct Prepared {
     /// Whether the samples were cut at the ceiling after the gains:
     /// every prepare but [`prepare_unclipped`]'s.
     pub clipped: bool,
+    /// What the samples carry over their true level, the same in every
+    /// channel after the gains ([`pedestal_for`]): it lifts read noise
+    /// at black over zero, so the passes up to the move into the
+    /// working space, which hold their values at zero, cut none of it,
+    /// and [`finish`] takes it off. Zero for a frame with nothing under
+    /// black. Every level above (the ceiling, the clips) is the true
+    /// one, without it.
+    pub pedestal: f32,
     /// The mosaic the chromatic aberration correction is measured on,
     /// when it is not `samples`: the frame as it develops without its
     /// headroom, kept from the prepare until the correction lets it go
@@ -694,13 +702,15 @@ impl Prepared {
     /// cut, else each channel's own balanced clip, its gain, as
     /// [`demosaic`] holds them. Under the largest gain alone, a channel
     /// that saturated below it would not be held, and a map's gain
-    /// under one would take it off its clip.
+    /// under one would take it off its clip. In the samples' units, the
+    /// [`Prepared::pedestal`] on.
     pub fn warp_limit(&self) -> [f32; 3] {
-        if self.clipped {
+        let limit = if self.clipped {
             [self.ceiling * self.headroom; 3]
         } else {
             self.gains
-        }
+        };
+        limit.map(|l| l + self.pedestal)
     }
 
     /// `options` for the profiled denoise of this frame's demosaic: the
@@ -951,6 +961,15 @@ fn prepare_inner(
         ceiling = gains.iter().copied().fold(1.0, f32::max);
     }
     laps.lap("highlights");
+    let pedestal = pedestal_for(&samples);
+    lift(&mut samples, pedestal);
+    if let Some(reference) = ca_reference.as_mut() {
+        let reference = std::sync::Arc::make_mut(reference);
+        for (_, v) in &mut reference.sites {
+            *v += pedestal;
+        }
+    }
+    laps.lap("pedestal");
 
     let mut prepared = Prepared {
         samples,
@@ -963,6 +982,7 @@ fn prepare_inner(
         ceiling,
         headroom,
         clipped: clip,
+        pedestal,
         ca_reference,
         highlights: stats,
         segments: segment_stats,
@@ -1090,6 +1110,109 @@ impl CaReference {
     }
 }
 
+/// The share of the samples a [`Prepared::pedestal`] leaves under zero,
+/// for the passes after it to cut: ten in a million, some hundreds of a
+/// 24 MP frame's, too few to move a mean.
+pub const PEDESTAL_TAIL: f64 = 1e-5;
+/// The most a pedestal is, a twentieth of the white: further under
+/// black than read noise goes is damage, not noise.
+pub const PEDESTAL_MOST: f32 = 0.05;
+/// The steps [`pedestal_for`] counts the samples under zero in.
+const PEDESTAL_BINS: usize = 4096;
+/// How many of the noise's sigmas at black a pedestal reaches at most:
+/// past six, a sample under zero is a defect (a dead column, a zeroed
+/// bad pixel), not read noise, and is left for the cut.
+pub const PEDESTAL_SIGMAS: f32 = 6.0;
+/// The median of a half-normal's magnitude over its sigma.
+const HALF_NORMAL_MEDIAN: f32 = 0.674_49;
+
+/// The pedestal that lifts all but [`PEDESTAL_TAIL`] of `samples`
+/// (balanced, so the same in every channel) to zero or over, but no
+/// further than [`PEDESTAL_SIGMAS`] of the noise at black, and never
+/// past [`PEDESTAL_MOST`]: zero when none is under zero. The noise is
+/// read from the median of the samples under zero, which read noise
+/// at black makes and a few defects cannot move (a half-normal's
+/// median is 0.674 of its sigma). Read from a count of the samples
+/// under zero in steps of [`PEDESTAL_MOST`] over [`PEDESTAL_BINS`],
+/// rounded out to a step's far edge.
+pub fn pedestal_for(samples: &[f32]) -> f32 {
+    let step = PEDESTAL_MOST / PEDESTAL_BINS as f32;
+    // Bin `i` counts samples in `-(i + 1) * step..-i * step`; the last
+    // takes everything further down.
+    let counts = samples
+        .par_chunks(1 << 16)
+        .map(|chunk| {
+            let mut counts = vec![0u64; PEDESTAL_BINS + 1];
+            for &v in chunk {
+                if v < 0.0 {
+                    let i = ((-v / step) as usize).min(PEDESTAL_BINS);
+                    counts[i] += 1;
+                }
+            }
+            counts
+        })
+        .reduce(
+            || vec![0u64; PEDESTAL_BINS + 1],
+            |mut a, b| {
+                a.iter_mut().zip(b).for_each(|(a, b)| *a += b);
+                a
+            },
+        );
+    let under: u64 = counts.iter().sum();
+    if under == 0 {
+        return 0.0;
+    }
+    // The median's step, from zero down.
+    let mut below = 0u64;
+    let median = counts
+        .iter()
+        .position(|&n| {
+            below += n;
+            2 * below >= under
+        })
+        .unwrap_or(PEDESTAL_BINS);
+    let sigma = (median as f32 + 0.5) * step / HALF_NORMAL_MEDIAN;
+    let most = (PEDESTAL_SIGMAS * sigma).min(PEDESTAL_MOST);
+    let allowed = (samples.len() as f64 * PEDESTAL_TAIL) as u64;
+    let mut further = 0u64;
+    for i in (0..=PEDESTAL_BINS).rev() {
+        further += counts[i];
+        if further > allowed {
+            return ((i + 1) as f32 * step).min(most);
+        }
+    }
+    0.0
+}
+
+/// `pedestal` added to every sample, and what is still under zero
+/// held at zero for the passes that cannot take it.
+pub fn lift(samples: &mut [f32], pedestal: f32) {
+    samples
+        .par_iter_mut()
+        .for_each(|v| *v = (*v + pedestal).max(0.0));
+}
+
+/// The prepared samples with the [`Prepared::pedestal`] off, for a
+/// consumer of the mosaic that was made for samples at their true
+/// level (a learned denoiser, taught on read noise cut at zero against
+/// clean targets): borrowed when there is none.
+pub fn lowered(prepared: &Prepared) -> std::borrow::Cow<'_, [f32]> {
+    if prepared.pedestal == 0.0 {
+        return std::borrow::Cow::Borrowed(&prepared.samples);
+    }
+    let mut samples = prepared.samples.clone();
+    drop_pedestal(&mut samples, prepared.pedestal);
+    std::borrow::Cow::Owned(samples)
+}
+
+/// The [`lift`] taken off again: the samples back at their true level,
+/// read noise at black under zero as much as over it.
+pub fn drop_pedestal(samples: &mut [f32], pedestal: f32) {
+    if pedestal != 0.0 {
+        samples.par_iter_mut().for_each(|v| *v -= pedestal);
+    }
+}
+
 /// Whether any sample of the frame's crop sits at or over `share` of
 /// the way from its black to its white, judged at the lowest such level
 /// over the level patterns' positions: never no where one does.
@@ -1197,6 +1320,8 @@ pub fn finish(
     denoise: Option<denoise::DenoiseStats>,
     settings: &DevelopSettings,
 ) -> Result<Developed> {
+    let mut rgb = rgb;
+    drop_pedestal(&mut rgb, prepared.pedestal);
     let mut image = WorkingImage::from_data(prepared.width, prepared.height, rgb)?;
     // The matrix waits for the first stage that reads the working
     // space; when none does, it goes in with the turn, one pass for
@@ -1277,15 +1402,8 @@ pub fn develop_with(
 ) -> Result<Developed> {
     let prepared = prepare_with(frame, settings, false, ca)?;
     let (mut rgb, dual, denoise) = demosaic_prepared(&prepared, settings)?;
-    let limit = prepared.warp_limit();
-    apply_dng_warps(
-        frame,
-        &mut rgb,
-        (prepared.width, prepared.height),
-        1,
-        limit,
-        settings.file_shading,
-    );
+    let size = (prepared.width, prepared.height);
+    apply_prepared_warps(frame, &prepared, &mut rgb, size, 1, settings.file_shading);
     finish(prepared, rgb, dual, denoise, settings)
 }
 
@@ -1315,6 +1433,38 @@ pub fn apply_dng_warps(
     }
 }
 
+/// [`apply_dng_warps`] on the demosaic of `prepared` (binned by `bin`
+/// to `width` by `height`), which carries its
+/// [`Prepared::pedestal`]: held at its [`Prepared::warp_limit`], each
+/// gain map on the true level ([`warp::apply_post_ops_lifted`]).
+pub fn apply_prepared_warps(
+    frame: &RawFrame,
+    prepared: &Prepared,
+    rgb: &mut Vec<f32>,
+    (width, height): (usize, usize),
+    bin: usize,
+    shading: bool,
+) {
+    if let Some(area) = warp::area_of(frame) {
+        let ops = warp::post_ops_of(frame);
+        let ops = warp::shaded(&ops, shading);
+        warp::apply_post_ops_lifted(
+            rgb,
+            width,
+            height,
+            area,
+            bin,
+            prepared.warp_limit(),
+            prepared.pedestal,
+            &ops,
+        );
+        log::debug!(
+            "DNG OpcodeList3: {} opcode(s) applied",
+            frame.dng.post.len()
+        );
+    }
+}
+
 /// Below this a sample is too dark to say how sharp the mosaic is:
 /// RawTherapee's 1000 of 65535.
 const RADIUS_LOWER_LIMIT: f32 = 1000.0 / 65535.0;
@@ -1334,7 +1484,7 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
     let white_balance = white_balance_for(frame, settings)?;
     let gains = white_balance.coefficients_f32();
 
-    let (samples, width, height, pattern, noise, _) = balanced_samples(
+    let (mut samples, width, height, pattern, noise, _) = balanced_samples(
         frame,
         gains,
         wants_noise(settings),
@@ -1343,6 +1493,11 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
         settings.file_shading,
         &mut Laps::start(),
     )?;
+    // Lifted through the demosaic and the denoise as a develop's are
+    // ([`Prepared::pedestal`]); the cut at zero below is the stored
+    // file's, which holds no value under black.
+    let pedestal = pedestal_for(&samples);
+    lift(&mut samples, pedestal);
     let mut rgb = match &pattern {
         Some(pattern) => {
             demosaic_cfa_balanced(
@@ -1373,6 +1528,7 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
             frame.layout == SensorLayout::Monochrome,
         )?;
     }
+    drop_pedestal(&mut rgb, pedestal);
     // A linear DNG carries no opcode list: the lens's warp goes in.
     apply_dng_warps(
         frame,
@@ -1477,16 +1633,20 @@ type BalancedSamples = (
     Option<hotpixels::HotPixelStats>,
 );
 
-/// Levels normalized up to `top` ([`normalize_levels_to`]), cropped,
-/// white balance gains applied in camera space.
+/// Levels normalized up to `top` with the samples under black kept
+/// ([`normalize_levels_below`]), cropped, white balance gains applied
+/// in camera space.
 ///
 /// Returns the samples, the crop's dimensions and, for a CFA frame, the
 /// pattern as seen from the crop's origin. Linear frames come back
 /// interleaved RGB with no pattern, and monochrome ones as three equal
 /// channels. With `estimate_noise`, a Bayer or
 /// X-Trans frame's noise is measured before the gains go on, and with
-/// `hot_pixels` the defects are repaired against it. Each step's end is
-/// read on `laps`.
+/// `hot_pixels` the defects are repaired against it. Both read the
+/// samples held to `0..1`, as they did before the samples under black
+/// were kept: the model and the repairs are what they were, and a
+/// repaired site takes its repair ([`take_repairs`]). Each step's end
+/// is read on `laps`.
 fn balanced_samples(
     frame: &RawFrame,
     gains: [f32; 3],
@@ -1496,7 +1656,7 @@ fn balanced_samples(
     shading: bool,
     laps: &mut Laps,
 ) -> Result<BalancedSamples> {
-    let normalized = normalize_levels_to(frame, top);
+    let normalized = normalize_levels_below(frame, top);
     laps.lap("levels");
     let crop = frame.effective_crop();
     let (mut samples, width, height) = crop_samples(&normalized, frame.width, frame.channels, crop);
@@ -1518,14 +1678,16 @@ fn balanced_samples(
                     "CFA with non-RGB filters: {pattern:?}"
                 )));
             }
-            // Past the white, the noise and the hot pixels read the
-            // mosaic cut at one, as the develop without the headroom
-            // does: the estimate is that develop's to the bit, and a
-            // site it repairs takes that repair here.
-            let wants_cut =
-                top > 1.0 && (estimate_noise || hot_pixels.is_some()) && reaches(frame, 1.0);
+            // Past the white and under black, the noise and the hot
+            // pixels read the mosaic cut to `0..1`, as the develop
+            // without the headroom, and every develop before the
+            // samples under black were kept, does: the estimate is that
+            // develop's to the bit, and a site it repairs takes that
+            // repair here.
+            let wants_cut = (estimate_noise || hot_pixels.is_some())
+                && ((top > 1.0 && reaches(frame, 1.0)) || below_black(&samples));
             let mut cut: Option<Vec<f32>> =
-                wants_cut.then(|| samples.par_iter().map(|v| v.min(1.0)).collect());
+                wants_cut.then(|| samples.par_iter().map(|v| v.clamp(0.0, 1.0)).collect());
             if estimate_noise && noise::measures(&pattern) {
                 let read: &[f32] = cut.as_deref().unwrap_or(&samples);
                 noise = Some(noise::estimate_noise(read, width, height, &pattern)?);
@@ -1592,6 +1754,10 @@ fn balanced_samples(
             // mean of several frames', and its photosites no one frame's.
             let plane = CfaPattern::rggb();
             let merged = frame.dng.merged.is_some();
+            // Read cut to `0..1`, as the Bayer mosaic's are.
+            let mut cut: Option<Vec<f32>> = ((estimate_noise || hot_pixels.is_some())
+                && below_black(&samples))
+            .then(|| samples.par_iter().map(|v| v.clamp(0.0, 1.0)).collect());
             if estimate_noise && merged {
                 noise = frame.dng.noise_profile.map(|model| noise::NoiseEstimate {
                     model,
@@ -1599,19 +1765,26 @@ fn balanced_samples(
                     bins: [0; 3],
                 });
             } else if estimate_noise {
-                noise = Some(noise::estimate_noise(&samples, width, height, &plane)?.pooled());
+                let read: &[f32] = cut.as_deref().unwrap_or(&samples);
+                noise = Some(noise::estimate_noise(read, width, height, &plane)?.pooled());
             }
             laps.lap("noise");
             if let (Some(options), Some(estimate), false) = (hot_pixels, &noise, merged) {
-                hot = Some(hotpixels::fix_hot_pixels(
-                    &mut samples,
+                let read = cut.as_deref_mut().unwrap_or(&mut samples);
+                let stats = hotpixels::fix_hot_pixels(
+                    read,
                     width,
                     height,
                     &plane,
                     &estimate.model,
                     &options,
-                )?);
+                )?;
+                if let Some(cut) = &cut {
+                    take_repairs(&mut samples, cut);
+                }
+                hot = Some(stats);
             }
+            drop(cut);
             samples = samples.par_iter().flat_map_iter(|&v| [v; 3]).collect();
             apply_gains_rgb(&mut samples, gains);
             None
@@ -1620,15 +1793,20 @@ fn balanced_samples(
     Ok((samples, width, height, pattern, noise, hot))
 }
 
-/// The repairs made on `cut`, the samples cut at one, taken into the
+/// Whether any sample is under black.
+fn below_black(samples: &[f32]) -> bool {
+    samples.par_iter().any(|&v| v < 0.0)
+}
+
+/// The repairs made on `cut`, the samples cut to `0..1`, taken into the
 /// samples: a site whose cut value moved takes it, every other keeps
-/// its own, past one or not.
+/// its own, past one, under zero, or neither.
 fn take_repairs(samples: &mut [f32], cut: &[f32]) {
     samples
         .par_iter_mut()
         .zip(cut.par_iter())
         .for_each(|(s, &c)| {
-            if c.to_bits() != s.min(1.0).to_bits() {
+            if c.to_bits() != s.clamp(0.0, 1.0).to_bits() {
                 *s = c;
             }
         });
@@ -1788,8 +1966,28 @@ pub fn normalize_levels(frame: &RawFrame) -> Vec<f32> {
 /// frame with black deltas, which no frame with headroom has, clamps
 /// at one whatever `top` says.
 pub fn normalize_levels_to(frame: &RawFrame, top: f32) -> Vec<f32> {
+    normalize_levels_within(frame, 0.0, top)
+}
+
+/// How far under black [`normalize_levels_below`] keeps a sample: a
+/// whole range, which no read noise reaches; only a damaged sample (a
+/// zero where the black is a thousand) is held to it.
+pub const BELOW_BLACK_FLOOR: f32 = -1.0;
+
+/// [`normalize_levels_to`] with the samples under black kept, down to
+/// [`BELOW_BLACK_FLOOR`]: read noise's negative half, which the clamp
+/// at zero would cut, lifting each channel's mean at black by a share
+/// of its noise, which the gains then tint magenta (§549, and the long
+/// exposures measured after it).
+pub fn normalize_levels_below(frame: &RawFrame, top: f32) -> Vec<f32> {
+    normalize_levels_within(frame, BELOW_BLACK_FLOOR, top)
+}
+
+/// The levels normalized and held to `floor..top`; with black deltas
+/// to `floor..1`.
+fn normalize_levels_within(frame: &RawFrame, floor: f32, top: f32) -> Vec<f32> {
     if let Some(deltas) = &frame.levels.black_deltas {
-        return normalize_with_deltas(frame, deltas);
+        return normalize_with_deltas(frame, deltas, floor);
     }
     let cpp = frame.channels;
     let width = frame.width;
@@ -1804,7 +2002,7 @@ pub fn normalize_levels_to(frame: &RawFrame, top: f32) -> Vec<f32> {
                     for (ch, s) in px.iter_mut().enumerate() {
                         let b = black.at(y, x, ch);
                         let range = (white.at(y, x, ch) - b).max(f32::EPSILON);
-                        *s = ((*s - b) / range).clamp(0.0, top);
+                        *s = ((*s - b) / range).clamp(floor, top);
                     }
                 }
             })
@@ -1814,7 +2012,7 @@ pub fn normalize_levels_to(frame: &RawFrame, top: f32) -> Vec<f32> {
 
 /// [`normalize_levels`] for a frame whose black has column and row
 /// differences.
-fn normalize_with_deltas(frame: &RawFrame, deltas: &BlackDeltas) -> Vec<f32> {
+fn normalize_with_deltas(frame: &RawFrame, deltas: &BlackDeltas, floor: f32) -> Vec<f32> {
     let cpp = frame.channels;
     let width = frame.width;
     let black = &frame.levels.black;
@@ -1835,7 +2033,7 @@ fn normalize_with_deltas(frame: &RawFrame, deltas: &BlackDeltas) -> Vec<f32> {
                     for (ch, s) in px.iter_mut().enumerate() {
                         let b = black.at(y, x, ch);
                         let range = (white.at(y, x, ch) - b - ceiling).max(f32::EPSILON);
-                        *s = ((*s - b - delta) / range).clamp(0.0, 1.0);
+                        *s = ((*s - b - delta) / range).clamp(floor, 1.0);
                     }
                 }
             })
@@ -4730,5 +4928,82 @@ pub(crate) mod tests {
             let old = develop(&without, &DevelopSettings::default()).unwrap();
             assert!(old.highlights.unwrap().clipped > 0);
         }
+    }
+
+    /// Read noise at black, and a dead column reading zero where the
+    /// black is a thousand (some 0.07 under): the column is a defect,
+    /// more of the frame than the tail, and the pedestal stops at six
+    /// sigmas of the noise rather than reaching down to it.
+    #[test]
+    fn a_dead_column_does_not_set_the_pedestal() {
+        let sigma = 1e-3f32;
+        let mut g = noise::tests::Gauss(5);
+        let mut samples: Vec<f32> = (0..1_000_000).map(|_| sigma * g.next()).collect();
+        samples[..4000].fill(-0.07);
+        let p = pedestal_for(&samples);
+        assert!(p > 4.0 * sigma && p < PEDESTAL_SIGMAS * 1.1 * sigma, "{p}");
+    }
+
+    #[test]
+    fn a_pedestal_is_zero_with_nothing_under_black() {
+        assert_eq!(pedestal_for(&[0.0, 0.5, 1.0, 3.0]), 0.0);
+        assert_eq!(pedestal_for(&[]), 0.0);
+    }
+
+    #[test]
+    fn a_pedestal_lifts_all_but_its_tail_and_no_further_than_its_most() {
+        // A million samples, a thousand of them at -0.01 and one far
+        // under: the one is the tail, the thousand are lifted.
+        let mut samples = vec![0.2f32; 1_000_000];
+        samples[..1000].fill(-0.01);
+        samples[1000] = -0.5;
+        let p = pedestal_for(&samples);
+        let step = PEDESTAL_MOST / PEDESTAL_BINS as f32;
+        assert!((0.01..=0.01 + step).contains(&p), "{p}");
+        lift(&mut samples, p);
+        assert!(samples.iter().all(|&v| v >= 0.0));
+        assert_eq!(samples[1000], 0.0);
+        // Half of them far under: held to the most.
+        let deep: Vec<f32> = (0..1000)
+            .map(|i| if i % 2 == 0 { -0.3 } else { 0.1 })
+            .collect();
+        assert_eq!(pedestal_for(&deep), PEDESTAL_MOST);
+    }
+
+    /// Read noise around black, gains of (2, 1, 4) and a camera that is
+    /// Rec.2020: each channel develops to a mean of zero. Cut at zero
+    /// before the gains, each would sit some 0.4 of its noise over
+    /// it, times its gain: red twice green and blue four times,
+    /// magenta.
+    #[test]
+    fn read_noise_at_black_develops_to_black_in_every_channel() {
+        let (w, h, black, white) = (128, 128, 1024.0, 15000.0);
+        let sigma = 8.0 / (white - black);
+        let mut g = noise::tests::Gauss(7);
+        let n: Vec<f32> = (0..w * h).map(|_| sigma * g.next()).collect();
+        let frame = lit_frame(w, h, black, white, false, |x, y, _| n[y * w + x]);
+        let settings = DevelopSettings::default();
+        let out = develop(&frame, &settings).unwrap();
+        let mut mean = [0f64; 3];
+        for px in out.image.pixels() {
+            for c in 0..3 {
+                mean[c] += px[c] as f64 / (w * h) as f64;
+            }
+        }
+        // The cut's lift would be 0.4 sigma times the gain (2.3e-4 of
+        // green, 9.1e-4 of blue): held to a quarter of it, some six
+        // times each channel's sampling error.
+        let gains = [2.0, 1.0, 4.0];
+        for (c, m) in mean.iter().enumerate() {
+            let lift = 0.4 * sigma as f64 * gains[c];
+            assert!(m.abs() < 0.25 * lift, "channel {c}: {mean:?}");
+        }
+        // Some sigmas of blue's, the noisiest after its gain of four.
+        let prepared = prepare_with(&frame, &settings, false, None).unwrap();
+        assert!(
+            prepared.pedestal > 3.0 * sigma && prepared.pedestal < 8.0 * 4.0 * sigma,
+            "{}",
+            prepared.pedestal
+        );
     }
 }

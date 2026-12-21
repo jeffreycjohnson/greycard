@@ -1065,8 +1065,13 @@ pub(crate) fn network(
             if denoiser.provider() == greycard_ai::Provider::WebGpu {
                 crate::ai::denoise_room(model, tiling.tile)?;
             }
-            let rgb = denoiser.run_until(
-                &prepared.samples,
+            // The network was taught on samples at their true level, cut
+            // at zero, against clean targets: given them with the
+            // pedestal off (a lifted black would read to its transform
+            // as less noise than it has), its answer takes it back.
+            let lowered = greycard_core::develop::lowered(prepared);
+            let mut rgb = denoiser.run_until(
+                &lowered,
                 prepared.width,
                 prepared.height,
                 &pattern,
@@ -1074,6 +1079,8 @@ pub(crate) fn network(
                 tiling,
                 stop,
             )?;
+            drop(lowered);
+            greycard_core::develop::lift(&mut rgb, prepared.pedestal);
             let report = LearnedReport::Ran {
                 version: denoiser.version().to_string(),
                 provider: denoiser.label(),

@@ -139,11 +139,9 @@ fn apply_one_rgb(
                     let s = &mut row[x * CPP + plane];
                     // Clipped stays clipped: a gain under one would
                     // pull a blown sample off its neighbors' white.
-                    *s = if *s >= top {
-                        top
-                    } else {
-                        (*s * gain).clamp(0.0, top)
-                    };
+                    // Under zero (read noise at black) stays under: the
+                    // gain is never negative, so only the top holds.
+                    *s = if *s >= top { top } else { (*s * gain).min(top) };
                 }
             }
         });

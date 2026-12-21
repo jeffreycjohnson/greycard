@@ -23,7 +23,7 @@ use greycard_core::develop::retouch::Region;
 use greycard_core::develop::sharpen::{
     SharpenOptions, SharpenStats, sharpen_delta, sharpen_with_delta, sharpen_with_mask,
 };
-use greycard_core::develop::warp::apply_post_ops;
+use greycard_core::develop::warp::apply_post_ops_lifted;
 use greycard_core::develop::xtrans::Passes;
 use greycard_core::develop::{
     self as core_develop, DemosaicMethod, DevelopSettings, Prepared, demosaic_prepared_until,
@@ -3307,13 +3307,14 @@ fn cpu_op(
         Stage::Warp(options) => match &mut st.buf {
             Buf::Camera { prepared, rgb } => {
                 let limit = prepared.warp_limit();
-                apply_post_ops(
+                apply_post_ops_lifted(
                     rgb,
                     prepared.width,
                     prepared.height,
                     options.area,
                     st.meta.bin,
                     limit,
+                    prepared.pedestal,
                     &options.ops,
                 );
             }
@@ -3323,22 +3324,24 @@ fn cpu_op(
                 plain,
             } => {
                 let limit = prepared.warp_limit();
-                apply_post_ops(
+                apply_post_ops_lifted(
                     network,
                     prepared.width,
                     prepared.height,
                     options.area,
                     st.meta.bin,
                     limit,
+                    prepared.pedestal,
                     &options.ops,
                 );
-                apply_post_ops(
+                apply_post_ops_lifted(
                     plain,
                     prepared.width,
                     prepared.height,
                     options.area,
                     st.meta.bin,
                     limit,
+                    prepared.pedestal,
                     &options.ops,
                 );
             }
@@ -7848,7 +7851,8 @@ mod tests {
                 "white balance",
                 "sharpen radius",
                 "clip map",
-                "highlights"
+                "highlights",
+                "pedestal"
             ]
         );
         assert!(prepare.steps.iter().map(|(_, s)| s).sum::<f64>() <= prepare.seconds);

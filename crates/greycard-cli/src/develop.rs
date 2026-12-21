@@ -697,14 +697,21 @@ fn develop_learned(
             return Ok(rgb);
         }
         let start = std::time::Instant::now();
-        let rgb = denoiser.run(
-            &prepared.samples,
+        // The network was taught on samples at their true level, cut at
+        // zero, against clean targets: given them with the pedestal off
+        // (a lifted black would read to its transform as less noise
+        // than it has), its answer takes it back.
+        let lowered = greycard_core::develop::lowered(prepared);
+        let mut rgb = denoiser.run(
+            &lowered,
             prepared.width,
             prepared.height,
             pattern,
             &noise,
             tiling,
         )?;
+        drop(lowered);
+        greycard_core::develop::lift(&mut rgb, prepared.pedestal);
         tracing::info!(
             "learned denoiser ran in {:.1} s",
             start.elapsed().as_secs_f32()
@@ -792,14 +799,8 @@ fn warp_answer(
     rgb: &mut Vec<f32>,
     shading: bool,
 ) {
-    apply_dng_warps(
-        frame,
-        rgb,
-        (prepared.width, prepared.height),
-        1,
-        prepared.warp_limit(),
-        shading,
-    );
+    let size = (prepared.width, prepared.height);
+    greycard_core::develop::apply_prepared_warps(frame, prepared, rgb, size, 1, shading);
 }
 
 /// Whether two prepares give the network the same input: the mosaic to
@@ -827,6 +828,7 @@ fn camera_image(
 ) -> Result<CameraImage> {
     let (w, h) = (prepared.width, prepared.height);
     let mut rgb = rgb.to_vec();
+    greycard_core::develop::drop_pedestal(&mut rgb, prepared.pedestal);
     apply_dng_warps(frame, &mut rgb, (w, h), 1, prepared.gains, shading);
     apply_gains_rgb(&mut rgb, prepared.gains.map(|g| 1.0 / g));
     for s in &mut rgb {
