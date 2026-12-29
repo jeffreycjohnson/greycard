@@ -2013,6 +2013,7 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "wgpu",
+ "windows",
  "windows-sys 0.59.0",
 ]
 
