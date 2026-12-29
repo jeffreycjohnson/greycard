@@ -556,9 +556,11 @@ greys take the tint's hue.
 
 ## Noise
 
-Raw only. The row along the top chooses the noise reduction: **Off**
-(the default), **Profiled**, or **Learned**. Below it are the chosen
-one's controls alone.
+The row along the top chooses the noise reduction: **Off** (the
+default), **Profiled**, or **Learned**. Below it are the chosen one's
+controls alone. On a JPEG, TIFF, PNG, or JPEG XL only **Profiled**
+runs: **Learned** needs a raw, and the section says "learned: raw
+only".
 
 On a Fujifilm X-Trans raw the tiers run networks made for that
 sensor, each a download of its own the first time.
@@ -618,6 +620,11 @@ no effect.
 **Profiled** shows **Strength** alone, from 0.1 to 3. A new edit starts
 at 1; one made before 0.15.0 keeps the Strength it had. It is quicker
 than the learned denoiser.
+
+On a raw the noise is measured on the sensor's data. A JPEG or a TIFF
+has already been through a camera's or an editor's own processing, so
+the noise is measured on the picture as it is. Fine texture all over
+the frame can read as noise there: lower **Strength** if it softens.
 
 ## Lens
 

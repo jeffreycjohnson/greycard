@@ -619,7 +619,8 @@ pub enum Stage {
     /// Mosaic to the network's camera RGB and the plain demosaic's
     /// beside it.
     Learned(&'static greycard_ai::Model),
-    /// The profiled denoise, on camera RGB.
+    /// The profiled denoise, on camera RGB; or first of all on a
+    /// picture input, by the noise measured on it.
     Denoise(DenoiseOptions),
     /// The learned highlight fill (notes §719 §1a), on camera RGB before
     /// the file's warp, by the name of the version this build has
@@ -1585,6 +1586,13 @@ pub fn stages(
             }
         }
         InputKind::Picture { white, .. } => {
+            // On the picture as it was decoded, before the turn, so a
+            // turn keeps it; and before the white balance, so the noise
+            // it measures is the file's own.
+            if reduced && settings.denoise.is_some() {
+                s.skip("the denoise", Skip::Reduced);
+            }
+            s.op_if(settings.denoise.filter(|_| !reduced).map(Stage::Denoise));
             s.op_if(quarters(facts.turn).map(Stage::Orient));
             s.op_if((bin > 1).then_some(Stage::Reduce(bin)));
             // As shot is the offset of zero, which is no stage; a kelvin
@@ -3899,16 +3907,24 @@ mod tests {
     fn a_picture_s_list_turns_and_reduces_it() {
         let edit = everything();
         let viewport = stages(&edit, &Purpose::Viewport, &picture(1), None);
-        assert_eq!(names(&viewport)[..3], ["orient", "defringe", "keep Base"]);
+        assert_eq!(
+            names(&viewport)[..4],
+            ["denoise", "orient", "defringe", "keep Base"]
+        );
         let unturned = stages(&edit, &Purpose::Viewport, &picture(0), None);
-        assert_eq!(names(&unturned)[..2], ["defringe", "keep Base"]);
+        assert_eq!(names(&unturned)[..3], ["denoise", "defringe", "keep Base"]);
         let reduced = stages(&edit, &Purpose::Reduced, &picture(1), None);
         assert_eq!(
             names(&reduced)[..4],
             ["orient", "reduce 2", "defringe", "keep Base"]
         );
-        // A picture is not denoised, so nothing of that is skipped.
-        assert_eq!(reduced.skipped, [("the capture sharpen", Skip::Reduced)]);
+        assert_eq!(
+            reduced.skipped,
+            [
+                ("the denoise", Skip::Reduced),
+                ("the capture sharpen", Skip::Reduced)
+            ]
+        );
     }
 
     /// A picture's white balance is its first step after the turn and
@@ -4753,6 +4769,28 @@ mod tests {
         };
         assert!(denoises(&linear(false)));
         assert!(!denoises(&linear(true)));
+    }
+
+    /// A picture takes the profiled denoise before its turn and its
+    /// white balance, never in a reduced develop, and never the learned
+    /// denoiser.
+    #[test]
+    fn a_picture_is_denoised_first() {
+        let mut edit = everything();
+        edit.noise.enabled = true;
+        for turn in 0..4 {
+            let s = stages(&edit, &Purpose::Viewport, &picture(turn), None);
+            assert!(matches!(s.steps[0], Step::Op(Stage::Denoise(_))), "{turn}");
+        }
+        let s = stages(&edit, &Purpose::Reduced, &picture(1), None);
+        assert!(!s.ops().any(|o| matches!(o, Stage::Denoise(_))));
+        assert!(s.skipped.contains(&("the denoise", Skip::Reduced)));
+        edit.noise.learned = greycard_edit::Learned::Best;
+        let s = stages(&edit, &Purpose::Viewport, &picture(0), None);
+        assert!(
+            !s.ops()
+                .any(|o| matches!(o, Stage::Denoise(_) | Stage::Learned(_)))
+        );
     }
 
     /// Another RGB mosaic, the 4x2 RGBGBGRG of a converted Super CCD

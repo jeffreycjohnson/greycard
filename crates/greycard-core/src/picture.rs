@@ -161,12 +161,15 @@ pub fn heif_readable() -> bool {
 /// they were, as with [`crate::decode::DNG_DECODE`]. Every picture file,
 /// though only one with a grey profile reads otherwise: the profile is
 /// in the file, not its name.
-/// 1: a grey profile's curve read, 2026-12-28.
-pub const PICTURE_DECODE: &str = "picture-decode-1";
+/// Raised too when a stage that ran on raws alone comes to run on
+/// these, which moves the same files.
+/// 1: a grey profile's curve read, 2026-12-28. 2: the profiled denoise
+/// runs on a picture file, 2026-12-29.
+pub const PICTURE_DECODE: &str = "picture-decode-2";
 
 /// What [`PICTURE_DECODE`] was called at each earlier version, 1 first:
 /// the names of the fills kept under them, for their removal.
-pub const EARLIER_PICTURE_DECODES: &[&str] = &[];
+pub const EARLIER_PICTURE_DECODES: &[&str] = &["picture-decode-1"];
 
 /// Whether a path's extension is one of a picture's, a HEIF's only
 /// where one is read ([`heif_readable`]).

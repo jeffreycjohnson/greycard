@@ -800,6 +800,10 @@ fn a_later_list_of_lens_profiles_is_shown_for_the_frame_open() {
             .map(|s| s.to_string())
             .collect()
     };
+    // NOISE works on a picture but for its learned tiers.
+    assert_eq!(app.get_learned_unavailable(), "learned: raw only");
+    crate::panel::deliver::show_learned_unavailable(&app);
+    assert_eq!(app.get_learned_unavailable(), "learned: raw only");
     assert_eq!(labels(&app), [FROM_THE_FILE]);
     let row = |label: &str| {
         LensOption::new(

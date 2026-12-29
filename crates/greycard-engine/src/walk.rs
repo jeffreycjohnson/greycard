@@ -16,7 +16,6 @@ use std::time::Instant;
 
 use greycard_core::develop::ca::{self, CaFit, CaStats};
 use greycard_core::develop::dehaze::{self, DehazeStats};
-use greycard_core::develop::denoise;
 use greycard_core::develop::local_contrast::{LocalContrastStats, local_contrast};
 use greycard_core::develop::negative::{self, NegativeStats};
 use greycard_core::develop::retouch::Region;
@@ -29,6 +28,7 @@ use greycard_core::develop::{
     self as core_develop, DemosaicMethod, DevelopSettings, Prepared, demosaic_prepared_until,
     prepare_with,
 };
+use greycard_core::develop::{denoise, noise};
 use greycard_core::image::WorkingImage;
 use greycard_core::picture::Picture;
 use greycard_core::raw::{Orientation, RawFrame, SensorLayout};
@@ -3569,9 +3569,15 @@ fn cpu_op(
                 plain,
             };
         }
+        Stage::Denoise(options) if matches!(st.buf, Buf::Working(_)) => {
+            let mut image = owned(working(&mut st.buf));
+            let (w, h) = (image.width, image.height);
+            denoise::denoise_rendered(&mut image.data, w, h, options).map_err(failed)?;
+            st.buf = Buf::Working(Arc::new(image));
+        }
         Stage::Denoise(options) => {
             let Buf::Camera { prepared, rgb } = &mut st.buf else {
-                unreachable!("the denoise is camera RGB's")
+                unreachable!("the denoise is camera RGB's or a picture's")
             };
             if let Some(model) = prepared.noise_model() {
                 denoise::denoise_picture(
@@ -4087,8 +4093,40 @@ fn device_run(
         }
         Step::Op(stage @ Stage::Denoise(options)) => {
             let started = Instant::now();
+            // Its working set asked of the card first, as a model's
+            // run is: short, the CPU's for the frame.
+            let models = std::cell::RefCell::new(models);
+            let room = |need| {
+                crate::ai::op_room(
+                    need,
+                    "the denoise",
+                    || ctx.release(),
+                    |need, free| models.borrow_mut().let_go_for_op(need, free),
+                )
+            };
+            let terms = greycard_gpu::DenoiseTerms {
+                room: &room,
+                budget: hold.budget().piece,
+                give_way: &|| hold.give_way_inside(stage),
+            };
+            if let Buf::Working(_) = &st.buf {
+                // As `denoise::denoise_rendered` does it, the picture
+                // put back as it was where the card declines.
+                let mut image = owned(working(&mut st.buf));
+                let (w, h) = (image.width, image.height);
+                let (model, kept) = noise::rendered_noise(&image.data, w, h);
+                let options = options.with_kept([kept; 3]);
+                let below = denoise::take_below_zero(&mut image.data);
+                let ran = ctx.denoise_profiled(&mut image.data, w, h, &model, &options, &terms);
+                denoise::put_below_zero(&mut image.data, &below);
+                st.buf = Buf::Working(Arc::new(image));
+                ran?;
+                seconds.push(StageTime::since("denoise", On::Gpu, started));
+                places.push(Place::Gpu);
+                return Ok(());
+            }
             let Buf::Camera { prepared, rgb } = &mut st.buf else {
-                unreachable!("the denoise is camera RGB's")
+                unreachable!("the denoise is camera RGB's or a picture's")
             };
             // A monochrome frame's one plane is the CPU's; a frame with
             // no noise model is left as the CPU leaves it.
@@ -4098,22 +4136,6 @@ fn device_run(
                 ));
             }
             if let Some(model) = prepared.noise_model() {
-                // Its working set asked of the card first, as a model's
-                // run is: short, the CPU's for the frame.
-                let models = std::cell::RefCell::new(models);
-                let room = |need| {
-                    crate::ai::op_room(
-                        need,
-                        "the denoise",
-                        || ctx.release(),
-                        |need, free| models.borrow_mut().let_go_for_op(need, free),
-                    )
-                };
-                let terms = greycard_gpu::DenoiseTerms {
-                    room: &room,
-                    budget: hold.budget().piece,
-                    give_way: &|| hold.give_way_inside(stage),
-                };
                 ctx.denoise_profiled(
                     rgb,
                     prepared.width,
@@ -5764,6 +5786,70 @@ pub(crate) mod tests {
             .fold(0f32, f32::max);
         println!("the walk's denoise on the device against the CPU: {worst:.3e} relative at worst");
         assert!(worst <= 1e-4, "{worst:.3e}");
+    }
+
+    /// A picture's denoise is the reference's on the decoded picture; on
+    /// a device it is that within the denoise's rounding; and where the
+    /// card fails, the CPU's to the bit, the picture not lost.
+    #[test]
+    fn a_pictures_denoise_is_the_references() {
+        let (w, h) = (320, 240);
+        let mut image = WorkingImage::new(w, h);
+        let mut seed = 1u32;
+        for (i, px) in image.data.chunks_mut(3).enumerate() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (seed >> 16) as f32 / 65536.0 - 0.5;
+            px.fill(0.1 + 0.4 * (i % w) as f32 / w as f32 + 0.04 * noise);
+        }
+        // A color outside the working space.
+        image.data[(100 * w + 100) * 3] = -0.05;
+        let Input::Picture { meta, .. } = grey_picture(greycard_core::illuminant::D65) else {
+            unreachable!()
+        };
+        let input = Input::Picture {
+            image: Arc::new(image.clone()),
+            meta,
+        };
+        let mut edit = Edit::for_picture();
+        edit.noise.profiled = true;
+        let steps = stages::stages(&edit, &Purpose::Prefetch, &input.facts(0), None);
+        let Step::Op(Stage::Denoise(options)) = &steps.steps[0] else {
+            panic!("the denoise is first: {steps:?}")
+        };
+        let mut want = image.data.clone();
+        denoise::denoise_rendered(&mut want, w, h, options).unwrap();
+        assert_ne!(want, image.data, "the denoise did something");
+        let go = |gpu: &mut Option<greycard_gpu::Context>| {
+            let plan = plan(&steps, &Purpose::Prefetch, gpu.is_some());
+            let mut kept = Kept::new();
+            walk(
+                &steps,
+                &plan,
+                &input,
+                &mut kept,
+                &mut NoModels,
+                gpu,
+                &NoHold,
+            )
+            .expect("walks")
+        };
+        assert!(picture(&go(&mut None)).data == want);
+
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let walked = go(&mut gpu);
+        assert_eq!(walked.places[0], Place::Gpu);
+        let worst = want
+            .iter()
+            .zip(&picture(&walked).data)
+            .map(|(a, b)| (a - b).abs() / a.abs().max(1e-2))
+            .fold(0f32, f32::max);
+        assert!(worst <= 1e-4, "{worst:.3e}");
+        gpu.as_ref().unwrap().fail_next_denoise();
+        let walked = go(&mut gpu);
+        assert_eq!(walked.places[0], Place::Cpu);
+        assert!(picture(&walked).data == want);
     }
 
     /// A denoise the card fails for its working set (out of memory,
