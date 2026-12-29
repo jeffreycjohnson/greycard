@@ -2146,7 +2146,7 @@ fn try_open(
     // The CPU takes its weights from ONNX Runtime's own maps of the
     // files, without a copy; handed over in memory they would be copied
     // onto the heap, 5.5 GB for the remove's UNet.
-    let weights = if provider == Provider::Cpu {
+    let mut weights = if provider == Provider::Cpu {
         ExternalWeights::default()
     } else {
         ExternalWeights::beside(path)
@@ -2155,24 +2155,58 @@ fn try_open(
     // Built and warmed in its turn on the device: a failure drops the
     // session in it too.
     let session = Gated::open(provider, || {
-        let build = || build_session(path, model, level, provider, fixed, &weights);
-        let mut session = if provider == Provider::WebGpu {
-            build_on_webgpu(path, build)?
-        } else {
-            build()?
-        };
-        drop(weights);
-        if !skip_warm {
-            warm(&mut session)?;
-            if timed {
-                let t = std::time::Instant::now();
-                warm(&mut session)?;
-                run = Some(t.elapsed().as_secs_f64());
+        // The denoisers, made over for this provider.
+        let made_over = (provider == Provider::WebGpu)
+            .then(|| crate::graph::for_webgpu(path))
+            .flatten();
+        made_over_or_file(path, made_over.as_deref(), |graph| {
+            let build = || build_session(path, model, level, provider, fixed, &weights, graph);
+            let mut session = if provider == Provider::WebGpu {
+                build_on_webgpu(path, build)?
+            } else {
+                build()?
+            };
+            // The file is the last thing opened, so its weights go
+            // before the warm-up. A graph made over may yet give way to
+            // the file, which would want them.
+            if graph.is_none() {
+                drop(std::mem::take(&mut weights));
             }
-        }
-        Ok::<_, ort::Error>(session)
+            if !skip_warm {
+                warm(&mut session)?;
+                if timed {
+                    let t = std::time::Instant::now();
+                    warm(&mut session)?;
+                    run = Some(t.elapsed().as_secs_f64());
+                }
+            }
+            Ok::<_, ort::Error>(session)
+        })
     })?;
     Ok((session, run))
+}
+
+/// What `open` makes of the graph `made_over` from the file at `path`,
+/// or, where there is none or `open` fails it, built or warmed, of the
+/// file as it is. So a card that will not run what was made over still
+/// runs the model. A device lost is not the graph's to answer for, and
+/// nothing more is opened on it.
+fn made_over_or_file<T, E: std::fmt::Display>(
+    path: &Path,
+    made_over: Option<&[u8]>,
+    mut open: impl FnMut(Option<&[u8]>) -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    if made_over.is_some() {
+        match open(made_over) {
+            Err(e) if !on_card::says_device_lost(&e.to_string()) => log::warn!(
+                "{}: the graph made over for WebGPU failed ({}); opened again from the file",
+                path.display(),
+                first_line(&e.to_string())
+            ),
+            done => return done,
+        }
+    }
+    open(None)
 }
 
 /// `build`'s session on WebGPU of the model at `path`, its weights put
@@ -2246,7 +2280,8 @@ thread_local! {
 /// failure setting the options or registering the provider is not
 /// retried, and a provider that registers but fails when the session
 /// is made (Core ML and CUDA make theirs then) or fails the graph
-/// itself fails both builds and is recorded as failing once.
+/// itself fails both builds and is recorded as failing once. `graph`,
+/// where there is one, is opened in the file's place, once.
 fn build_session(
     path: &Path,
     model: Option<&str>,
@@ -2254,6 +2289,7 @@ fn build_session(
     provider: Provider,
     fixed: &[(&str, i64)],
     weights: &ExternalWeights,
+    graph: Option<&[u8]>,
 ) -> ort::Result<Session> {
     // Intel's notes for its provider advise leaving the graph's
     // optimization to OpenVINO, ONNX Runtime's own past the basic ones
@@ -2308,6 +2344,9 @@ fn build_session(
             None => builder,
         })
     };
+    if let Some(graph) = graph {
+        return registered(options)?.commit_from_memory(graph);
+    }
     let table = weights.files();
     if !table.is_empty() {
         match with_table(registered(options.clone())?, &table, path) {
@@ -2416,6 +2455,28 @@ fn first_line(s: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A graph made over that fails is followed by the file, a device
+    /// lost by nothing, and a file nothing was made of is opened once.
+    #[test]
+    fn a_graph_made_over_that_fails_gives_way_to_the_file() {
+        let opened = |made_over: Option<&[u8]>, fails: Option<&str>| {
+            let mut tries = Vec::new();
+            let out = made_over_or_file(Path::new("a.onnx"), made_over, |graph| {
+                tries.push(graph.is_some());
+                match fails.filter(|_| graph.is_some()) {
+                    Some(why) => Err(why),
+                    None => Ok(()),
+                }
+            });
+            (tries, out.is_ok())
+        };
+        let graph = Some(&[1u8][..]);
+        assert_eq!(opened(graph, None), (vec![true], true));
+        assert_eq!(opened(graph, Some("a shader")), (vec![true, false], true));
+        assert_eq!(opened(graph, Some("device lost")), (vec![true], false));
+        assert_eq!(opened(None, None), (vec![false], true));
+    }
 
     /// Where ONNX Runtime comes from is decided again for a folder
     /// chosen for the models after the first decision, so a CPU-only
@@ -2824,6 +2885,7 @@ mod tests {
             Provider::Cpu,
             &[],
             &ExternalWeights::default(),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut session), [11.0, 22.0, 33.0, 44.0]);
@@ -2985,6 +3047,7 @@ mod tests {
             Provider::WebGpu,
             &[],
             &none,
+            None,
         ) else {
             eprintln!("skipped: WebGPU does not open the fixture here");
             return;
@@ -2999,6 +3062,7 @@ mod tests {
             Provider::WebGpu,
             &[],
             &table_of("other.onnx_data", &[0.0; 4]),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut fallback), [11.0, 22.0, 33.0, 44.0]);
@@ -3011,6 +3075,7 @@ mod tests {
             Provider::WebGpu,
             &[],
             &none,
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut later), [11.0, 22.0, 33.0, 44.0]);
@@ -3046,6 +3111,7 @@ mod tests {
                 Provider::Cpu,
                 &[],
                 &weights,
+                None,
             )
             .unwrap_or_else(|e| panic!("{case}: {e}"));
             drop(weights);
@@ -3065,6 +3131,7 @@ mod tests {
             Provider::Cpu,
             &[],
             &table_of("add.onnx_data", &[100.0, 200.0, 300.0, 400.0]),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut session), [101.0, 202.0, 303.0, 404.0]);
