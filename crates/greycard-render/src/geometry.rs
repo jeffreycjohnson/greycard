@@ -56,27 +56,37 @@ fn held<const N: usize>(
     }
 }
 
+/// Four taps by their weights, a channel at a time, each held to the
+/// range of the middle two, which the position is between.
+#[inline]
+fn held_sum<const N: usize>(w: [f32; 4], v: [[f32; N]; 4]) -> [f32; N] {
+    std::array::from_fn(|c| {
+        let [a, b, d, e] = v.map(|px| px[c]);
+        let sum = w[0] * a + w[1] * b + w[2] * d + w[3] * e;
+        sum.max(b.min(d)).min(b.max(d))
+    })
+}
+
 /// The pixels `load` gives at a position, pixel centers at halves,
-/// Catmull-Rom.
+/// Catmull-Rom along the rows and then between them, each sum held to
+/// the two samples the position is between, as the lens correction's is
+/// (`greycard_core::develop::lens::sample_cubic`): the kernel's outer
+/// taps weigh under zero, and beside a star they would leave a channel
+/// at nothing, a black or a colored dot.
 #[inline]
 fn cubic_by<const N: usize>(load: impl Fn(i64, i64) -> [f32; N], x: f32, y: f32) -> [f32; N] {
     let fx = (x - 0.5).floor();
     let fy = (y - 0.5).floor();
     let wx = weights(x - 0.5 - fx);
     let wy = weights(y - 0.5 - fy);
-    let mut out = [0f32; N];
-    for (j, wyj) in wy.iter().enumerate() {
+    let rows = std::array::from_fn(|j| {
         let sy = fy as i64 + j as i64 - 1;
-        for (i, wxi) in wx.iter().enumerate() {
-            let sx = fx as i64 + i as i64 - 1;
-            let px = load(sx, sy);
-            let wgt = wxi * wyj;
-            for (o, v) in out.iter_mut().zip(px) {
-                *o += wgt * v;
-            }
-        }
-    }
-    out
+        held_sum(
+            wx,
+            std::array::from_fn(|i| load(fx as i64 + i as i64 - 1, sy)),
+        )
+    });
+    held_sum(wy, rows)
 }
 
 /// The most pixels a frame may have past its source's own: 200 MP,
@@ -535,6 +545,35 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Stars on a night sky, turned: no pixel of the frame darker than
+    /// the sky or brighter than the stars, in the picture and in a
+    /// plane, where the bare kernel goes far under both.
+    #[test]
+    fn a_turned_star_leaves_no_dark_ring_round_it() {
+        let (w, h) = (96, 64);
+        let (sky, star) = (0.002f32, 1.0f32);
+        let mut image = WorkingImage::new(w, h);
+        image.data.fill(sky);
+        for y in (5..h - 5).step_by(9) {
+            for x in (5..w - 5).step_by(11) {
+                for (dy, dx) in [(0, 0), (0, 1), (1, 0)] {
+                    image.data[((y + dy) * w + x + dx) * 3..][..3].fill(star);
+                }
+            }
+        }
+        let turned = Geometry {
+            angle: 7.0,
+            aspect: Aspect::Original,
+            ..Default::default()
+        };
+        let out = apply(&image, &turned).unwrap();
+        let plane: Vec<f32> = image.data.iter().step_by(3).copied().collect();
+        let (plane, ..) = apply_plane(&plane, w, h, &turned).unwrap();
+        for v in out.data.iter().chain(&plane) {
+            assert!((sky..=star).contains(v), "{v}");
         }
     }
 

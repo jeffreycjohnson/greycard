@@ -2588,6 +2588,13 @@ fn cubic_weights(t: f32) -> vec4<f32> {
     return 0.5 * vec4<f32>(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2);
 }
 
+// Four taps by their weights, held to the range of the middle two,
+// which the position is between, as `held_sum` in `geometry.rs`.
+fn held_sum(w: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>) -> vec4<f32> {
+    let sum = w.x * a + w.y * b + w.z * c + w.w * d;
+    return min(max(sum, min(b, c)), max(b, c));
+}
+
 // The fade toward the clip the masks' Texture and Clarity gains are
 // put on under, from the pixel's brightest channel, as `clip_fade` in
 // the engine's local contrast.
@@ -2641,15 +2648,19 @@ fn sample_cubic(tex: texture_2d<f32>, s: vec2<f32>) -> vec4<f32> {
     let wx = cubic_weights(s.x - 0.5 - f.x);
     let wy = cubic_weights(s.y - 0.5 - f.y);
     let limit = vec2<i32>(textureDimensions(tex)) - vec2<i32>(1, 1);
-    var out = vec4<f32>(0.0);
+    var rows: array<vec4<f32>, 4>;
     for (var j = 0; j < 4; j = j + 1) {
         let sy = clamp(i32(f.y) + j - 1, 0, limit.y);
-        for (var i = 0; i < 4; i = i + 1) {
-            let sx = clamp(i32(f.x) + i - 1, 0, limit.x);
-            out = out + wx[i] * wy[j] * textureLoad(tex, vec2<i32>(sx, sy), 0);
-        }
+        let sx = clamp(vec4<i32>(i32(f.x)) + vec4<i32>(-1, 0, 1, 2), vec4<i32>(0), vec4<i32>(limit.x));
+        rows[j] = held_sum(
+            wx,
+            textureLoad(tex, vec2<i32>(sx.x, sy), 0),
+            textureLoad(tex, vec2<i32>(sx.y, sy), 0),
+            textureLoad(tex, vec2<i32>(sx.z, sy), 0),
+            textureLoad(tex, vec2<i32>(sx.w, sy), 0),
+        );
     }
-    return out;
+    return held_sum(wy, rows[0], rows[1], rows[2], rows[3]);
 }
 
 // #if EDGE
@@ -2704,13 +2715,18 @@ fn edge_cubic(s: vec2<f32>) -> vec4<f32> {
     let f = floor(s - 0.5);
     let wx = cubic_weights(s.x - 0.5 - f.x);
     let wy = cubic_weights(s.y - 0.5 - f.y);
-    var out = vec4<f32>(0.0);
+    let at = vec2<i32>(f);
+    var rows: array<vec4<f32>, 4>;
     for (var j = 0; j < 4; j = j + 1) {
-        for (var i = 0; i < 4; i = i + 1) {
-            out = out + wx[i] * wy[j] * edge_load(vec2<i32>(f) + vec2<i32>(i - 1, j - 1));
-        }
+        rows[j] = held_sum(
+            wx,
+            edge_load(at + vec2<i32>(-1, j - 1)),
+            edge_load(at + vec2<i32>(0, j - 1)),
+            edge_load(at + vec2<i32>(1, j - 1)),
+            edge_load(at + vec2<i32>(2, j - 1)),
+        );
     }
-    return out;
+    return held_sum(wy, rows[0], rows[1], rows[2], rows[3]);
 }
 
 // `footprint_mean` of the source and what is past its edge: a tap that
