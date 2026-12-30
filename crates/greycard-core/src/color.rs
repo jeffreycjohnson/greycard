@@ -382,6 +382,41 @@ pub fn temp_tint_of_gains(profile: &CameraProfile, gains: [f64; 3]) -> Result<Te
     .temp_tint)
 }
 
+/// The temperatures [`gains_of_red`] looks between: a light a camera
+/// writes a white for.
+const RED_ALONE_KELVIN: (f64, f64) = (2500.0, 10_000.0);
+
+/// The gains of the white on the Planckian locus (no tint) whose red
+/// gain through `profile` is `red`: what a camera's white is when only
+/// its red can be believed. `None` when `red` is not between the gains
+/// of [`RED_ALONE_KELVIN`]'s two ends, or the profile makes no white.
+pub(crate) fn gains_of_red(profile: &CameraProfile, red: f64) -> Option<[f64; 3]> {
+    let at = |mired: f64| {
+        let light = TempTint {
+            cct: 1e6 / mired,
+            duv: 0.0,
+        };
+        let gains = white_balance_at(profile, light).ok()?.coefficients.0;
+        let usable = gains.iter().all(|g| g.is_finite() && *g > 0.0);
+        usable.then_some(gains)
+    };
+    // Red's gain rises as the light cools. Halved in mired, where the
+    // matrices are mixed, well past what a gain's own rounding tells.
+    let (mut cool, mut warm) = (1e6 / RED_ALONE_KELVIN.1, 1e6 / RED_ALONE_KELVIN.0);
+    if !(at(warm)?[0]..=at(cool)?[0]).contains(&red) {
+        return None;
+    }
+    for _ in 0..40 {
+        let mid = 0.5 * (cool + warm);
+        if at(mid)?[0] > red {
+            cool = mid;
+        } else {
+            warm = mid;
+        }
+    }
+    at(0.5 * (cool + warm)).map(|[_, green, blue]| [red, green, blue])
+}
+
 /// Reshape a flat row-major matrix into an invertible 3x3.
 ///
 /// Four-color sensors carry 4x3 matrices; those need a transform rawcolor

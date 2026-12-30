@@ -167,7 +167,7 @@ fn the_exif_says_what_the_files_do_and_mixed_where_they_differ() {
         exif(&app),
         [
             row("Camera", "Canon EOS R5"),
-            row("Lens", "RF35mm F1.4 L VCM"),
+            row("Lens", "RF 35mm F1.4L VCM"),
             row("Focal length", "35 mm"),
             row("Aperture", "f/2"),
             row("Shutter speed", "1/2500 s"),

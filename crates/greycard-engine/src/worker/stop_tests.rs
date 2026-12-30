@@ -530,6 +530,134 @@ fn export_set(
     said
 }
 
+/// The editor stopping ends a walk nobody is left to look at, at its
+/// first ask: the open's, a develop's, the Original's aside, and a fill
+/// round's that makes its base again. With the editor not stopping, the
+/// aside and the fill round go through.
+#[test]
+fn a_walk_gives_way_to_the_editor_stopping() {
+    let input = Input::Raw(Arc::new(aberrated_frame(96, 80)));
+    let queue = Mutex::new(Queue::default());
+    let deliver: Deliver = Arc::new(|_| {});
+    let edit = Edit::default();
+    let aside = || {
+        develop_aside(
+            &input,
+            &edit,
+            0,
+            2,
+            None,
+            &mut Ai::new(),
+            (None, None),
+            &mut None,
+            &deliver,
+            &super::engine::Newer(&queue),
+        )
+    };
+    let fill_round = || {
+        let mut round = Round::next((0, 0));
+        let (outcome, _) = develop_round(
+            &input,
+            &edit,
+            0,
+            2,
+            &mut None,
+            &mut Ai::new(),
+            (None, None),
+            &mut None,
+            &deliver,
+            &mut round,
+            &super::engine::Newer(&queue),
+        );
+        (outcome, round.gave_way)
+    };
+    // A newer develop alone stops neither.
+    queue.lock().unwrap().develop = Some(develop(&white(4000.0), 3));
+    assert!(matches!(aside(), Some(Outcome::Developed { .. })));
+    assert!(matches!(fill_round(), (Outcome::Developed { .. }, false)));
+    {
+        let mut q = queue.lock().unwrap();
+        q.develop = None;
+        q.stopping = true;
+    }
+    assert!(aside().is_none());
+    assert!(fill_round().1);
+    for open in [false, true] {
+        let mut held = None;
+        let (outcome, round) = first_round(&input, &edit, 2, &mut held, &queue, (None, open));
+        assert!(matches!(outcome, Outcome::Failed { .. }) && round.gave_way);
+        assert!(held.unwrap().kept.is_empty(), "nothing made");
+    }
+}
+
+/// An export's frame in hand goes on through the editor stopping: its
+/// picture is one never stopped's to the bit, and nothing else is left
+/// beside it.
+#[test]
+fn a_stop_lets_the_export_in_hand_finish() {
+    let dir = crate::testing::scratch_dir("stop-export");
+    let source = dir.join("a.dng");
+    crate::testing::linear_dng(&source, 96, 64, "Test", "Cam");
+    let write = |stops: bool| {
+        let folder = dir.join(if stops { "stopped" } else { "through" });
+        std::fs::create_dir_all(&folder).unwrap();
+        let (tx, said) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (tx, wait) = (Mutex::new(tx), Mutex::new(wait));
+        let worker = Worker::new(move |o| {
+            let line = match o {
+                // Held on the worker's thread, before the frame's walk.
+                Outcome::SetFrameStarted { .. } => "started",
+                Outcome::SetFrameDone {
+                    done: crate::queue::Done::Exported { .. },
+                    ..
+                } => "exported",
+                Outcome::SetFrameDone { .. } => "not exported",
+                _ => return,
+            };
+            let _ = tx.lock().unwrap().send(line);
+            if line == "started" {
+                let _ = wait.lock().unwrap().recv();
+            }
+        });
+        worker.send(Job::ExportSet {
+            set: Arc::new(crate::queue::Set::new(
+                1,
+                None,
+                greycard_render::export::Settings::default(),
+                greycard_render::export::OnExists::Overwrite,
+            )),
+            frames: vec![crate::queue::Frame {
+                source: source.clone(),
+                edit: Edit::default(),
+                version: None,
+                turn: 0,
+                time_shift: 0,
+                said: Default::default(),
+                read_position: false,
+                seed_blend: false,
+                ours: None,
+                ours_beside: Vec::new(),
+                moved_from: None,
+                out: folder.join("a.jpg"),
+            }],
+        });
+        let next = || said.recv_timeout(std::time::Duration::from_secs(60));
+        assert_eq!(next(), Ok("started"));
+        if stops {
+            worker.queue.0.lock().unwrap().stopping = true;
+        }
+        go.send(()).unwrap();
+        assert_eq!(next(), Ok("exported"), "stops {stops}");
+        assert!(worker.stop_within(std::time::Duration::from_secs(60)));
+        assert_eq!(files_in(&folder), ["a.jpg"]);
+        // The pixels, not the bytes: the file has the second it was made.
+        image::open(folder.join("a.jpg")).unwrap().to_rgb8()
+    };
+    assert!(write(false) == write(true));
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// The files in `dir`, by name.
 fn files_in(dir: &std::path::Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)

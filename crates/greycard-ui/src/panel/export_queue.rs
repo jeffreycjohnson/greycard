@@ -410,6 +410,7 @@ pub(crate) fn run(st: &mut State, app: &App) {
     app.set_export_line(tr!("looking for the queued files...").into());
     app.set_export_fraction(0.0);
     app.set_export_ended(false);
+    crate::panel::export_reveal::begun(st, app);
     begin_at(st, app, 0, 0, Whole::new());
 }
 
@@ -456,7 +457,7 @@ fn begin_at(st: &mut State, app: &App, index: usize, left_behind: usize, whole: 
             };
             // Nothing sent is no plain success: its tally exported none.
             let held = !crate::panel::deliver::plain(&run.whole.tally) || left_behind > 0;
-            crate::panel::deliver::ended(st, app, &said, held);
+            crate::panel::deliver::ended(st, app, &said, held, false);
         }
         show_queue(st, app);
         return;
@@ -545,7 +546,7 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
             why = why,
             left = export_queue::count_line(&st.work.export_queue)
         );
-        crate::panel::deliver::ended(st, app, &line, true);
+        crate::panel::deliver::ended(st, app, &line, true, true);
     };
     // An export begun while the files were looked for has the worker.
     if st.work.exporting.is_some() {
@@ -827,7 +828,7 @@ pub(crate) fn set_done(
             behind = behind,
             left = left
         );
-        crate::panel::deliver::ended(st, app, &said, held);
+        crate::panel::deliver::ended(st, app, &said, held, true);
         return;
     }
     if next >= st.work.export_queue.len() {
@@ -845,7 +846,7 @@ pub(crate) fn set_done(
             behind = behind,
             left = end
         );
-        crate::panel::deliver::ended(st, app, &said, held);
+        crate::panel::deliver::ended(st, app, &said, held, false);
         return;
     }
     begin_at(st, app, next, run.left_behind, run.whole);
@@ -891,7 +892,7 @@ pub(crate) fn stop_look(st: &mut State, app: &App) {
             left = export_queue::count_line(&st.work.export_queue)
         )
     );
-    crate::panel::deliver::ended(st, app, &said, true);
+    crate::panel::deliver::ended(st, app, &said, true, true);
 }
 
 /// Clear: every entry and the file. Not while an entry is being

@@ -27,6 +27,7 @@ pub mod mounts;
 pub mod move_frames;
 pub mod outline;
 pub mod placeholder;
+pub mod regroup;
 pub mod rejects;
 pub mod scrolling;
 pub mod selection;

@@ -173,3 +173,24 @@ textures is developed on the CPU and drawn reduced (§683).
   written as they come (the writer takes a whole image now), and the
   headroom, which scales every sample, found in a pass of its own
   first. Past 500 MP it also wants a BigTIFF and a reader for it.
+
+## On a Mac (2026-12-29)
+
+Three 102 MP frames merged to 223 MP on a Mac of 24 GB peaked at
+17.1 GB, where the check had asked for about 9.3 GiB over what was
+held. The check's own sums top out near 11 GB for that merge and
+Linux peaks at 6.3 to 7.7, so the rest is something only a Mac does.
+The likely cause, modeled and not measured: the Mac's allocator keeps
+large blocks after they are freed, and its footprint counts them. The
+model peaks at 8.3, 15.6, or 18.2 GB by how many freed blocks it
+keeps.
+
+So the merge now gives freed memory back to the system between its
+steps, on a Mac as it did on Linux, and tries once whether a freed
+block really leaves the footprint. If it does not, the merge asks for
+the write on top of the blend: 16.6 GB free for that merge, where
+10.8 is asked when memory comes back. A reading that fails asks for
+the most. The log says what is held and which way the try went.
+
+None of it has run on a Mac; the two system calls there are checked
+for type only.

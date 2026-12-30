@@ -1599,6 +1599,44 @@ fn two_keys_during_one_read_both_apply_in_order() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A rating key that clears is settled when it lands, not at the press:
+/// against the stars in the sidecar read, not the index row's, and
+/// after the keys queued before it.
+#[test]
+fn a_rating_key_that_clears_is_settled_as_it_lands() {
+    let (dir, files, writer, app, state, worker) = rated_under_a_root("rows-rating-toggle");
+    // Rated elsewhere since the index was made, whose row says 3.
+    let mut s = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+    s.meta.rating = 5;
+    s.save(&files[0]).unwrap();
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    app.set_rating_key_clears(true);
+    app.invoke_rating_key_clears_changed();
+    let press = |row: i32, keys: &[&str]| {
+        crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, row, false);
+        for &key in keys {
+            assert!(app.invoke_meta_key(key.into()));
+        }
+        assert!(!state.borrow().views.loads.queue.is_empty(), "queued");
+        crate::rows::land_pending(&state, &app, &worker);
+    };
+    let rating = |i: usize| {
+        let on_disk = Sidecar::load_as_file(&files[i]).unwrap().unwrap();
+        assert_eq!(state.borrow().sidecars[i].meta.rating, on_disk.meta.rating);
+        on_disk.meta.rating
+    };
+    assert_eq!(state.borrow().sidecars[0].meta.rating, 3, "the row's");
+    press(0, &["3"]);
+    assert_eq!(rating(0), 3, "set over the file's 5, not cleared");
+    press(1, &["4", "4"]);
+    assert_eq!(rating(1), 0, "the second press sees the first's");
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A click on a frame whose sidecar is to be read, then on a loaded
 /// one before it lands: the loaded one opens and stays open; the
 /// first's sidecar comes in silently, and nothing jumps back.

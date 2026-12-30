@@ -695,14 +695,31 @@ fn budget_read(budget: u64) {
 /// The heap the allocator keeps after the models' sessions are dropped
 /// given back to the system: on Linux with glibc, `malloc_trim(0)`,
 /// which took a process from 3.65 GiB resident to 0.18 after a removal
-/// (glibc keeps what ONNX Runtime freed on the host). Elsewhere it does
-/// nothing.
+/// (glibc keeps what ONNX Runtime freed on the host). On the Mac,
+/// `malloc_zone_pressure_relief` of every zone, for the large blocks
+/// that allocator keeps once they are freed; how much it gives back was
+/// not measured. Elsewhere it does nothing.
 pub fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: `malloc_trim` only returns free memory at the heap's top
     // and in its free lists to the system; it touches nothing in use.
     unsafe {
         libc::malloc_trim(0);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Not in the libc crate; in libSystem since macOS 10.7.
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(
+                zone: *mut libc::malloc_zone_t,
+                goal: libc::size_t,
+            ) -> libc::size_t;
+        }
+        // SAFETY: no zone means every zone, and a goal of zero as much
+        // as can be given; only free memory goes, nothing in use.
+        unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
     }
 }
 

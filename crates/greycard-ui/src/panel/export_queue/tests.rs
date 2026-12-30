@@ -542,7 +542,18 @@ fn a_failed_frame_does_not_stop_the_queue() {
         },
     );
     frame(&app, &state, 1, exported("/nowhere/out/IMG_0001.jpg"));
-    finish(&app, &state);
+    // The tally said here, not the set's own, which the state's worker
+    // counts its own tries in.
+    let set = state.borrow().work.queue_run.as_ref().unwrap().set.clone();
+    let tally = queue::Tally {
+        exported: 1,
+        failed: vec![("IMG_0000.CR3".into(), "not a raw".into())],
+        ..queue::Tally::default()
+    };
+    let set = set.unwrap();
+    crate::panel::deliver::deliver(&app, Outcome::SetDone { set, tally });
+    let row = app.get_jobs().row_data(0).unwrap();
+    assert_eq!(row.failures, "IMG_0000.CR3: not a raw", "read afterwards");
     let st = state.borrow();
     assert_eq!(
         st.work.export_queue.len(),
@@ -1446,6 +1457,7 @@ fn a_fresh_runs_card_says_it_is_looking_from_nothing() {
         &app,
         "exported 9 frames in 3.0 s",
         true,
+        false,
     );
     app.set_export_fraction(0.7);
     HOLD_LOOK.set(true);
@@ -1597,4 +1609,30 @@ fn a_runs_end_is_held_unless_the_whole_run_went_plainly() {
         assert_eq!(app.get_export_ended_held(), held, "{how}");
         crate::testing::remove_dir_retry(&dir);
     }
+}
+
+/// A queue's run shows what it wrote once, at its own end: the first
+/// batch's folder, not one a batch.
+#[test]
+fn a_queues_run_reveals_its_first_batchs_folder_once() {
+    use crate::panel::export_reveal::{Target, tests as reveal};
+    let (dir, _files, app, state, _worker) = two_entries("reveal");
+    let asked = reveal::asked(&state);
+    app.set_export_reveal_done(true);
+    let name = |i: usize| dir.join(format!("IMG_{i:04}.jpg")).display().to_string();
+    app.invoke_export_queue_run();
+    frame(&app, &state, 0, exported(&name(0)));
+    frame(&app, &state, 1, exported(&name(1)));
+    finish(&app, &state);
+    assert!(!app.get_export_reveals(), "the run goes on");
+    frame(&app, &state, 0, exported("/nowhere/IMG_0002.jpg"));
+    finish(&app, &state);
+    assert!(app.get_export_reveals());
+    assert_eq!(reveal::next(&asked), Target::Folder(dir.clone()));
+    // Asked again by hand, the next word is that press's: the first
+    // batch's end asked for nothing.
+    app.invoke_export_reveal();
+    assert_eq!(reveal::next(&asked), Target::Folder(dir.clone()));
+    assert!(asked.try_recv().is_err());
+    crate::testing::remove_dir_retry(&dir);
 }

@@ -241,7 +241,8 @@ pub fn plan(
     // settings remember one in it, else its first; several named are
     // each a frame of the set.
     let last_file = (!remembered.last_file.is_empty())
-        .then(|| PathBuf::from(&remembered.last_file))
+        // Up to 0.15 the window wrote it with Windows' `\\?\` prefix.
+        .then(|| dunce::simplified(Path::new(&remembered.last_file)).to_path_buf())
         .filter(|p| p.is_file());
     let several = req.paths.len() > 1;
     let (files, first) = match req.paths.as_slice() {

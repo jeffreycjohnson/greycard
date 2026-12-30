@@ -84,7 +84,7 @@ pollster = { workspace = true, optional = true }
 ash = { version = "0.38", default-features = false, features = ["std"], optional = true }
 
 # `runtime::end`'s `_exit`, `ram`'s `sysconf`, and `runtime::trim_heap`'s
-# `malloc_trim`. Already in the tree.
+# `malloc_trim` and the Mac's `malloc_zone_t`. Already in the tree.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

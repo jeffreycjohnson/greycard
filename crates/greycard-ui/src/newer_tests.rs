@@ -12,10 +12,10 @@ use greycard_edit::{Edit, Placement, Preset, Section, meta};
 use crate::testing::{remove_scratch, state_for, window};
 use crate::{App, Shared};
 
-/// A sidecar a build at schema 43 wrote: floors read 10, write 43, a
-/// state at 43 with a field this build does not know, a rating, the
+/// A sidecar a build at schema 48 wrote: floors read 10, write 48, a
+/// state at 48 with a field this build does not know, a rating, the
 /// reject flag, and a turn.
-const NEWER: &str = r#"{"floors": {"read": 10, "write": 43}, "current": {"version": 43, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#;
+const NEWER: &str = r#"{"floors": {"read": 10, "write": 48}, "current": {"version": 48, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#;
 
 const WORDS: &str = "Read-only: made with a newer greycard";
 
@@ -128,7 +128,7 @@ fn a_step_on_a_newer_build_s_frame_is_refused_and_said() {
 /// the status line says why.
 #[test]
 fn a_key_over_a_newer_build_s_frame_leaves_it_and_says_so() {
-    let (app, state, _worker, dir, files) = newer("keys", 2);
+    let (app, state, worker, dir, files) = newer("keys", 2);
     {
         let mut st = state.borrow_mut();
         crate::panel::browser::set_meta(&mut st, &app, &[0, 1], meta::Change::Rating(5));
@@ -143,7 +143,7 @@ fn a_key_over_a_newer_build_s_frame_leaves_it_and_says_so() {
         assert_eq!(st.sidecars[0].meta.flag, meta::Flag::Reject);
         // An undo of a key on a frame a newer build saved since: left.
         st.sidecars[1].newer = Some(12);
-        crate::panel::browser::step_tags(&mut st, &app, true);
+        crate::panel::browser::step_tags(&mut st, &app, &worker, true);
         assert_eq!(st.sidecars[1].meta.rating, 5);
         st.sidecars[1].newer = None;
     }

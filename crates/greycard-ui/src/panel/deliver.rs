@@ -787,6 +787,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     opened.remove(0);
                 }
                 opened.push((path, size));
+                crate::panel::film::panel_frame(&st, Some(c));
                 crate::panel::cull::size_opened(&mut st, app);
             }
             // A mosaic's aberration is measured on it, and the
@@ -834,8 +835,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 .unwrap_or_default();
             // The listing held, never a walk of the directory here.
             crate::panel::assets::profiles_opened(&mut st);
-            st.develop.profile_tone_for = None;
-            st.develop.looks = greycard_edit_io::looks::list();
+            crate::panel::by_name::frame_opened(&mut st);
+            crate::panel::assets::take_looks(&mut st);
             // Looked at on each open, so a look or a profile an edit
             // names, changed by hand since, is caught here too.
             crate::edited::looks_moved(&mut st);
@@ -847,6 +848,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // After the directory is read, not before: `show_edit`
             // ran earlier in this arm, when there was nothing to list.
             show_looks_again(&st, app);
+            crate::panel::assets::looks_wanted(&mut st, app);
             app.set_shot_camera(shot.camera.as_str().into());
             app.set_shot_exposure(shot.exposure.as_str().into());
             crate::panel::cull::show_style(&st, app);
@@ -2140,11 +2142,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 let edit = st.develop.edit.clone();
                 crate::panel::browser::walked_to(&mut st, i);
                 let job = crate::panel::browser::open_job(&mut st, app, i, edit);
-                WORKER.with(|w| {
-                    if let Some(w) = &*w.borrow() {
-                        w.send(job);
-                    }
-                });
+                if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
+                    worker.send(job);
+                    // The open says its frame, under the grid too.
+                    crate::edited::note_editing(&mut st, app, &worker);
+                }
             }
         }
         Outcome::LensesFetchFailed { message } => {
@@ -2232,7 +2234,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 .work
                 .export_held
                 .retain(|(of, i, _)| !(Arc::ptr_eq(of, &set) && *i == index));
-            crate::panel::edit_in::frame_done(&mut state.borrow_mut(), app, &set, &done);
+            {
+                // Before Edit in lets go of its set, which is not counted.
+                let mut st = state.borrow_mut();
+                if exporting(&st, &set) {
+                    crate::panel::export_reveal::frame_done(&mut st, &set, &done);
+                }
+                crate::panel::edit_in::frame_done(&mut st, app, &set, &done);
+            }
             match done {
                 queue::Done::Exported {
                     path,
@@ -2309,14 +2318,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 .filter(|(of, _, _)| Arc::ptr_eq(of, &set) && set.total == 1)
                 .map(|(_, line, held)| (line, held));
             let held = one.as_ref().is_some_and(|(_, held)| *held);
-            let line = one.map(|(line, _)| line).unwrap_or_else(|| {
-                queue::finished_line(
-                    &tally,
-                    set.total,
-                    &set.place(),
-                    set.started.elapsed().as_secs_f64(),
-                )
-            });
+            let seconds = set.started.elapsed().as_secs_f64();
+            let line = one
+                .map(|(line, _)| line)
+                .unwrap_or_else(|| queue::finished_line(&tally, set.total, &set.place(), seconds));
             // Said on the terminal without -v when not all went.
             if tally.failed.is_empty() && tally.canceled == 0 {
                 tracing::info!("export: {line}");
@@ -2336,11 +2341,25 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .as_ref()
                     .is_some_and(|r| r.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, &set)));
                 if !queued {
-                    ended(&mut st, app, &line, held || !plain(&tally));
+                    ended(
+                        &mut st,
+                        app,
+                        &line,
+                        held || !plain(&tally),
+                        set.is_canceled(),
+                    );
                 }
             }
             if let Some(id) = st.work.jobs.of_set(&set) {
-                st.work.jobs.finish(id, set.is_canceled(), line.clone());
+                // Its row lists the failures under its line, to be read
+                // after the card has gone or the next set has ended.
+                let said = if tally.failed.is_empty() {
+                    line.clone()
+                } else {
+                    queue::finished_counts(&tally, set.total, &set.place(), seconds)
+                };
+                st.work.jobs.keep_failures(id, &tally.failed);
+                st.work.jobs.finish(id, set.is_canceled(), said);
                 st.work.jobs.show(app);
             }
             // The queue's entry: what is left of it kept, and the next
@@ -2368,14 +2387,16 @@ pub(crate) fn plain(tally: &queue::Tally) -> bool {
 /// over the earlier file said in the line or not. The card is up
 /// in every view, so the end is said there alone: the status line's
 /// step on the way, and a status line that says the same (a queue's
-/// why, taken from it), are taken off.
-pub(crate) fn ended(st: &mut State, app: &App, line: &str, held: bool) {
+/// why, taken from it), are taken off. `stopped` when it did not run to
+/// its end: what it wrote is then shown only when asked for.
+pub(crate) fn ended(st: &mut State, app: &App, line: &str, held: bool, stopped: bool) {
     way_done(st, app);
     if app.get_status() == line {
         app.set_status("".into());
     }
     app.set_export_line(line.into());
     app.set_export_ended_held(held);
+    crate::panel::export_reveal::ended(st, app, stopped);
     app.set_export_ended(true);
 }
 
@@ -2994,6 +3015,10 @@ fn start_set_answered(
     // the way here ("exporting to FOLDER...") is done with.
     way_done(st, app);
     app.set_export_ended(false);
+    // A queue's batch: its run began the count (`export_queue::run`).
+    if st.work.queue_run.is_none() {
+        crate::panel::export_reveal::begun(st, app);
+    }
     app.set_export_line(
         tr!("exporting {n} frame..." | "exporting {n} frames..." % frames.len()).into(),
     );
@@ -3478,6 +3503,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 Some(crate::jobs::Kind::Import) => app.invoke_import_stop(),
                 Some(crate::jobs::Kind::Match) => app.invoke_match_cancel(),
                 Some(crate::jobs::Kind::Archive) => app.invoke_archive_cancel(),
+                Some(crate::jobs::Kind::Merge) => {
+                    crate::panel::merge::stop(&mut state.borrow_mut(), &app, id);
+                }
                 Some(crate::jobs::Kind::Film) => {
                     crate::panel::film_data::stop(&mut state.borrow_mut(), &app);
                 }

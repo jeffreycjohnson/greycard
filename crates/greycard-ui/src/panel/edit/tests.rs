@@ -3629,7 +3629,7 @@ fn what_a_film_prints_by_is_developed_reduced() {
         assert_ne!(was, st.develop.edit, "moved");
         held_by(&mut st, &was)
     };
-    let print: [fn(&mut Edit); 5] = [
+    let print: [fn(&mut Edit); 6] = [
         |e| e.light.exposure += 0.2,
         |e| {
             e.effects.bloom.enabled = true;
@@ -3638,6 +3638,7 @@ fn what_a_film_prints_by_is_developed_reduced() {
         |e| e.film.exposure += 0.2,
         |e| e.film.grain_amount += 0.2,
         |e| e.film.halation_amount += 0.2,
+        |e| e.film.format = greycard_edit::FilmFormat::FourFive,
     ];
     for (i, moved) in print.into_iter().enumerate() {
         assert_eq!(by(true, moved), Some(2), "{i}");

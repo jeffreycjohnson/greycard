@@ -569,6 +569,7 @@ mod tests {
             print_stops: 0.0,
             scan: false,
             filter: Default::default(),
+            format: greycard_edit::FilmFormat::default(),
             halation: 1.0,
             grain: 1.0,
             size: None,

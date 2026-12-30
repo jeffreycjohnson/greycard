@@ -156,11 +156,7 @@ pub fn import_into_group(
     if name.is_empty() {
         return Err(ImportError::Nameless);
     }
-    let there = store
-        .list()
-        .into_iter()
-        .find(|e| e.preset.name.trim().eq_ignore_ascii_case(name));
-    let written = match there {
+    let written = match store.holding(name) {
         Some(entry) if replace => entry.path,
         Some(entry) => return Err(ImportError::Taken(entry.preset.name)),
         None => {
@@ -411,6 +407,17 @@ mod tests {
         assert_eq!(unsaved.to_string(), "saving Other: disk full");
         assert_eq!(store.list().len(), 1);
 
+        // Case is aside for every letter, as the store's save has it.
+        let accents = d.join("accents.gcp");
+        for (name, taken) in [("Été", false), ("ÉTÉ", true)] {
+            let text = format!(
+                r#"{{"name": "{name}", "sections": ["grain"], "edit": {{"grain": {{"amount": 0.2}}}}}}"#
+            );
+            std::fs::write(&accents, text).unwrap();
+            let got = import_into(&store, &accents, false);
+            assert_eq!(matches!(got, Err(ImportError::Taken(_))), taken, "{name}");
+        }
+
         // "Faded!" is another name with the same slug: its own file.
         let bang = d.join("bang.gcp");
         std::fs::write(
@@ -424,7 +431,7 @@ mod tests {
             std::fs::read_to_string(store.dir().join("faded.gcp")).unwrap(),
             before
         );
-        assert_eq!(store.list().len(), 2);
+        assert_eq!(store.list().len(), 3);
     }
 
     /// A Lightroom file with the exposure at `ev`, and a `crs:Group`

@@ -144,6 +144,9 @@ export component App inherits Window {
     /// Whether a point of the view (logical pixels) lies on the
     /// picture as placed, not on the canvas round it.
     pure callback picture-at(length, length) -> bool;
+    /// Whether a point of the view is on the photo in crop mode
+    /// (`Viewport.crop-photo-at`).
+    pure callback crop-photo-at(length, length) -> bool;
     callback wheel-pan(length, length);
     callback reset-view();
     /// Zoom to a level (0 fits) with the image pixel at the point held.
@@ -418,6 +421,8 @@ export component App inherits Window {
     in property <bool> menu-can-stack: false;
     /// How many frames the stack Stack would make holds.
     in property <int> menu-stack-holds: 0;
+    /// How many brackets the selection is; 0 for one merge as it stands.
+    in property <int> menu-brackets: 0;
     callback stack-make();
     callback stack-unmake();
     callback stack-toggle();
@@ -433,8 +438,14 @@ export component App inherits Window {
     callback stack-compare();
     /// Stack bursts: each burst of the folders listed made a stack.
     callback stack-bursts();
+    /// Stack brackets: each exposure bracket of the frames selected, or
+    /// of the folders listed, made a stack.
+    callback stack-brackets();
     /// Merge to HDR: the frames chosen merged into one linear DNG.
     callback merge-hdr();
+    /// Merge to one HDR: the same of a selection of several brackets, not
+    /// merged one by one.
+    callback merge-one-hdr();
     /// Merge to Panorama: the frames chosen stitched into one.
     callback merge-pano();
     /// Merge to Focus stack: the frames chosen merged sharp everywhere.
@@ -665,6 +676,9 @@ export component App inherits Window {
     // of the viewport, the strip and the panels. G opens it; G,
     // Escape or Return leave it on the frame the selection landed on.
     in-out property <bool> grid-open: false;
+    /// The grid opened or closed: which frame is open in the editor is
+    /// said again, whether or not the filmstrip shows.
+    callback grid-moved();
     /// A cell's side, logical pixels. Rust owns the steps it takes.
     in-out property <length> grid-cell: 176px;
     /// Whether Ctrl and the wheel size the cells (Settings, Library);
@@ -754,6 +768,7 @@ export component App inherits Window {
     /// the same queue ordering the strip's range drives.
     callback grid-range(length, length, int, length);
     changed grid-open => {
+        root.grid-moved();
         if (root.grid-open) {
             root.library-in-loupe = false;
         } else if (root.cull-mode) {
@@ -1502,6 +1517,10 @@ export component App inherits Window {
     /// in culling: the Settings sheet's switch, kept in the settings.
     in-out property <bool> cull-move-on: false;
     callback cull-move-on-changed();
+    /// A rating key pressed again clears the rating: the Settings
+    /// sheet's switch, kept in the settings.
+    in-out property <bool> rating-key-clears: false;
+    callback rating-key-clears-changed();
     /// The library's roots, in the left pane with the grid: each with
     /// its file count, the all-roots view, and whether the folder open
     /// can be added with a press.
@@ -2224,6 +2243,7 @@ export component App inherits Window {
     in-out property <float> film-halation: 1;
     in-out property <float> film-grain: 1;
     in-out property <string> film-filter: "none";
+    in-out property <string> film-format: "35mm";
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
     // Which sections are folded away; kept between runs.
@@ -2285,14 +2305,25 @@ export component App inherits Window {
     /// a new one (-1), whose name the group sheet asks.
     callback preset-moved(int, int);
     callback preset-ungrouped(int);
+    /// A preset's rename asked, by its place in `preset-names`; the
+    /// group sheet asks the name.
+    callback preset-rename(int);
     callback preset-group-rename(string);
-    /// The group sheet: a new group's name, or a group's new name.
+    /// The group sheet: a new group's name, or a group's new name, or a
+    /// preset's.
     in-out property <bool> preset-group-sheet-open: false;
     in-out property <string> preset-group-sheet-name;
     // The preset group sheet's button when a new group is made
     in property <string> preset-group-sheet-verb: @tr("Create");
+    /// The sheet's title when it is not a group's name it asks.
+    in property <string> preset-group-sheet-title;
     /// Why the name typed was refused; empty for none.
     in property <string> preset-group-sheet-note;
+    /// Why a preset cannot have the name in the field, as it is typed.
+    in property <string> preset-group-sheet-error;
+    /// A preset's file is being renamed.
+    in property <bool> preset-group-sheet-working: false;
+    callback preset-group-sheet-edited(string);
     callback preset-group-sheet-done();
     /// The folder sheet: a new folder's name, inside the folder whose
     /// path is the note, from a row's menu in FOLDERS.
@@ -2314,6 +2345,10 @@ export component App inherits Window {
     callback preset-save-open();
     in-out property <bool> preset-open: false;
     in-out property <string> preset-name: "";
+    /// The sheet's line on a preset of the name in the field, which Save
+    /// is then Replace over; empty for a name no preset has.
+    in property <string> preset-taken: "";
+    callback preset-name-edited(string);
     in property <[CarryRow]> preset-rows: [];
     in property <int> preset-lines: 0;
     callback preset-row-toggled(int);
@@ -2775,6 +2810,13 @@ export component App inherits Window {
     in-out property <float> geo-stretch: 0;
     in-out property <float> geo-shear: 0;
     in-out property <float> geo-strength: 100;
+    // An anamorphic lens's squeeze undone (`Geometry.desqueeze`), and
+    // the row's words for it, which the Rust side keeps.
+    in-out property <float> geo-desqueeze: 1;
+    in-out property <string> desqueeze-name: "Off";
+    in-out property <string> desqueeze-custom;
+    callback desqueeze-picked();
+    callback desqueeze-typed();
     in-out property <int> geo-turns: 0;
     in-out property <bool> geo-flip: false;
     callback geometry-turned(int);
@@ -2847,7 +2889,7 @@ export component App inherits Window {
     callback crop-draw-pressed(length, length);
     callback crop-draw-dragged(length, length);
     callback crop-draw-released();
-    /// A drag outside the crop turning the picture
+    /// A drag from off the photo turning the picture
     /// (`Viewport.crop-turn-pressed`).
     callback crop-turn-pressed(length, length);
     callback crop-turn-dragged(length, length, bool);
@@ -3643,6 +3685,12 @@ export component App inherits Window {
     /// until Close when a frame failed or it was stopped.
     in-out property <bool> export-ended: false;
     in property <bool> export-ended-held: false;
+    /// The export that is over wrote something, which the card's folder
+    /// button shows in the file manager; and whether it is shown with
+    /// no press, the Export menu's switch.
+    in property <bool> export-reveals: false;
+    in-out property <bool> export-reveal-done: false;
+    callback export-reveal();
     /// A set running, or a queue's run between its sets: Escape and
     /// the card's Stop both end it.
     out property <bool> export-under-way: root.export-running || root.export-queue-busy;
@@ -4424,6 +4472,9 @@ export component App inherits Window {
         }
     }
     property <bool> frame-menu-from-strip: false;
+    /// `menu-brackets` as the frame menu opened: found while it is up,
+    /// they move no row under the pointer.
+    property <int> frame-menu-brackets: 0;
     function frame-menu-at(row: int, x: length, y: length, on-view: bool, from-strip: bool) {
         if (root.sheet-open()) { return; }
         root.frame-menu-from-strip = from-strip;
@@ -4432,6 +4483,7 @@ export component App inherits Window {
         root.menu-add-readout = on-view
             && root.readout-can-add(root.menu-readout-x, root.menu-readout-y);
         root.frame-menu-asked(row);
+        root.frame-menu-brackets = root.menu-brackets;
         frame-menu.open(x, y);
     }
     /// Whether a sheet is over everything. The sheets are declared
@@ -5059,7 +5111,8 @@ export component App inherits Window {
     // changes while a menu is up reaches its items through these copies,
     // held while a popup is up and caught up after (`bar-sync`): a text
     // field giving up the keys as the menu opens, a job or an import
-    // ending, the recent folders, a tool put down. A menu opened from a
+    // ending, the recent folders, a tool put down, the selection's brackets
+    // counted. A menu opened from a
     // field also shows no shortcuts, as the keys were not live.
     // True while a text input has focus, so Edit/Frame items do not act on
     // frames. A menu opened from a field keeps them off, as the field's own
@@ -5068,6 +5121,7 @@ export component App inherits Window {
     property <bool> bar-jobs: false;
     property <bool> bar-importing: false;
     property <bool> bar-hand: false;
+    property <int> bar-brackets: 0;
     /// The recent folders as the menu bar shows them: a model of
     /// Rust's own (`recent::install`), apart from `recent-folders`,
     /// which changes in place, and caught up by `bar-recent-asked`.
@@ -5078,6 +5132,7 @@ export component App inherits Window {
     property <bool> hand-now: root.tool-in-hand();
     changed typing-now => { root.bar-sync(); }
     changed hand-now => { root.bar-sync(); }
+    changed menu-brackets => { root.bar-sync(); }
     changed jobs-any => { root.bar-sync(); }
     changed import-running => { root.bar-sync(); }
     /// Whether one of Slint's popups is up (`side_buttons::popups`), a
@@ -5107,6 +5162,7 @@ export component App inherits Window {
         if (root.bar-jobs != root.jobs-any) { root.bar-jobs = root.jobs-any; }
         if (root.bar-importing != root.import-running) { root.bar-importing = root.import-running; }
         if (root.bar-hand != root.hand-now) { root.bar-hand = root.hand-now; }
+        if (root.bar-brackets != root.menu-brackets) { root.bar-brackets = root.menu-brackets; }
         root.bar-recent-asked();
     }
     property <bool> bar-frame: root.bar-free && root.selected >= 0;
@@ -5171,6 +5227,17 @@ export component App inherits Window {
         keys.on-chord(chord, chord, root.menu-chord-repeat(chord), shift);
         root.bar-refresh();
     }
+    // Frame › Rating: the stars the item names, as the frame menu's
+    // Rating sets them, never the toggle a rating key can be. The rest
+    // is what the key does: the keys handed back, the Original put away.
+    function menu-stars(stars: int) {
+        keys.focus();
+        if (root.original-on) { root.original-off(); }
+        root.menu-meta("rating", stars);
+        root.bar-refresh();
+        // The submenu's close takes the focus once more (`menu-done`).
+        root.menu-done();
+    }
     // Dispatch a menu-bar item that has no keyboard shortcut. Restores
     // window focus unless the action opened a modal sheet.
     function menu-picked(what: string) {
@@ -5207,6 +5274,7 @@ export component App inherits Window {
         else if (what == "stack-remove") { root.stack-remove(); }
         else if (what == "stack-compare") { root.stack-compare(); }
         else if (what == "stack-bursts") { root.stack-bursts(); }
+        else if (what == "stack-brackets") { root.stack-brackets(); }
         else if (what == "version-from-original") { root.version-new-asked(true, true); }
         else if (what == "delete") { root.delete-asked("selection"); }
         else if (what == "queue-remove") { root.queue-menu-remove(); }
@@ -5215,6 +5283,7 @@ export component App inherits Window {
         else if (what == "compress-history") { root.menu-compress-history(); }
         else if (what == "compare-versions") { root.version-compare-asked(); }
         else if (what == "hdr") { root.merge-hdr(); }
+        else if (what == "one-hdr") { root.merge-one-hdr(); }
         else if (what == "panorama") { root.merge-pano(); }
         else if (what == "focus") { root.merge-focus(); }
         else if (what == "time-shift") { root.time-shift-asked(); }
@@ -5428,6 +5497,10 @@ export component App inherits Window {
                     title: @tr("Stack bursts");
                     activated => { root.menu-picked("stack-bursts"); }
                 }
+                MenuItem {
+                    title: @tr("Stack brackets");
+                    activated => { root.menu-picked("stack-brackets"); }
+                }
             }
             MenuItem {
                 // Menu bar: Edit
@@ -5487,12 +5560,12 @@ export component App inherits Window {
                 enabled: root.bar-frame;
                 MenuItem {
                     title: @tr("No stars");
-                    activated => { root.menu-chord("0", false); }
+                    activated => { root.menu-stars(0); }
                 }
                 for n in [1, 2, 3, 4, 5]: MenuItem {
                     // Menu bar: Frame › Rating, a number of stars
                     title: @tr("{n} star" | "{n} stars" % n);
-                    activated => { root.menu-chord("" + n, false); }
+                    activated => { root.menu-stars(n); }
                 }
             }
             Menu {
@@ -5614,8 +5687,15 @@ export component App inherits Window {
                 title: @tr("Merge");
                 enabled: root.bar-live && root.set-count > 1;
                 MenuItem {
-                    title: @tr("Merge to HDR");
+                    title: root.bar-brackets > 1 ? @tr("Merge {n} bracket to HDR" | "Merge {n} brackets to HDR" % root.bar-brackets)
+                        : @tr("Merge to HDR");
                     activated => { root.menu-picked("hdr"); }
+                }
+                MenuItem {
+                    // Menu bar: Frame, all the frames of several brackets merged into one picture
+                    title: @tr("Merge to one HDR");
+                    enabled: root.bar-brackets > 1;
+                    activated => { root.menu-picked("one-hdr"); }
                 }
                 MenuItem {
                     title: @tr("Merge to panorama");
@@ -6107,7 +6187,10 @@ export component App inherits Window {
             if (chord == "Esc" && root.collection-picker-open) { root.collection-picker-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.choice-sheet-open) { root.choice-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.collection-sheet-open) { root.collection-sheet-open = false; return EventResult.accept; }
-            if (chord == "Esc" && root.preset-group-sheet-open) { root.preset-group-sheet-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.preset-group-sheet-open) {
+                if (!root.preset-group-sheet-working) { root.preset-group-sheet-open = false; }
+                return EventResult.accept;
+            }
             if (chord == "Esc" && root.folder-sheet-open) { root.folder-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.rejects-open) { root.rejects-answered(false); return EventResult.accept; }
             if (chord == "Esc" && root.delete-open) { root.delete-answered(0); return EventResult.accept; }
@@ -6974,6 +7057,7 @@ export component App inherits Window {
                     zoom(a, b, c) => { root.zoom(a, b, c); }
                     pan(a, b) => { root.pan(a, b); }
                     picture-at(a, b) => { return root.picture-at(a, b); }
+                    crop-photo-at(a, b) => { return root.crop-photo-at(a, b); }
                     wheel-pan(a, b) => { root.wheel-pan(a, b); }
                     toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
                     toggle-zoom-200(a, b) => { root.toggle-zoom-200(a, b); }
@@ -8288,6 +8372,10 @@ export component App inherits Window {
                                     geo-stretch <=> root.geo-stretch;
                                     geo-shear <=> root.geo-shear;
                                     geo-strength <=> root.geo-strength;
+                                    desqueeze-name <=> root.desqueeze-name;
+                                    desqueeze-custom <=> root.desqueeze-custom;
+                                    desqueeze-picked => { root.desqueeze-picked(); }
+                                    desqueeze-typed => { root.desqueeze-typed(); }
                                     perspective-moving <=> root.perspective-moving;
                                     geometry-settled => { root.geometry-settled(); }
                                     crop-toggled => { root.crop-toggled(); }
@@ -8430,6 +8518,7 @@ export component App inherits Window {
                                     film-halation <=> root.film-halation;
                                     film-grain <=> root.film-grain;
                                     film-filter <=> root.film-filter;
+                                    film-format <=> root.film-format;
                                     develop-changed => { root.develop-changed(); }
                                     available: root.film-available;
                                     data-line: root.film-data-line;
@@ -9408,6 +9497,11 @@ export component App inherits Window {
                                 // back.
                                 moved(i, g) => { root.preset-moved(i, g); root.menu-done(); }
                                 ungrouped(i) => { root.preset-ungrouped(i); }
+                                // The top menu's, as Rename group....
+                                rename(i) => {
+                                    root.preset-rename(i);
+                                    if (!root.preset-group-sheet-open) { root.menu-done(); }
+                                }
                                 // Rename group... is the top menu's: its sheet takes
                                 // the focus itself, which `menu-done`'s timer would
                                 // take back.
@@ -9593,6 +9687,11 @@ export component App inherits Window {
             action: root.export-under-way ? (root.export-stopping ? @tr("Stopping...") : @tr("Stop"))
                 : @tr("Close");
             action-enabled: !root.export-under-way || !root.export-stopping;
+            // An outcome with nothing wrong in it goes by itself.
+            leaves: root.export-ended && !root.export-ended-held && !root.export-under-way;
+            rested => { root.export-ended = false; }
+            reveals: !root.export-under-way && root.export-reveals;
+            reveal-pressed => { root.export-reveal(); if (!root.sheet-open()) { keys.focus(); } }
             action-pressed => {
                 if (root.export-under-way) { root.export-stop(); } else { root.export-ended = false; }
                 if (!root.sheet-open()) { keys.focus(); }
@@ -9835,12 +9934,6 @@ export component App inherits Window {
                 clicked => { root.gpu-again(); keys.focus(); }
             }
         }
-    }
-    // An outcome with nothing wrong in it goes by itself.
-    Timer {
-        interval: 5s;
-        running: root.export-ended && !root.export-ended-held && !root.export-under-way;
-        triggered => { root.export-ended = false; }
     }
 
     // Under every sheet, over everything else: a wheel or a touchpad's
@@ -10149,6 +10242,8 @@ export component App inherits Window {
     if root.preset-open: PresetSheet {
         preset-open <=> root.preset-open;
         preset-name <=> root.preset-name;
+        preset-taken: root.preset-taken;
+        preset-name-edited(t) => { root.preset-name-edited(t); }
         preset-rows: root.preset-rows;
         preset-lines: root.preset-lines;
         preset-row-toggled(i) => { root.preset-row-toggled(i); }
@@ -10258,14 +10353,17 @@ export component App inherits Window {
         done => { root.collection-sheet-done(); }
     }
     // The group sheet: the collection sheet's card, asking a preset
-    // group's name.
+    // group's name, or a preset's.
     if root.preset-group-sheet-open: CollectionSheet {
         open <=> root.preset-group-sheet-open;
-        title: PresetWords.group-name;
+        title: root.preset-group-sheet-title != "" ? root.preset-group-sheet-title : PresetWords.group-name;
         note: root.preset-group-sheet-note;
         verb: root.preset-group-sheet-verb;
         name <=> root.preset-group-sheet-name;
         placeholder: "";
+        error: root.preset-group-sheet-error;
+        working: root.preset-group-sheet-working;
+        edited(t) => { root.preset-group-sheet-edited(t); }
         done => { root.preset-group-sheet-done(); }
     }
     // The folder sheet: the collection sheet's card, asking a new
@@ -10348,6 +10446,7 @@ export component App inherits Window {
         export-profile-choose => { root.export-profile-choose(); }
         export-embed <=> root.export-embed;
         export-embed-forced: root.export-embed-forced;
+        export-reveal-done <=> root.export-reveal-done;
         export-sharpen <=> root.export-sharpen;
         export-on-exists <=> root.export-on-exists;
         export-subfolder <=> root.export-subfolder;
@@ -10515,6 +10614,8 @@ export component App inherits Window {
         start-picked(c) => { root.start-picked(c); }
         move-on <=> root.cull-move-on;
         move-on-changed => { root.cull-move-on-changed(); }
+        rating-key-clears <=> root.rating-key-clears;
+        rating-key-clears-changed => { root.rating-key-clears-changed(); }
         filter-bar <=> root.filter-bar;
         filter-bar-changed => { root.filter-bar-changed(); }
         grid-cell-typed <=> root.grid-cell-typed;
@@ -10774,7 +10875,10 @@ export component App inherits Window {
         stack-remove => { root.stack-remove(); root.menu-done(); }
         stack-compare => { root.stack-compare(); root.menu-done(); }
         stack-bursts => { root.stack-bursts(); root.menu-done(); }
+        stack-brackets => { root.stack-brackets(); root.menu-done(); }
+        brackets: root.frame-menu-brackets;
         merge-hdr => { root.merge-hdr(); root.menu-done(); }
+        merge-one-hdr => { root.merge-one-hdr(); root.menu-done(); }
         merge-pano => { root.merge-pano(); root.menu-done(); }
         merge-focus => { root.merge-focus(); root.menu-done(); }
         // The Delete key's own path; the sheet takes the focus itself,

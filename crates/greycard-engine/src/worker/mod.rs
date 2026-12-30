@@ -34,6 +34,8 @@ mod edges_tests;
 mod engine;
 mod export;
 #[cfg(test)]
+mod fill_aside_tests;
+#[cfg(test)]
 mod film_drag_tests;
 #[cfg(test)]
 mod film_keep_tests;
@@ -46,6 +48,9 @@ mod highlight_rounds;
 mod keep;
 mod let_go;
 mod masks;
+mod merge_memory;
+#[cfg(test)]
+mod merge_memory_tests;
 // One measurement, read from /proc: Linux only, its helpers with it.
 #[cfg(all(test, target_os = "linux"))]
 mod memory_tests;
@@ -89,6 +94,7 @@ use self::{
 
 pub use self::base::{cached, run_tiling};
 pub(crate) use self::base::{learned_failure, network};
+pub use self::merge_memory::MergeMemory;
 #[cfg(any(test, feature = "testing"))]
 pub use self::prefetch::{behind_prefetch, claim};
 pub use self::thumbs::{
@@ -1024,6 +1030,12 @@ struct Queue {
     /// the window's wiring.
     #[cfg(any(test, feature = "testing"))]
     remote_checks_by_test: (usize, Option<prefetch::RemoteFs>),
+    /// Merges short of the machine's memory, for the worker to let go of
+    /// what it can make again ([`MergeMemory`]).
+    merge_asks: std::collections::VecDeque<merge_memory::Ask>,
+    /// How many merges under way were let have the editor's memory: no
+    /// neighbor is prefetched into it.
+    merges_hold: usize,
     /// The newest open or develop; an older one still queued is dropped.
     develop: Option<Job>,
     /// What the worker's thread is on, by `Job::kind`, and since when:
@@ -1106,8 +1118,12 @@ struct Queue {
     edits_changed: Vec<(PathBuf, Option<FileNow>)>,
     /// The open frame's fills made with no model, of this value
     /// (`Ai::fill_by_test`): for a test of the rounds.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     fill_by_test: Option<f32>,
+    /// The removals made by a test's own remove, an export's too: for a
+    /// test of one put aside.
+    #[cfg(test)]
+    remove_by_test: Option<engine::RemoveByTest>,
     /// The open frame's depth made with no model, by this stand-in
     /// (`Ai::depth_by_test`): for a test of the depth's rounds.
     #[cfg(test)]
@@ -1195,6 +1211,10 @@ struct Queue {
     /// ran at, for a test.
     #[cfg(test)]
     ran_at_by_test: Vec<(String, usize)>,
+    /// Each room lent for a develop or a mask of the open frame, for a
+    /// test.
+    #[cfg(test)]
+    rooms_lent_by_test: Vec<crate::memory::Beside>,
     /// The room each of the open frame's removals was fitted to, for a
     /// test.
     #[cfg(test)]
@@ -1209,7 +1229,7 @@ struct Queue {
     release_left_by_test: bool,
     /// The models' store, and the mask cache beside it, the open
     /// frame's masks are read from and made with, as a test has them.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     models_by_test: Option<greycard_ai::Store>,
     /// The learned denoiser a prefetch asks, in place of the worker's.
     #[cfg(test)]

@@ -3021,11 +3021,13 @@ mod tests {
         std::fs::write(&table, "LUT_3D_SIZE 2\n0 0 0.5\n").unwrap();
         let refit = edited.key_of(&frame.path, &edit);
         assert_ne!(refit, fitted, "a refit is another picture");
+        assert_eq!(edited.key_known(&frame.path, &edit), Some(refit));
         assert!(
             !reducer.wanted(&edited, &frame).develop,
             "held under the key found, until told"
         );
         assert!(edited.files_moved(), "the directory moved");
+        assert_eq!(edited.key_known(&frame.path, &edit), None, "not since");
         assert!(!edited.files_moved(), "once");
         assert!(reducer.wanted(&edited, &frame).develop, "read again");
         assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
@@ -3035,6 +3037,49 @@ mod tests {
         // eviction: read again, the frame no longer names the key it
         // showed, so nothing takes them out at once.
         assert!(edited.all_kept(&hash, fitted));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A table replaced outside the app, and the frame that names it
+    /// saved (a rating) before a walk has said so: the save's key is of
+    /// the table as last read, and is only a hint. The frame's pictures
+    /// are made anew from the table there, not kept as they were.
+    #[test]
+    fn a_save_with_a_look_replaced_since_keeps_no_old_picture() {
+        let dir = scratch("replaced");
+        let (looks, profiles) = (dir.join("looks"), dir.join("profiles"));
+        std::fs::create_dir_all(&looks).unwrap();
+        std::fs::create_dir_all(&profiles).unwrap();
+        let table = looks.join("Mine.cube");
+        std::fs::write(&table, "LUT_3D_SIZE 2\n").unwrap();
+        let mut edit = Edit::for_picture();
+        edit.look_lut.lut = greycard_edit::look::LutChoice::Named("Mine".into());
+        edit.look_lut.strength = 0.0;
+        edit.light.exposure = 1.0;
+        let (frame, edited) = frame(&dir, "replaced.png", &edit, None);
+        edited.set_dirs(looks, profiles);
+        let reducer = Reducer::with_ai(Ai::for_test_on_disk(greycard_ai::Store::at(
+            dir.join("models"),
+        )));
+        let hash = greycard_library::hash_file(&frame.path).unwrap();
+        assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
+        let was = edited.key_known(&frame.path, &edit).expect("read");
+        assert_eq!(edited.shows(&frame), Shows::Edit(was));
+
+        std::fs::write(&table, "LUT_3D_SIZE 2\n0 0 0.5\n").unwrap();
+        let hint = edited.key_known(&frame.path, &edit);
+        assert_eq!(hint, Some(was), "as last read");
+        assert!(edited.note(&frame, true, None, hint));
+        assert!(reducer.wanted(&edited, &frame).develop, "read from disk");
+        assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
+        let now = edited.key_of(&frame.path, &edit);
+        assert_ne!(now, was);
+        assert_eq!(edited.shows(&frame), Shows::Edit(now));
+        assert!(edited.all_kept(&hash, now));
+        assert_eq!(edited.key_known(&frame.path, &edit), Some(now));
+        // And a walk after it has the kept reads let go.
+        assert!(edited.files_moved());
+        assert_eq!(edited.key_known(&frame.path, &edit), None);
         crate::testing::remove_dir_retry(&dir);
     }
 

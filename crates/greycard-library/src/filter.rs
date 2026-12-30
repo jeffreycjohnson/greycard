@@ -52,6 +52,7 @@
 use std::fmt;
 use std::path::Path;
 
+use greycard_core::names;
 use greycard_edit::meta::{Flag, Label, Meta, STARS};
 
 /// A parsed filter: the terms a file must pass, all of them.
@@ -196,11 +197,13 @@ impl Facet {
     /// What a file's value is grouped and matched by. The keyword's
     /// is over the keyword table, aliased `k`; the kind's is
     /// [`kind_of`] on the name, which the library registers with
-    /// SQLite as `filekind`.
+    /// SQLite as `filekind`. The camera's and the lens's are what their
+    /// names are compared by (`greycard_core::names`), `camerakey` and
+    /// `lenskey` there: a camera's JPEG and its raw are one value.
     pub(crate) fn key(self) -> &'static str {
         match self {
-            Facet::Camera => "files.camera",
-            Facet::Lens => "files.lens",
+            Facet::Camera => "camerakey(files.camera)",
+            Facet::Lens => "lenskey(files.lens)",
             Facet::Kind => "filekind(files.name)",
             Facet::Style => "files.style",
             Facet::Iso => "files.iso",
@@ -210,9 +213,21 @@ impl Facet {
         }
     }
 
+    /// Whether two of the facet's values match the same files: two
+    /// spellings of one camera or lens do, as a filter saved before
+    /// they were one may hold.
+    pub fn same(self, a: &str, b: &str) -> bool {
+        a == b
+            || match self {
+                Facet::Camera => names::camera_key(a) == names::camera_key(b),
+                Facet::Lens => names::lens_key(a) == names::lens_key(b),
+                _ => false,
+            }
+    }
+
     /// A value as the key compares it: a number for ISO and focal
-    /// length, a keyword folded, the rest as written. `None` for a
-    /// number that does not read as one.
+    /// length, a keyword folded, a camera or a lens by its key, the
+    /// rest as written. `None` for a number that does not read as one.
     pub(crate) fn param(self, value: &str) -> Option<Param> {
         match self {
             Facet::Iso => value.trim().parse::<i64>().ok().map(Param::Int),
@@ -223,6 +238,8 @@ impl Facet {
                 .filter(|v| v.is_finite())
                 .map(Param::Real),
             Facet::Keyword => Some(Param::Text(value.to_lowercase())),
+            Facet::Camera => Some(Param::Text(names::camera_key(value))),
+            Facet::Lens => Some(Param::Text(names::lens_key(value))),
             _ => Some(Param::Text(value.to_string())),
         }
     }
@@ -952,6 +969,35 @@ impl TextField {
             TextField::Keyword => return None,
         })
     }
+
+    /// How a field that names one thing in several spellings is asked.
+    fn named(self) -> Option<NamedField> {
+        match self {
+            TextField::Camera => Some(NamedField {
+                column: "files.camera",
+                name: "cameraname",
+                key: "camerakey",
+                key_of: names::camera_key,
+            }),
+            TextField::Lens => Some(NamedField {
+                column: "files.lens",
+                name: "lensname",
+                key: "lenskey",
+                key_of: names::lens_key,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// A column of names a file may spell several ways: the SQL functions
+/// that give a name as shown and what it is compared by
+/// ([`Facet::key`]), and the latter of a value.
+struct NamedField {
+    column: &'static str,
+    name: &'static str,
+    key: &'static str,
+    key_of: fn(&str) -> String,
 }
 
 impl NumberField {
@@ -1003,6 +1049,37 @@ impl Term {
                 "(ulower(files.name) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM keywords k \
                  WHERE k.file = files.id AND ulower(k.word) LIKE ? ESCAPE '\\'))"
                     .to_string()
+            }
+            // A camera or a lens is asked for by any of its spellings:
+            // the file's own or the one shown holds the text, and equal
+            // is the same thing named.
+            Term::Text { field, op, value } if let Some(n) = field.named() => {
+                let NamedField {
+                    column: col,
+                    name,
+                    key,
+                    key_of,
+                } = n;
+                match op {
+                    TextOp::Contains => {
+                        let pattern = contains_pattern(value);
+                        params.extend([Param::Text(pattern.clone()), Param::Text(pattern)]);
+                        format!(
+                            "({} LIKE ? ESCAPE '\\' OR {} LIKE ? ESCAPE '\\')",
+                            folded(col),
+                            folded(&format!("{name}({col})"))
+                        )
+                    }
+                    TextOp::Equals => {
+                        params.push(Param::Text(key_of(value)));
+                        format!("{key}({col}) = ?")
+                    }
+                    // As below: a file that did not say is left out.
+                    TextOp::NotEquals => {
+                        params.push(Param::Text(key_of(value)));
+                        format!("({key}({col}) <> ? AND {key}({col}) <> '')")
+                    }
+                }
             }
             Term::Text { field, op, value } => match field.column() {
                 Some(col) => {
@@ -1389,10 +1466,10 @@ mod tests {
             ]
         );
         let (sql, params) = f.to_sql();
-        assert!(sql.starts_with("ulower(files.camera) LIKE ?"), "{sql}");
+        assert!(sql.starts_with("(ulower(files.camera) LIKE ?"), "{sql}");
         assert!(sql.ends_with("substr(files.taken_at, 1, ?) = ?"), "{sql}");
         assert_eq!(sql.matches('?').count(), params.len(), "{sql}\n{params:?}");
-        assert_eq!(params.len(), 7, "{params:?}");
+        assert_eq!(params.len(), 8, "{params:?}");
     }
 
     #[test]
@@ -1603,12 +1680,13 @@ mod tests {
         let checks = [
             (
                 r#"camera:"EOS R6""#,
-                "ulower(files.camera) LIKE ? ESCAPE '\\'",
+                "(ulower(files.camera) LIKE ? ESCAPE '\\' \
+                 OR ulower(cameraname(files.camera)) LIKE ? ESCAPE '\\')",
             ),
             ("make=Canon", "ulower(files.make) = ?"),
             (
                 "lens!=kit",
-                "(ulower(files.lens) <> ? AND ulower(files.lens) <> '')",
+                "(lenskey(files.lens) <> ? AND lenskey(files.lens) <> '')",
             ),
             ("iso>=3200", "files.iso >= ?"),
             ("iso!=100", "files.iso <> ?"),
@@ -1684,7 +1762,7 @@ mod tests {
         // And a text value is folded at parse time.
         assert_eq!(
             Filter::parse("camera:ÄRGER").unwrap().to_sql().1,
-            vec![Param::Text("%ärger%".into())]
+            vec![Param::Text("%ärger%".into()); 2]
         );
     }
 

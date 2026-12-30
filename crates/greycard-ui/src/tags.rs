@@ -1,6 +1,7 @@
 //! The session's rating, flag, label, keyword, title, caption, and
 //! location changes, its capture time shifts, and its positions, for
-//! culling's undo.
+//! culling's undo, and what Stack, Unstack, Stack bursts, and Stack
+//! brackets did, for the same one.
 //!
 //! A develop edit has its history in the sidecar; the culling keys'
 //! changes have none there, since a rating is a fact about the frame
@@ -17,13 +18,16 @@
 //! and a step whose frame has gone is simply passed over. A frame is
 //! put back only while it still carries what the step left on it, so
 //! a rating that arrived since from another tool's XMP, or a paste,
-//! is not undone by a step that never made it.
+//! is not undone by a step that never made it. A step over the stacks
+//! has its own rule of the same kind ([`Regroup::back_on`]).
 
 use std::path::{Path, PathBuf};
 
 use greycard_edit::Order;
 use greycard_edit::meta::{Change, CopyrightStatus, Credit, Flag, Label, Meta, Place, Text};
+use greycard_library::collections::{Reference, hint_of};
 
+use crate::regroup::{Found, Regroup};
 use crate::tr;
 
 /// The fields the culling keys and the panel's words write, and the
@@ -86,7 +90,7 @@ pub fn notice(change: &Change) -> String {
     match change {
         // The undo list's name for a change: 'Undo: No stars'
         Change::Rating(0) => tr!("No stars"),
-        Change::Rating(n) => tr!("{n} star" | "{n} stars" % *n),
+        Change::Rating(n) | Change::RatingToggle(n) => tr!("{n} star" | "{n} stars" % *n),
         Change::Flag(Flag::Pick) => tr!("Pick"),
         Change::Flag(Flag::Reject) => tr!("Rejected"),
         Change::Flag(Flag::None) => tr!("Unflagged"),
@@ -174,7 +178,7 @@ pub fn signed(secs: i64) -> String {
 pub fn hidden_by_filter(change: &Change, who: &str, many: bool, filter: &str) -> String {
     let done = match change {
         // In 'N frames rated 3 and hidden by the filter'
-        Change::Rating(n) => tr!("rated {n}", n = n),
+        Change::Rating(n) | Change::RatingToggle(n) => tr!("rated {n}", n = n),
         Change::Flag(Flag::Pick) => tr!("picked"),
         Change::Flag(Flag::Reject) => tr!("rejected"),
         Change::Flag(Flag::None) => tr!("unflagged"),
@@ -290,8 +294,51 @@ pub struct Moved {
     pub after: Tags,
 }
 
-/// One key's change, over every frame it moved.
-pub type Step = Vec<Moved>;
+/// One thing done, taken back whole.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// One key's change, over every frame it moved.
+    Marks(Vec<Moved>),
+    /// One stack action, over every stack it touched.
+    Stacks(Regroup),
+}
+
+impl From<Vec<Moved>> for Step {
+    fn from(marks: Vec<Moved>) -> Self {
+        Step::Marks(marks)
+    }
+}
+
+impl From<Regroup> for Step {
+    fn from(stacks: Regroup) -> Self {
+        Step::Stacks(stacks)
+    }
+}
+
+impl Step {
+    fn is_empty(&self) -> bool {
+        match self {
+            Step::Marks(moved) => moved.is_empty(),
+            Step::Stacks(regroup) => regroup.is_empty(),
+        }
+    }
+
+    /// The same step the other way: undone becomes redone.
+    fn reversed(self) -> Self {
+        match self {
+            Step::Marks(moved) => Step::Marks(moved.into_iter().map(Moved::reversed).collect()),
+            Step::Stacks(regroup) => Step::Stacks(regroup.reversed()),
+        }
+    }
+
+    /// The frames whose marks it moved.
+    fn marks(&self) -> &[Moved] {
+        match self {
+            Step::Marks(moved) => moved,
+            Step::Stacks(_) => &[],
+        }
+    }
+}
 
 /// The session's steps, each with when it was done on the clock the
 /// edit's lines keep too ([`Order`]), so that undo outside culling can
@@ -329,7 +376,8 @@ const KEPT: usize = 1000;
 
 impl History {
     /// A change just made. What was undone is gone, as in any undo.
-    pub fn record(&mut self, step: Step) {
+    pub fn record(&mut self, step: impl Into<Step>) {
+        let step = step.into();
         if step.is_empty() {
             return;
         }
@@ -396,7 +444,7 @@ impl History {
             step: step.clone(),
         });
         self.acted(id);
-        Some(step.into_iter().map(Moved::reversed).collect())
+        Some(step.reversed())
     }
 
     /// Whether there is any step to undo or redo.
@@ -438,7 +486,10 @@ impl History {
     /// shares no later step names). Decided by the history, not by
     /// what the frames carry now: a frame put back to the same value by
     /// later steps is still theirs to undo first.
-    pub fn reach(&self, back: bool, file: &Path) -> Option<Reach> {
+    ///
+    /// A step over the stacks is found by the path they keep `file` at,
+    /// `kept_at`.
+    pub fn reach_kept(&self, back: bool, file: &Path, kept_at: &str) -> Option<Reach> {
         let side = self.side(back);
         let carried = self
             .carried
@@ -446,19 +497,36 @@ impl History {
             .and_then(|(id, to)| (to == file).then_some(*id));
         for at in (0..side.len()).rev() {
             let entry = &side[at];
-            let names = entry.step.iter().any(|m| m.path == file);
+            let later = &side[at + 1..];
+            let step = match &entry.step {
+                Step::Marks(step) => step,
+                // The stacks go whole, and never before a later step
+                // over the same frames.
+                Step::Stacks(step) => {
+                    let blocked = later
+                        .iter()
+                        .any(|l| matches!(&l.step, Step::Stacks(l) if l.meets(step)));
+                    if step.names(kept_at) && !blocked {
+                        return Some(Reach { at, part: None });
+                    }
+                    continue;
+                }
+            };
+            let names = step.iter().any(|m| m.path == file);
             if !names && Some(entry.id) != carried {
                 continue;
             }
-            let later = &side[at + 1..];
-            let free: Vec<PathBuf> = entry
-                .step
+            let free: Vec<PathBuf> = step
                 .iter()
                 .map(|m| &m.path)
-                .filter(|p| !later.iter().any(|l| l.step.iter().any(|m| &m.path == *p)))
+                .filter(|p| {
+                    !later
+                        .iter()
+                        .any(|l| l.step.marks().iter().any(|m| &m.path == *p))
+                })
                 .cloned()
                 .collect();
-            if free.len() == entry.step.len() {
+            if free.len() == step.len() {
                 return Some(Reach { at, part: None });
             }
             if names {
@@ -478,6 +546,11 @@ impl History {
         None
     }
 
+    /// [`Self::reach_kept`] for a file the stacks keep where it is.
+    pub fn reach(&self, back: bool, file: &Path) -> Option<Reach> {
+        self.reach_kept(back, file, &hint_of(file))
+    }
+
     /// Take the step [`Self::reach`] found: undone (`back`) or redone,
     /// whole, or its share for `part`'s frames alone. A share is a step
     /// of its own on the other side; the rest stays where the step was,
@@ -493,16 +566,20 @@ impl History {
         };
         let side = if back { &mut self.undo } else { &mut self.redo };
         let entry = side.get_mut(reach.at)?;
-        let (taken, rest): (Step, Step) = std::mem::take(&mut entry.step)
+        let Step::Marks(step) = &mut entry.step else {
+            return None;
+        };
+        let (taken, rest): (Vec<Moved>, Vec<Moved>) = std::mem::take(step)
             .into_iter()
             .partition(|m| part.contains(&m.path));
-        entry.step = rest;
-        if entry.step.is_empty() {
+        *step = rest;
+        if step.is_empty() {
             side.remove(reach.at);
         }
         if taken.is_empty() {
             return None;
         }
+        let taken = Step::Marks(taken);
         let id = self.next_id;
         self.next_id += 1;
         let other = if back { &mut self.redo } else { &mut self.undo };
@@ -512,11 +589,43 @@ impl History {
             step: taken.clone(),
         });
         self.acted(id);
-        Some(if back {
-            taken
-        } else {
-            taken.into_iter().map(Moved::reversed).collect()
-        })
+        Some(if back { taken } else { taken.reversed() })
+    }
+
+    /// Every step over the stacks, on both sides.
+    fn regroups(&mut self) -> impl Iterator<Item = &mut Regroup> {
+        self.undo
+            .iter_mut()
+            .chain(&mut self.redo)
+            .filter_map(|e| match &mut e.step {
+                Step::Stacks(regroup) => Some(regroup),
+                Step::Marks(_) => None,
+            })
+    }
+
+    /// What an index pass found, followed by the stacks' steps as the
+    /// stacks follow it.
+    pub fn follow(&mut self, found: Found<'_>) {
+        for step in self.regroups() {
+            step.follow(found);
+        }
+    }
+
+    /// The members `goes` says, deleted or moved out of their folder,
+    /// out of the stacks' steps: none brings one back.
+    pub fn left(&mut self, goes: impl Fn(&Reference) -> bool) {
+        for step in self.regroups() {
+            step.left(&goes);
+        }
+    }
+
+    /// The stacks put back under ids of their own, by those they had.
+    pub fn renamed(&mut self, ids: &std::collections::HashMap<String, String>) {
+        if !ids.is_empty() {
+            for step in self.regroups() {
+                step.rename(ids);
+            }
+        }
     }
 
     /// The step just acted on took the window off its frame: the next
@@ -601,6 +710,13 @@ pub fn landing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl std::ops::Deref for Step {
+        type Target = [Moved];
+        fn deref(&self) -> &[Moved] {
+            self.marks()
+        }
+    }
 
     fn tags(rating: u8, flag: Flag) -> Tags {
         Tags {
@@ -929,16 +1045,16 @@ mod tests {
             }
         );
         let taken = h.take(true, &reach).unwrap();
-        assert_eq!(taken, vec![moved("a", &none, &five)]);
+        assert_eq!(*taken, [moved("a", &none, &five)]);
         assert_eq!(h.reach(true, Path::new("a")), None, "not stuck on it");
         // Everything undone: b's three in order, newest first.
         let order: Vec<Step> = std::iter::from_fn(|| h.undo()).collect();
         assert_eq!(
             order,
             vec![
-                vec![moved("b", &none, &five)],
-                vec![moved("b", &five, &none)],
-                vec![moved("b", &none, &five)],
+                vec![moved("b", &none, &five)].into(),
+                vec![moved("b", &five, &none)].into(),
+                vec![moved("b", &none, &five)].into(),
             ]
         );
         // And redone: b's, then a's share last, as it was undone first.
@@ -958,7 +1074,7 @@ mod tests {
     /// A step put on the ratings `now`, each frame checked to be as
     /// the step expects, as an exact landing.
     fn put(now: &mut [u8; 3], step: &Step, log: &str) {
-        for m in step {
+        for m in step.iter() {
             let i = walked(&m.path);
             assert_eq!(now[i], m.after.rating, "landing: {log}");
             now[i] = m.before.rating;
@@ -1008,7 +1124,7 @@ mod tests {
             match n(8) {
                 0 | 1 => {
                     let (set, v) = (1 + n(7), n(6) as u8);
-                    let step: Step = (0..3)
+                    let step: Vec<Moved> = (0..3)
                         .filter(|&i| set & (1 << i) != 0 && now[i] != v)
                         .map(|i| moved(WALKED[i], &tags(now[i], Flag::None), &tags(v, Flag::None)))
                         .collect();
@@ -1105,7 +1221,7 @@ mod tests {
     #[test]
     fn an_empty_change_is_not_a_step() {
         let mut h = History::default();
-        h.record(Vec::new());
+        h.record(Vec::<Moved>::new());
         assert!(h.undo().is_none());
     }
 }

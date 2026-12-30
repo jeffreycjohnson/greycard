@@ -248,13 +248,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         Option<PathBuf>,
         Vec<PathBuf>,
         crate::roots::Select,
-        Option<crate::roots::View>,
+        Option<StartView>,
     ) = match &cli.path {
         Some(path) => {
             let files = files::list_files(path, apart)?;
             anyhow::ensure!(!files.is_empty(), "no RAW files at {}", path.display());
             let (select, last_file) = if path.is_dir() {
-                let last_file = launch_paths("", &remembered.shared.last_file).1;
+                let last_file = launch_paths("", &remembered.shared.last_file, "").1;
                 (crate::roots::Select::Last(last_file.clone()), last_file)
             } else {
                 (crate::roots::Select::Row(0), None)
@@ -279,14 +279,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 roots,
                 &remembered.start_folder,
                 remembered.folder_tree_subfolders,
+                restores_folder(&cli).then_some(remembered.open_folder.as_str()),
                 &remembered.shared.last_file,
                 |dir| files::list_files(dir, apart).ok(),
             );
-            let select = if files.is_empty() {
-                crate::roots::Select::Row(0)
-            } else {
-                crate::roots::Select::Last(last_file.clone())
-            };
+            let select = start_select(!files.is_empty(), view.as_ref(), last_file.as_deref());
             (last_file, files, select, view)
         }
     };
@@ -453,11 +450,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // before anything opens it: the GPU marker is on until then, so a
     // start that dies setting up the GPU is the marker's alone, and
     // the two never both count one death.
-    let restoring = match &select {
-        crate::roots::Select::Last(Some(file)) => Some(file.as_path()),
-        _ => None,
-    };
-    let not_reopened = crate::open_note::start(restoring, crate::open_note::scripted(&cli));
+    let not_reopened =
+        crate::open_note::start(restoring(&select), crate::open_note::scripted(&cli));
     // The event loop is built now and not yet running: the moment to
     // hear the Finder, whose launch event comes as the loop starts.
     #[cfg(target_os = "macos")]
@@ -513,6 +507,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // moment the user sees. What it lists is held, and an open shows
     // that without walking the directory again.
     let warming = !cfg!(test) && crate::panel::assets::warm_profiles(&app);
+    // And the look directory, on a thread of its own, so a profile
+    // folder on a share that hangs holds back no look.
+    let walking = !cfg!(test) && crate::panel::assets::look_at_looks(&app);
     // The film data read, on a thread nothing waits for: its section
     // shows once it is.
     if !cfg!(test) {
@@ -589,6 +586,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_show_sharpen_mask(cli.sharpen_mask);
     app.set_show_output_sharpen_mask(cli.output_sharpen_mask);
     show_overlays(&app, cli.clipping, &remembered);
+    app.set_export_reveal_done(remembered.export_reveal_done);
     show_head(&app, &remembered);
     app.set_sync_shift_temperature(remembered.sync_shift.temperature);
     app.set_sync_shift_tint(remembered.sync_shift.tint);
@@ -702,13 +700,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_range_sample(crate::panel::viewport::sample_size(remembered.range_sample));
     // Library's grid at the start when the last run left it there, or
     // `--grid` asks; never over a file named, or a run its flags own.
-    let flags_own = scripted_start(&cli)
-        || cli.cull
-        || cli.cull_compare.is_some()
-        || cli.cull_key.is_some()
-        || cli.cull_develop
-        || cli.ask_rejects
-        || cli.move_rejects;
+    let flags_own = flags_own(&cli);
     let file_named = cli.path.as_ref().is_some_and(|p| p.is_file());
     app.set_grid_open(settings::opens_on_library(
         cli.grid,
@@ -782,6 +774,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         let write_sidecars = !cli.no_sidecars;
         let xmp_sidecars = cli.xmp_sidecars || remembered.shared.xmp_sidecars;
         let cull_move_on = remembered.cull_move_on;
+        let rating_key_clears = remembered.rating_key_clears;
         let (loupe_cull, show_developed) = (remembered.loupe_cull, remembered.cull_developed);
         let jpegs_apart = remembered.shared.jpegs_apart;
         let sort = remembered.sort.clone();
@@ -910,6 +903,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         );
         crate::panel::edit_in::set_apps(&app, &mut st.work.edit_in, remembered.edit_in.clone());
         st.culling.cull_move_on = cull_move_on;
+        st.culling.rating_key_clears = rating_key_clears;
         crate::panel::cull::take_remembered_mode(&mut st, loupe_cull, show_developed);
         // `--cull-developed`, over whatever the last run left.
         if cli.cull_developed {
@@ -981,6 +975,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     );
     app.set_xmp_sidecars(state.borrow().window.xmp_sidecars);
     app.set_cull_move_on(state.borrow().culling.cull_move_on);
+    app.set_rating_key_clears(state.borrow().culling.rating_key_clears);
     crate::window_fit::menu_bar::show_kept(&app, remembered.menu_bar_shown);
     // The browser's list under the filter asked for, the files it
     // hides left out of the strip and the grid; and the chips, which
@@ -1070,9 +1065,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             crate::panel::collections::carry_recent(&mut st, &remembered.recent_collections);
             crate::panel::collections::show(&st, &app);
             // The stacks, in their folder among the collections.
-            st.views.stacks = crate::stacks::Store::load(greycard_library::stacks::dir_in(
-                &crate::collections::Store::dir_beside(path),
-            ));
+            let stacks =
+                greycard_library::stacks::dir_in(&crate::collections::Store::dir_beside(path));
+            st.views.stacks = crate::panel::stacks::load(&app, stacks);
             // Both carried beside their frames, for another machine.
             if !cli.no_sidecars {
                 crate::panel::carried::attach(&mut st, path);
@@ -1102,13 +1097,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             st.views.library.wanted = Some(crate::roots::View::Roots(None));
             // A capture waits for the view, not the folder under it.
             st.views.library.awaiting = st.window.batch;
-        } else if let Some(view) = start_view {
-            st.views.library.wanted = Some(view);
-            st.views.library.awaiting = st.window.batch;
-            st.launch.last_folder = last_file
-                .as_deref()
-                .and_then(Path::parent)
-                .map(Path::to_path_buf);
+        } else if let Some(start) = start_view {
+            await_view(&mut st, start, last_file.as_deref());
         }
     }
     // The launch's folder, the command line's or the last one's, is
@@ -1177,6 +1167,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The start's profile listing is awaited: no profile is said
     // missing before it is shown.
     state.borrow_mut().develop.profiles_kept.awaiting = warming;
+    state.borrow_mut().develop.looks_kept.awaiting = walking;
     install_callbacks(&app, state.clone(), worker.clone());
     // What this machine runs, for the models' list and their offer,
     // asked on a thread now rather than when either is wanted.
@@ -1960,6 +1951,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     }
 
     state.borrow_mut().launch.preview_temperature = cli.preview_temperature;
+    let instead = folder_instead(&mut state.borrow_mut(), !files.is_empty());
     // Open the folder to start on, if there is one yet: listed and its
     // sidecars found off the window's thread once the loop runs, and
     // its frame opened from the rendering setup when the list is in
@@ -1982,6 +1974,22 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 crate::roots::Listing::Files(files),
                 select,
             );
+        });
+    } else if let Some(dir) = instead {
+        let app_weak = app.as_weak();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            let (Some(app), Some(state), Some(worker)) = (
+                app_weak.upgrade(),
+                STATE.with(|s| s.borrow().clone()),
+                WORKER.with(|w| w.borrow().clone()),
+            ) else {
+                return;
+            };
+            tracing::info!(
+                "no library index: opening the last folder {}",
+                dir.display()
+            );
+            open_folder(&state, &app, &worker, &dir);
         });
     } else if state.borrow().views.library.wanted.is_none() {
         // Nothing to open yet: ask the desktop for a folder once the
@@ -2222,15 +2230,18 @@ fn must_end_at_once(worker: &Worker) -> bool {
 }
 
 /// The process ended with `code` by `headless::leave`, once what a
-/// return's drops would have waited for is: the carried sets' writes,
-/// and the library's log folded in.
+/// return's drops would have waited for is: the stacks' files, the
+/// carried sets' writes, and the library's log folded in.
 fn end_at_once(state: &Shared, code: u8) -> ! {
     // Held only where a Mac's Quit came inside a turn with the state.
     let (carrier, index) = match state.try_borrow() {
-        Ok(st) => (
-            st.views.collections.carrier.clone(),
-            st.views.index_path.clone(),
-        ),
+        Ok(st) => {
+            st.views.stacks.wait();
+            (
+                st.views.collections.carrier.clone(),
+                st.views.index_path.clone(),
+            )
+        }
         Err(_) => (None, None),
     };
     if let Some(carrier) = carrier {
@@ -2325,8 +2336,9 @@ fn said(claimed: instance::Claimed) -> Option<instance::Instance> {
 }
 
 /// The camera profile's tone curve `edit` renders with in the display
-/// curve's place, if any (`ProfileTone::of`), resolved once for its
-/// profile and switch and kept, so a frame drawn reads no store.
+/// curve's place, if any (`ProfileTone::of`), made once for its profile
+/// and switch and kept; while the profile is being read off this thread,
+/// the last one of this frame.
 pub(crate) fn profile_tone(
     st: &mut State,
     edit: &Edit,
@@ -2343,10 +2355,23 @@ pub(crate) fn profile_tone(
             .frame
             .as_ref()
             .and_then(|(f, _)| f.own_curve().or_else(|| f.own_tone_curve()));
+        let profile = if edit.camera.wants_tone_curve() {
+            crate::panel::by_name::profile(
+                st,
+                |st| &mut st.develop.by_name.tone,
+                &edit.camera.profile,
+            )
+        } else {
+            st.develop.by_name.tone.clear();
+            Some(None)
+        };
+        let Some(profile) = profile else {
+            return st.develop.profile_tone.clone();
+        };
         st.develop.profile_tone = greycard_render::profile_tone::ProfileTone::of(
             edit,
             &greycard_edit::ForFrame {
-                stores: &greycard_edit_io::Stores::user(),
+                stores: &crate::panel::by_name::InHand(profile),
                 own_curve,
             },
         );
@@ -2773,6 +2798,8 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
             // The frame chosen, should the timer not have
             // kept it yet.
             keep_last_file(&mut st, &app);
+            // The stacks' files, then the copies asked for with them.
+            st.views.stacks.wait();
             // The collections' and stacks' copies asked for, a
             // moment's wait: one held up goes at the next launch.
             if let Some(c) = &st.views.collections.carrier {
@@ -2799,6 +2826,11 @@ pub(crate) fn exiting(for_good: bool) {
     // First: a launch from here on starts an editor of its own rather
     // than hand its path to this one, now closing.
     crate::panel::handed::leave();
+    if let Some(state) = STATE.with(|s| s.borrow().clone())
+        && let Ok(st) = state.try_borrow()
+    {
+        crate::rows::log_unlaid(&st);
+    }
     if let Some(hook) = AT_EXIT.with(|h| h.borrow_mut().take()) {
         hook();
     }
@@ -2863,6 +2895,7 @@ fn merged(
         info_expanded,
         metadata_fields,
         folder_tree_subfolders,
+        open_folder,
         made_folders,
         profiles_all_cameras,
         one_section,
@@ -2871,6 +2904,7 @@ fn merged(
         export_recent_presets,
         edit_in,
         cull_move_on,
+        rating_key_clears,
         loupe_cull,
         cull_developed,
         menu_bar_shown,
@@ -2917,6 +2951,7 @@ fn merged(
         tab_kept_grid_strip,
         export_last_folder: _,
         export_profiles: _,
+        export_reveal_done: _,
         scope: _,
         curve_mode: _,
         warn_shadows: _,
@@ -2962,6 +2997,7 @@ fn merged(
     settings.info_expanded = info_expanded;
     settings.metadata_fields = metadata_fields;
     settings.folder_tree_subfolders = folder_tree_subfolders;
+    settings.open_folder = open_folder;
     settings.made_folders = made_folders;
     settings.profiles_all_cameras = profiles_all_cameras;
     settings.shared.xmp_sidecars = xmp_sidecars;
@@ -2978,6 +3014,7 @@ fn merged(
     settings.export_recent_presets = export_recent_presets;
     settings.edit_in = edit_in;
     settings.cull_move_on = cull_move_on;
+    settings.rating_key_clears = rating_key_clears;
     settings.loupe_cull = loupe_cull;
     settings.cull_developed = cull_developed;
     settings.menu_bar_shown = menu_bar_shown;
@@ -3133,9 +3170,9 @@ pub(crate) fn show_overlays(app: &App, clipping: bool, remembered: &settings::Se
     app.set_peaking(remembered.peaking);
 }
 
-/// Whether the picture on screen waits for nothing the worker was asked
-/// for besides its develop: a mask, a part, a landscape, or the corners
-/// past the edge. A shape the worker answered by failing, for the file
+/// Whether the picture on screen waits for nothing asked for besides its
+/// develop: a mask, a part, a landscape, the corners past the edge, or
+/// the look and profile it names. A shape the worker answered by failing, for the file
 /// open now, is answered.
 pub(crate) fn nothing_to_come(st: &State) -> bool {
     st.develop.asked.iter().all(|(key, shape)| {
@@ -3146,6 +3183,7 @@ pub(crate) fn nothing_to_come(st: &State) -> bool {
     }) && st.develop.part_pending.is_none()
         && st.develop.landscape_pending.is_none()
         && !crate::panel::corners::coming(st)
+        && !st.develop.by_name.out()
 }
 
 /// What the frame loop hands [`develop_view`] beside the window and
@@ -3258,7 +3296,7 @@ pub(crate) fn view_of(edit: &Edit, d: Drawn, shown: Shown) -> View {
         grain,
         film_grain,
         output_sharpen,
-        matrix: edit.geometry.matrix(),
+        matrix: edit.geometry.matrix(sw, sh),
         persp: edit.geometry.perspective(sw, sh),
         plane: edit.geometry.plane_size(sw, sh),
         cubic: edit.geometry.resamples(),
@@ -3349,6 +3387,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         export_profiles: Vec::new(),
         // Written as the first export starts; the caller keeps the file's.
         exported: false,
+        export_reveal_done: app.get_export_reveal_done(),
         // Updated immediately when a preset export starts; preserved from disk on save.
         export_recent_presets: Vec::new(),
         // Written as an app is added or taken off; the caller keeps the
@@ -3425,6 +3464,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // lens and model offers' answers as they are given. The caller
         // fills them in from disk.
         cull_move_on: false,
+        rating_key_clears: false,
         // Written as the Loupe's mode and Cull's switch change.
         loupe_cull: false,
         cull_developed: false,
@@ -3451,6 +3491,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         filter_tabs_loupe: Vec::new(),
         // Written as the tree's switch is flipped.
         folder_tree_subfolders: false,
+        // Written as a list opens.
+        open_folder: String::new(),
         // Written as a folder is made from the tree, or found filled.
         made_folders: Vec::new(),
         // Written as the profile list's switch is flipped.
@@ -3535,6 +3577,32 @@ pub(crate) fn scripted_start(cli: &crate::Cli) -> bool {
         || cli.time_scroll.is_some()
 }
 
+/// Whether the command line's flags, not the last session, say what the
+/// run opens on: a scripted start, or one that opens in Cull.
+fn flags_own(cli: &crate::Cli) -> bool {
+    scripted_start(cli)
+        || cli.cull
+        || cli.cull_compare.is_some()
+        || cli.cull_key.is_some()
+        || cli.cull_develop
+        || cli.ask_rejects
+        || cli.move_rejects
+}
+
+/// Whether a run with no path may open the folder the last one had open,
+/// with those under it. One whose flags act on the list or its first
+/// frame may not, and opens the last folder from the disk: its
+/// `--preset` and `--also` are for that list, its `--filter` waits on
+/// that folder's pass, and its `--move-rejects` moves that folder's
+/// rejects and none from the folders under another.
+fn restores_folder(cli: &crate::Cli) -> bool {
+    !crate::open_note::scripted(cli)
+        && !flags_own(cli)
+        && cli.filter.is_none()
+        && cli.preset.is_none()
+        && cli.also.is_empty()
+}
+
 /// The status line on a first run.
 pub(crate) fn first_run_line() -> String {
     tr!(
@@ -3553,7 +3621,9 @@ pub(crate) fn remember_last_file(st: &mut State) {
     let Some(path) = st.current.and_then(|i| st.path_at(i)) else {
         return;
     };
-    let Ok(path) = std::fs::canonicalize(path) else {
+    // Without Windows' `\\?\` prefix: the next launch lists the folder
+    // this names, and every path in its list begins as this one does.
+    let Ok(path) = dunce::canonicalize(path) else {
         return;
     };
     // The develop's file is the last one now: a frame chosen before it
@@ -3564,6 +3634,31 @@ pub(crate) fn remember_last_file(st: &mut State) {
     // Noted before its picture goes up, should putting it up be what
     // ends the process (`open_note`); not for a develop of it again.
     crate::open_note::opening(&path);
+    // The first at once; one within a second of it at the choices' tick,
+    // so arrowing through frames already developed waits for the disk
+    // once a second at most, not at every frame.
+    st.culling.landed = Some(path);
+    let every = st.culling.landed_every;
+    if (st.culling.landed_kept).is_none_or(|at| at.elapsed() >= every) {
+        keep_landed(st);
+    }
+}
+
+/// The file last open: the last develop's, though its write still waits
+/// for the tick (`remember_last_file`), else the settings'.
+pub(crate) fn last_file(st: &State) -> Option<PathBuf> {
+    st.culling.landed.clone().or_else(|| {
+        let last = settings::Settings::load().shared.last_file;
+        (!last.is_empty()).then(|| PathBuf::from(last))
+    })
+}
+
+/// The file of the last develop to land, written if it is still owed.
+fn keep_landed(st: &mut State) {
+    let Some(path) = st.culling.landed.take() else {
+        return;
+    };
+    st.culling.landed_kept = Some(std::time::Instant::now());
     let path = path.to_string_lossy().into_owned();
     settings::Settings::change(|s| s.shared.last_file = path);
 }
@@ -3577,8 +3672,9 @@ fn leaves_settings_alone(st: &State) -> bool {
     st.window.batch || st.launch.screenshot.is_some() || st.launch.snapshot.is_some()
 }
 
-/// The settings' start folder (`chosen`) and last file (`last`) as far
-/// as a launch may read them. We look at each folder first, together,
+/// The settings' start folder (`chosen`), last file (`last`), and the
+/// folder open (`open`) as far as a launch may read them, the last none
+/// when empty or gone. We look at each folder first, together,
 /// by the roots' looks ([`crate::roots::answers_of`]), off the window's
 /// thread, and take one that has not answered within a look's wait as
 /// gone for this start, saying so in the log, as we do a start folder
@@ -3586,8 +3682,13 @@ fn leaves_settings_alone(st: &State) -> bool {
 /// moved or deleted since is none, and the launch falls back as with
 /// no last file. A share that answers later is looked at afresh by the
 /// roots' looks; nothing here holds it.
-pub(crate) fn launch_paths(chosen: &str, last: &str) -> (String, Option<PathBuf>) {
-    let last = (!last.is_empty()).then(|| PathBuf::from(last));
+pub(crate) fn launch_paths(
+    chosen: &str,
+    last: &str,
+    open: &str,
+) -> (String, Option<PathBuf>, Option<PathBuf>) {
+    // Up to 0.15 the last file was written with Windows' `\\?\` prefix.
+    let last = (!last.is_empty()).then(|| dunce::simplified(Path::new(last)).to_path_buf());
     let last_dir = last
         .as_deref()
         .and_then(Path::parent)
@@ -3597,6 +3698,7 @@ pub(crate) fn launch_paths(chosen: &str, last: &str) -> (String, Option<PathBuf>
         .then(|| PathBuf::from(chosen))
         .into_iter()
         .chain(last_dir.clone())
+        .chain((!open.is_empty()).then(|| PathBuf::from(open)))
         .collect();
     let answers = crate::roots::answers_of(&asked, crate::roots::ROOT_WAIT);
     let answer = |p: &Path| {
@@ -3622,28 +3724,110 @@ pub(crate) fn launch_paths(chosen: &str, last: &str) -> (String, Option<PathBuf>
         Some(Some(true)) => last.filter(|p| p.is_file()),
         _ => None,
     };
-    (chosen, last)
+    let open = (!open.is_empty())
+        .then(|| PathBuf::from(open))
+        .filter(|dir| answer(dir) == Some(true));
+    (chosen, last, open)
+}
+
+/// The view of the library a launch opens once its index is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StartView {
+    /// The start folder's, with no frames of its own.
+    Chosen(crate::roots::View),
+    /// The folder the last run had open, with those under it. It gives
+    /// way to the last file's folder when the index has nothing in it.
+    Restored(crate::roots::View),
+}
+
+/// The view a launch opens once its index is, waited for, with the last
+/// file's folder kept in case it does not come.
+fn await_view(st: &mut State, start: StartView, last_file: Option<&Path>) {
+    let view = match start {
+        StartView::Chosen(view) => view,
+        StartView::Restored(view) => {
+            st.launch.restored = Some(view.clone());
+            view
+        }
+    };
+    st.views.library.wanted = Some(view);
+    st.views.library.awaiting = st.window.batch;
+    st.launch.last_folder = last_file.and_then(Path::parent).map(Path::to_path_buf);
+}
+
+/// The frame a launch with no path starts on: the last file, in a list
+/// of its own (`listed`) or in the view restored, which so goes round
+/// one the last launch died opening too; the first in the start
+/// folder's view.
+fn start_select(
+    listed: bool,
+    view: Option<&StartView>,
+    last_file: Option<&Path>,
+) -> crate::roots::Select {
+    if listed || matches!(view, Some(StartView::Restored(_))) {
+        crate::roots::Select::Last(last_file.map(Path::to_path_buf))
+    } else {
+        crate::roots::Select::Row(0)
+    }
+}
+
+/// The file a launch starting on `select` opens again, for the open note.
+fn restoring(select: &crate::roots::Select) -> Option<&Path> {
+    match select {
+        crate::roots::Select::Last(file) => file.as_deref(),
+        _ => None,
+    }
+}
+
+/// The folder a launch opens in place of a view that will not come,
+/// there being no index: the last one, kept for that. None when it has
+/// a list of its own (`listed`) or the view is still to come.
+fn folder_instead(st: &mut State, listed: bool) -> Option<PathBuf> {
+    if listed || st.views.library.wanted.is_some() {
+        return None;
+    }
+    st.launch.restored = None;
+    st.launch.last_folder.take()
 }
 
 /// A launch with no path decided: the last file it restores (as
 /// [`launch_paths`] finds it), and the frames or the view it opens
-/// ([`start_open`]). We neither list nor choose a folder that has not
+/// ([`start_open`]). With `subfolders` on and no start folder to open,
+/// that is the folder the last run had `open`, with those under it, when
+/// it is there and under a root; from a settings file that names none,
+/// the last file's folder. An `open` of `None` restores no view, whatever
+/// the switch. We neither list nor choose a folder that has not
 /// answered; one that has is listed as before, however long it takes.
 fn start_decision<T>(
     roots: &greycard_library::Roots,
     chosen: &str,
     subfolders: bool,
+    open: Option<&str>,
     last: &str,
     list: impl Fn(&Path) -> Option<Vec<T>>,
-) -> (Option<PathBuf>, Vec<T>, Option<crate::roots::View>) {
-    let (chosen, last_file) = launch_paths(chosen, last);
-    let (files, view) = start_open(
-        roots,
-        &chosen,
-        subfolders,
-        last_file.as_deref().and_then(Path::parent),
-        list,
-    );
+) -> (Option<PathBuf>, Vec<T>, Option<StartView>) {
+    let open = open.filter(|_| subfolders);
+    let (chosen, last_file, open_dir) = launch_paths(chosen, last, open.unwrap_or_default());
+    let last_dir = last_file.as_deref().and_then(Path::parent);
+    let restored = match open {
+        Some("") => last_dir,
+        Some(_) => open_dir.as_deref(),
+        None => None,
+    }
+    .and_then(|dir| {
+        // As the start folder's: roots are kept canonical.
+        let dir = dunce::canonicalize(dir).unwrap_or_else(|_| greycard_library::roots::tidy(dir));
+        let root = roots.root_of(&dir)?;
+        Some(crate::tree::view_for(root, &dir, true))
+    });
+    // The last folder is listed only when no view is restored.
+    let last_dir = last_dir.filter(|_| restored.is_none());
+    let (files, view) = start_open(roots, &chosen, subfolders, last_dir, list);
+    let view = match view {
+        Some(view) => Some(StartView::Chosen(view)),
+        None if files.is_empty() => restored.map(StartView::Restored),
+        None => None,
+    };
     (last_file, files, view)
 }
 
@@ -3695,7 +3879,11 @@ pub(crate) fn loupe_drew(st: &mut State) {
 /// develop of the frame is running, and the last file waits for it to
 /// land (`remember_last_file`), noted as it does. Until then the owe
 /// waits.
+///
+/// A develop's file held back by `remember_last_file` goes first: it
+/// landed before the frame owed was chosen, or no frame is owed.
 pub(crate) fn keep_last_file(st: &mut State, app: &App) {
+    keep_landed(st);
     let Some(owed) = st.culling.owed.clone() else {
         return;
     };
@@ -3717,7 +3905,7 @@ pub(crate) fn keep_last_file(st: &mut State, app: &App) {
     st.culling.owed = None;
     // Gone since it was chosen (moved, deleted): the file keeps the
     // last it had, and a launch falls back from a file gone.
-    let Ok(path) = std::fs::canonicalize(&owed) else {
+    let Ok(path) = dunce::canonicalize(&owed) else {
         return;
     };
     let path = path.to_string_lossy().into_owned();
@@ -4394,13 +4582,13 @@ mod tests {
         let on_share = text(&share.join("a.CR3"));
 
         NOT_ANSWERING.with(|n| n.borrow_mut().push(share.clone()));
-        let silent = start_decision(&roots, "", false, &on_share, list);
+        let silent = start_decision(&roots, "", false, None, &on_share, list);
         assert_eq!(silent, (None, Vec::new(), None));
         assert!(listed.borrow().is_empty(), "listed {:?}", listed.borrow());
         // The start folder silent, the last folder local: the last.
         let on_local = local.join("a.CR3");
         assert_eq!(
-            start_decision(&roots, &text(&share), false, &text(&on_local), list),
+            start_decision(&roots, &text(&share), false, None, &text(&on_local), list),
             (Some(on_local.clone()), vec![on_local.clone()], None)
         );
         assert_eq!(*listed.borrow(), std::slice::from_ref(&local));
@@ -4410,17 +4598,393 @@ mod tests {
         listed.borrow_mut().clear();
         let back = share.join("a.CR3");
         assert_eq!(
-            start_decision(&roots, "", false, &on_share, list),
+            start_decision(&roots, "", false, None, &on_share, list),
             (Some(back.clone()), vec![back], None)
         );
         // A last file gone since: none, and nothing listed.
         listed.borrow_mut().clear();
         assert_eq!(
-            start_decision(&roots, "", false, &text(&local.join("b.CR3")), list),
+            start_decision(&roots, "", false, None, &text(&local.join("b.CR3")), list),
             (None, Vec::new(), None)
         );
         assert!(listed.borrow().is_empty());
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// With subfolders left on: the folder that was open comes back with
+    /// those under it, a root as its own view, though the last file is
+    /// in a folder below. One gone, silent, or under no root is the last
+    /// file's folder from the disk, and so is every launch with the
+    /// switch off or run by a script; a file that names no folder opened
+    /// restores the last file's. The start folder still comes first.
+    #[test]
+    fn a_launch_with_subfolders_on_restores_the_folder_that_was_open() {
+        use super::StartView;
+        use crate::roots::View;
+        use crate::roots::tests::NOT_ANSWERING;
+        use std::cell::Cell;
+        let dir = crate::testing::scratch_dir("start-deep");
+        let root = dir.join("photos");
+        let year = root.join("2026");
+        let day = year.join("10-30");
+        let loose = dir.join("loose");
+        for d in [&day, &loose] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let photo = day.join("a.CR3");
+        std::fs::write(&photo, b"").unwrap();
+        let roots = greycard_library::Roots::from_list(vec![root.clone()]);
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let listed = Cell::new(0);
+        let start = |chosen: &str, subfolders: bool, open: Option<&str>| {
+            listed.set(0);
+            start_decision(&roots, chosen, subfolders, open, &text(&photo), |d| {
+                listed.set(listed.get() + 1);
+                Some(if d.ends_with("10-30") || d.ends_with("loose") {
+                    vec![d.join("a.CR3")]
+                } else {
+                    Vec::new()
+                })
+            })
+        };
+        let deep = |folder: &Path| {
+            let view = View::Branch {
+                root: root.clone(),
+                folder: folder.to_path_buf(),
+                deep: true,
+            };
+            (
+                Some(photo.clone()),
+                Vec::new(),
+                Some(StartView::Restored(view)),
+            )
+        };
+        let from_disk = (Some(photo.clone()), vec![photo.clone()], None);
+
+        assert_eq!(start("", true, Some(&text(&year))), deep(&year));
+        assert_eq!(listed.get(), 0, "no folder listed for a view");
+        let whole = StartView::Restored(View::Roots(Some(root.clone())));
+        assert_eq!(
+            start("", true, Some(&text(&root))),
+            (Some(photo.clone()), Vec::new(), Some(whole))
+        );
+        assert_eq!(start("", true, Some("")), deep(&day));
+
+        assert_eq!(start("", false, Some(&text(&year))), from_disk);
+        assert_eq!(start("", true, None), from_disk);
+        assert_eq!(start("", true, Some(&text(&loose))), from_disk);
+        assert_eq!(start("", true, Some(&text(&root.join("gone")))), from_disk);
+        NOT_ANSWERING.with(|n| n.borrow_mut().push(root.clone()));
+        assert_eq!(
+            start("", true, Some(&text(&year))),
+            (None, Vec::new(), None)
+        );
+        NOT_ANSWERING.with(|n| n.borrow_mut().clear());
+
+        // The start folder: its own frames, or its view.
+        let (_, files, view) = start(&text(&loose), true, Some(&text(&year)));
+        assert_eq!((files, view), (vec![loose.join("a.CR3")], None));
+        let (_, files, view) = start(&text(&year), true, Some(&text(&root)));
+        assert!(files.is_empty());
+        assert!(matches!(view, Some(StartView::Chosen(_))), "{view:?}");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A flag that acts on the list or its first frame keeps the start
+    /// on the last folder from the disk.
+    #[test]
+    fn a_run_with_flags_for_its_list_restores_no_folder() {
+        use clap::Parser;
+        let restores = |args: &[&str]| {
+            let all = std::iter::once("greycard").chain(args.iter().copied());
+            super::restores_folder(&crate::Cli::try_parse_from(all).unwrap())
+        };
+        assert!(restores(&[]));
+        assert!(restores(&["--grid"]));
+        for args in [
+            ["--preset", "Film"].as_slice(),
+            &["--also", "1"],
+            &["--filter", "camera:R5"],
+            &["--keys", "g"],
+            &["--cull"],
+            &["--move-rejects"],
+        ] {
+            assert!(!restores(args), "{args:?}");
+        }
+    }
+
+    /// What a start finds of the index.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Index {
+        /// Opened, with the frames in it.
+        Full,
+        /// Opened, with nothing in it.
+        Empty,
+        /// Opened by the indexer, and not by the window's reader.
+        Unread,
+        /// Failed to open.
+        Failed,
+        /// None: no data folder, or no thread to index on.
+        None,
+    }
+
+    /// Starts one after another over the same settings: a year of two
+    /// days under a root, and its index.
+    struct Starts {
+        dir: crate::testing::Scratch,
+        year: PathBuf,
+        frames: [PathBuf; 3],
+        roots: greycard_library::Roots,
+        settings: PathBuf,
+    }
+
+    type Session = (crate::App, Rc<crate::Shared>, Rc<Worker>);
+
+    impl Starts {
+        fn new(name: &str) -> Starts {
+            use greycard_library::fixture::{R5, write_frame};
+            let dir = crate::testing::scratch_dir(name);
+            let root = dir.join("photos");
+            let year = root.join("2026");
+            let (one, two) = (year.join("a-day"), year.join("b-day"));
+            for d in [&one, &two] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            let frames = [one.join("1.tif"), two.join("2.tif"), two.join("3.tif")];
+            for (i, f) in frames.iter().enumerate() {
+                write_frame(f, &R5, i as u16);
+            }
+            greycard_library::Library::open(&dir.join("full").join("library.sqlite"))
+                .unwrap()
+                .index_tree(&root, &mut |_| {})
+                .unwrap();
+            let empty = dir.join("empty").join("library.sqlite");
+            drop(greycard_library::Library::open(&empty).unwrap());
+            let settings = dir.join("settings.json");
+            settings::use_file(Some(settings.clone()));
+            let roots = greycard_library::Roots::from_list(vec![root]);
+            Starts {
+                dir,
+                year,
+                frames,
+                roots,
+                settings,
+            }
+        }
+
+        fn root(&self) -> &Path {
+            &self.roots.list()[0]
+        }
+
+        /// The settings of a run that left the year open with those
+        /// under it, on the last frame.
+        fn leave_the_year_open(&self) {
+            let text = |p: &Path| p.to_string_lossy().into_owned();
+            // As 0.15 wrote it: on Windows, with the `\\?\` prefix.
+            let last = std::fs::canonicalize(&self.frames[2]).unwrap();
+            settings::Settings::change(|s| {
+                s.folder_tree_subfolders = true;
+                s.open_folder = text(&self.year);
+                s.shared.last_file = text(&last);
+            });
+        }
+
+        /// A session as `run` starts it, its list landed.
+        fn run(&self, index: Index) -> Session {
+            use crate::library::Told;
+            let kept = settings::Settings::load();
+            let (last, files, view) = start_decision(
+                &self.roots,
+                "",
+                kept.folder_tree_subfolders,
+                Some(&kept.open_folder),
+                &kept.shared.last_file,
+                |d| crate::files::list_files(d, false).ok(),
+            );
+            let select = super::start_select(!files.is_empty(), view.as_ref(), last.as_deref());
+            let skip =
+                crate::open_note::start_in(&self.dir.join("notes"), super::restoring(&select));
+            let app = crate::testing::window(0);
+            let (state, worker) = crate::testing::state_for(&app, Vec::new());
+            let db = match index {
+                Index::Full => Some("full"),
+                Index::Empty => Some("empty"),
+                Index::Unread => Some("not-there"),
+                Index::Failed | Index::None => None,
+            }
+            .map(|d| self.dir.join(d).join("library.sqlite"));
+            let instead = {
+                let mut st = state.borrow_mut();
+                st.window.settings_file = Some(self.settings.clone());
+                st.views.library.roots = self.roots.clone();
+                st.views.sort = crate::sort::Kept::by_name();
+                st.views.tree = crate::tree::Tree::with_subfolders(kept.folder_tree_subfolders);
+                st.launch.setup_ran = true;
+                st.launch.not_reopened = skip;
+                st.views.index_path = db.clone();
+                if let Some(view) = view {
+                    super::await_view(&mut st, view, last.as_deref());
+                }
+                if index == Index::None {
+                    st.views.library.wanted = None;
+                }
+                super::folder_instead(&mut st, !files.is_empty())
+            };
+            if !files.is_empty() {
+                let files = crate::roots::Listing::Files(files);
+                crate::roots::open_listing(&state, &app, &worker, files, select);
+            } else if let Some(dir) = instead {
+                crate::panel::browser::open_folder(&state, &app, &worker, &dir);
+            }
+            match (index, db) {
+                (Index::None, _) => {}
+                (_, Some(db)) => crate::library::told(&app, Told::Opened(db)),
+                (_, None) => crate::library::told(&app, Told::failed("no index".into())),
+            }
+            while crate::roots::land_sent(&state, &app, &worker) > 0 {}
+            (app, state, worker)
+        }
+
+        /// The session gone as a death leaves it, its open note where it
+        /// is. Its index closed with it, or the folder could not be
+        /// removed.
+        fn die(&self, (app, state, worker): Session) {
+            crate::open_note::forget();
+            state.borrow_mut().views.index_reader = None;
+            crate::STATE.with(|s| *s.borrow_mut() = None);
+            crate::WORKER.with(|w| *w.borrow_mut() = None);
+            drop((app, state, worker));
+        }
+
+        /// The session closed.
+        fn end(&self, session: Session) {
+            crate::open_note::quit();
+            self.die(session);
+        }
+    }
+
+    impl Drop for Starts {
+        fn drop(&mut self) {
+            crate::open_note::forget();
+            settings::use_file(None);
+            crate::testing::remove_dir_retry(&self.dir);
+        }
+    }
+
+    fn current(state: &Rc<crate::Shared>) -> Option<PathBuf> {
+        let st = state.borrow();
+        st.current.and_then(|i| st.path_at(i)).cloned()
+    }
+
+    /// A last file kept with Windows' `\\?\` prefix, as 0.15 wrote it,
+    /// is read without it, so the folder listed from it is plain too.
+    #[test]
+    fn a_last_file_kept_verbatim_is_read_plain() {
+        let dir = crate::testing::scratch_dir("start-verbatim");
+        let photo = dir.join("a.CR3");
+        std::fs::write(&photo, b"").unwrap();
+        let kept = std::fs::canonicalize(&photo).unwrap();
+        #[cfg(windows)]
+        assert!(kept.to_string_lossy().starts_with(r"\\?\"), "{kept:?}");
+        let last = super::launch_paths("", &kept.to_string_lossy(), "").1;
+        assert_eq!(last, Some(photo));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The window over a start: the last run left a folder open with
+    /// those under it, on a photo in one of them, and the next opens the
+    /// same list on the same photo with the switch on. An index with
+    /// nothing under the folder, one the window cannot read, one that
+    /// fails, and none at all give way to the photo's own folder from
+    /// the disk.
+    #[test]
+    fn a_start_opens_the_folder_and_photo_left_with_subfolders_on() {
+        use crate::roots::View;
+        use crate::settings::Settings;
+        let starts = Starts::new("start-window");
+        let frames = &starts.frames;
+        let year_deep = crate::tree::view_for(starts.root(), &starts.year, true);
+
+        // The run before: the year opened with those under it.
+        Settings::change(|s| s.folder_tree_subfolders = true);
+        let (app, state, worker) = starts.run(Index::Full);
+        let open = |view: View| {
+            crate::roots::open_view(&state, &app, &worker, view);
+            crate::roots::land_sent(&state, &app, &worker);
+            PathBuf::from(Settings::load().open_folder)
+        };
+        assert_eq!(open(year_deep.clone()), starts.year);
+        assert_eq!(state.borrow().files, *frames);
+        // The whole root is no folder of Recently opened's, and is kept;
+        // every root is no one folder.
+        let root = starts.root().to_path_buf();
+        assert_eq!(open(View::Roots(Some(root.clone()))), root);
+        assert_eq!(open(View::Roots(None)), Path::new(""));
+        assert_eq!(open(year_deep.clone()), starts.year);
+        starts.end((app, state, worker));
+        starts.leave_the_year_open();
+
+        // The next.
+        let (app, state, worker) = starts.run(Index::Full);
+        assert_eq!(state.borrow().views.view, year_deep);
+        assert_eq!(state.borrow().files, *frames);
+        assert_eq!(current(&state).as_ref(), Some(&frames[2]));
+        assert!(app.get_folder_tree_subfolders(), "the switch shows on");
+        assert_eq!(state.borrow().launch.restored, None);
+        assert_eq!(state.borrow().launch.last_folder, None);
+        starts.end((app, state, worker));
+
+        // The switch off: the photo's own folder, from the disk.
+        Settings::change(|s| s.folder_tree_subfolders = false);
+        let (app, state, worker) = starts.run(Index::Full);
+        assert_eq!(state.borrow().views.view, View::Folder);
+        assert_eq!(state.borrow().files, frames[1..]);
+        assert_eq!(current(&state).as_ref(), Some(&frames[2]));
+        assert!(!app.get_folder_tree_subfolders());
+        starts.end((app, state, worker));
+
+        // On, with no index to open the folder from.
+        for index in [Index::Empty, Index::Unread, Index::Failed, Index::None] {
+            starts.leave_the_year_open();
+            let (app, state, worker) = starts.run(index);
+            assert_eq!(state.borrow().views.view, View::Folder, "{index:?}");
+            assert_eq!(state.borrow().files, frames[1..], "{index:?}");
+            assert_eq!(current(&state).as_ref(), Some(&frames[2]), "{index:?}");
+            assert_eq!(state.borrow().launch.restored, None, "{index:?}");
+            assert_eq!(app.get_open_folder_name(), "b-day", "{index:?}");
+            starts.end((app, state, worker));
+        }
+    }
+
+    /// The photo the last launch died opening is not opened again when
+    /// its folder comes back with those under it, nor when the last
+    /// folder opens in its place: the list shows in the grid with no
+    /// photo open, once.
+    #[test]
+    fn a_folder_restored_goes_round_the_photo_the_last_launch_died_opening() {
+        let starts = Starts::new("start-died");
+        let year_deep = crate::tree::view_for(starts.root(), &starts.year, true);
+        for index in [Index::Full, Index::Empty, Index::Failed, Index::None] {
+            starts.leave_the_year_open();
+            let session = starts.run(index);
+            assert_eq!(current(&session.1).as_ref(), Some(&starts.frames[2]));
+            starts.die(session);
+
+            starts.leave_the_year_open();
+            let (app, state, worker) = starts.run(index);
+            assert_eq!(current(&state), None, "{index:?}");
+            assert!(app.get_grid_open(), "{index:?}");
+            let restored = state.borrow().views.view == year_deep;
+            assert_eq!(restored, index == Index::Full, "{index:?}");
+            let count = if restored { 3 } else { 2 };
+            assert_eq!(state.borrow().files.len(), count, "{index:?}");
+            starts.end((app, state, worker));
+
+            starts.leave_the_year_open();
+            let session = starts.run(index);
+            assert_eq!(current(&session.1).as_ref(), Some(&starts.frames[2]));
+            starts.end(session);
+        }
     }
 
     /// The window holds no words of its own for the adjustments' list

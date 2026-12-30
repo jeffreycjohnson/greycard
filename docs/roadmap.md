@@ -106,9 +106,6 @@ What we mean to build, in no order within a theme.
       13 ΔE00 from its preview without it (§808). An Oppo's linear
       DNG, likely a gain table with no tone curve as a Galaxy's is
       (§839), wants checking on a file (issue 222)
-- [ ] A picture with a grey ICC profile read by its curve, not as
-      sRGB: it changes how such pictures already in a library develop
-      (§751)
 - [ ] A toned monochrome look (sepia, a split tone) passing a
       saturated color's part outside sRGB with its color, as a grey
       look did: told by its output varying little at one luminance;
@@ -126,18 +123,14 @@ What we mean to build, in no order within a theme.
       by a clean-room decoder from someone who has not read the DNG
       SDK's source, each fact's source written down; until then `.cube`
       is the way in (issue 334)
-- [ ] Fit this camera's look from a JPEG beside the raw (a maker's
-      desktop render such as X RAW Studio, Digital Photo Professional,
-      or NX Studio) as well as the embedded one, checked against an
-      embedded JPEG first (pixls 61420, 2026-12-20; issue 1059)
+- [ ] Fit this camera's look from a JPEG beside the raw for makers
+      other than Fujifilm (Digital Photo Professional, NX Studio);
+      X RAW Studio's are in (§1112; pixls 61420, issue 1059)
 
 ### Raw development: cameras, lenses, and image quality
 
 - [ ] The maker note's lens name upstream to rawler (§798), then our
       reader removed
-- [ ] A float raw's NaN or infinite photosite develops as a small
-      bright blotch: the normalize passes it and the hot-pixel pass
-      does not repair it (§759)
 - [ ] The profiled denoise's Strength reaching its wavelet stage,
       which runs at its own strength whatever the slider says, so the
       low end leaves the mottling and color noise it asks to keep;
@@ -223,9 +216,8 @@ What we mean to build, in no order within a theme.
       since the distortion code assumes a rectilinear lens. First
       their vignetting and chromatic aberration from the profile, the
       projection left alone; then an optional straighten (issue 364)
-- [ ] A JPEG's lens found from its own tags and shown with its
-      corrections off, so an old camera's uncorrected JPEG is two
-      clicks from corrected, not a search (issue 343)
+- [ ] A JPEG's lens found from its own tags for older Canons, as it
+      now is for Panasonic, Olympus, and OM System (issue 343)
 
 ### Masks, fill, and models
 
@@ -338,7 +330,8 @@ What we mean to build, in no order within a theme.
 ### Develop tools and film
 
 - [ ] With Film on, the six tone sliders act on the scene, before the film
-      (issue 1004, agreed there): Contrast, Shadows, Midtones, Highlights,
+      (issue 1004, agreed there; iblazhko builds it, asked on the issue
+      2026-12-28; the film print's speed is in, §1134): Contrast, Shadows, Midtones, Highlights,
       Whites, and Blacks do the same job with Film on or off, global and
       in a mask, and §1013's print readings go. The Film section gains a
       slider for going past paper white, and perhaps one for going below
@@ -384,8 +377,6 @@ What we mean to build, in no order within a theme.
       than the mixer's eight bands: one skin tone or one sky without
       its neighbors. A color-range mask does the picking already
       (the owner, 2026-11-29)
-- [ ] White balance presets from the camera's own, where a maker
-      note carries them (Canon, Nikon), under the fixed six (§636)
 - [ ] A Compress slider in the Light section: the guide plane of §85
       pulled toward mid grey by a strength, so bright regions come
       down and dark ones up together and the texture inside each rides
@@ -404,9 +395,6 @@ What we mean to build, in no order within a theme.
       table (issue 419)
 - [ ] Edits made to every selected frame as they are made, the
       sections chosen once (issue 110, 2026-11-09)
-- [ ] An anamorphic desqueeze: the lens's squeeze typed in or picked
-      (1.33, 1.5, 1.8, 2.0), stretching one axis exactly, apart from
-      the perspective's aspect adjust (issue 212)
 - [ ] A preset that carries metadata fields (caption, a manual
       lens's name) beside the develop settings (issue 343)
 - [ ] Presets compared before applying: two or four applied side by
@@ -566,10 +554,6 @@ What we mean to build, in no order within a theme.
 - [ ] A root on a bare mount point dimmed in the window: its look
       has no connection to the library's recorded mount points
       (§771, issue 231)
-- [ ] One camera, one name: a Sony's JPEG says SONY and its raw Sony,
-      so the Camera chip lists the body twice; a camera JPEG's make
-      and model through the same table as a raw's (issue 225,
-      2026-11-28)
 - [ ] Whole folders moved between roots, as frames are (§853): a
       sequence of frame moves with the subfolders made first, and a
       name already at the destination asks whether to merge (issue 99)
@@ -602,8 +586,6 @@ What we mean to build, in no order within a theme.
       channel at a time (§747)
 - [ ] A luminance range mask on a merge with headroom: lightness
       reads under the reference frame's, 0.49 of it at 3 stops (§741)
-- [ ] A bracket finder: a burst whose EXIF exposures step marked as a
-      bracket, so the merge can be asked of a whole card (§523)
 - [ ] A bracketed panorama in one step: the selection's frames
       grouped into brackets by their exposure steps, each bracket
       merged, and the results stitched; today each bracket is merged
@@ -611,9 +593,6 @@ What we mean to build, in no order within a theme.
 
 ### Export and interop with other apps
 
-- [ ] A frame whose export failed leaves the queue (§213) with its
-      reason only in the status line, when it is the one failure, and
-      in the log; nowhere to read why afterwards
 - [ ] A list of marks so text and a logo go on one export; a plate
       or shadow behind text; a bundled font so exports match across
       machines (§157)
@@ -656,9 +635,6 @@ What we mean to build, in no order within a theme.
       timing. One tester's: on a Zen 3's graphics a LaMa fill takes
       5.0 s on WebGPU after 5.6 s to open the model, against 1.0 to
       1.5 s and 0.4 s on its eight cores (pixls 61420, 2026-12-07)
-- [ ] On unified memory the guards of every model but the generative
-      remove, which counts a capped share since §871, see no free
-      figure and let it run; count a share for them too (issue 181)
 - [ ] On Windows the models' memory guard reads Vulkan's budget while
       the models run on D3D12 (§431); read DXGI's (issue 195)
 - [ ] After a fill about 2.5 GB more stays on the card and 0.5 GB in
@@ -710,9 +686,9 @@ What we mean to build, in no order within a theme.
       to the CPU; tiles at full size, with the CPU as the fallback and
       the reference (an outside review, 2026-11-02)
 - [ ] One memory policy: the shelf budget, the focus stack, the
-      denoiser's tiles, and the remove each size themselves, HDR and
-      panorama check no room, and unified memory is told from
-      discrete two ways (an outside review, 2026-11-28)
+      denoiser's tiles, the remove, and each merge (§1108, §1129) size
+      themselves, and unified memory is told from discrete two ways
+      (an outside review, 2026-11-28)
 - [ ] A new frame read off the card once at import: its probe maps
       and reads the whole ORF or NEF, then the copy reads it again; a
       TIFF-directory head for the probe, or the probe taken from the
@@ -726,9 +702,6 @@ What we mean to build, in no order within a theme.
 - [ ] An export batch timed in the window's own queue and on a small
       or integrated GPU, where a tester's job took days (discussion
       59, 2026-11-06); a batch from the command line is timed (§761)
-- [ ] The walk of the looks folder off the window's thread, or its
-      listing held as the profile listing is: it runs at each open of
-      LOOK (§708, §790)
 - [ ] Mimizan stays on the processor where the GPU is the slower of the
       two: an integrated Radeon took about 20 s against the processor's 7
       (§935)
@@ -737,6 +710,17 @@ What we mean to build, in no order within a theme.
 
 ### Platforms, packaging, and code health
 
+- [ ] Inline tests of over 1,000 lines move to files of their own, the
+      ten largest first (index.rs is 19,139 lines, 13,425 of them one
+      test module); a pure move, after the branches in review land
+- [ ] index.rs split into about ten files under index/, index_paths
+      (560 lines, 13 parameters) kept whole in that step; after its
+      tests move
+- [ ] deliver() in panel/deliver.rs (1,679 lines) as one function an
+      outcome, Developed and Opened first
+- [ ] The worker's run (worker/engine.rs, 3,355 lines, up 610 in nine
+      days) given a struct for the open frame, then its job arms moved
+      out; alone, in small steps
 - [ ] On Metal the window parts from the CPU by up to 33 levels at one
       to five pixels of the parity sweep's small frames, each with
       Black & White, a look table, and masks; skipping Light, the
@@ -973,7 +957,7 @@ What we mean to build, in no order within a theme.
       is, so the section is a row shorter
 - [ ] Shortcuts under the Korean input: a table from the 2-set letters
       to the keys under them (issue 720)
-- [ ] A Favorites tab: a star in a section's heading puts it in a tab
+- [ ] A Favorites tab: a right-click on a section's heading puts it in a tab
       of the user's own, in an order of its own, remembered between
       sessions (discussion 771, PR 776)
 - [ ] Sections switched off in Settings: a list of the Develop panel's
@@ -1485,7 +1469,7 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       filter's flag chips share the frame menu's verbs ("Pick",
       "Reject"): a "flag" context of their own
 - [ ] The draft catalogs (de, es, it, ja, ko, pl, pt_BR, zh_CN,
-      zh_TW) read by native speakers; each has its glossary and the
+      zh_HK, zh_TW) read by native speakers; each has its glossary and the
       choices most in doubt listed for the reader. Spanish first in
       doubt: "sección" for a section of the develop panel, where a
       reader expected "herramienta" (a tester, 2026-12-02); changed

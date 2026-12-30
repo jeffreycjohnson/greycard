@@ -1094,41 +1094,55 @@ pub enum Existing {
 /// does not. A table without the line is the user's, whatever its
 /// title says.
 pub fn existing_in(store: &Path) -> HashMap<String, Existing> {
-    use greycard_core::lut::declared;
-    use greycard_edit::look::key;
-    greycard_edit_io::looks::files_in(store)
-        .into_iter()
-        .map(|(name, path)| {
-            let (title, comments) = greycard_edit_io::looks::info(&path)
-                .map(|i| (i.title, i.comments))
-                .unwrap_or_default();
-            let from_title = title.as_deref().and_then(greycard_edit::look::parse_fitted);
-            let marked = greycard_edit::look::is_fitted(&comments);
-            let on = declared(&comments, key::FITTED_ON)
-                .filter(|_| marked)
-                .or(from_title.map(|(on, _)| on));
-            let frames = declared(&comments, key::FRAMES)
-                .filter(|_| marked)
-                .and_then(|n| n.parse().ok())
-                .or(from_title.and_then(|(_, n)| n));
-            let make = declared(&comments, key::MAKE).unwrap_or_default();
-            let model = declared(&comments, key::MODEL).unwrap_or_default();
-            let group = (!(make.is_empty() && model.is_empty()))
-                .then(|| greycard_core::raw::camera_name(make, model))
-                .zip(declared(&comments, key::STYLE).map(str::to_string));
-            let found = match on.filter(|_| marked) {
-                Some(on) => Existing::Fitted {
-                    on: on.to_string(),
-                    frames,
-                    made_for: MadeFor::read(&comments),
-                    fit: greycard_edit::look::fit_version(&comments).unwrap_or(1),
-                    group,
-                },
-                None => Existing::Own,
-            };
-            (name, found)
+    let (entries, files) = greycard_edit_io::looks::walk_in(store);
+    existing_of(&entries, &files)
+}
+
+/// [`existing_in`] from a walk of the store already made: nothing is
+/// looked at on disk.
+pub fn existing_of(
+    entries: &[Entry],
+    files: &[greycard_edit_io::looks::File],
+) -> HashMap<String, Existing> {
+    let by_path: HashMap<&Path, &Entry> = entries.iter().map(|e| (e.path.as_path(), e)).collect();
+    files
+        .iter()
+        .map(|f| {
+            let found = by_path
+                .get(f.path.as_path())
+                .map_or(Existing::Own, |e| existing(e.title.as_deref(), &e.comments));
+            (f.name.clone(), found)
         })
         .collect()
+}
+
+fn existing(title: Option<&str>, comments: &[String]) -> Existing {
+    use greycard_core::lut::declared;
+    use greycard_edit::look::key;
+    let from_title = title.and_then(greycard_edit::look::parse_fitted);
+    let marked = greycard_edit::look::is_fitted(comments);
+    let on = declared(comments, key::FITTED_ON)
+        .filter(|_| marked)
+        .or(from_title.map(|(on, _)| on));
+    let frames = declared(comments, key::FRAMES)
+        .filter(|_| marked)
+        .and_then(|n| n.parse().ok())
+        .or(from_title.and_then(|(_, n)| n));
+    let make = declared(comments, key::MAKE).unwrap_or_default();
+    let model = declared(comments, key::MODEL).unwrap_or_default();
+    let group = (!(make.is_empty() && model.is_empty()))
+        .then(|| greycard_core::raw::camera_name(make, model))
+        .zip(declared(comments, key::STYLE).map(str::to_string));
+    match on.filter(|_| marked) {
+        Some(on) => Existing::Fitted {
+            on: on.to_string(),
+            frames,
+            made_for: MadeFor::read(comments),
+            fit: greycard_edit::look::fit_version(comments).unwrap_or(1),
+            group,
+        },
+        None => Existing::Own,
+    }
 }
 
 /// The look's base name from a store stem, stripping the curve suffix
@@ -2187,6 +2201,11 @@ fn missing_or_linked(name: &str, dir: &Path) -> std::io::ErrorKind {
 /// and frames, so nothing has to be read back out of the title. Written
 /// beside, flushed to the disk and renamed, so the picker never reads
 /// half a table and a crash never leaves one.
+///
+/// `over` says a table was there when the run was planned, which it may
+/// replace. Without it one there now came during the fit, and is left:
+/// the error is `AlreadyExists`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_look(
     dir: &Path,
     name: &str,
@@ -2195,8 +2214,8 @@ pub(crate) fn write_look(
     frames: usize,
     curve: DisplayCurve,
     model: &Model,
+    over: bool,
 ) -> std::io::Result<PathBuf> {
-    use std::io::Write as _;
     let file_name = file_part(name);
     let title = greycard_edit::look::fitted_title(file_name, fitted_on, Some(frames));
     let declared = greycard_edit::look::fitted_declarations(
@@ -2233,13 +2252,35 @@ pub(crate) fn write_look(
     };
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{stem}.cube"));
-    let part = folder.join(format!("{stem}.cube.part"));
-    let mut file = std::fs::File::create(&part)?;
-    file.write_all(greycard_match::cube::cube_text(model, &title, &declared).as_bytes())?;
-    greycard_core::fs::sync_file(&file, &part, true)?;
-    drop(file);
-    std::fs::rename(&part, &path)?;
+    let text = greycard_match::cube::cube_text(model, &title, &declared);
+    let staged = greycard_edit::Staged::write(&path, text.as_bytes())?;
+    if over {
+        staged.commit()?;
+    } else {
+        staged.commit_new()?;
+    }
     Ok(path)
+}
+
+/// Why [`write_look`] wrote nothing, in the plan's words when a table
+/// has come under the name since the plan was made.
+fn unwritten(
+    e: std::io::Error,
+    store: &Path,
+    stored: &str,
+    camera: &str,
+    borrow: bool,
+    frames: usize,
+    curve: DisplayCurve,
+) -> String {
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        let now = existing_in(store);
+        let there = now.get(&variant_stem(stored, curve));
+        if let Err(why) = may_write(there, camera, borrow, frames, curve, false) {
+            return why;
+        }
+    }
+    e.to_string()
 }
 
 /// What a run is under: the display curve it develops and writes for,
@@ -2402,6 +2443,8 @@ fn run_with(
     } = choices;
     let existing = existing_in(store);
     let plans = plan_chosen(groups, &existing, curve, replace, chosen, scope);
+    // Whether the plan knew of a table where a look is written.
+    let there = |stored: &str| existing.contains_key(&variant_stem(stored, curve));
     let mut results: Vec<Option<GroupResult>> = vec![None; groups.len()];
     // The models fitted and written, by group, with their frames.
     let mut fitted: HashMap<usize, (Model, usize)> = HashMap::new();
@@ -2625,8 +2668,9 @@ fn run_with(
             result.radial = radial_lines(&model, &kept);
             result.replaced = replaces;
             let written = claim(&mut claimed, &stored, curve).and_then(|()| {
-                write_look(store, &stored, g, &g.camera, kept.len(), curve, &model)
-                    .map_err(|e| e.to_string())
+                let (n, over) = (kept.len(), there(&stored));
+                write_look(store, &stored, g, &g.camera, n, curve, &model, over)
+                    .map_err(|e| unwritten(e, store, &stored, &g.camera, false, n, curve))
             });
             result.outcome = match written {
                 Ok(path) => {
@@ -2697,7 +2741,9 @@ fn run_with(
             result.replaced = replaces.clone();
             let stored = stored_name(g, &existing);
             let written = claim(&mut claimed, &stored, curve).and_then(|()| {
-                write_look(store, &stored, g, from, frames, curve, model).map_err(|e| e.to_string())
+                let over = there(&stored);
+                write_look(store, &stored, g, from, frames, curve, model, over)
+                    .map_err(|e| unwritten(e, store, &stored, &g.camera, true, frames, curve))
             });
             result.outcome = match written {
                 Ok(_) => {
@@ -4556,6 +4602,37 @@ mod tests {
         assert!(matches!(&p[1], Plan::Borrow { from, .. } if from == "Canon EOS R6m2"));
     }
 
+    /// A refit over a look that a full disk cuts short leaves the table
+    /// that was there; one whose name was taken since is left too, and
+    /// neither leaves a part file, nor is one a killed fit left listed.
+    #[test]
+    fn a_failed_write_leaves_the_table_that_was_there() {
+        let store = scratch_store("write-fails");
+        let x: Vec<[f32; 3]> = (0..2000u32)
+            .map(|i| [i % 13, i % 11, i % 7].map(|v| 0.05 + v as f32 / 14.0))
+            .collect();
+        let model = Model::fit(&x, &x, LutParams::default());
+        let g = group_of(Vec::new());
+        let write = |over| {
+            let agx = DisplayCurve::Agx;
+            write_look(&store, "My R6", &g, &g.camera, 22, agx, &model, over)
+        };
+        let path = write(false).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(!before.is_empty());
+        greycard_edit::fail_next_write(true);
+        let e = write(true).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::StorageFull);
+        let e = write(false).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&store).unwrap().count(), 1);
+        std::fs::write(store.join(".~My R6.agx.cube.4242-0.tmp"), &before).unwrap();
+        assert_eq!(greycard_edit_io::looks::list_in(&store).len(), 1);
+        write(true).unwrap();
+        crate::testing::remove_dir_retry(&store);
+    }
+
     /// A refit of a renamed look under AgX writes the AgX table under
     /// the look's own name, beside the table it had.
     #[test]
@@ -4781,6 +4858,56 @@ mod tests {
             title_in(&store, &at("Canon EOS R6m2 Faithful")).as_deref(),
             Some("Canon EOS R6m2 Faithful (fitted on Canon EOS R6m2, 22 frames)")
         );
+        crate::testing::remove_dir_retry(&store);
+    }
+
+    /// A table put under a look's name while its fit is out, by hand or
+    /// by another copy of the app, is not written over, with replace on
+    /// too: the user was not told of it. The line says why, and nothing
+    /// is left beside it.
+    #[test]
+    fn a_table_come_during_the_fit_is_left() {
+        let store = scratch_store("come-during");
+        let name = at("Canon EOS R6m2 Faithful");
+        let groups = vec![synthetic_group("Canon EOS R6m2", "Canon Faithful", 22)];
+        // The match's own is one a plan that knew of it would replace.
+        let ours = "Canon EOS R6m2 Faithful (fitted on Canon EOS R6m2, 10 frames)";
+        for (replace, fitted) in [(false, false), (true, false), (false, true)] {
+            let title = if fitted { ours } else { "Theirs" };
+            let _ = std::fs::remove_file(store.join(format!("{name}.cube")));
+            let mut seed = 0;
+            let results = run_with(
+                &groups,
+                &store,
+                Choices {
+                    curve: CH,
+                    replace,
+                    chosen: &[],
+                    scope: Scope::Library,
+                },
+                &AtomicBool::new(false),
+                &mut |_| {},
+                &mut |_| {
+                    seed += 1;
+                    if seed == 1 && fitted {
+                        put_fitted(&store, &name, title);
+                    } else if seed == 1 {
+                        put_table(&store, &name, title);
+                    }
+                    Ok(Kept {
+                        pairs: synthetic_pairs(seed),
+                        lens: None,
+                    })
+                },
+            );
+            let Outcome::Failed(why) = &results[0].outcome else {
+                panic!("{results:?}");
+            };
+            assert_eq!(why.contains("left alone"), !fitted, "{why}");
+            assert_eq!(title_in(&store, &name).as_deref(), Some(title));
+            let folder = std::fs::read_dir(store.join(FITTED_FOLDER)).unwrap();
+            assert_eq!(folder.count(), 1);
+        }
         crate::testing::remove_dir_retry(&store);
     }
 

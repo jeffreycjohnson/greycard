@@ -744,9 +744,13 @@ pub fn list(sets: &Path) -> std::io::Result<Vec<String>> {
 /// A copy's file as a listing sees it: its size and its time.
 pub type Seen = (u64, Option<std::time::SystemTime>);
 
-/// The copy or deletion a part file was to become, by the part's name:
-/// `<name>.<process>-<count>.part`, as the writes name them.
+/// The copy or deletion a part file was to become, by the part's name,
+/// as the writes name them ([`greycard_edit::staged_for`]), or as builds
+/// before 0.16 did: `<name>.<process>-<count>.part`.
 fn part_of(name: &str) -> Option<&str> {
+    if let Some(target) = greycard_edit::staged_for(name) {
+        return name_kind(target).is_some().then_some(target);
+    }
     let (target, tag) = name.strip_suffix(PART_END)?.rsplit_once('.')?;
     let (process, count) = tag.split_once('-')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -1809,8 +1813,8 @@ mod tests {
         let sets = sets_dir(&shoot);
         let names = [
             format!("{}.json.77-0.part", s.id),
-            format!("{}.json.77-1.part", s.id),
-            format!("{}.gone.json.77-2.part", old.id),
+            format!(".~{}.json.77-1.tmp", s.id),
+            format!(".~{}.gone.json.77-2.tmp", old.id),
             "notes.txt.77-3.part".to_string(),
             format!("{}.json.part", s.id),
         ];

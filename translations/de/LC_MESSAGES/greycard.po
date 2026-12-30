@@ -256,6 +256,12 @@ msgstr "Stapel vergleichen"
 msgid "Stack bursts"
 msgstr "Serien stapeln"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Stack bursts"
+msgid "Stack brackets"
+msgstr "Serien stapeln"
+
 #. Menu bar: Edit
 #: crates/greycard-slint/ui/app.slint
 msgid "New version"
@@ -431,7 +437,23 @@ msgid "Merge"
 msgstr "Zusammenfügen"
 
 #: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "{n} Bild zu HDR zusammenfügen"
+msgstr[1] "{n} Bilder zu HDR zusammenfügen"
+
+#: crates/greycard-slint/ui/app.slint
 msgid "Merge to HDR"
+msgstr "Zu HDR zusammenfügen"
+
+#. Menu bar: Frame, all the frames of several brackets merged into one picture
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge to HDR"
+msgid "Merge to one HDR"
 msgstr "Zu HDR zusammenfügen"
 
 #: crates/greycard-slint/ui/app.slint
@@ -1494,6 +1516,18 @@ msgstr "Strecken"
 msgid "Shear"
 msgstr "Scheren"
 
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid "Custom aspect"
+msgid "Custom desqueeze"
+msgstr "Eigenes Format"
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "Alles zurücksetzen"
@@ -1679,6 +1713,13 @@ msgstr "Lange Kante"
 msgid "Full"
 msgstr "Voll"
 
+#. Export menu: makes the export larger than the picture
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarge"
+msgstr "{} vergrößern"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Pixels"
 msgstr "Pixel"
@@ -1790,6 +1831,13 @@ msgstr "Überschreiben, wenn geändert"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "Überspringen"
+
+#. Export menu: a switch that shows a finished export's files
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Reveal in file manager"
+msgid "Reveal in file manager when done"
+msgstr "Im Dateimanager zeigen"
 
 #. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
@@ -2188,6 +2236,30 @@ msgid "Pick focus"
 msgstr "Fokus aufnehmen"
 
 #: crates/greycard-slint/ui/panel/edit.slint
+msgid "35 mm"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 6)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 7)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 9)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "4 × 5"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "8 × 10"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
 msgid "FILM"
 msgstr "FILM"
 
@@ -2200,6 +2272,14 @@ msgstr "Filmmaterial"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Paper"
 msgstr "Papier"
+
+#. Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Format"
+msgctxt "film size"
+msgid "Format"
+msgstr "Format"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Halation"
@@ -4017,6 +4097,10 @@ msgid "CULLING"
 msgstr "SICHTUNG"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Clear a rating by pressing its key again"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SIDECARS"
 msgstr "FILIALDATEIEN"
 
@@ -4983,6 +5067,13 @@ msgstr[1] ""
 #: crates/greycard-ui/src/export_menu.rs
 msgid "{format}, quality {quality}"
 msgstr "{format}, Qualität {quality}"
+
+#. Export menu: an export made larger than the picture, by 1.25x, 1.5x, or 2x
+#: crates/greycard-ui/src/export_menu.rs
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarged {}"
+msgstr "{} vergrößern"
 
 #: crates/greycard-ui/src/export_menu.rs
 msgid "{n} px"
@@ -7396,13 +7487,13 @@ msgstr[0] "{n} Raw hat keinen festen Bildstil und ist nicht gruppiert."
 msgstr[1] "{n} Raws haben keinen festen Bildstil und sind nicht gruppiert."
 
 #: crates/greycard-ui/src/panel/camera_match.rs
+msgid "Another group is already named \"{new}\"."
+msgstr "Eine andere Gruppe heißt schon \"{new}\"."
+
+#: crates/greycard-ui/src/panel/camera_match.rs
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "There is a look called \"{new}\" already."
 msgstr "Es gibt schon einen Look namens \"{new}\"."
-
-#: crates/greycard-ui/src/panel/camera_match.rs
-msgid "Another group is already named \"{new}\"."
-msgstr "Eine andere Gruppe heißt schon \"{new}\"."
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -7559,7 +7650,9 @@ msgid "{}, under {}"
 msgstr "{}, unter {}"
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Rename the collection"
+#, fuzzy
+#| msgid "Rename the collection"
+msgid "Rename collection"
 msgstr "Die Sammlung umbenennen"
 
 #: crates/greycard-ui/src/panel/collections.rs
@@ -8231,6 +8324,8 @@ msgstr "In einen Ordner exportieren"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
 msgid "{folder} is not there"
 msgstr "{folder} ist nicht da"
 
@@ -8471,6 +8566,12 @@ msgstr "die Warteschlange läuft; halten Sie sie zuerst an"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "export queue cleared ({sets})"
 msgstr "Exportwarteschlange geleert ({sets})"
+
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
+#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
+msgid "could not show {}: {e}"
+msgstr "{} ließ sich nicht zeigen: {e}"
 
 #. METADATA section, EXIF: the flash went off
 #: crates/greycard-ui/src/panel/fields.rs
@@ -9493,6 +9594,7 @@ msgid "stopped: the previews' cache is full"
 msgstr "angehalten: der Vorschau-Cache ist voll"
 
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "angehalten"
 
@@ -9772,7 +9874,9 @@ msgid "{} is a link; rename the look in its folder by hand"
 msgstr "{} ist ein Link; benennen Sie den Look in seinem Ordner von Hand um"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Rename the look {shown}"
+#, fuzzy
+#| msgid "Rename the look {shown}"
+msgid "Rename look {shown}"
 msgstr "Den Look {shown} umbenennen"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
@@ -9840,10 +9944,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "{old} hat jetzt keine Datei im Look-Ordner; nichts wurde umbenannt"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "{old} ist schon sein Name"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old} wurde nicht umbenannt: {why}"
 
@@ -9860,6 +9960,10 @@ msgid "renaming {old} to {new}..."
 msgstr "{old} wird in {new} umbenannt..."
 
 #: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "Umbenennen: die Bearbeitungen werden gelesen und geschrieben..."
+
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
 msgstr "nicht umbenannt: Aufnahme, Export oder Zeitmessung benennen nie um"
 
@@ -9868,8 +9972,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "nicht umbenannt: die Bearbeitungen des Ordners wurden noch gelesen"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "Umbenennen: die Bearbeitungen werden gelesen und geschrieben..."
+msgid "{old} is its name already"
+msgstr "{old} ist schon sein Name"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"
@@ -9960,10 +10064,6 @@ msgstr[1] "höchstens {n} Anpassungen"
 msgid "nothing placed"
 msgstr "nichts platziert"
 
-#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
-msgid "could not show {}: {e}"
-msgstr "{} ließ sich nicht zeigen: {e}"
-
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "select two frames or more to merge"
 msgstr "wählen Sie zwei oder mehr Bilder zum Zusammenfügen"
@@ -10015,6 +10115,7 @@ msgid "merging: writing the file"
 msgstr "Zusammenfügen: die Datei wird geschrieben"
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr "nicht zusammengefügt: {why}"
@@ -10033,6 +10134,29 @@ msgstr[1] "{n} Bilder zu {name} zusammengefügt"
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "{line}; {why}"
 msgstr "{line}; {why}"
+
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Paste them onto the selected frames"
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr "Sie in die gewählten Bilder einfügen"
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Imported {done} of {n} preset"
+#| msgid_plural "Imported {done} of {n} presets"
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] "{done} von {n} Preset importiert"
+msgstr[1] "{done} von {n} Presets importiert"
 
 #: crates/greycard-ui/src/panel/missing.rs
 msgid "The library index could not be read."
@@ -10533,6 +10657,18 @@ msgstr "Filialdateien werden verschoben..."
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "The sidecars could not be moved; see the log."
 msgstr "Die Filialdateien ließen sich nicht verschieben; siehe Log."
+
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Another group is already named \"{new}\"."
+msgid "Another preset is already named \"{name}\"."
+msgstr "Eine andere Gruppe heißt schon \"{new}\"."
+
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Save preset"
+msgid "Rename preset"
+msgstr "Preset speichern"
 
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "a group needs a name"
@@ -11153,8 +11289,10 @@ msgid "Name the new version"
 msgstr "Die neue Version benennen"
 
 #: crates/greycard-ui/src/panel/versions.rs
-msgid "Rename the version"
-msgstr "Die Version umbenennen"
+#, fuzzy
+#| msgid "Rename version..."
+msgid "Rename version"
+msgstr "Version umbenennen..."
 
 #: crates/greycard-ui/src/panel/versions.rs
 msgid ""
@@ -12407,6 +12545,9 @@ msgstr "Wird geprüft..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "die Release-Seite ist im Browser geöffnet: {url}"
+
+#~ msgid "Rename the version"
+#~ msgstr "Die Version umbenennen"
 
 #~ msgid ""
 #~ "Lets the crop reach past the picture after a rotation or a perspective. "

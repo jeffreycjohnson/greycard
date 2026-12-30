@@ -89,8 +89,8 @@ const LINES: usize = 15;
 fn lines(exif: &Exif, shift: i64) -> [String; LINES] {
     let taking = &exif.taking;
     [
-        exif.camera.clone(),
-        exif.lens.clone().unwrap_or_default(),
+        greycard_core::names::camera(&exif.camera),
+        greycard_core::names::lens(exif.lens.as_deref().unwrap_or_default()),
         (exif.focal)
             .map(|mm| focal_text(mm as f32))
             .unwrap_or_default(),

@@ -1,4 +1,4 @@
-# A grey profile is read
+# §1115. A grey profile is read (2026-12-28)
 
 2026-12-28. Issue 1137.
 

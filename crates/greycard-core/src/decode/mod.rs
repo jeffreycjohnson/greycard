@@ -12,6 +12,7 @@ use crate::error::Result;
 use crate::raw::{Orientation, RawFrame};
 
 mod buffers;
+mod canon_whites;
 mod focus;
 mod pef;
 pub(crate) mod rating;
@@ -31,6 +32,7 @@ pub use buffers::{
 };
 #[cfg(feature = "testing")]
 pub use buffers::{hold_all_but, hold_budget, idle_pooled, pool_idle_buffer, take_in_line};
+pub use canon_whites::{canon_whites_of_cr2, canon_whites_of_ctmd};
 pub use rating::CameraRating;
 pub use sequence::{Bracket, Sequence};
 
@@ -243,7 +245,7 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
         return match read_beat() {
             Some(beat) => read_beating(&mut paced, hint, &*beat),
             None => {
-                let mut buf = Vec::with_capacity(hint);
+                let mut buf = crate::fs::with_room(hint)?;
                 std::io::Read::read_to_end(&mut paced, &mut buf)?;
                 Ok(buf)
             }
@@ -323,7 +325,7 @@ impl std::io::Read for Paced {
 }
 
 /// All of `r`, a quarter megabyte a read, `beat` after each; `hint` is
-/// how many bytes to make room for.
+/// how many bytes to make room for, an error where there is none.
 pub fn read_beating(
     r: &mut dyn std::io::Read,
     hint: usize,
@@ -331,7 +333,7 @@ pub fn read_beating(
 ) -> std::io::Result<Vec<u8>> {
     // Room for the last read's quarter megabyte too, so the last
     // resize does not move it all.
-    let mut buf = Vec::with_capacity(hint + BEAT_READ);
+    let mut buf = crate::fs::with_room(hint.saturating_add(BEAT_READ))?;
     read_onto(r, &mut buf, beat)?;
     Ok(buf)
 }
@@ -340,6 +342,7 @@ pub fn read_beating(
 fn read_onto(r: &mut dyn std::io::Read, buf: &mut Vec<u8>, beat: &dyn Fn()) -> std::io::Result<()> {
     loop {
         let at = buf.len();
+        buf.try_reserve(BEAT_READ)?;
         buf.resize(at + BEAT_READ, 0);
         match r.read(&mut buf[at..]) {
             Ok(0) => {
@@ -410,9 +413,7 @@ pub fn camera_rating_read(path: impl AsRef<Path>) -> std::io::Result<CameraRatin
             None => Ok(found),
         };
     }
-    let Some(mut sparse) = sparse::Sparse::new(file, len) else {
-        return Ok(CameraRating::default());
-    };
+    let mut sparse = sparse::Sparse::new(file, len)?;
     sparse.fetch(0, sparse::HEAD)?;
     Ok(rating::read(&mut sparse))
 }
@@ -513,6 +514,28 @@ pub fn sequence_path(path: impl AsRef<Path>) -> Result<Option<Sequence>> {
     rawler_backend::guarded(
         || rawler_backend::half_copy_at(path),
         || sequence::sequence_stream(std::io::BufReader::new(std::fs::File::open(path)?)),
+    )
+}
+
+/// Whether the raw at `path` was shot with the camera set to bracket its
+/// exposures, by its maker note: a Canon CR3's BracketMode, which it
+/// writes whatever EXIF's `ExposureMode` says (1, manual, for a bracket
+/// shot in manual). `None` for any other file, and a note that does not
+/// say. Read from the file's head with no decode.
+pub fn exposure_bracket_path(path: impl AsRef<Path>) -> Result<Option<bool>> {
+    let path = path.as_ref();
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cr3"))
+    {
+        return Ok(None);
+    }
+    rawler_backend::guarded(
+        || rawler_backend::half_copy_at(path),
+        || {
+            let file = std::fs::File::open(path)?;
+            Ok(style::canon_brackets(std::io::BufReader::new(file)))
+        },
     )
 }
 
@@ -617,6 +640,14 @@ pub fn may_have_camera_frame(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| FRAMED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Whether the file at `path` is of a kind whose decode can find the
+/// camera's own white balance presets ([`crate::raw::CameraWhites`]), by
+/// its name alone: what a preset waits for the decode of.
+pub fn may_have_camera_whites(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cr3") || e.eq_ignore_ascii_case("cr2"))
 }
 
 /// Whether the file at `path` is of a kind [`sequence_path`] can find a
@@ -1142,6 +1173,18 @@ pub fn orientation_path(path: impl AsRef<Path>) -> Result<Orientation> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// Room for a hint that cannot be had is an error, before a read.
+    #[test]
+    fn a_hint_there_is_no_room_for_is_an_error() {
+        for hint in [usize::MAX, usize::MAX / 2] {
+            let read = super::read_beating(&mut &b"abc"[..], hint, &|| panic!("no read"));
+            let kind = read.err().map(|e| e.kind());
+            assert_eq!(kind, Some(std::io::ErrorKind::OutOfMemory));
+        }
+        let read = super::read_beating(&mut &b"abc"[..], 0, &|| {}).unwrap();
+        assert_eq!(read, b"abc");
+    }
 
     /// A JPEG beside a raw is read as every picture is: one too short a
     /// file for the size its frame claims is refused before its pixels

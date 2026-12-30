@@ -77,6 +77,7 @@ Use the arrow keys to navigate the menu, Enter to activate a row, Right to open
 | **Subfolder** | a folder name | empty | A folder to put the files in, inside the **Output folder**. See [Into a subfolder](#into-a-subfolder). |
 | **Name** | a pattern | `{name}` | What each file is called. See [The file's name](#the-files-name). |
 | **If it exists** | **Increment**, **Overwrite**, **Overwrite if changed**, **Skip** | Increment | What happens when a file of that name is already there. See [When a file is already there](#when-a-file-is-already-there). |
+| **Reveal in file manager when done** | on or off | off | Shows what was written in your file manager as the export finishes. It is kept for every export, and is not part of a preset. |
 | **Watermark** | **Off**, **Text**, **PNG** | Off | A mark laid over the picture. See [Watermark](#watermark). |
 | **Border** | **Off**, four colors, **Picture average** | Off | A band of color around the picture. See [Border](#border). |
 | **Output folder** | **Choose...** | the last folder chosen | Where **Export** writes, at the foot of the menu. See [Where the files go](#where-the-files-go). |
@@ -385,7 +386,14 @@ card, with a bar, its count and a **Stop** that does the same.
 Each export is also a job on the jobs list, at the right of the top
 bar: its frames and where they go, how far it has got, and a square
 that stops it as Esc does. An export where a frame did not
-go stays on the list, in red, until its **×** dismisses it.
+go stays on the list, in red, until its **×** dismisses it or you quit.
+Its row names each frame that failed and says why.
+
+When it is over, the folder button on the card shows what it wrote in
+your file manager: the file itself, or the folder of several (the first
+one's, if they went to more than one). Turn on **Reveal in file manager
+when done** in the Export menu to have every export do so by itself,
+unless you stopped it.
 
 If an edit uses something this computer has not got, such as a
 Subject mask whose model is not downloaded, the file is still written
@@ -424,7 +432,8 @@ When it runs:
   stays queued and is named in the status line.
 - A destination folder or a watermark PNG that is not there stops the
   queue, with the reason. Nothing in it is lost.
-- A frame that fails leaves the queue. The status line names it.
+- A frame that fails leaves the queue. The jobs list names it and
+  says why.
 - It does not ask before replacing files: each batch uses the **If it
   exists** choice it was queued with.
 
@@ -576,7 +585,8 @@ the camera wrote; with neither set, the camera's stay as they were.
 A creator or a copyright that another program, such as Lightroom, wrote
 into the frame's `.xmp` goes over yours in Settings for that frame, and
 the two flags go over both. The copyright status, the usage terms and their web page,
-and the creator's e-mail and website from there go into the XMP too.
+the creator's e-mail, website, phone, and address, and whether the
+picture may be used for data mining go from there into the XMP too.
 Under **Metadata: None** nothing is written, yours included, even
 with the flags; the run says so.
 

@@ -232,6 +232,11 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     }
     if b.film != a.film {
         out.push(film(&b.film, &a.film));
+        // A switch-on that picked a larger format for a large picture
+        // says which: nobody chose it.
+        if !b.film.enabled && a.film.enabled && b.film.format != a.film.format {
+            out.push(format_words(&a.film));
+        }
     }
     if b.demosaic != a.demosaic {
         out.push("Demosaic".to_string());
@@ -334,6 +339,11 @@ fn threshold_words(section: &str, threshold: f32) -> String {
     format!("{section} threshold {threshold:+.2}")
 }
 
+/// The film's format by its menu's words.
+fn format_words(film: &crate::Film) -> String {
+    format!("Film format {}", film.format.words())
+}
+
 /// The Film tab's control that moved. The stocks by the panel's words
 /// and not their names, which are the film pack's: the grey match
 /// recorded with a stock (`base`) is its doing, and no control.
@@ -362,6 +372,7 @@ fn film(x: &crate::Film, y: &crate::Film) -> String {
                 x.filter != y.filter,
                 format!("Film filter {}", y.filter.name()),
             ),
+            (x.format != y.format, format_words(y)),
         ],
     )
 }
@@ -689,8 +700,15 @@ fn geometry(b: &Edit, a: &Edit) -> String {
     {
         moved.push("Perspective".to_string());
     }
-    // A turn, a straighten or a perspective refits the crop, so a
-    // crop that moved with one of those is that one's doing.
+    if x.desqueeze != y.desqueeze {
+        moved.push(if y.desqueezed() {
+            format!("Desqueeze {}×", y.desqueeze)
+        } else {
+            switched("Desqueeze", false)
+        });
+    }
+    // A turn, a straighten, a perspective, or a desqueeze refits the
+    // crop, so a crop that moved with one of those is that one's doing.
     if moved.is_empty()
         && (x.crop != y.crop
             || x.aspect != y.aspect
@@ -1175,6 +1193,18 @@ mod tests {
     /// Filling what a crop leaves past the picture's edge is a step of
     /// the crop's.
     #[test]
+    fn a_desqueeze_is_named_with_its_number() {
+        let plain = Edit::default();
+        let mut on = plain.clone();
+        on.geometry.desqueeze = 1.33;
+        assert_eq!(geometry(&plain, &on), "Desqueeze 1.33×");
+        assert_eq!(geometry(&on, &plain), "Desqueeze off");
+        // A crop refitted with it is its doing.
+        on.geometry.crop = Some(crate::geometry::Crop::of([0.1, 0.1, 0.5, 0.5]));
+        assert_eq!(geometry(&plain, &on), "Desqueeze 1.33×");
+    }
+
+    #[test]
     fn filling_the_corners_is_the_crops_step() {
         let mut base = Edit::default();
         base.geometry.past_edge = true;
@@ -1656,6 +1686,22 @@ mod tests {
         let mut filter = on.clone();
         filter.film.filter = LensFilter::Red;
         assert_eq!(describe(&on, &filter, &[]), "Film filter red");
+        let mut format = on.clone();
+        format.film.format = crate::FilmFormat::FourFive;
+        assert_eq!(describe(&on, &format, &[]), "Film format 4 × 5");
+        assert_eq!(describe(&format, &on, &[]), "Film format 35 mm");
+        // Picked by the switch-on, it is named after it.
+        for &f in crate::FilmFormat::ALL {
+            let mut picked = on.clone();
+            picked.film.format = f;
+            let words = describe(&base, &picked, &[]);
+            if f == crate::FilmFormat::Mm35 {
+                assert_eq!(words, "Film on");
+            } else {
+                assert_eq!(words, format!("Film on, Film format {}", f.words()));
+            }
+            assert!(words.chars().count() <= ROW_CHARS, "{words}");
+        }
         // The switch names the step whatever moved with it.
         assert_eq!(describe(&base, &stock, &[]), "Film on");
         // Two controls at once: the section.

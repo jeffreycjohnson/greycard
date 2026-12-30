@@ -165,7 +165,7 @@ fn ask_name(st: &mut State, app: &App, path: &Path, id: &str, name: &str, fresh:
         if fresh {
             tr!("Name the new version")
         } else {
-            tr!("Rename the version")
+            tr!("Rename version")
         }
         .into(),
     );

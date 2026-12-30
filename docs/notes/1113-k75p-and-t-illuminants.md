@@ -1,4 +1,4 @@
-# The tungsten and projector lights for Kodak cine stocks
+# §1113. The tungsten and projector lights for Kodak cine stocks (2026-12-28)
 
 The pack already has the profiles and neutral filters. What kept
 `kodak_vision3_200t` and `kodak_vision3_500t` out of Film stock was

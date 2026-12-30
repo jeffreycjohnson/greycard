@@ -608,7 +608,7 @@ fn pasted_depth_masks_short_of_the_card_are_made_on_the_cpu() {
     for path in &paths {
         super::tests::write_sidecar(path, masked.clone(), 0);
         let frame = Frame::file(path);
-        assert_eq!(masks_for(&frame, &mut ai, None, &|| false), MasksMade::All);
+        assert_eq!(masks_for(&frame, &mut ai, None, &|_| false), MasksMade::All);
         ai.free_memory_by_test = Some(1 << 28);
     }
     assert_eq!(da3::take_loads_by_test(), card_then_cpu());

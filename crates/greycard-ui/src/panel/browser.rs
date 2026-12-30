@@ -23,7 +23,7 @@ use crate::toast::{Kind, Slot};
 use crate::worker::{Job, Worker};
 use crate::{
     App, FilterState, GridPlace, STATE, Shared, State, StripPlace, StripSpan, Thumb, WORKER, cells,
-    chooser, cull, files, filter, grid, selection, settings, strip, tr,
+    chooser, cull, files, filter, grid, selection, strip, tr,
 };
 
 mod open;
@@ -911,7 +911,7 @@ fn tags_before(st: &State, files: &[usize]) -> Vec<(usize, Tags)> {
 /// The step a change made, over the files of `before` that `moved`,
 /// recorded for culling's undo.
 fn record_tags(st: &mut State, before: Vec<(usize, Tags)>, moved: &[usize]) {
-    let step = before
+    let step: Vec<tags::Moved> = before
         .into_iter()
         .filter(|(f, _)| moved.contains(f))
         .map(|(f, before)| tags::Moved {
@@ -1266,6 +1266,20 @@ pub(crate) fn stance(st: &mut State, c: usize) -> Option<greycard_core::decode::
     }
 }
 
+/// The size the raw at `path` develops at before its turn, as the session
+/// knows it without a read: its open's word, or its stance's. `None` for a
+/// picture.
+pub(crate) fn known_raw_size(st: &State, path: &Path) -> Option<(u32, u32)> {
+    if greycard_core::picture::is_picture_path(path) {
+        return None;
+    }
+    let opened = st.develop.opened_sizes.iter().rev();
+    opened
+        .filter(|(p, _)| p == path)
+        .find_map(|(_, s)| *s)
+        .or_else(|| st.develop.stances.get(path)?.size)
+}
+
 /// What is known of a file's mosaic, which decides its demosaics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum OpenMosaic {
@@ -1324,15 +1338,16 @@ pub(crate) fn known_mosaic_of(st: &State, path: &Path) -> OpenMosaic {
 }
 
 /// The panel is cell `c`'s from here (or no file's): the one place the
-/// panel's mosaic is set, called wherever the panel's file changes
-/// (an open, a pick, an offline frame, leaving culling) before its
-/// edit is shown. Nothing is read: what the session knows, else
-/// unknown until the worker says ([`learn_mosaic`]).
+/// panel's mosaic and its film's frame are set, called wherever the
+/// panel's file changes (an open, a pick, an offline frame, leaving
+/// culling) before its edit is shown. Nothing is read: what the session
+/// knows, else unknown until the worker says ([`learn_mosaic`]).
 pub(crate) fn panel_frame(st: &mut State, c: Option<usize>) {
     st.develop.panel_mosaic = c.and_then(|c| {
         let known = known_mosaic(st, c);
         st.path_at(c).cloned().map(|p| (p, known))
     });
+    crate::panel::film::panel_frame(st, c);
 }
 
 /// Remember what the worker found of `path`'s mosaic and, when it is
@@ -2488,8 +2503,7 @@ pub(crate) fn open_folder_on(
     // over it once the index is open.
     state.borrow_mut().views.library.wanted = None;
     state.borrow_mut().views.visited.opened_by_hand();
-    let last = settings::Settings::load().shared.last_file;
-    let last = (!last.is_empty()).then(|| PathBuf::from(last));
+    let last = crate::panel::startup::last_file(&state.borrow());
     let select = match left {
         Some(left) => crate::roots::Select::Left(left, last),
         None => crate::roots::Select::Last(last),
@@ -2785,6 +2799,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 overridden,
                 // A folder, a capture's file, or no path.
                 last_folder: _,
+                restored: _,
                 not_reopened: _,
                 screenshot: _,
                 snapshot: _,
@@ -2910,6 +2925,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 merge_relist: _,
                 // Words, no path.
                 export_said: _,
+                // The files just exported, looked for as they are shown.
+                export_reveal: _,
                 // Their own types, which follow what they keep or let
                 // a path that no longer matches go.
                 exporting: _,
@@ -2928,6 +2945,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 export_presets: _,
                 edit_in: _,
                 saves: _,
+                // A look at the selection, made again when it changes.
+                brackets: _,
                 // By the frame's path, followed below.
                 unsaved,
             },
@@ -2936,6 +2955,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // By cell, or their own types.
                 cull: _,
                 cull_move_on: _,
+                rating_key_clears: _,
                 loupe_cull: _,
                 show_developed: _,
                 developed: _,
@@ -2957,6 +2977,11 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // then open.
                 drawn: _,
                 owed: _,
+                // By path: a file landed is the last one kept, wherever
+                // the list has it now.
+                landed: _,
+                landed_kept: _,
+                landed_every: _,
                 // By path and version, as the develop's `laid` is.
                 laid: _,
                 // By the picture's copy, whose number is the process's.
@@ -3200,6 +3225,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 camera: _,
                 other_names: _,
                 looks: _,
+                looks_kept: _,
+                by_name: _,
                 look: _,
                 look_for: _,
                 profile_tone: _,
@@ -3769,14 +3796,14 @@ fn step_to(state: &Rc<Shared>, app: &App, worker: &Worker, row: i32, moves: bool
 
 /// Culling's undo (`back`) or redo, and the one outside it when a
 /// mark was the last thing done: the session's last rating, flag
-/// or label change taken back or made again, and nothing else, with
+/// or label change, or stack action, taken back or made again, with
 /// a toast saying what it left ("Undo: No stars"). The row to select
 /// after, for the caller to open once the state is free: the changed
 /// frame's, so what changed is on screen, or the nearest when the
 /// filter no longer shows the current one. None when there was
 /// nothing to step, or nothing to move to.
-pub(crate) fn step_tags(st: &mut State, app: &App, back: bool) -> Option<usize> {
-    step_tags_at(st, app, back, None)
+pub(crate) fn step_tags(st: &mut State, app: &App, worker: &Worker, back: bool) -> Option<usize> {
+    step_tags_at(st, app, worker, back, None)
 }
 
 /// [`step_tags`] on the step `at` (`None` the latest on its side):
@@ -3785,6 +3812,7 @@ pub(crate) fn step_tags(st: &mut State, app: &App, back: bool) -> Option<usize> 
 pub(crate) fn step_tags_at(
     st: &mut State,
     app: &App,
+    worker: &Worker,
     back: bool,
     at: Option<tags::Reach>,
 ) -> Option<usize> {
@@ -3793,7 +3821,13 @@ pub(crate) fn step_tags_at(
         (false, None) => st.culling.tags.redo(),
         (_, Some(at)) => st.culling.tags.take(back, &at),
     };
-    let step = step?;
+    let step = match step? {
+        tags::Step::Marks(step) => step,
+        tags::Step::Stacks(step) => {
+            crate::panel::stacks::step_back(st, app, worker, back, &step);
+            return None;
+        }
+    };
     let landing = tags::landing(
         &step,
         |p| st.file_by_path(p),
@@ -3959,7 +3993,7 @@ pub(crate) fn meta_on_frames(
     };
     let may_select = !move_on || at_end;
     let what = match change {
-        meta::Change::Rating(_) => crate::rows::Request::RatingKey,
+        meta::Change::Rating(_) | meta::Change::RatingToggle(_) => crate::rows::Request::RatingKey,
         meta::Change::Flag(_) => crate::rows::Request::FlagKey,
         meta::Change::Label(_) => crate::rows::Request::LabelKey,
         meta::Change::AddKeywords(_) | meta::Change::RemoveKeyword(_) => {
@@ -4096,7 +4130,7 @@ fn meta_on(
 /// kind of key takes the last one's word down.
 pub(crate) fn mark_slot(change: &meta::Change) -> Slot {
     match change {
-        meta::Change::Rating(_) => Slot::Rating,
+        meta::Change::Rating(_) | meta::Change::RatingToggle(_) => Slot::Rating,
         meta::Change::Flag(_) => Slot::Flag,
         meta::Change::Label(_) => Slot::Label,
         _ => Slot::Mark,
@@ -4151,6 +4185,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(change) = meta::Change::from_key(key.trim_start_matches("Shift+")) else {
                 return false;
             };
+            // The keys alone: Rating in the frame menu and the menu bar,
+            // and the strip bar's stars, name the value they set.
+            let clears = state.borrow().culling.rating_key_clears;
+            let change = change.rating_key_clears(clears);
             meta_on_selection(&state, &app, &worker, change)
         });
     }
@@ -4351,7 +4389,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             worker.want_thumbnails(f, l);
             near_shown(&mut st, &worker, first as usize, last as usize);
-            crate::edited::note_editing(&mut st, &app, &worker, false);
+        });
+    }
+    // The grid opened or closed: the editor's frame is left, or back.
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_grid_moved(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::edited::note_editing(&mut state.borrow_mut(), &app, &worker);
+            }
         });
     }
     // The grid's layout, asked of the pure arithmetic in `grid` so
@@ -4521,8 +4567,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // After the pushes, which clear the queue's order.
             worker.want_thumbnails(st.views.shown[first], st.views.shown[last]);
             near_shown(&mut st, &worker, first, last);
-            // In the grid, no frame is being edited.
-            crate::edited::note_editing(&mut st, &app, &worker, true);
             // The lightbox's tiles follow the cells.
             if st.culling.lightbox.is_some() {
                 crate::lightbox::refresh(&mut st, &app);

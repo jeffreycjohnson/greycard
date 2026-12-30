@@ -1,4 +1,4 @@
-# Pick, reject, and unflag keys that can be changed
+# §1117. Pick, reject, and unflag keys that can be changed (2026-12-28)
 
 *2026-12-27*
 

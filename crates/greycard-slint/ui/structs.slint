@@ -105,6 +105,8 @@ export struct PresetRow {
     key: string,
     /// The preset sits under a header, and is set in from it.
     under: bool,
+    /// One greycard ships, which has no Rename.
+    shipped: bool,
 }
 
 /// A root of a Lightroom catalog on the import sheet: its folder's
@@ -752,6 +754,8 @@ export struct JobRow {
     waiting: bool,
     /// Ended failed: it stays until its × takes it off.
     can-dismiss: bool,
+    /// The frames that did not go and why, a line each.
+    failures: string,
 }
 
 /// One set of the export queue as the export sheet lists it: the

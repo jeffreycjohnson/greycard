@@ -962,6 +962,12 @@ fn start(
     st.work.edit_in.set = set;
 }
 
+/// Whether `set` is the frame on its way to an app.
+pub(crate) fn is_its(st: &State, set: &Arc<queue::Set>) -> bool {
+    let its = st.work.edit_in.set.as_ref();
+    its.is_some_and(|s| Arc::ptr_eq(s, set))
+}
+
 /// A frame of `set` done: when it is Edit in's and was written, the
 /// file is handed to the app and watched. An app that will not start is
 /// said on the status line, and the file stays, watched all the same: a

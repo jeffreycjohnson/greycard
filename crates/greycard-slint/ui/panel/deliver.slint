@@ -168,6 +168,7 @@ export component ExportSheet inherits Rectangle {
     /// switch shows what is written; the stored choice is kept for
     /// sRGB.
     in property <bool> export-embed-forced;
+    in-out property <bool> export-reveal-done;
     in-out property <string> export-sharpen;
     in-out property <string> export-on-exists;
     in-out property <string> export-subfolder;
@@ -600,6 +601,15 @@ export component ExportSheet inherits Rectangle {
                                 // write over a file share the second, and
                                 // are red once chosen.
                                 Segmented { name: if-it-exists-words.text; options: ["Increment", "Skip", "Overwrite", "Overwrite if changed"]; labels: [@tr("Increment"), @tr("Skip"), @tr("Overwrite"), @tr("Overwrite if changed")]; destructive: [false, false, true, true]; per-row: 2; current <=> root.export-on-exists; }
+                            }
+                            // Not the files' but the desktop's: no preset
+                            // holds it, and every way to export keeps it.
+                            reveal-toggle := Toggle {
+                                // Export menu: a switch that shows a finished export's files
+                                label: @tr("Reveal in file manager when done");
+                                checked: root.export-reveal-done;
+                                follows: true;
+                                toggled => { root.export-reveal-done = !root.export-reveal-done; }
                             }
                         }
                         Rule { }

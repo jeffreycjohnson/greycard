@@ -1445,7 +1445,8 @@ impl<R: Read + Seek> Tiff<R> {
             )));
         }
         self.r.seek(SeekFrom::Start(at))?;
-        let mut buf = vec![0; n as usize];
+        let n = usize::try_from(n).map_err(std::io::Error::other)?;
+        let mut buf = crate::fs::zeroed(n)?;
         self.r.read_exact(&mut buf)?;
         Ok(buf)
     }
@@ -1627,9 +1628,11 @@ fn canon_style_name(code: i64) -> (String, bool) {
     (name.to_string(), code != 0x87)
 }
 
-/// FileInfo, an int16s array; ShutterMode is element 23 (0
-/// mechanical, 1 electronic first curtain, 2 electronic).
+/// FileInfo, an int16s array; BracketMode is element 3 (0 off, 1 AEB,
+/// 2 FEB, 3 ISO, 4 WB) and ShutterMode element 23 (0 mechanical,
+/// 1 electronic first curtain, 2 electronic).
 const CANON_FILE_INFO: u16 = 0x0093;
+const CANON_BRACKET_MODE: usize = 3;
 const CANON_SHUTTER_MODE: usize = 23;
 /// LightingOpt's LongExposureNoiseReduction (0 off, 1 auto, 2 on) and
 /// DualPixelRaw (0 off, 1 on).
@@ -1643,9 +1646,9 @@ const CANON_HDR: usize = 1;
 const CANON_ASPECT_INFO: u16 = 0x009a;
 
 /// The capture modes a CR3's maker note records that can change where
-/// its sensor clips, each `None` when the note does not say. Indexes
-/// as exiv2's CanonFi, CanonLiOp, and CanonHdr groups and its
-/// AspectInfo, checked against exiv2 on R6 II and R5 II files. Public
+/// its sensor clips, and the bracket it was set to, each `None` when
+/// the note does not say. Indexes as exiv2's CanonFi, CanonLiOp, and
+/// CanonHdr groups and its AspectInfo, checked against exiv2 on R6 II and R5 II files. Public
 /// only as what [`canon_modes_of_note`] answers, for the fuzz target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CanonModes {
@@ -1654,6 +1657,7 @@ pub struct CanonModes {
     pub(crate) long_exposure_nr: Option<i64>,
     pub(crate) dual_pixel_raw: Option<i64>,
     pub(crate) hdr: Option<i64>,
+    pub(crate) bracket: Option<i64>,
     /// The aspect code, the width, and the height.
     pub(crate) aspect: Option<(i64, i64, i64)>,
 }
@@ -1743,6 +1747,21 @@ fn note_fits(bytes: &[u8]) -> bool {
     fits().unwrap_or(false)
 }
 
+/// Whether a CR3's camera was set to bracket its exposures, by the
+/// shutter and the aperture or by the ISO; `None` where its note does
+/// not say.
+pub(crate) fn canon_brackets(file: impl Read + Seek) -> Option<bool> {
+    brackets_of(&canon_modes(file)?)
+}
+
+fn brackets_of(modes: &CanonModes) -> Option<bool> {
+    match modes.bracket? {
+        1 | 3 => Some(true),
+        0 | 2 | 4 => Some(false),
+        _ => None,
+    }
+}
+
 /// The modes read off a Canon maker note.
 fn modes_of(note: &::rawler::formats::tiff::GenericTiffReader) -> CanonModes {
     let at = |tag, index, read: fn(&Value, usize) -> Option<i64>| {
@@ -1758,6 +1777,7 @@ fn modes_of(note: &::rawler::formats::tiff::GenericTiffReader) -> CanonModes {
         long_exposure_nr: at(CANON_LIGHTING_OPT, CANON_LONG_EXPOSURE_NR, i32_at),
         dual_pixel_raw: at(CANON_LIGHTING_OPT, CANON_DUAL_PIXEL_RAW, i32_at),
         hdr: at(CANON_HDR_INFO, CANON_HDR, i32_at),
+        bracket: at(CANON_FILE_INFO, CANON_BRACKET_MODE, i16_at),
         aspect: long(0)
             .zip(long(1))
             .zip(long(2))
@@ -4284,6 +4304,17 @@ pub(crate) mod tests {
     use super::*;
     use ::rawler::formats::tiff::GenericTiffReader;
 
+    /// A piece no buffer can hold is an error, and the next is read.
+    #[test]
+    fn a_piece_no_buffer_can_hold_is_an_error() {
+        let mut tiff = Tiff {
+            r: std::io::Cursor::new(vec![7u8; 100]),
+            len: u64::MAX,
+        };
+        assert!(tiff.read_at(0, u64::MAX / 2).is_err());
+        assert_eq!(tiff.read_at(10, 3).unwrap(), [7, 7, 7]);
+    }
+
     /// A JPEG said to be 0 or 1 bytes long is a head of that many bytes
     /// and no EXIF, not a panic; so is a RAF whose header says so, read
     /// for its style.
@@ -5665,6 +5696,7 @@ pub(crate) mod tests {
         let i32b = |v: i32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
         // (tag, type, count, bytes)
         let mut file_info = [-7i16; 24];
+        file_info[3] = 1;
         file_info[23] = shutter;
         let mut lighting = [-7i32; 12];
         lighting[3] = htp;
@@ -5780,9 +5812,22 @@ pub(crate) mod tests {
                 long_exposure_nr: Some(2),
                 dual_pixel_raw: Some(1),
                 hdr: Some(1),
+                bracket: Some(1),
                 aspect: Some((0, 6000, 4000)),
             }
         );
+        // The exposure's and the ISO's brackets, and no other.
+        for (bracket, want) in [
+            (Some(1), Some(true)),
+            (Some(3), Some(true)),
+            (Some(0), Some(false)),
+            (Some(2), Some(false)),
+            (Some(4), Some(false)),
+            (Some(-7), None),
+            (None, None),
+        ] {
+            assert_eq!(brackets_of(&CanonModes { bracket, ..modes }), want);
+        }
         let off = canon_modes_of_note(&mode_note(0, 0, 0, 0, 0)).unwrap();
         assert_eq!(off.highlight_tone_priority, Some(0));
         assert_eq!(off.hdr, Some(0));

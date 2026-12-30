@@ -58,8 +58,9 @@ data or keys. CI runs it without `--list`.
 A native speaker has read the Dutch catalog, and another revised the
 German one in December 2026. A contributor translated the French one in
 November 2026. The Spanish, Italian, Polish, Brazilian Portuguese,
-Japanese, Korean, Simplified Chinese, and Traditional Chinese catalogs
-are drafts no native speaker has read yet.
+Japanese, Korean, Simplified Chinese, Traditional Chinese (Taiwan),
+and Traditional Chinese (Hong Kong) catalogs are drafts no native
+speaker has read yet.
 
 In every catalog, a `# draft` line above an entry means no native
 speaker has read that entry. Once you have read it, and corrected it if

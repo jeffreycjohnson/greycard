@@ -96,6 +96,8 @@ enum Family {
     Io,
     /// Three and three planes in, three out, and the model's tables.
     Model,
+    /// Three planes in, the viewport's texture out.
+    View,
 }
 
 /// The kernels, in the order of [`KERNELS`]: the index is the pacing's.
@@ -122,9 +124,11 @@ enum K {
     Couplers,
     Develop,
     PrintScan,
+    ViewOut,
+    GuideCells,
 }
 
-const KERNELS: [(&str, Family); 21] = [
+const KERNELS: [(&str, Family); 23] = [
     ("fir_v", Family::Blur),
     ("fir_h", Family::Blur),
     ("coarse_rows", Family::Blur),
@@ -146,6 +150,8 @@ const KERNELS: [(&str, Family); 21] = [
     ("couplers", Family::Model),
     ("develop", Family::Model),
     ("print_scan", Family::Model),
+    ("view_out", Family::View),
+    ("guide_cells", Family::Io),
 ];
 
 fn r32() -> wgpu::BindingType {
@@ -159,6 +165,7 @@ pub(crate) struct Pipelines {
     blur: wgpu::BindGroupLayout,
     io: wgpu::BindGroupLayout,
     model: wgpu::BindGroupLayout,
+    view: wgpu::BindGroupLayout,
     kernels: Vec<wgpu::ComputePipeline>,
 }
 
@@ -221,6 +228,23 @@ impl Pipelines {
                 (18, R32),
             ],
         );
+        let view = layout_at(
+            device,
+            "film frame view",
+            &[
+                q,
+                (10, SAMPLED),
+                (11, SAMPLED),
+                (12, SAMPLED),
+                (
+                    20,
+                    storage_texture(
+                        wgpu::TextureFormat::Rgba16Float,
+                        wgpu::StorageTextureAccess::WriteOnly,
+                    ),
+                ),
+            ],
+        );
         let made = |l: &wgpu::BindGroupLayout| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("film frame"),
@@ -228,7 +252,7 @@ impl Pipelines {
                 ..Default::default()
             })
         };
-        let (pb, pi, pm) = (made(&blur), made(&io), made(&model));
+        let (pb, pi, pm, pv) = (made(&blur), made(&io), made(&model), made(&view));
         let kernels = KERNELS
             .iter()
             .map(|(entry, family)| {
@@ -236,6 +260,7 @@ impl Pipelines {
                     Family::Blur => &pb,
                     Family::Io => &pi,
                     Family::Model => &pm,
+                    Family::View => &pv,
                 };
                 pipeline(device, &module, l, entry)
             })
@@ -244,6 +269,7 @@ impl Pipelines {
             blur,
             io,
             model,
+            view,
             kernels,
         }
     }
@@ -254,7 +280,7 @@ pub(crate) fn source() -> String {
     format!(
         "{}\n{}",
         include_str!("film.wgsl"),
-        include_str!("film_frame.wgsl")
+        with_halves!("film_frame.wgsl")
     )
 }
 
@@ -367,6 +393,25 @@ impl FilmPasses {
     pub fn bytes(&self) -> u64 {
         self.tables.bytes() + self.data.size()
     }
+}
+
+/// The guide's grid over a picture of which a print is the reduced one
+/// (greycard-render's `GuideCells`), for
+/// [`Context::film_print_to_viewport`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GuideGrid {
+    /// What the picture was reduced by.
+    pub factor: u32,
+    /// The picture's own size, and its pixels to a cell each way.
+    pub full: (u32, u32),
+    pub scale: u32,
+    /// Cells across and down.
+    pub cells: (u32, u32),
+    /// The luminance's weights, the mid grey it is counted in stops
+    /// from, and the least it reads.
+    pub luma: [f32; 3],
+    pub mid: f32,
+    pub floor: f32,
 }
 
 /// The lognormal's log mean and log spread for a linear mean `m` and
@@ -619,6 +664,99 @@ impl Context {
         })
     }
 
+    /// [`Context::film_print_until`], and the print as the viewport draws
+    /// it beside it: a texture `Halves::from_image` of the print fills to
+    /// the bit, written here rather than sent back up.
+    pub fn film_print_shown(
+        &self,
+        image: Image,
+        passes: &FilmPasses,
+        give_way: &dyn Fn() -> bool,
+    ) -> Result<(Image, wgpu::Texture)> {
+        let mut shown = None;
+        let size = (image.width, image.height);
+        let print = self.film_frame_run(passes, size, give_way, |run| {
+            let raw = run.expose(image)?;
+            let raw = run.halation(raw)?;
+            let log = run.log_e(raw)?;
+            let density = run.develop(log)?;
+            let print = run.scan(density)?;
+            // Made as the packed picture is, once the idle planes are gone.
+            run.let_go_to(0)?;
+            run.holds(2 * plane_bytes(size.0, size.1));
+            let texture = self.viewport_texture(size.0, size.1)?;
+            run.view(&print, &texture)?;
+            shown = Some(texture);
+            Ok(print)
+        })?;
+        Ok((print, shown.expect("a run that ended wrote it")))
+    }
+
+    /// The film's print of a picture that stays on the device, straight
+    /// into `out`, a texture of its size from
+    /// [`Context::viewport_texture`], as `Halves::from_image` makes it of
+    /// the print read back; and the means and the variances of `grid`'s
+    /// cells over it, the first two channels of the picture handed back:
+    /// all a held slider's move reads of its print, which waits for it.
+    /// `give_way` as in [`Context::film_print_until`].
+    pub fn film_print_to_viewport(
+        &self,
+        image: &Image,
+        passes: &FilmPasses,
+        out: &wgpu::Texture,
+        grid: &GuideGrid,
+        give_way: &dyn Fn() -> bool,
+    ) -> Result<WorkingImage> {
+        let pipes = self.film_frame_pipelines()?;
+        let (w, h) = self.fits(image.width as usize, image.height as usize)?;
+        let cells = self.scoped("the film's print", || {
+            let mut run = Run::new(self, pipes, &passes.data, Some(passes), w, h);
+            run.give_way = Some(give_way);
+            let raw = run.exposed(image)?;
+            let raw = run.halation(raw)?;
+            let log = run.log_e(raw)?;
+            let density = run.develop(log)?;
+            let print = run.scan(density)?;
+            run.view(&print, out)?;
+            let cells = run.guide_cells(&print, grid)?;
+            let peak = run.peak;
+            run.paced.submit();
+            self.film_print_held
+                .store(peak, std::sync::atomic::Ordering::Relaxed);
+            Ok(cells)
+        })?;
+        self.download(&cells)
+    }
+
+    /// [`Context::film_print`] with the card waited for after each of its
+    /// parts, and the seconds each took: for a measurement, slower as a
+    /// whole than the print it measures.
+    #[doc(hidden)]
+    pub fn film_print_parts(
+        &self,
+        image: Image,
+        passes: &FilmPasses,
+    ) -> Result<(Image, Vec<(&'static str, f64)>)> {
+        let mut parts = Vec::new();
+        let size = (image.width, image.height);
+        let print = self.film_frame_run(passes, size, &|| false, |run| {
+            run.parts = Some((std::time::Instant::now(), Vec::new()));
+            let raw = run.expose(image)?;
+            run.part("expose")?;
+            let raw = run.halation(raw)?;
+            run.part("halation")?;
+            let log = run.log_e(raw)?;
+            run.part("log exposure")?;
+            let density = run.develop(log)?;
+            run.part("grain")?;
+            let out = run.scan(density)?;
+            run.part("unsharp mask")?;
+            parts = run.parts.take().map(|(_, p)| p).unwrap_or_default();
+            Ok(out)
+        })?;
+        Ok((print, parts))
+    }
+
     /// One stage of the print alone, on a picture of its three planes,
     /// for the tests ([`FilmStage`]).
     #[doc(hidden)]
@@ -796,6 +934,9 @@ struct Run<'a> {
     tables: Option<[wgpu::TextureView; 5]>,
     /// Asked before each dispatch: a yes ends the run.
     give_way: Option<&'a dyn Fn() -> bool>,
+    /// When the part under way began, and the seconds of those before it,
+    /// where they are measured ([`Context::film_print_parts`]).
+    parts: Option<(std::time::Instant, Vec<(&'static str, f64)>)>,
 }
 
 fn tex(binding: u32, v: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
@@ -868,6 +1009,7 @@ impl<'a> Run<'a> {
             spare_pic: pic("film frame spare", wgpu::TextureUsages::TEXTURE_BINDING),
             spare_out_pic: pic("film frame spare", wgpu::TextureUsages::STORAGE_BINDING),
             give_way: None,
+            parts: None,
             tables: passes.map(|p| {
                 let t = &p.tables;
                 let enlarger = t.enlarger.as_ref().unwrap_or(&t.scanner);
@@ -986,6 +1128,16 @@ impl<'a> Run<'a> {
                 }
                 &self.pipes.io
             }
+            Family::View => {
+                for (i, a) in binds.a.iter().enumerate() {
+                    entries.push(tex(10 + i as u32, &a.unwrap_or(spare).view));
+                }
+                entries.push(tex(
+                    20,
+                    binds.out.expect("a view's kernel with its texture"),
+                ));
+                &self.pipes.view
+            }
             Family::Model => {
                 let passes = self.passes.expect("a model's kernel with its passes");
                 let views = self.tables.as_ref().expect("the tables' views");
@@ -1046,6 +1198,20 @@ impl Run<'_> {
         (self.w, self.h)
     }
 
+    /// The part `name` is recorded: where they are measured, sent and
+    /// waited for.
+    fn part(&mut self, name: &'static str) -> Result<()> {
+        if self.parts.is_none() {
+            return Ok(());
+        }
+        self.paced.flush()?;
+        if let Some((began, parts)) = &mut self.parts {
+            parts.push((name, began.elapsed().as_secs_f64()));
+            *began = std::time::Instant::now();
+        }
+        Ok(())
+    }
+
     /// A picture's three planes split out.
     fn unpack(&mut self, image: &Image) -> Result<[Plane; 3]> {
         // The caller's, there to the end.
@@ -1085,6 +1251,52 @@ impl Run<'_> {
             texture,
             width: self.w,
             height: self.h,
+            threshold: OnceLock::new(),
+        })
+    }
+
+    /// The planes in the viewport's texture.
+    fn view(&mut self, planes: &[Plane; 3], out: &wgpu::Texture) -> Result<()> {
+        let view = out.create_view(&Default::default());
+        let binds = Binds {
+            a: [Some(&planes[0]), Some(&planes[1]), Some(&planes[2])],
+            out: Some(&view),
+            ..Default::default()
+        };
+        self.go(K::ViewOut, self.size(), 2.0, Q::default(), binds)
+    }
+
+    /// The guide's cells over the planes: means, variances, and a plane
+    /// of nothing.
+    fn guide_cells(&mut self, planes: &[Plane; 3], g: &GuideGrid) -> Result<Image> {
+        let (w, h) = g.cells;
+        let texture = picture_texture(
+            &self.ctx.device,
+            "the guide's cells over the film's print",
+            (w, h),
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+        );
+        let view = picture_view(&texture);
+        let q = Q {
+            ints: [g.full.0 as i32, g.full.1 as i32, 0, 0],
+            offs: [g.factor, g.scale, 0, 0],
+            f: [g.luma[0], g.luma[1], g.luma[2], g.mid],
+            g: [g.floor, 0.0, 0.0, 0.0],
+            ..Q::default()
+        };
+        let binds = Binds {
+            a: [Some(&planes[0]), Some(&planes[1]), Some(&planes[2])],
+            out: Some(&view),
+            ..Default::default()
+        };
+        let across = f64::from(g.scale.div_ceil(g.factor) + 1);
+        self.go(K::GuideCells, (w, h), 2.0 * across * across, q, binds)?;
+        Ok(Image {
+            texture,
+            width: w,
+            height: h,
             threshold: OnceLock::new(),
         })
     }
@@ -1310,6 +1522,16 @@ impl Run<'_> {
     fn expose(&mut self, image: Image) -> Result<[Plane; 3]> {
         let picture = 3 * plane_bytes(self.w, self.h);
         self.holds(picture);
+        let o = self.exposed(&image)?;
+        self.paced.flush()?;
+        drop(image);
+        self.held -= picture;
+        Ok(o)
+    }
+
+    /// The film's linear exposure to a picture that stays the caller's,
+    /// its bytes the caller's to count.
+    fn exposed(&mut self, image: &Image) -> Result<[Plane; 3]> {
         let o = self.frames()?;
         let view = picture_view(&image.texture);
         let q = Q {
@@ -1322,9 +1544,6 @@ impl Run<'_> {
             ..Default::default()
         };
         self.go(K::Expose, self.size(), 30.0, q, binds)?;
-        self.paced.flush()?;
-        drop((view, image));
-        self.held -= picture;
         Ok(o)
     }
 
@@ -1408,6 +1627,7 @@ impl Run<'_> {
             None => self.three(K::Develop, &log, None, Q::default(), 20.0)?,
         };
         self.give3(log);
+        self.part("couplers and density")?;
         self.grain(density)
     }
 
@@ -1519,6 +1739,7 @@ impl Run<'_> {
             }
             None => None,
         };
+        self.part("glare")?;
         let mut q = Q::default();
         let rgb = match &glare {
             Some((field, white)) => {
@@ -1540,6 +1761,7 @@ impl Run<'_> {
             self.give(field);
         }
         self.give3(density);
+        self.part("print and scan")?;
         let Some((blur, amount)) = passes.unsharp else {
             return Ok(rgb);
         };

@@ -134,19 +134,7 @@ pub fn print(file: Option<&Path>, edit: &Edit, turn: u8, size: Size) -> Print {
 /// window's open, a command line's relative path), with no verbatim
 /// prefix on Windows; as given when it will not resolve.
 pub fn canonical(file: &Path) -> std::path::PathBuf {
-    std::fs::canonicalize(file)
-        .map(|p| strip_verbatim(&p))
-        .unwrap_or_else(|_| file.to_path_buf())
-}
-
-/// A Windows path without its `\\?\` prefix where the path reads the
-/// same without it; any other path as it is.
-fn strip_verbatim(p: &Path) -> std::path::PathBuf {
-    let s = p.to_string_lossy();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => std::path::PathBuf::from(rest),
-        _ => p.to_path_buf(),
-    }
+    dunce::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())
 }
 
 /// `edit` with only what the base made at `size` reads of it: the

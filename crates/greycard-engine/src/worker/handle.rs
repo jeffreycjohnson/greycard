@@ -329,6 +329,12 @@ impl Worker {
     /// already torn down. So the editor asks the worker to stop as
     /// its window closes and waits [`LEAVING`] for it to say it has.
     ///
+    /// A develop in hand, its learned denoise and its fills among it,
+    /// gives way at its next ask (`Superseded`, [`crate::walk::Leaving`]):
+    /// a stage, a tile, or a step of the remove. An export's frame is
+    /// asked for by hand and goes on; so does a stage or a model's run
+    /// that cannot stop part way. For those is the wait.
+    ///
     /// True when it has, its thread joined. False when it is still in
     /// a job after that: its thread is kept, so [`Worker::running`]
     /// and [`Worker::finished`] still say so, and the caller must not
@@ -1086,6 +1092,17 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// Each room lent for a develop or a mask of the open frame, as of
+    /// the last job begun.
+    #[cfg(test)]
+    pub(super) fn rooms_lent_by_test(&self) -> Vec<crate::memory::Beside> {
+        let (lock, _) = &*self.queue;
+        lock.lock()
+            .expect("worker queue")
+            .rooms_lent_by_test
+            .clone()
+    }
+
     /// The room each of the open frame's removals was fitted to.
     #[cfg(test)]
     pub(super) fn rooms_by_test(&self) -> Vec<Option<u64>> {
@@ -1179,8 +1196,8 @@ impl Worker {
 
     /// The open frame's masks read from and made with the models in
     /// `store`, and the mask cache beside it, before the first open.
-    #[cfg(test)]
-    pub(crate) fn models_by_test(&self, store: greycard_ai::Store) {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn models_by_test(&self, store: greycard_ai::Store) {
         let (lock, cv) = &*self.queue;
         lock.lock().expect("worker queue").models_by_test = Some(store);
         cv.notify_one();
@@ -1233,9 +1250,18 @@ impl Worker {
         cv.notify_one();
     }
 
-    /// The open frame's fills made with no model, every value `v`.
+    /// The removals made by the remove `make` gives, the open frame's and
+    /// an export's.
     #[cfg(test)]
-    pub(super) fn fill_by_test(&self, v: f32) {
+    pub(super) fn remove_by_test(&self, make: super::engine::RemoveByTest) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").remove_by_test = Some(make);
+        cv.notify_one();
+    }
+
+    /// The open frame's fills made with no model, every value `v`.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn fill_by_test(&self, v: f32) {
         let (lock, cv) = &*self.queue;
         lock.lock().expect("worker queue").fill_by_test = Some(v);
         cv.notify_one();

@@ -67,7 +67,10 @@ To start every raw from a preset without applying it, choose it under
    check at once.
 5. Press **Save**.
 
-Saving under a name that is already in the list replaces that preset.
+Under a name a preset already has, in any group, a line says so and the
+button reads **Replace**. It writes over that preset, which keeps its
+group and its star. **Enter** in the name goes to the button; press it
+again to replace.
 
 The menu works from the keyboard too: **Tab** moves from check to
 check, **Space** or **Return** turns the one with the focus ring, and
@@ -170,11 +173,19 @@ Right-click a preset for:
 - **Add to favorites** or **Remove from favorites**, as the star does.
 - **Move to group**: one of the groups, or **New group...**, which asks
   for the new group's name.
+- **Rename...**, which asks for the new name. A name another preset
+  has, in any group, is refused as you type it. The presets that come
+  with greycard have no **Rename...**; one you have saved over does.
 - **Remove from group**, which puts it back among the presets in no
   group.
 
 Right-click a group's heading and choose **Rename group...** to give
 it another name. A group that has no presets left in it goes away.
+
+A renamed preset keeps its group and its star, and stays the default
+preset or the import's **Preset** if it was. The steps it left in a
+frame's history keep the name it had then. A script that applies it by
+name needs the new one.
 
 A preset's name is still its own across all the groups: saving or
 importing under a name the list has finds that preset wherever it is.
@@ -492,7 +503,7 @@ own picture.
   correction keeps its own straighten and takes the crop alone.
   **Crop** starts unchecked every time the menu opens.
 - The turns, the flips, the perspective and the retouch are never
-  copied.
+  copied. **Desqueeze**, for an anamorphic lens, goes with **Lens**.
 - A camera profile goes only to frames from the same camera. The status
   line names any frame it skipped.
 - **Noise** brings the learned denoiser and its blends along, unlike a

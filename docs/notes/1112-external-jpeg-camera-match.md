@@ -1,4 +1,4 @@
-# Fitting camera looks from external JPEGs beside the raw
+# §1112. Fitting camera looks from external JPEGs beside the raw (2026-12-28)
 
 Camera match previously read only the camera JPEG embedded inside each
 raw file. That required shooting with the target film simulation or

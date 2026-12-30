@@ -161,7 +161,10 @@ pub fn heif_readable() -> bool {
 /// they were, as with [`crate::decode::DNG_DECODE`]. Every picture file,
 /// though only one with a grey profile reads otherwise: the profile is
 /// in the file, not its name.
-/// 1: a grey profile's curve read, 2026-12-28.
+/// 1: a grey profile's curve read, 2026-12-28; and a Panasonic's or an
+/// Olympus's lens read from its maker note, which an edit that corrects
+/// by the lens now matches, 2026-12-29, unreleased between the two, so
+/// one version.
 pub const PICTURE_DECODE: &str = "picture-decode-1";
 
 /// What [`PICTURE_DECODE`] was called at each earlier version, 1 first:
@@ -1889,7 +1892,9 @@ struct Tags {
     model: String,
 }
 
-/// The EXIF from a TIFF structure, as rawler reads a raw's.
+/// The EXIF from a TIFF structure, as rawler reads a raw's, and the
+/// lens a Panasonic's or an Olympus's names only in its maker note, as
+/// a raw's is found (`with_maker_note_lens_name`).
 fn read_tags(tiff: &[u8]) -> Option<Tags> {
     crate::decode::tiff_budget::judge_bytes(tiff)
         .map_err(|e| log::warn!("the picture's EXIF: {e}"))
@@ -1909,15 +1914,17 @@ fn read_tags(tiff: &[u8]) -> Option<Tags> {
         .orientation
         .and_then(Orientation::from_exif)
         .unwrap_or_default();
+    let mut metadata = RawMetadata {
+        exif,
+        model: model.clone(),
+        make: make.clone(),
+        lens: None,
+        unique_image_id: None,
+        rating: None,
+    };
+    crate::decode::rawler_backend::with_maker_note_lens_name(&mut metadata, tiff);
     Some(Tags {
-        metadata: RawMetadata {
-            exif,
-            model: model.clone(),
-            make: make.clone(),
-            lens: None,
-            unique_image_id: None,
-            rating: None,
-        },
+        metadata,
         orientation,
         make,
         model,
@@ -3033,6 +3040,113 @@ mod tests {
         let plain = tiff_head(4, 4, 1, 8);
         assert!(read_tags(&plain).is_some());
         assert!(read_tags(&with_garbage_ifd(plain, 200, 256 << 10)).is_none());
+    }
+
+    /// A JPEG of a few pixels whose EXIF is `exif`.
+    fn jpeg_of(exif: Vec<u8>) -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95);
+        enc.set_exif_metadata(exif).unwrap();
+        enc.write_image(&[128; 5 * 3 * 3], 5, 3, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        jpeg
+    }
+
+    /// EXIF blocks whose maker note names a lens, a Panasonic's and an
+    /// Olympus's of either name, each with the name.
+    fn exifs_with_a_noted_lens() -> Vec<(&'static str, Vec<u8>, &'static str)> {
+        use crate::decode::style::tests::orf_lensed;
+        let leica = "LEICA DG SUMMILUX 15/F1.7";
+        let olympus = "OLYMPUS M.17mm F2.8";
+        let orf = |make| orf_lensed(make, olympus.as_bytes());
+        vec![
+            (
+                "panasonic",
+                crate::testing::panasonic_lens_head(leica),
+                leica,
+            ),
+            ("olympus", orf("OLYMPUS CORPORATION"), olympus),
+            ("om-system", orf("OM Digital Solutions"), olympus),
+        ]
+    }
+
+    /// A JPEG whose lens is named only in its maker note has it as its
+    /// own, opened and probed for the library both.
+    #[test]
+    fn a_jpegs_lens_is_read_from_its_maker_note() {
+        let path = scratch("lens.jpg");
+        for (maker, exif, lens) in exifs_with_a_noted_lens() {
+            let jpeg = jpeg_of(exif);
+            let picture = decode_picture(&jpeg).unwrap();
+            assert_eq!(picture.shot.lens_model.as_deref(), Some(lens), "{maker}");
+            assert_eq!(picture.metadata.exif.lens_model.as_deref(), Some(lens));
+            assert_eq!(picture.shot.lens_make, None, "{maker}: not guessed");
+            std::fs::write(&path, &jpeg).unwrap();
+            let probe = probe_path(&path).unwrap();
+            assert_eq!(probe.lens_model.as_deref(), Some(lens), "{maker}");
+        }
+        crate::testing::remove_dir_retry(path.parent().unwrap());
+    }
+
+    /// A JPEG that names its lens in the EXIF keeps that name, and one
+    /// whose maker note is of another maker, names nothing, or is not
+    /// there has none.
+    #[test]
+    fn a_jpeg_with_no_lens_in_its_maker_note_is_as_it_was() {
+        let lens = |exif: Vec<u8>| decode_picture(&jpeg_of(exif)).unwrap().shot.lens_model;
+        assert_eq!(lens(exif_payload()).as_deref(), Some("RF50mm F1.8 STM"));
+        assert_eq!(lens(crate::testing::panasonic_lens_head("None")), None);
+        assert_eq!(lens(crate::testing::panasonic_lens_head("")), None);
+        let canon = crate::decode::style::tests::orf_lensed("Canon", b"OLYMPUS M.17mm F2.8");
+        assert_eq!(lens(canon), None);
+        assert_eq!(lens(tiff_head(4, 4, 1, 8)), None);
+    }
+
+    /// An EXIF cut short anywhere, or with any byte of it damaged, is
+    /// read without a panic; its other tags stand, and a lens it still
+    /// names is a name.
+    #[test]
+    fn a_damaged_maker_note_costs_a_picture_its_lens_alone() {
+        let named = |bytes: &[u8]| {
+            let tags = read_tags(bytes)?;
+            if let Some(name) = &tags.metadata.exif.lens_model {
+                assert!(name.bytes().all(|b| b == b' ' || b.is_ascii_graphic()));
+            }
+            Some((tags.make, tags.metadata.exif.lens_model))
+        };
+        for (maker, exif, lens) in exifs_with_a_noted_lens() {
+            let (make, whole) = named(&exif).unwrap();
+            assert_eq!(whole.as_deref(), Some(lens), "{maker}");
+            for n in 0..exif.len() {
+                named(&exif[..n]);
+                for to in [0x00, 0x01, 0x7f, 0xff] {
+                    let mut hurt = exif.clone();
+                    hurt[n] = to;
+                    named(&hurt);
+                }
+            }
+            // The lens's own bytes, last in the block, made no text.
+            let mut hurt = exif.clone();
+            let at = hurt.len() - lens.len() - 1;
+            hurt[at] = 0x07;
+            assert_eq!(named(&hurt), Some((make, None)), "{maker}");
+        }
+    }
+
+    /// The `picture_head` fuzz target's seeds, a JPEG and its bare EXIF
+    /// of each maker whose note names a lens, written to the folder
+    /// `GREYCARD_PICTURE_SEEDS` names (fuzz/README.md).
+    #[test]
+    #[ignore]
+    fn write_picture_head_seeds() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("GREYCARD_PICTURE_SEEDS").expect("GREYCARD_PICTURE_SEEDS is a folder"),
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        for (maker, exif, _) in exifs_with_a_noted_lens() {
+            std::fs::write(dir.join(format!("seed-{maker}-exif")), &exif).unwrap();
+            std::fs::write(dir.join(format!("seed-{maker}-jpeg")), jpeg_of(exif)).unwrap();
+        }
     }
 
     /// The head of an uncompressed TIFF of `w` by `h` pixels, `spp`

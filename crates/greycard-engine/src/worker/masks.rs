@@ -437,14 +437,15 @@ pub(super) enum MasksMade {
 /// the mask cache (`Job::MasksFor`): the frame is decoded and developed
 /// reduced for the picture the models see, and each learned shape the
 /// edit draws is made as an export of the frame would make it,
-/// `waiting` asked between two whether to give way. The rasters go in
+/// `waiting` asked before each whether to give way, told whether one
+/// was begun. The rasters go in
 /// the cache under the reduced base's print, where the reduced develop
 /// reads them; the open frame makes its own from the full develop.
 pub(super) fn masks_for(
     frame: &Frame,
     ai: &mut Ai,
     lenses: Option<&greycard_lens::Database>,
-    waiting: &dyn Fn() -> bool,
+    waiting: &dyn Fn(bool) -> bool,
 ) -> MasksMade {
     let path = frame.path.as_path();
     let name = frame.said();
@@ -505,7 +506,7 @@ pub(super) fn masks_for(
             if !c.shape.is_learned() || !crate::ai::prompted(&c.shape) {
                 continue;
             }
-            if wanted > 0 && waiting() {
+            if waiting(wanted > 0) {
                 tracing::info!(
                     "the masks of {name}: {made} made, giving way to the editor; the rest after"
                 );
@@ -535,14 +536,15 @@ pub(super) fn masks_for(
             }
         }
     }
-    if crate::reduced::draws_depth(&edit) && !(wanted > 0 && waiting()) {
+    let depth = crate::reduced::draws_depth(&edit);
+    if depth && !waiting(wanted > 0) {
         wanted += 1;
         let full = (developed.full.0 as usize, developed.full.1 as usize);
         match ai.depth_map(path, full, &edit, turn, None) {
             Ok(_) => made += 1,
             Err(why) => tracing::info!("the masks of {name}: the depth map: {why}"),
         }
-    } else if crate::reduced::draws_depth(&edit) {
+    } else if depth {
         tracing::info!(
             "the masks of {name}: {made} made, giving way to the editor; the depth map after"
         );

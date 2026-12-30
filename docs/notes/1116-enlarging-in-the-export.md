@@ -1,4 +1,4 @@
-# Enlarging in the export (2026-12-28)
+# §1116. Enlarging in the export (2026-12-28)
 
 Issue 973 asks for exports larger than the picture. The Export menu has
 **Enlarge** under **Long edge**: Off, 1.25x, 1.5x, and 2x, shown and read

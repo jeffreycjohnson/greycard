@@ -1331,7 +1331,7 @@ pub(crate) fn run(opts: &Options) -> Result<Report> {
                     let axis = f.model.grey_axis_on(&d.x, &d.y, &d.ids);
                     match axis
                         .holds()
-                        .then(|| cm::write_look(dir, &g.name(), g, &g.camera, frames, curve, &f.model))
+                        .then(|| cm::write_look(dir, &g.name(), g, &g.camera, frames, curve, &f.model, true))
                     {
                         Some(Ok(path)) => eprintln!(
                             "match compare: wrote {} ({frames} frames, fitted ΔE {:.4}, held out {})",

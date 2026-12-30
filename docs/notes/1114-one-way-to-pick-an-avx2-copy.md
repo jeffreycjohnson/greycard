@@ -1,4 +1,4 @@
-# One way to pick an AVX2 copy
+# §1114. One way to pick an AVX2 copy (2026-12-28)
 
 The non-local means' `accumulate` and the wavelets' `tap` each have an
 AVX2 copy, picked when the program runs (§1035). Each carried its own

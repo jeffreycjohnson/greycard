@@ -4382,8 +4382,30 @@ fn index_counts(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
     }
     (NARROWED.into_iter())
         .filter(|f| filter::ranged(*f).is_none())
-        .map(|f| (f, narrowed_values(st, f)))
+        .map(|f| (f, spelled_as_picked(st, f, narrowed_values(st, f))))
         .collect()
+}
+
+/// A camera's or a lens's counts, a value the filter holds under another
+/// spelling (picked over other frames, or saved by an earlier build)
+/// given by that one, so its chip is on and a press takes it off.
+fn spelled_as_picked(st: &State, facet: Facet, mut counts: Vec<FacetCount>) -> Vec<FacetCount> {
+    if !matches!(facet, Facet::Camera | Facet::Lens) {
+        return counts;
+    }
+    let (on, out) = (
+        st.views.filter.chosen(facet),
+        st.views.filter.held_out(facet),
+    );
+    for picked in on.iter().chain(out) {
+        if let Some(c) = counts.iter_mut().find(|c| facet.same(&c.value, picked))
+            && !on.contains(&c.value)
+            && !out.contains(&c.value)
+        {
+            c.value = picked.clone();
+        }
+    }
+    counts
 }
 
 /// A facet's chips as the bar shows them: at most [`CHIPS_A_FACET`]
@@ -4435,7 +4457,10 @@ pub(crate) fn chips_of(
         })
         .collect();
     for value in on.iter().chain(out) {
-        if !counts.iter().any(|c| c.value == *value) {
+        // A second spelling of a camera or a lens is on the first's chip.
+        if !counts.iter().any(|c| facet.same(&c.value, value))
+            && !chips.iter().any(|c| facet.same(&c.key, value))
+        {
             chips.push(FacetChip {
                 text: filter::facet_chip_text(facet, &label_of(value)).into(),
                 key: value.clone().into(),
@@ -4560,6 +4585,29 @@ pub(crate) fn facet_note(st: &State, rows: bool) -> String {
     }
 }
 
+/// What the index is asked for the values a `--filter` facet names: for a
+/// camera or a lens the term itself, which any of its spellings answers;
+/// for another facet nothing, its values matched by their text.
+fn spelled_like(want: &filter::Wanted) -> greycard_library::Filter {
+    use greycard_library::filter::{Term, TextField, TextOp};
+    let field = match want.facet {
+        Facet::Camera => TextField::Camera,
+        Facet::Lens => TextField::Lens,
+        _ => return greycard_library::Filter::default(),
+    };
+    greycard_library::Filter {
+        terms: vec![Term::Text {
+            field,
+            op: if want.exact {
+                TextOp::Equals
+            } else {
+                TextOp::Contains
+            },
+            value: want.value.to_lowercase(),
+        }],
+    }
+}
+
 /// The facets `--filter` named, chosen once the index has rows to
 /// choose them from, among the values the open frames hold: with
 /// `:` a text facet's value by what it contains, with `=` by what it
@@ -4576,7 +4624,7 @@ pub(crate) fn choose_wanted(st: &mut State) -> bool {
             let Some(lib) = &st.views.index_reader else {
                 continue;
             };
-            match lib.facet_counts(want.facet, Some(&ids), &greycard_library::Filter::default()) {
+            match lib.facet_counts(want.facet, Some(&ids), &spelled_like(&want)) {
                 Ok(c) => c,
                 Err(e) => {
                     tracing::warn!("index: {e}");
@@ -4590,7 +4638,9 @@ pub(crate) fn choose_wanted(st: &mut State) -> bool {
         let hits: Vec<String> = counts
             .into_iter()
             .filter(|c| {
-                if want.exact {
+                if matches!(want.facet, Facet::Camera | Facet::Lens) {
+                    true
+                } else if want.exact {
                     c.value.to_lowercase() == needle
                 } else {
                     c.value.to_lowercase().contains(&needle)
@@ -4654,13 +4704,33 @@ pub(crate) fn told(app: &App, told: Told) {
             crate::roots::show(&st, app);
             let wanted = st.views.library.wanted.take();
             // The index is open: the last folder kept for its failing is
-            // not wanted any more.
-            st.launch.last_folder = None;
+            // not wanted any more, unless the folder restored has nothing
+            // in it (`roots::land`).
+            if st.launch.restored.is_none() {
+                st.launch.last_folder = None;
+            }
             drop(st);
             reread(&state, app, false);
             if let (Some(view), Some(worker)) = (wanted, crate::WORKER.with(|w| w.borrow().clone()))
             {
                 crate::roots::open_view(&state, app, &worker, view);
+                // The window's own reader would not open, and the view
+                // waits on it: the folder restored gives way to the last
+                // one, as with no index.
+                let last = {
+                    let mut st = state.borrow_mut();
+                    let waits = st.launch.restored.is_some() && st.views.library.wanted.is_some();
+                    waits
+                        .then(|| {
+                            st.launch.restored = None;
+                            st.launch.last_folder.take()
+                        })
+                        .flatten()
+                };
+                if let Some(dir) = last {
+                    tracing::info!("opening the last folder {} instead", dir.display());
+                    crate::panel::browser::open_folder(&state, app, &worker, &dir);
+                }
             }
         }
         Told::Background {
@@ -4868,6 +4938,7 @@ pub(crate) fn told(app: &App, told: Told) {
             // A launch that was to open its start folder's view opens
             // the last folder instead, as it would with no root.
             let last = st.launch.last_folder.take();
+            st.launch.restored = None;
             let last = last.filter(|_| wanted.is_some() && st.files.is_empty());
             st.views.index_progress = None;
             // Said for the session: a folder opened clears the row's

@@ -252,7 +252,12 @@ impl Section {
             Section::Grading => onto.grading = from.grading,
             Section::Tint => onto.tint = from.tint,
             Section::Look => onto.look_lut = from.look_lut.clone(),
-            Section::Lens => onto.lens = from.lens.clone(),
+            // With the lens's squeeze, which the geometry holds since
+            // that is where it acts.
+            Section::Lens => {
+                onto.lens = from.lens.clone();
+                onto.geometry.desqueeze = from.geometry.desqueeze;
+            }
             Section::Vignette => onto.vignette = from.vignette,
             Section::Grain => onto.grain = from.grain,
             Section::Bloom => onto.effects.bloom = from.effects.bloom,
@@ -331,7 +336,7 @@ impl Section {
             Section::Grading => a.grading == b.grading,
             Section::Tint => a.tint == b.tint,
             Section::Look => a.look_lut == b.look_lut,
-            Section::Lens => a.lens == b.lens,
+            Section::Lens => a.lens == b.lens && a.geometry.desqueeze == b.geometry.desqueeze,
             Section::Vignette => a.vignette == b.vignette,
             Section::Grain => a.grain == b.grain,
             Section::Bloom => a.effects.bloom == b.effects.bloom,
@@ -413,6 +418,8 @@ pub enum Part {
     /// The distortion set by hand.
     LensDistortion,
     LensScale,
+    /// An anamorphic lens's squeeze undone (`Geometry::desqueeze`).
+    LensDesqueeze,
     /// The defringe, its switch and its windows.
     LensDefringe,
     DetailTexture,
@@ -488,6 +495,7 @@ impl Part {
         Part::LensManualChromaticAberration,
         Part::LensDistortion,
         Part::LensScale,
+        Part::LensDesqueeze,
         Part::LensDefringe,
         Part::DetailTexture,
         Part::DetailClarity,
@@ -528,6 +536,7 @@ impl Part {
             | LensManualChromaticAberration
             | LensDistortion
             | LensScale
+            | LensDesqueeze
             | LensDefringe => Section::Lens,
             DetailTexture | DetailClarity | DetailStructure | DetailDehaze => Section::Detail,
             VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness
@@ -581,6 +590,7 @@ impl Part {
             LensManualChromaticAberration => "lens.manual-chromatic-aberration",
             LensDistortion => "lens.distortion",
             LensScale => "lens.scale",
+            LensDesqueeze => "lens.desqueeze",
             LensDefringe => "lens.defringe",
             DetailTexture => "detail.texture",
             DetailClarity => "detail.clarity",
@@ -643,6 +653,7 @@ impl Part {
             LensManualChromaticAberration => "Manual aberration",
             LensDistortion => "Manual distortion",
             LensScale => "Scale",
+            LensDesqueeze => "Desqueeze",
             LensDefringe => "Defringe",
             DetailTexture => "Texture",
             DetailClarity => "Clarity",
@@ -758,6 +769,7 @@ impl Part {
                 o.lens.auto_scale = f.lens.auto_scale;
                 o.lens.scale = f.lens.scale;
             }
+            LensDesqueeze => o.geometry.desqueeze = f.geometry.desqueeze,
             LensDefringe => {
                 o.lens.defringe = f.lens.defringe;
                 o.lens.defringe_radius = f.lens.defringe_radius;
@@ -1042,6 +1054,12 @@ pub struct Preset {
     /// written.
     #[serde(skip)]
     pub crop_from: Option<(crate::geometry::Geometry, crate::geometry::Stood)>,
+    /// It is a frame's settings going to other frames
+    /// ([`Preset::between_frames`]), so its Lens takes a desqueeze off
+    /// where that frame has none. A preset's does not
+    /// ([`Preset::sets_desqueeze`]). Never written.
+    #[serde(skip)]
+    pub of_a_frame: bool,
 }
 
 impl Default for Preset {
@@ -1054,6 +1072,7 @@ impl Default for Preset {
             masks: Masks::Replace,
             edit: Edit::default(),
             crop_from: None,
+            of_a_frame: false,
         }
     }
 }
@@ -1111,6 +1130,7 @@ impl Preset {
             masks,
             edit: kept,
             crop_from: None,
+            of_a_frame: false,
         }
     }
 
@@ -1124,6 +1144,7 @@ impl Preset {
     /// made by [`Preset::from_choice`] and carries none.
     pub fn between_frames(edit: &Edit, choice: &Choice) -> Self {
         let mut p = Self::from_choice("", edit, choice);
+        p.of_a_frame = true;
         if p.sections.contains(&Section::Light) || p.parts.contains(&Part::LightExposure) {
             p.edit.light.baseline = edit.light.baseline;
         }
@@ -1146,26 +1167,65 @@ impl Preset {
         )
     }
 
+    /// Whether it sets a frame's desqueeze: that part of the Lens
+    /// section, or the section whole. A preset of the whole section that
+    /// has none says nothing of it, as one saved before there was a
+    /// desqueeze cannot, and leaves the frame its own; one that is to
+    /// take it off carries the part. Between frames the whole section is
+    /// the frame's, none and all.
+    fn sets_desqueeze(&self) -> bool {
+        self.parts.contains(&Part::LensDesqueeze)
+            || (self.sections.contains(&Section::Lens)
+                && (self.of_a_frame || self.edit.geometry.desqueeze != 1.0))
+    }
+
+    /// Whether what a frame of geometry `onto` gets of it depends on how
+    /// the frame stands ([`Preset::crop_onto`]): it carries a crop, or a
+    /// desqueeze that takes a crop held to a ratio off that ratio.
+    pub fn needs_stance(&self, onto: &crate::geometry::Geometry) -> bool {
+        self.sections.contains(&Section::Crop)
+            || (self.sets_desqueeze()
+                && self.edit.geometry.desqueeze != onto.desqueeze
+                && onto.crop.is_some()
+                && match onto.aspect {
+                    crate::geometry::Aspect::Ratio { .. } => true,
+                    // The picture's own shape is the same share of it
+                    // at any squeeze; stood the other way up it is not.
+                    crate::geometry::Aspect::Original => onto.portrait,
+                    crate::geometry::Aspect::Free => false,
+                })
+    }
+
     /// This preset as it reaches a frame whose geometry is `onto`,
     /// standing as `onto_at` says: where it carries the crop, the crop
     /// fitted there ([`crate::geometry::Geometry::crop_laid`]), so
     /// laying it is what that frame should get; without the crop where
     /// either frame's shape is not known, or the frame it came from is
-    /// not said ([`Preset::crop_from`]), the rest as it is. Itself where
-    /// it carries no crop.
+    /// not said ([`Preset::crop_from`]), the rest as it is. Where it
+    /// carries a desqueeze and no crop, a crop of the frame's own held to
+    /// a ratio goes along fitted to that ratio on the picture desqueezed,
+    /// or stays as it was where the shape is not known. Itself otherwise.
     pub fn crop_onto(
         &self,
         onto: &crate::geometry::Geometry,
         onto_at: crate::geometry::Stood,
     ) -> Preset {
         let mut out = self.clone();
-        if !self.sections.contains(&Section::Crop) {
+        if !self.needs_stance(onto) {
             return out;
         }
-        let laid = self
-            .crop_from
-            .as_ref()
-            .and_then(|(from, at)| from.crop_laid(*at, onto, onto_at));
+        // The frame as it will be under the crop.
+        let mut under = onto.clone();
+        if self.sets_desqueeze() {
+            under.desqueeze = self.edit.geometry.desqueeze;
+        }
+        let laid = if self.sections.contains(&Section::Crop) {
+            self.crop_from
+                .as_ref()
+                .and_then(|(from, at)| from.crop_laid(*at, &under, onto_at))
+        } else {
+            onto.crop_laid(onto_at, &under, onto_at)
+        };
         match laid {
             Some(g) => {
                 out.edit.geometry.crop = g.crop;
@@ -1174,11 +1234,23 @@ impl Preset {
                 out.edit.geometry.past_edge = g.past_edge;
                 out.edit.geometry.fill_edge = g.fill_edge;
                 out.edit.geometry.angle = g.angle;
+                if !out.sections.contains(&Section::Crop) {
+                    out.sections.push(Section::Crop);
+                }
             }
             None => out.sections.retain(|s| *s != Section::Crop),
         }
         out.crop_from = None;
         out
+    }
+
+    /// Whether it carries a film and names no format for it, 35 mm being
+    /// left out of a file: the frame it goes onto keeps its own film's, or
+    /// with no film yet picks one by its size.
+    pub fn leaves_film_format(&self) -> bool {
+        self.sections.contains(&Section::Film)
+            && self.edit.film.chosen()
+            && self.edit.film.format == crate::FilmFormat::default()
     }
 
     /// Whether it carries nothing.
@@ -1221,7 +1293,11 @@ impl Preset {
                     }
                 }
             } else {
+                let own = onto.geometry.desqueeze;
                 s.copy(&self.edit, onto);
+                if *s == Section::Lens && !self.sets_desqueeze() {
+                    onto.geometry.desqueeze = own;
+                }
             }
         }
         for p in &self.parts {
@@ -1261,6 +1337,8 @@ impl Preset {
         self.sections.iter().all(|s| {
             if *s == Section::Adjustments && self.joins_masks() {
                 self.edit.adjustments.iter().all(|a| has_mask(edit, a))
+            } else if *s == Section::Lens && !self.sets_desqueeze() {
+                self.edit.lens == edit.lens
             } else {
                 s.same(&self.edit, edit)
             }
@@ -1332,12 +1410,22 @@ impl Preset {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension(format!("{EXTENSION}.tmp"));
-        // On the disk before it takes the old one's name, so a crash
-        // before the filesystem flushes cannot leave an empty preset.
-        crate::write_synced(&tmp, self.to_json().as_bytes())?;
-        std::fs::rename(&tmp, path)?;
+        crate::replace_synced(path, self.to_json().as_bytes())?;
         Ok(())
+    }
+
+    /// Whether this is a preset greycard ships ([`SHIPPED`]) as this
+    /// build or an earlier one wrote it. One the user has saved over is
+    /// the user's, under whatever name.
+    pub fn is_shipped(&self) -> bool {
+        static OURS: std::sync::LazyLock<Vec<Preset>> = std::sync::LazyLock::new(|| {
+            SHIPPED
+                .iter()
+                .chain(&SUPERSEDED)
+                .filter_map(|(_, text)| Preset::from_json(text).ok())
+                .collect()
+        });
+        OURS.contains(self)
     }
 }
 
@@ -1422,8 +1510,21 @@ pub fn stem_name(path: &Path) -> String {
         .unwrap_or_else(|| "Preset".into())
 }
 
+/// Whether two names are one preset's: compared as they are shown
+/// ([`shown_name`]), case and the spaces at either end aside.
+pub fn same_name(a: &str, b: &str) -> bool {
+    let key = |n: &str| shown_name(n).trim().to_lowercase();
+    key(a) == key(b)
+}
+
+/// The longest file name [`slug`] makes, in bytes: under the 255 every
+/// file system takes, with room for a number and the extensions.
+const SLUG_MAX: usize = 200;
+
 /// A preset's file name from its name: the letters and digits, in
-/// lower case, runs of anything else a dash.
+/// lower case, runs of anything else a dash. A file every platform
+/// takes: a long name is cut short, and one Windows keeps for a device
+/// (`con`) has `-preset` after it.
 pub fn slug(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -1438,10 +1539,31 @@ pub fn slug(name: &str) -> String {
             dash = true;
         }
     }
+    if out.len() > SLUG_MAX {
+        out.truncate(out.floor_char_boundary(SLUG_MAX));
+        out.truncate(out.trim_end_matches('-').len());
+    }
     if out.is_empty() {
         out.push_str("preset");
     }
+    if crate::look::is_device(&out) {
+        out.push_str("-preset");
+    }
     out
+}
+
+/// `stem`'s preset file in `dir`, then `stem-2`, `stem-3`, and on.
+fn numbered(dir: &Path, stem: &str) -> impl Iterator<Item = PathBuf> {
+    std::iter::once(format!("{stem}.{EXTENSION}"))
+        .chain((2..).map(move |n: u32| format!("{stem}-{n}.{EXTENSION}")))
+        .map(|file| dir.join(file))
+}
+
+/// The first of [`numbered`] with no file.
+fn free_file(dir: &Path, stem: &str) -> PathBuf {
+    numbered(dir, stem)
+        .find(|p| !p.exists())
+        .expect("a free file name")
 }
 
 /// A group's name as a folder can have it on every platform: a slash,
@@ -1506,11 +1628,6 @@ impl Store {
 
     pub fn dir(&self) -> &Path {
         &self.dir
-    }
-
-    /// Where a preset of this name is kept.
-    pub fn path_for(&self, name: &str) -> PathBuf {
-        self.dir.join(format!("{}.{EXTENSION}", slug(name)))
     }
 
     /// Every preset in the store: those outside any group first, then
@@ -1648,11 +1765,7 @@ impl Store {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| slug(&entry.preset.name));
-        let to = std::iter::once(format!("{stem}.{EXTENSION}"))
-            .chain((2..).map(|n| format!("{stem}-{n}.{EXTENSION}")))
-            .map(|file| dir.join(file))
-            .find(|p| !p.exists())
-            .expect("a free file name");
+        let to = free_file(&dir, &stem);
         std::fs::rename(&entry.path, &to)?;
         self.prune(from.as_deref());
         Ok(to)
@@ -1705,25 +1818,92 @@ impl Store {
                 preset,
             });
         }
-        let key = |n: &str| shown_name(n).trim().to_lowercase();
-        let wanted = key(name);
-        self.list()
-            .into_iter()
-            .find(|e| key(&e.preset.name) == wanted)
+        self.holding(name)
     }
 
-    /// Write `preset` under its name, over one of the same name.
+    /// The preset called `name` ([`same_name`]), whatever its file and
+    /// its group: the one [`Store::save`] would write over.
+    pub fn holding(&self, name: &str) -> Option<Entry> {
+        self.list()
+            .into_iter()
+            .find(|e| same_name(&e.preset.name, name))
+    }
+
+    /// Give the preset at `path` another name, and say where its file
+    /// is now. Refused for no name and for a name another preset has,
+    /// in any group.
+    ///
+    /// The name inside the file is written first and the file renamed
+    /// after it, in the folder it is in, so a stop between the two
+    /// leaves a whole preset of the new name in a file of the old. The
+    /// rest of the file is kept as it reads, what this build does not
+    /// know included. The file takes the new name's first free
+    /// ([`slug`], then `-2`), never one that is there; when the system
+    /// will not rename it, it keeps its own, which changes nothing the
+    /// list shows.
+    pub fn rename(&self, path: &Path, new: &str) -> Result<PathBuf> {
+        let new = shown_name(new);
+        let new = new.trim();
+        if new.is_empty() {
+            return Err(Error::Preset("a preset needs a name".into()));
+        }
+        let list = self.list();
+        let Some(entry) = list.iter().find(|e| e.path == path) else {
+            return Err(Error::Preset(format!(
+                "{} is no longer in the list",
+                stem_name(path)
+            )));
+        };
+        if entry.preset.name == new {
+            return Ok(path.to_path_buf());
+        }
+        if let Some(taken) = list
+            .iter()
+            .find(|e| e.path != path && same_name(&e.preset.name, new))
+        {
+            return Err(Error::Preset(format!(
+                "Another preset is already named \"{}\".",
+                taken.preset.name
+            )));
+        }
+        let mut file: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(path)?)
+                .map_err(|e| Error::Preset(e.to_string()))?;
+        file.insert("name".into(), new.into());
+        let json = serde_json::to_string_pretty(&file).expect("a preset serializes");
+        crate::replace_synced(path, json.as_bytes())?;
+        let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        let dir = path.parent().unwrap_or(&self.dir);
+        for to in numbered(dir, &slug(new)) {
+            // Its own already, or but for the case, which Windows and
+            // macOS take for one name.
+            if lower(&to) == lower(path) {
+                break;
+            }
+            match crate::rename_noreplace(path, &to) {
+                Ok(_) => return Ok(to),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => {
+                    log::warn!("preset {}: its file keeps its name: {e}", path.display());
+                    break;
+                }
+            }
+        }
+        Ok(path.to_path_buf())
+    }
+
+    /// Write `preset` under its name, over one of the same name
+    /// ([`Store::holding`]) and over no other: a file its own would be
+    /// called, holding a preset of another name, is left alone.
     pub fn save(&self, preset: &Preset) -> Result<PathBuf> {
         if preset.name.trim().is_empty() {
             return Err(Error::Preset("a preset needs a name".into()));
         }
         // A file that holds the name already, whatever it is called.
         let path = self
-            .list()
-            .into_iter()
-            .find(|e| e.preset.name.eq_ignore_ascii_case(preset.name.trim()))
+            .holding(&preset.name)
             .map(|e| e.path)
-            .unwrap_or_else(|| self.path_for(&preset.name));
+            .unwrap_or_else(|| free_file(&self.dir, &slug(&preset.name)));
         preset.save_to(&path)?;
         Ok(path)
     }
@@ -1765,7 +1945,7 @@ impl Store {
                 // moved to a group, or binned, is left as it is.
                 if SUPERSEDED.iter().any(|(s, old)| {
                     *s == stem && std::fs::read_to_string(&path).is_ok_and(|have| have == *old)
-                }) && let Err(e) = std::fs::write(&path, text)
+                }) && let Err(e) = crate::rewrite_synced(&path, text.as_bytes())
                 {
                     log::warn!("preset {}: {e}", path.display());
                 }
@@ -1774,7 +1954,7 @@ impl Store {
             if path.exists() {
                 // Something of that name is there already: the
                 // user's, whatever it holds.
-            } else if let Err(e) = std::fs::write(&path, text) {
+            } else if let Err(e) = crate::rewrite_synced(&path, text.as_bytes()) {
                 log::warn!("preset {}: {e}", path.display());
                 continue;
             }
@@ -1825,12 +2005,7 @@ impl Store {
         for (stem, text) in SHIPPED {
             let preset = Preset::from_json(text)?;
             if missing.contains(&preset.name) {
-                let path = std::iter::once(format!("{stem}.{EXTENSION}"))
-                    .chain((2..).map(|n| format!("{stem}-{n}.{EXTENSION}")))
-                    .map(|file| self.dir.join(file))
-                    .find(|p| !p.exists())
-                    .expect("a free name");
-                std::fs::write(path, text)?;
+                crate::rewrite_synced(&free_file(&self.dir, stem), text.as_bytes())?;
                 restored.push(preset.name);
             }
             if !seeded.iter().any(|s| s == stem) {
@@ -1856,7 +2031,8 @@ impl Store {
     }
 
     fn keep_seeded(&self, seeded: &[String]) -> std::io::Result<()> {
-        std::fs::write(self.dir.join(SEEDED), seeded.join("\n") + "\n")
+        let text = seeded.join("\n") + "\n";
+        crate::rewrite_synced(&self.dir.join(SEEDED), text.as_bytes())
     }
 }
 
@@ -2943,6 +3119,7 @@ mod tests {
         from.lens.manual = -0.02;
         from.lens.scale = 1.1;
         from.lens.auto_scale = !from.lens.auto_scale;
+        from.geometry.desqueeze = 1.5;
         from.lens.defringe = !from.lens.defringe;
         from.vignette.amount = -0.7;
         from.vignette.midpoint = 0.3;
@@ -3187,6 +3364,20 @@ mod tests {
         laid.film = from.film.clone();
         laid.film.filter = crate::LensFilter::None;
         assert!(!back.is_applied(&laid), "the filter is the preset's");
+        // Its format too: one from before it lays 35 mm.
+        assert!(!whole.to_json().contains("35mm"));
+        from.film.format = crate::FilmFormat::SixNine;
+        let sized = Preset::from_edit("Gold", &from, &[Section::Film]);
+        let sized = Preset::from_json(&sized.to_json()).unwrap();
+        let mut laid = sized.applied(&onto);
+        assert_eq!(laid.film, from.film);
+        assert!(!whole.is_applied(&laid));
+        assert_eq!(
+            whole.applied(&laid).film.format,
+            crate::FilmFormat::default()
+        );
+        laid.film.format = crate::FilmFormat::FourFive;
+        assert!(!sized.is_applied(&laid), "the format is the preset's");
         // Its amounts too, and over a frame's own: a preset with none,
         // as one from before them, lays the film's own.
         from.film.set_halation(0.4);
@@ -3509,6 +3700,12 @@ mod tests {
         assert_eq!(slug("Warm Film, v2"), "warm-film-v2");
         assert_eq!(slug("  --  "), "preset");
         assert_eq!(slug("Été/été"), "été-été");
+        // What no platform refuses: a device's name, and a long one.
+        assert_eq!(slug("CON"), "con-preset");
+        assert_eq!(slug("Con trast"), "con-trast");
+        assert_eq!(slug("com¹."), "com¹-preset");
+        let long = slug(&"é ".repeat(300));
+        assert!(long.len() <= 200 && long.ends_with('é'), "{long}");
     }
 
     /// A name with control characters in it, from a preset's JSON or
@@ -3590,6 +3787,209 @@ mod tests {
         let entry = store.find("odd-name").unwrap();
         store.remove(&entry).unwrap();
         assert_eq!(store.list().len(), 2);
+        greycard_core::testing::remove_dir_retry(store.dir());
+    }
+
+    fn light(name: &str, ev: f32) -> Preset {
+        let mut edit = Edit::default();
+        edit.light.exposure = ev;
+        Preset::from_edit(name, &edit, &[Section::Light])
+    }
+
+    /// The preset files of `dir`, by name.
+    fn files(dir: &Path) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_type().unwrap().is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// A name of another case is the same preset's, accents too; one
+    /// that only comes to the same file name is another's, whose file
+    /// is left alone.
+    #[test]
+    fn a_save_writes_over_its_own_name_and_no_other() {
+        let store = Store::at(dir("save-over"));
+        let first = store.save(&light("Été", 0.1)).unwrap();
+        assert!(store.holding("ÉTÉ ").is_some());
+        assert_eq!(store.save(&light("ÉTÉ", 0.2)).unwrap(), first);
+        store.save(&light("Warm!", 0.3)).unwrap();
+        assert!(store.holding("Warm?").is_none());
+        store.save(&light("Warm?", 0.4)).unwrap();
+        assert_eq!(files(store.dir()), ["warm-2.gcp", "warm.gcp", "été.gcp"]);
+        let exposure = |name: &str| store.find(name).unwrap().preset.edit.light.exposure;
+        assert_eq!((exposure("Warm!"), exposure("Warm?")), (0.3, 0.4));
+        greycard_core::testing::remove_dir_retry(store.dir());
+    }
+
+    /// A save, a rename, and a seed cut short by a full disk each leave
+    /// what was there, and nothing beside it.
+    #[test]
+    fn a_failed_write_leaves_the_store_as_it_was() {
+        let store = Store::at(dir("write-fails"));
+        let path = store.save(&light("Warm", 0.1)).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        crate::fail_next_write(true);
+        assert!(store.save(&light("Warm", 0.9)).is_err());
+        crate::fail_next_write(true);
+        assert!(store.rename(&path, "Cool").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(files(store.dir()), ["warm.gcp"]);
+
+        store.seed();
+        let record = store.seeded();
+        assert_eq!(record.len(), SHIPPED.len());
+        crate::fail_next_write(true);
+        assert!(store.keep_seeded(&["other".into()]).is_err());
+        assert_eq!(store.seeded(), record);
+        // An untouched copy of an earlier build's, not brought up to
+        // this build's: whole as it was, and tried again next time.
+        let (stem, old) = SUPERSEDED[0];
+        let shipped = store.dir().join(format!("{stem}.{EXTENSION}"));
+        std::fs::write(&shipped, old).unwrap();
+        crate::fail_next_write(true);
+        store.seed();
+        assert_eq!(std::fs::read_to_string(&shipped).unwrap(), old);
+        store.seed();
+        assert_ne!(std::fs::read_to_string(&shipped).unwrap(), old);
+        greycard_core::testing::remove_dir_retry(store.dir());
+    }
+
+    /// A temporary file a killed write left, in the store and in a
+    /// group, is no preset and makes no group, and stops no save.
+    #[test]
+    fn a_left_temporary_file_is_no_preset() {
+        let store = Store::at(dir("left-temp"));
+        store.save(&light("Warm", 0.1)).unwrap();
+        let group = store.dir().join("Film");
+        std::fs::create_dir_all(&group).unwrap();
+        light("Gold", 0.2).save_to(&group.join("gold.gcp")).unwrap();
+        let text = light("Ghost", 0.3).to_json();
+        for left in [
+            store.dir().join(".~warm.gcp.4242-0.tmp"),
+            group.join(".~gold.gcp.4242-1.tmp"),
+        ] {
+            std::fs::write(left, &text).unwrap();
+        }
+        let names =
+            |s: &Store| -> Vec<String> { s.list().into_iter().map(|e| e.preset.name).collect() };
+        assert_eq!(names(&store), ["Warm", "Gold"]);
+        assert_eq!(store.groups(), ["Film"]);
+        store.save(&light("Warm", 0.4)).unwrap();
+        assert_eq!(names(&store), ["Warm", "Gold"]);
+        greycard_core::testing::remove_dir_retry(store.dir());
+    }
+
+    /// The seeds write through a link, as they did.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_seed_stays_a_link() {
+        let store = Store::at(dir("seed-link"));
+        store.seed();
+        let (stem, old) = SUPERSEDED[0];
+        let link = store.dir().join(format!("{stem}.{EXTENSION}"));
+        let real = store.dir().join("real.txt");
+        std::fs::write(&real, old).unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        store.seed();
+        assert!(link.is_symlink());
+        assert_ne!(std::fs::read_to_string(&real).unwrap(), old);
+        greycard_core::testing::remove_dir_retry(store.dir());
+    }
+
+    /// A rename changes the name in the file and the file's own, in its
+    /// group, and nothing else the file holds.
+    #[test]
+    fn a_rename_keeps_the_group_and_what_the_file_holds() {
+        let store = Store::at(dir("rename"));
+        let film = store.dir().join("Film");
+        std::fs::create_dir_all(&film).unwrap();
+        let path = film.join("warm.gcp");
+        std::fs::write(
+            &path,
+            r#"{"name": "Warm", "sections": ["light"], "later": [1, 0.1],
+                "edit": {"light": {"exposure": 0.3}}}"#,
+        )
+        .unwrap();
+        let before = store.find("Warm").unwrap().preset;
+        let to = store.rename(&path, "  Slow / Gold ").unwrap();
+        assert_eq!(to, film.join("slow-gold.gcp"));
+        assert_eq!(files(&film), ["slow-gold.gcp"]);
+        let after = store.find("Slow / Gold").unwrap().preset;
+        assert_eq!(
+            after,
+            Preset {
+                name: "Slow / Gold".into(),
+                ..before
+            }
+        );
+        let text = std::fs::read_to_string(&to).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(kept["later"], serde_json::json!([1, 0.1]));
+        greycard_core::testing::remove_dir_retry(store.dir());
+    }
+
+    /// Only the case changed: the name is, and the file stays, whatever
+    /// the file system makes of case. A file someone named by hand too.
+    #[test]
+    fn a_rename_of_case_alone_keeps_the_file() {
+        let store = Store::at(dir("rename-case"));
+        let path = store.save(&light("warm", 0.3)).unwrap();
+        assert_eq!(store.rename(&path, "Warm").unwrap(), path);
+        assert_eq!(store.list()[0].preset.name, "Warm");
+        let by_hand = store.dir().join("COOL.gcp");
+        light("cool", 0.1).save_to(&by_hand).unwrap();
+        assert_eq!(store.rename(&by_hand, "Cool").unwrap(), by_hand);
+        assert_eq!(files(store.dir()), ["COOL.gcp", "warm.gcp"]);
+        greycard_core::testing::remove_dir_retry(store.dir());
+    }
+
+    /// Refused with nothing touched: no name, a name taken in any group
+    /// and any case, a preset that is gone. A file in the way, holding
+    /// no preset of the name, is gone around.
+    #[test]
+    fn a_rename_is_refused_and_never_writes_over_a_file() {
+        let store = Store::at(dir("rename-refused"));
+        let path = store.save(&light("Warm", 0.3)).unwrap();
+        let cool = store.save(&light("Cool", 0.1)).unwrap();
+        let entry = store.find("Cool").unwrap();
+        assert_ne!(store.move_to(&entry, Some("Film")).unwrap(), cool);
+        let was = std::fs::read_to_string(&path).unwrap();
+        let why = |to: &str| store.rename(&path, to).unwrap_err().to_string();
+        assert!(why(" ").ends_with("a preset needs a name"));
+        assert!(why("COOL").ends_with("Another preset is already named \"Cool\"."));
+        assert!(store.rename(&cool, "Gone").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), was);
+
+        std::fs::write(store.dir().join("gold.gcp"), "not a preset").unwrap();
+        let to = store.rename(&path, "Gold").unwrap();
+        assert_eq!(to, store.dir().join("gold-2.gcp"));
+        assert_eq!(
+            std::fs::read_to_string(store.dir().join("gold.gcp")).unwrap(),
+            "not a preset"
+        );
+        assert_eq!(files(store.dir()), ["gold-2.gcp", "gold.gcp"]);
+        greycard_core::testing::remove_dir_retry(store.dir());
+    }
+
+    /// A shipped preset is greycard's as it was written, today or by an
+    /// earlier build, and the user's once saved over.
+    #[test]
+    fn a_shipped_preset_is_known_until_it_is_saved_over() {
+        let store = Store::at(dir("shipped-known"));
+        store.seed();
+        assert!(store.list().iter().all(|e| e.preset.is_shipped()));
+        for (_, text) in SUPERSEDED {
+            assert!(Preset::from_json(text).unwrap().is_shipped());
+        }
+        let name = store.list()[0].preset.name.clone();
+        store.save(&light(&name, 0.3)).unwrap();
+        assert!(!store.find(&name).unwrap().preset.is_shipped());
         greycard_core::testing::remove_dir_retry(store.dir());
     }
 
@@ -3793,6 +4193,114 @@ mod tests {
             let light = Preset::between_frames(&from, &Choice::whole(&[Section::Light]));
             assert_eq!(light.applied(&onto).geometry.fill_edge, !fill);
         }
+    }
+
+    /// A desqueeze goes with the lens, to another frame and through a
+    /// preset's file, and never with the crop.
+    #[test]
+    fn a_desqueeze_goes_with_the_lens() {
+        let mut from = Edit::default();
+        from.geometry.desqueeze = 1.33;
+        from.geometry.vertical = 5.0;
+        let onto = Edit::default();
+        let lens = Preset::between_frames(&from, &Choice::whole(&[Section::Lens]));
+        let out = lens.applied(&onto).geometry;
+        assert_eq!((out.desqueeze, out.vertical), (1.33, 0.0));
+        let file = Preset::from_choice("Scope", &from, &Choice::whole(&[Section::Lens])).to_json();
+        let read = Preset::from_json(&file).unwrap();
+        assert_eq!(read.applied(&onto).geometry.desqueeze, 1.33, "{file}");
+        let crop = Preset::between_frames(&from, &Choice::whole(&[Section::Crop]));
+        assert_eq!(crop.applied(&onto).geometry.desqueeze, 1.0);
+        // And taken off by one that has none.
+        let plain = Preset::between_frames(&onto, &Choice::whole(&[Section::Lens]));
+        assert_eq!(plain.applied(&from).geometry.desqueeze, 1.0);
+    }
+
+    /// A preset of the whole Lens with no desqueeze in it, as one saved
+    /// before there was one, leaves a frame's own, and counts as laid
+    /// there; one that carries the part takes it off.
+    #[test]
+    fn a_lens_preset_that_says_no_desqueeze_leaves_the_frames_own() {
+        let mut squeezed = Edit::default();
+        squeezed.geometry.desqueeze = 1.33;
+        let mut from = Edit::default();
+        from.lens.scale = 1.1;
+        let lens = Choice::whole(&[Section::Lens]);
+        let file = Preset::from_choice("Lens", &from, &lens).to_json();
+        assert!(!file.contains("desqueeze"), "{file}");
+        let read = Preset::from_json(&file).unwrap();
+        let out = read.applied(&squeezed);
+        assert_eq!((out.geometry.desqueeze, out.lens.scale), (1.33, 1.1));
+        assert!(read.is_applied(&out));
+        // Its own crop held to a ratio is not moved for it either.
+        let mut square = squeezed.geometry.clone();
+        square.crop = Some(crate::geometry::Crop::of([0.2, 0.0, 0.5, 1.0]));
+        square.aspect = crate::geometry::Aspect::Ratio { w: 1.0, h: 1.0 };
+        assert!(!read.needs_stance(&square));
+        let part = Choice {
+            parts: vec![Part::LensDesqueeze],
+            ..Choice::whole(&[])
+        };
+        let off = Preset::from_choice("Off", &from, &part).to_json();
+        let off = Preset::from_json(&off).unwrap();
+        assert_eq!(off.applied(&squeezed).geometry.desqueeze, 1.0);
+    }
+
+    /// A crop of the picture's own shape stood the other way up is
+    /// fitted again too, and one the way it stands keeps its place.
+    #[test]
+    fn a_desqueeze_carried_refits_an_original_crop_on_end() {
+        use crate::geometry::{Aspect, Stood};
+        let mut from = Edit::default();
+        from.geometry.desqueeze = 2.0;
+        let lens = Preset::between_frames(&from, &Choice::whole(&[Section::Lens]));
+        let at = Stood {
+            shape: Some(1.5),
+            facing: None,
+        };
+        let mut onto = cropped([0.3, 0.0, 4.0 / 9.0, 1.0], Aspect::Original);
+        onto.geometry.angle = 0.0;
+        onto.geometry.portrait = false;
+        assert!(!lens.needs_stance(&onto.geometry));
+        onto.geometry.portrait = true;
+        let out = lens.crop_onto(&onto.geometry, at).applied(&onto).geometry;
+        let c = out.crop.unwrap();
+        assert!((c.w * 3.0 / c.h - 1.0 / 3.0).abs() < 1e-3, "{c:?}");
+    }
+
+    /// A crop of the frame's own held to a ratio is that ratio still on
+    /// the picture desqueezed; a free one, and one on a frame of no
+    /// known shape, keep their place.
+    #[test]
+    fn a_desqueeze_carried_refits_a_crop_held_to_a_ratio() {
+        use crate::geometry::{Aspect, Stood};
+        let mut from = Edit::default();
+        from.geometry.desqueeze = 2.0;
+        let lens = Preset::between_frames(&from, &Choice::whole(&[Section::Lens]));
+        let at = Stood {
+            shape: Some(1.5),
+            facing: None,
+        };
+        let square = Aspect::Ratio { w: 1.0, h: 1.0 };
+        // Square on 3:2: a third of the width off.
+        let mut onto = cropped([0.2, 0.0, 2.0 / 3.0, 1.0], square);
+        onto.geometry.angle = 0.0;
+        assert!(lens.needs_stance(&onto.geometry));
+        let out = lens.crop_onto(&onto.geometry, at).applied(&onto).geometry;
+        let c = out.crop.unwrap();
+        assert_eq!((out.desqueeze, out.aspect), (2.0, square));
+        assert!((c.w * 3.0 - c.h).abs() < 1e-3, "{c:?}");
+        // The same frame again wants nothing more.
+        let mut again = onto.clone();
+        again.geometry = out;
+        assert!(!lens.needs_stance(&again.geometry));
+        // Its shape not known: the desqueeze, the crop as it was.
+        let blind = lens.crop_onto(&onto.geometry, Stood::default());
+        let out = blind.applied(&onto).geometry;
+        assert_eq!((out.desqueeze, out.crop), (2.0, onto.geometry.crop));
+        let mut free = onto.clone();
+        free.geometry.aspect = Aspect::Free;
+        assert!(!lens.needs_stance(&free.geometry));
     }
 
     #[test]

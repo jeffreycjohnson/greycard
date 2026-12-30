@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: greycard\n"
 "Report-Msgid-Bugs-To: https://github.com/jessolmstead/greycard/issues\n"
-"PO-Revision-Date: 2026-11-21 12:00+0800\n"
+"PO-Revision-Date: 2026-12-29 12:00+0800\n"
 "Last-Translator: draft, unreviewed\n"
 "Language-Team: Chinese (traditional)\n"
 "Language: zh_TW\n"
@@ -266,6 +266,12 @@ msgstr "比較堆疊"
 msgid "Stack bursts"
 msgstr "堆疊連拍"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Stack bursts"
+msgid "Stack brackets"
+msgstr "堆疊連拍"
+
 #. Menu bar: Edit
 #: crates/greycard-slint/ui/app.slint
 msgid "New version"
@@ -446,8 +452,24 @@ msgstr "新增遮色片"
 msgid "Merge"
 msgstr "合併"
 
+# draft
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "將 {n} 張相片合併為 HDR"
+
 #: crates/greycard-slint/ui/app.slint
 msgid "Merge to HDR"
+msgstr "合併為 HDR"
+
+#. Menu bar: Frame, all the frames of several brackets merged into one picture
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge to HDR"
+msgid "Merge to one HDR"
 msgstr "合併為 HDR"
 
 # draft
@@ -580,72 +602,65 @@ msgstr "底片列"
 msgid "Show filmstrip"
 msgstr "顯示底片列"
 
+# draft
 #. The filmstrip's menu: every frame in a tile of one width
 #: crates/greycard-slint/ui/app.slint
 msgid "Fixed-width tiles"
-msgstr ""
+msgstr "固定寬度圖塊"
 
+# draft
 #. The filmstrip's menu: each frame in a tile as wide as it is
 #: crates/greycard-slint/ui/app.slint
 msgid "Flexible-width tiles"
-msgstr ""
+msgstr "彈性寬度圖塊"
 
+# draft
 #. The filmstrip's menu: frames side by side at their own shape
 #: crates/greycard-slint/ui/app.slint
 msgid "Edge-to-edge"
-msgstr ""
+msgstr "無縫排列"
 
+# draft
 #. The filmstrip's menu: the line over a tile's frame
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "no file name"
 msgid "File names"
-msgstr "沒有檔名"
+msgstr "檔案名稱"
 
+# draft
 #. The filmstrip's menu: where each frame shows its rating and flag
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Rating and sorting"
 msgid "Ratings and flags"
-msgstr "星等與排序"
+msgstr "星等與旗標"
 
 # draft
 #. The filmstrip's menu, Ratings and flags: in the line under a tile's frame
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Next frame"
 msgid "Below the frame"
-msgstr "下一張相片"
+msgstr "在相片下方"
 
 # draft
 #. The filmstrip's menu, Ratings and flags: as a badge on the frame's corner
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "One frame"
 msgid "On the frame"
-msgstr "一張相片"
+msgstr "在相片上"
 
+# draft
 #. The filmstrip's menu, Ratings and flags: not shown
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Hidden folder"
 msgid "Hidden"
-msgstr "隱藏資料夾"
+msgstr "隱藏"
 
+# draft
 #. The filmstrip's menu: the badges on a frame's corner
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Edits go"
 msgid "Edit badges"
-msgstr "編輯存放於"
+msgstr "編輯標記"
 
 # draft
 #. The filmstrip's menu: the 1 px divider line between thumbnails
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Four lines"
 msgid "Divider lines"
-msgstr "四條線"
+msgstr "分隔線"
 
 #. View menu
 #: crates/greycard-slint/ui/app.slint
@@ -873,11 +888,10 @@ msgstr "沒有符合的應用程式。"
 msgid "No matching archives."
 msgstr "沒有符合的封存。"
 
+# draft
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Open folder"
 msgid "New folder"
-msgstr "開啟資料夾"
+msgstr "新增資料夾"
 
 # draft
 #. Readout menu: show only the luminance line, or all four again
@@ -1253,32 +1267,35 @@ msgstr "中間調"
 msgid "Shadows"
 msgstr "陰影"
 
+# draft
 #. Color grading, Harmony: all three wheels at one hue
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Monochromatic"
-msgstr ""
+msgstr "單色"
 
+# draft
 #. Color grading, Harmony: hues beside each other
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Analogous"
-msgstr ""
+msgstr "類似色"
 
+# draft
 #. Color grading, Harmony: two opposite hues
 #: crates/greycard-slint/ui/panel/color.slint
-#, fuzzy
-#| msgid "Compare"
 msgid "Complementary"
-msgstr "比較"
+msgstr "互補色"
 
+# draft
 #. Color grading, Harmony: a hue and the two beside its opposite
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Split complementary"
-msgstr ""
+msgstr "分裂互補色"
 
+# draft
 #. Color grading, Harmony: three hues evenly apart
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Triad"
-msgstr ""
+msgstr "三角色"
 
 #. Color grading, Harmony: no rule, each wheel its own
 #: crates/greycard-slint/ui/panel/color.slint
@@ -1294,32 +1311,34 @@ msgstr "顏色分級"
 msgid "Enlarged wheel"
 msgstr "放大的色輪"
 
+# draft
 #. The enlarged grading wheel, the one its harmony is set from
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Enlarged wheel, linked, the anchor"
-msgstr ""
+msgstr "放大的色輪，已連結，作為基準"
 
+# draft
 #. The enlarged grading wheel; {} is its hue from the anchor, as +150°
 #: crates/greycard-slint/ui/panel/color.slint
-#, fuzzy
-#| msgid "Enlarged wheel"
 msgid "Enlarged wheel, linked at {}"
-msgstr "放大的色輪"
+msgstr "放大的色輪，連結於 {}"
 
 #. Spoken by a screen reader: the color grading wheel for {}
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "{} wheel"
 msgstr "{}色輪"
 
+# draft
 #. The grading wheel for {}, the one its harmony is set from
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "{} wheel, linked, the anchor"
-msgstr ""
+msgstr "{} 色輪，已連結，作為基準"
 
+# draft
 #. The grading wheel for {0}; {1} is its hue from the anchor, as +150°
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "{0} wheel, linked at {1}"
-msgstr ""
+msgstr "{0} 色輪，連結於 {1}"
 
 #. Color grading: show the {} wheel large, or small again
 #: crates/greycard-slint/ui/panel/color.slint
@@ -1331,27 +1350,29 @@ msgstr "放大{}色輪"
 msgid "Shrink {}"
 msgstr "縮小{}色輪"
 
+# draft
 #. Color grading: under the wheel its harmony is set from
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Anchor"
-msgstr ""
+msgstr "基準"
 
+# draft
 #. Color grading: the menu of rules that link the wheels' hues
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Harmony"
-msgstr ""
+msgstr "配色和諧"
 
+# draft
 #. Beside Harmony; {} is the wheel to link in place of the linked one
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Pair {} instead"
-msgstr ""
+msgstr "改與{}配對"
 
+# draft
 #. Beside Harmony; {0} and {1} are two wheels that trade hues
 #: crates/greycard-slint/ui/panel/color.slint
-#, fuzzy
-#| msgid "{} and {}"
 msgid "Swap {0} and {1}"
-msgstr "{} 和 {}"
+msgstr "交換 {0} 和 {1}"
 
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Balance"
@@ -1452,26 +1473,24 @@ msgstr "超出邊緣"
 # draft
 #. Crop section: the Past the edge switch's hover text
 #: crates/greycard-slint/ui/panel/crop.slint
-#, fuzzy
-#| msgid ""
-#| "Lets the crop reach past the picture after a rotation or a perspective. "
-#| "What the picture does not cover is exported black."
 msgid ""
 "Lets the crop reach past the picture after a rotation or a perspective. What "
 "the picture does not cover is exported black, unless Fill the corners is on."
-msgstr "允許裁切在旋轉或透視校正後超出影像。影像未涵蓋的部分匯出為黑色。"
+msgstr ""
+"允許裁切在旋轉或透視校正後超出影像。除非開啟「填滿角落」，否則影像未涵蓋的部"
+"分會匯出為黑色。"
 
+# draft
 #. Crop section: the switch that fills the corners past the edge
 #: crates/greycard-slint/ui/panel/crop.slint
-#, fuzzy
-#| msgid "in the store"
 msgid "Fill the corners"
-msgstr "已在模型庫中"
+msgstr "填滿角落"
 
+# draft
 #. Crop section: the Fill the corners switch's hover text
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Fills what the picture does not cover, instead of black"
-msgstr ""
+msgstr "填補影像未涵蓋的部分，而不是黑色"
 
 #. Crop section: the list of composition guides over the crop
 #: crates/greycard-slint/ui/panel/crop.slint
@@ -1591,6 +1610,18 @@ msgstr "延展"
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Shear"
 msgstr "傾斜"
+
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid "Custom aspect"
+msgid "Custom desqueeze"
+msgstr "自訂長寬比"
 
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
@@ -1776,6 +1807,13 @@ msgstr "長邊"
 msgid "Full"
 msgstr "全尺寸"
 
+#. Export menu: makes the export larger than the picture
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarge"
+msgstr "放大{}色輪"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Pixels"
 msgstr "像素"
@@ -1860,9 +1898,10 @@ msgstr "子資料夾"
 msgid "None: directly to output folder"
 msgstr "無：直接放入輸出資料夾"
 
+# draft
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Saved in {} in the Output folder."
-msgstr ""
+msgstr "儲存在輸出資料夾的 {} 中。"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Saved in {} beside each original."
@@ -1892,6 +1931,13 @@ msgstr "有變更時覆寫"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "跳過"
+
+#. Export menu: a switch that shows a finished export's files
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Reveal in file manager"
+msgid "Reveal in file manager when done"
+msgstr "在檔案管理員中顯示"
 
 # draft
 #. Export sheet: a heading over a group of rows
@@ -1976,11 +2022,10 @@ msgstr "加在影像之外。"
 msgid "Output folder"
 msgstr "輸出資料夾"
 
+# draft
 #: crates/greycard-slint/ui/panel/deliver.slint
-#, fuzzy
-#| msgid " beside each original"
 msgid "Beside each original"
-msgstr "，位於每張原始相片旁"
+msgstr "位於每張原始相片旁"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Add to queue"
@@ -2305,6 +2350,30 @@ msgstr "顯示對焦範圍"
 msgid "Pick focus"
 msgstr "取樣對焦點"
 
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "35 mm"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 6)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 7)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 9)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "4 × 5"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "8 × 10"
+msgstr ""
+
 # draft
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "FILM"
@@ -2321,6 +2390,14 @@ msgstr "底片型號"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Paper"
 msgstr "相紙"
+
+#. Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Format"
+msgctxt "film size"
+msgid "Format"
+msgstr "格式"
 
 # draft
 #: crates/greycard-slint/ui/panel/edit.slint
@@ -2607,12 +2684,11 @@ msgstr "包含子資料夾"
 msgid "Make local previews..."
 msgstr "產生本機預覽..."
 
+# draft
 #. A folder's menu in the FOLDERS tree: make a folder inside it
 #: crates/greycard-slint/ui/panel/folders.slint
-#, fuzzy
-#| msgid "Open folder..."
 msgid "New folder..."
-msgstr "開啟資料夾..."
+msgstr "新增資料夾..."
 
 # draft
 #. Frame menu: pin a readout at the point right-clicked
@@ -3229,83 +3305,70 @@ msgstr "正在產生此遮色片。"
 msgid "Mask"
 msgstr "遮色片"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Brush"
 msgid "Quick Brush"
-msgstr "筆刷"
+msgstr "快速筆刷"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Exposure"
 msgid "Exposure (-)"
-msgstr "曝光度"
+msgstr "曝光度 (-)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Exposure"
 msgid "Exposure (+)"
-msgstr "曝光度"
+msgstr "曝光度 (+)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Highlights"
 msgid "Highlights (-)"
-msgstr "亮部"
+msgstr "亮部 (-)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Highlights"
 msgid "Highlights (+)"
-msgstr "亮部"
+msgstr "亮部 (+)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Midtones"
 msgid "Midtones (-)"
-msgstr "中間調"
+msgstr "中間調 (-)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Midtones"
 msgid "Midtones (+)"
-msgstr "中間調"
+msgstr "中間調 (+)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Shadows"
 msgid "Shadows (-)"
-msgstr "陰影"
+msgstr "陰影 (-)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Shadows"
 msgid "Shadows (+)"
-msgstr "陰影"
+msgstr "陰影 (+)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Saturation"
 msgid "Saturation (-)"
-msgstr "飽和度"
+msgstr "飽和度 (-)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Saturation"
 msgid "Saturation (+)"
-msgstr "飽和度"
+msgstr "飽和度 (+)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Clarity"
 msgid "Clarity (-)"
-msgstr "清晰度"
+msgstr "清晰度 (-)"
 
+# draft
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "Clarity"
 msgid "Clarity (+)"
-msgstr "清晰度"
+msgstr "清晰度 (+)"
 
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "MASK"
@@ -3546,10 +3609,8 @@ msgstr "深度"
 # draft
 #. Add a shape: a mask over all of the picture
 #: crates/greycard-slint/ui/panel/mask.slint
-#, fuzzy
-#| msgid "All frames"
 msgid "Fill frame"
-msgstr "所有相片"
+msgstr "填滿畫面"
 
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit this camera's look"
@@ -3593,39 +3654,40 @@ msgstr "混合"
 
 # draft
 #: crates/greycard-slint/ui/panel/meta.slint
-#, fuzzy
-#| msgid "Use default"
 msgctxt "metadata fields"
 msgid "Default"
-msgstr "使用預設位置"
+msgstr "預設"
 
+# draft
 #: crates/greycard-slint/ui/panel/meta.slint
 msgctxt "copyright status"
 msgid "Unknown"
-msgstr ""
+msgstr "未知"
 
+# draft
 #: crates/greycard-slint/ui/panel/meta.slint
-#, fuzzy
-#| msgid "Copyright"
 msgid "Copyrighted"
-msgstr "版權"
+msgstr "受版權保護"
 
+# draft
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Public domain"
-msgstr ""
+msgstr "公有領域"
 
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "METADATA"
 msgstr "中繼資料"
 
+# draft
 #. METADATA section: the menu of which fields the section shows
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Fields"
-msgstr ""
+msgstr "欄位"
 
+# draft
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "No EXIF for this selection."
-msgstr ""
+msgstr "所選相片沒有 EXIF。"
 
 #. and a field there beside its name would run past its edge.
 #: crates/greycard-slint/ui/panel/meta.slint
@@ -3680,30 +3742,31 @@ msgstr "作者"
 msgid "Copyright"
 msgstr "版權"
 
+# draft
 #. METADATA section: whether the frame is under copyright
 #: crates/greycard-slint/ui/panel/meta.slint
-#, fuzzy
-#| msgid "Copyright"
 msgid "Copyright status"
-msgstr "版權"
+msgstr "版權狀態"
 
+# draft
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Usage terms"
-msgstr ""
+msgstr "使用條款"
 
+# draft
 #: crates/greycard-slint/ui/panel/meta.slint
-#, fuzzy
-#| msgid "Copyright"
 msgid "Copyright web page"
-msgstr "版權"
+msgstr "版權網頁"
 
+# draft
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "E-mail"
-msgstr ""
+msgstr "電子郵件"
 
+# draft
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Website"
-msgstr ""
+msgstr "網站"
 
 # draft
 #. METADATA section: the read-only line of the frames' GPS position
@@ -4051,10 +4114,11 @@ msgstr "選取範圍"
 msgid "Press a key"
 msgstr "請按一個鍵"
 
+# draft
 #. Settings, Filmstrip: why a rating can't show below the frame
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Edge-to-edge has no space below the thumbnail."
-msgstr ""
+msgstr "無縫排列時，縮圖下方沒有空間。"
 
 # draft
 #. Settings: where a double-click on a photo in Library opens it
@@ -4273,6 +4337,10 @@ msgid "CULLING"
 msgstr "挑片"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Clear a rating by pressing its key again"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SIDECARS"
 msgstr "附屬檔案"
 
@@ -4387,32 +4455,31 @@ msgstr "預覽最多"
 msgid "Previews allow culling on offline drives; about 0.5 MB a frame."
 msgstr "有了預覽，離線的磁碟機也能挑片；每張相片約 0.5 MB。"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "MISSING FRAMES"
-msgstr ""
+msgstr "遺失相片"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-#, fuzzy
-#| msgid "Forget {n} missing frame"
-#| msgid_plural "Forget {n} missing frames"
 msgid "Forget missing frames"
-msgstr "忘記 {n} 張遺失的相片"
+msgstr "忘記遺失的相片"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
-#, fuzzy
-#| msgid "Forget {n} missing frame"
-#| msgid_plural "Forget {n} missing frames"
 msgid "Forget {n} missing frame?"
 msgid_plural "Forget {n} missing frames?"
-msgstr[0] "忘記 {n} 張遺失的相片"
+msgstr[0] "忘記 {n} 張遺失的相片？"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Only the library's records go; no file is touched."
-msgstr ""
+msgstr "只會移除圖庫中的記錄；不會改動任何檔案。"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Forget"
-msgstr ""
+msgstr "忘記"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "NETWORK FOLDERS"
@@ -4438,43 +4505,51 @@ msgstr "重新掃描間隔"
 msgid "minutes, 0 for never"
 msgstr "分鐘，0 表示永不"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "LAYOUT"
-msgstr ""
+msgstr "版面配置"
 
+# draft
 #. Settings: how the filmstrip lays out its frames
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Layout"
-msgstr ""
+msgstr "版面配置"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Frames side by side at their own aspect ratio, with no text rows."
-msgstr ""
+msgstr "相片依各自的長寬比並排，不顯示文字列。"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Every frame in a tile of the same width."
-msgstr ""
+msgstr "每張相片都放在寬度相同的圖塊中。"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Each tile adapts to its frame's aspect ratio."
-msgstr ""
+msgstr "每個圖塊依相片比例調整。"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Shows a divider between thumbnails."
-msgstr ""
+msgstr "在縮圖之間顯示分隔線。"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Icons for edits, crops, denoising, and collections."
-msgstr ""
+msgstr "以圖示顯示編輯、裁切、降噪和收藏集。"
 
 # draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "NEW EDITS"
 msgstr "新編輯"
 
+# draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Unedited raws start from this preset."
-msgstr ""
+msgstr "未編輯的 RAW 檔案從此預設集開始。"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Lens corrections on new edits"
@@ -4817,18 +4892,16 @@ msgstr "已釘選"
 msgid "All people"
 msgstr "所有人物"
 
+# draft
 #: crates/greycard-slint/ui/panel/viewport.slint
-#, fuzzy
-#| msgid "Drag along two lines that should stand upright"
 msgid ""
 "Drag along two lines that should stand upright and two that should lie flat"
-msgstr "沿兩條應當垂直的線拖曳"
+msgstr "沿兩條應當垂直的線和兩條應當水平的線拖曳"
 
+# draft
 #: crates/greycard-slint/ui/panel/viewport.slint
-#, fuzzy
-#| msgid "Now the second line"
 msgid "Now the next line"
-msgstr "現在畫第二條線"
+msgstr "現在畫下一條線"
 
 #: crates/greycard-slint/ui/panel/viewport.slint
 msgid "Now the second line"
@@ -5272,6 +5345,13 @@ msgstr[0] "；{n} 張相機 JPEG 在其 RAW 檔案刪除時留在原處（{name}
 msgid "{format}, quality {quality}"
 msgstr "{format}，品質 {quality}"
 
+#. Export menu: an export made larger than the picture, by 1.25x, 1.5x, or 2x
+#: crates/greycard-ui/src/export_menu.rs
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarged {}"
+msgstr "放大{}色輪"
+
 # draft
 #: crates/greycard-ui/src/export_menu.rs
 msgid "{n} px"
@@ -5292,10 +5372,8 @@ msgstr "全尺寸"
 # draft
 #. Export menu: subfolder destination inside the folder chosen
 #: crates/greycard-ui/src/export_menu.rs
-#, fuzzy
-#| msgid "Output folder"
 msgid "{}, in the Output folder"
-msgstr "輸出資料夾"
+msgstr "{}，在輸出資料夾中"
 
 # draft
 #: crates/greycard-ui/src/export_queue.rs
@@ -5860,10 +5938,8 @@ msgstr "符合視窗或 3:1"
 
 # draft
 #: crates/greycard-ui/src/keys.rs
-#, fuzzy
-#| msgid "In Compare, open the pinned frame or the one beside it"
 msgid "In Compare, fit or zoom the open frame alone"
-msgstr "在比較中，開啟釘選的相片或旁邊的相片"
+msgstr "在比較檢視中，僅讓開啟的相片符合視窗或縮放"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "A mat of the canvas around the picture at Fit, or none"
@@ -6082,10 +6158,11 @@ msgstr ""
 "微調獲得焦點的滑桿，或用 ↑ ↓ 微調其輸入值；箭頭鍵加 Shift 幅度更大，在滑桿上"
 "加 Ctrl 幅度更小，拖曳時加 Shift 更精細"
 
+# draft
 #. Keys sheet: Alt held on a tone slider, Dehaze, or the histogram
 #: crates/greycard-ui/src/keys.rs
 msgid "On a tone slider, Dehaze, or the histogram, show what clips"
-msgstr ""
+msgstr "在色調滑桿、去朦朧或直方圖上，顯示剪裁的部分"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "The previous or the next slider"
@@ -6142,10 +6219,11 @@ msgstr "{} 或 {}"
 msgid "click"
 msgstr "按一下"
 
+# draft
 #. A drag's word, after its chord: "Alt+drag".
 #: crates/greycard-ui/src/keys.rs
 msgid "drag"
-msgstr ""
+msgstr "拖曳"
 
 # draft
 #. The mouse wheel's word, after its chord: "Alt+wheel".
@@ -7657,15 +7735,15 @@ msgid "{n} raw has no fixed picture style and is not grouped."
 msgid_plural "{n} raws have no fixed picture style and are not grouped."
 msgstr[0] "{n} 張 RAW 沒有固定的相片風格，未分入群組。"
 
-#: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
-msgstr "已有名為「{new}」的風格。"
-
 # draft
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Another group is already named \"{new}\"."
 msgstr "已有另一個群組名為「{new}」。"
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr "已有名為「{new}」的風格。"
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -7801,7 +7879,9 @@ msgid "{}, under {}"
 msgstr "{}，位於 {} 下"
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Rename the collection"
+#, fuzzy
+#| msgid "Rename the collection"
+msgid "Rename collection"
 msgstr "重新命名收藏集"
 
 #: crates/greycard-ui/src/panel/collections.rs
@@ -7898,151 +7978,143 @@ msgstr "參考線需要兩條不同的線"
 # draft
 #. The Four lines guide, past what Angle or Shear can do.
 #: crates/greycard-ui/src/panel/crop.rs
-#, fuzzy
-#| msgid ""
-#| "these lines need more rotation or shear than there is; draw the two "
-#| "upright ones first"
 msgid ""
 "these lines need more rotation or shear than there is; draw two upright ones "
 "and two level"
-msgstr "這些線所需的旋轉或傾斜超出可用範圍；請先畫兩條垂直線"
+msgstr "這些線所需的旋轉或傾斜超出可用範圍；請畫兩條垂直線和兩條水平線"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "Exposure"
 msgid "Manual exposure"
-msgstr "曝光度"
+msgstr "手動曝光"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Program"
-msgstr ""
+msgstr "程式自動曝光"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Aperture priority"
-msgstr ""
+msgstr "光圈先決"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Shutter priority"
-msgstr ""
+msgstr "快門先決"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Creative program"
-msgstr ""
+msgstr "創意程式"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Action program"
-msgstr ""
+msgstr "動作程式"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Portrait"
 msgid "Portrait mode"
-msgstr "直向"
+msgstr "人像模式"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Landscape: {e}"
 msgid "Landscape mode"
-msgstr "風景：{e}"
+msgstr "風景模式"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Average metering"
-msgstr ""
+msgstr "平均測光"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Center-weighted metering"
-msgstr ""
+msgstr "中央重點測光"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Spot metering"
-msgstr ""
+msgstr "點測光"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Multi-spot metering"
-msgstr ""
+msgstr "多點測光"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Pattern metering"
-msgstr ""
+msgstr "權衡式測光"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Partial metering"
-msgstr ""
+msgstr "局部測光"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "auto white balance"
 msgid "Auto white balance"
 msgstr "自動白平衡"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "auto white balance"
 msgid "Daylight white balance"
-msgstr "自動白平衡"
+msgstr "日光白平衡"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "auto white balance"
 msgid "Fluorescent white balance"
-msgstr "自動白平衡"
+msgstr "螢光燈白平衡"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "auto white balance"
 msgid "Tungsten white balance"
-msgstr "自動白平衡"
+msgstr "鎢絲燈白平衡"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "white balance"
 msgid "Flash white balance"
-msgstr "白平衡"
+msgstr "閃光燈白平衡"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "auto white balance"
 msgid "Cloudy white balance"
-msgstr "自動白平衡"
+msgstr "陰天白平衡"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "white balance"
 msgid "Shade white balance"
-msgstr "白平衡"
+msgstr "陰影白平衡"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "auto white balance"
 msgid "Manual white balance"
-msgstr "自動白平衡"
+msgstr "手動白平衡"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "Flash"
 msgid "Flash fired"
-msgstr "閃光燈"
+msgstr "閃光燈已觸發"
 
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "{said}; {status}"
 msgstr "{said}；{status}"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "{mode}: nothing to show; {why}"
 msgid "nothing to show; {why}"
-msgstr "{mode}：沒有可顯示的內容；{why}"
+msgstr "沒有可顯示的內容；{why}"
 
+# draft
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "camera preview"
 msgid "no camera preview ({why})"
-msgstr "相機預覽"
+msgstr "沒有相機預覽（{why}）"
 
+# draft
 #. On the photo in Loupe and Compare, until its picture is read
 #: crates/greycard-ui/src/panel/cull.rs
-#, fuzzy
-#| msgid "decoding..."
 msgid "Decoding..."
 msgstr "正在解碼..."
 
@@ -8363,18 +8435,14 @@ msgstr "鏡頭模糊需要深度模型"
 # draft
 #. Status line: a Fill refused for the system's memory
 #: crates/greycard-ui/src/panel/deliver.rs
-#, fuzzy
-#| msgid "{name} left as it was: the fill model failed"
 msgid "{name} left as it was: not enough memory for the fill"
-msgstr "{name} 保持原樣：填補模型執行失敗"
+msgstr "{name} 保持原樣：記憶體不足，無法填補"
 
 # draft
 #. Status line: a Fill greycard ended in the making of
 #: crates/greycard-ui/src/panel/deliver.rs
-#, fuzzy
-#| msgid "{name} left as it was: the fill model failed"
 msgid "{name} left as it was: the fill was stopped before it finished"
-msgstr "{name} 保持原樣：填補模型執行失敗"
+msgstr "{name} 保持原樣：填補在完成前已停止"
 
 # draft
 #. Why is the log's.
@@ -8433,10 +8501,8 @@ msgstr "{name} 已存在：未匯出任何內容"
 
 # draft
 #: crates/greycard-ui/src/panel/deliver.rs
-#, fuzzy
-#| msgid "Could not render the edit"
 msgid "{name}: could not render the edit"
-msgstr "無法呈現編輯結果"
+msgstr "{name}：無法呈現編輯結果"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid " ({note})"
@@ -8489,6 +8555,8 @@ msgstr "匯出到資料夾"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
 msgid "{folder} is not there"
 msgstr "{folder} 不存在"
 
@@ -8732,137 +8800,137 @@ msgstr "佇列正在執行；請先停止"
 msgid "export queue cleared ({sets})"
 msgstr "已清空匯出佇列（{sets}）"
 
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
+#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
+msgid "could not show {}: {e}"
+msgstr "無法顯示 {}：{e}"
+
+# draft
 #. METADATA section, EXIF: the flash went off
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Flash"
 msgctxt "flash"
 msgid "Fired"
-msgstr "閃光燈"
+msgstr "已閃光"
 
+# draft
 #. METADATA section, EXIF: the flash stayed off
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "{} is not a file"
 msgctxt "flash"
 msgid "Did not fire"
-msgstr "{} 不是檔案"
+msgstr "未閃光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Temperature"
 msgid "Aperture"
-msgstr "色溫"
+msgstr "光圈"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
 msgid "Shutter speed"
-msgstr ""
+msgstr "快門速度"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Exposure"
 msgid "Exposure mode"
-msgstr "曝光度"
+msgstr "曝光模式"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
 msgid "Exposure compensation"
-msgstr ""
+msgstr "曝光補償"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Defringe"
 msgid "Metering"
-msgstr "去除色邊"
+msgstr "測光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Manual"
 msgctxt "exposure mode"
 msgid "Manual"
 msgstr "手動"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
 msgctxt "metering"
 msgid "Average"
-msgstr ""
+msgstr "平均測光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
 msgctxt "metering"
 msgid "Center-weighted"
-msgstr ""
+msgstr "中央重點測光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
 msgctxt "metering"
 msgid "Spot"
-msgstr ""
+msgstr "點測光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
 msgctxt "metering"
 msgid "Multi-spot"
-msgstr ""
+msgstr "多點測光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
 msgctxt "metering"
 msgid "Pattern"
-msgstr ""
+msgstr "權衡式測光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
 msgctxt "metering"
 msgid "Partial"
-msgstr ""
+msgstr "局部測光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Auto"
 msgctxt "white balance"
 msgid "Auto"
 msgstr "自動"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Daylight"
 msgctxt "white balance"
 msgid "Daylight"
 msgstr "日光"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Fluorescent"
 msgctxt "white balance"
 msgid "Fluorescent"
 msgstr "螢光燈"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Tungsten"
 msgctxt "white balance"
 msgid "Tungsten"
 msgstr "鎢絲燈"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Flash"
 msgctxt "white balance"
 msgid "Flash"
 msgstr "閃光燈"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Cloudy"
 msgctxt "white balance"
 msgid "Cloudy"
 msgstr "陰天"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Shade"
 msgctxt "white balance"
 msgid "Shade"
 msgstr "陰影"
 
+# draft
 #: crates/greycard-ui/src/panel/fields.rs
-#, fuzzy
-#| msgid "Manual"
 msgctxt "white balance"
 msgid "Manual"
 msgstr "手動"
@@ -9578,15 +9646,17 @@ msgstr "沒有可匯入的圖庫：此安裝沒有資料目錄。"
 msgid "reading the catalog..."
 msgstr "正在讀取目錄..."
 
+# draft
 #. Lightroom import: why the catalog was not read
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "this catalog is damaged"
-msgstr ""
+msgstr "此目錄已損壞"
 
+# draft
 #. Lightroom import: why the catalog was not read
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "this catalog is too large to read"
-msgstr ""
+msgstr "此目錄太大，無法讀取"
 
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "the import failed: {}"
@@ -9843,6 +9913,7 @@ msgstr "已停止：預覽快取已滿"
 
 # draft
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "已停止"
 
@@ -10107,7 +10178,9 @@ msgid "{} is a link; rename the look in its folder by hand"
 msgstr "{} 是連結；請在其資料夾中手動重新命名該風格"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Rename the look {shown}"
+#, fuzzy
+#| msgid "Rename the look {shown}"
+msgid "Rename look {shown}"
 msgstr "重新命名風格 {shown}"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
@@ -10174,10 +10247,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "風格資料夾中現在沒有 {old} 的檔案；未重新命名任何內容"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "{old} 已經是它的名稱"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old} 未重新命名：{why}"
 
@@ -10193,6 +10262,10 @@ msgstr "{old} 未重新命名：{why}；未做任何變更"
 msgid "renaming {old} to {new}..."
 msgstr "正在將 {old} 重新命名為 {new}..."
 
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "正在重新命名：正在讀取和寫入編輯..."
+
 # draft
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
@@ -10203,8 +10276,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "未重新命名：仍在讀取資料夾的編輯"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "正在重新命名：正在讀取和寫入編輯..."
+msgid "{old} is its name already"
+msgstr "{old} 已經是它的名稱"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"
@@ -10288,10 +10361,6 @@ msgstr[0] "最多 {n} 個調整"
 msgid "nothing placed"
 msgstr "未放置任何內容"
 
-#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
-msgid "could not show {}: {e}"
-msgstr "無法顯示 {}：{e}"
-
 # draft
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "select two frames or more to merge"
@@ -10344,6 +10413,7 @@ msgid "merging: writing the file"
 msgstr "正在合併：寫入檔案"
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr "未合併：{why}"
@@ -10362,71 +10432,80 @@ msgstr[0] "已將 {n} 張相片合併為 {name}"
 msgid "{line}; {why}"
 msgstr "{line}；{why}"
 
-#: crates/greycard-ui/src/panel/missing.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #, fuzzy
-#| msgid "The library index could not be read"
+#| msgid "Paste them onto the selected frames"
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr "將設定貼至所選相片"
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Imported {done} of {n} preset"
+#| msgid_plural "Imported {done} of {n} presets"
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] "已匯入 {n} 個預設集中的 {done} 個"
+
+# draft
+#: crates/greycard-ui/src/panel/missing.rs
 msgid "The library index could not be read."
-msgstr "無法讀取圖庫索引"
+msgstr "無法讀取圖庫索引。"
 
+# draft
 #: crates/greycard-ui/src/panel/missing.rs
-#, fuzzy
-#| msgid "Forget {n} missing frame"
-#| msgid_plural "Forget {n} missing frames"
 msgid "No missing frames."
-msgstr "忘記 {n} 張遺失的相片"
+msgstr "沒有遺失的相片。"
 
+# draft
 #: crates/greycard-ui/src/panel/missing.rs
-#, fuzzy
-#| msgid "Forget {n} missing frame"
-#| msgid_plural "Forget {n} missing frames"
 msgid "{n} missing frame, since {date}."
 msgid_plural "{n} missing frames, the oldest since {date}."
-msgstr[0] "忘記 {n} 張遺失的相片"
+msgstr[0] "遺失 {n} 張相片，最早自 {date} 起。"
 
+# draft
 #: crates/greycard-ui/src/panel/missing.rs
 msgid "{n} other may be on an offline drive or a network folder, and is kept."
 msgid_plural ""
 "{n} others may be on an offline drive or a network folder, and are kept."
-msgstr[0] ""
+msgstr[0] "另有 {n} 張可能在離線的磁碟機或網路資料夾中，已保留。"
 
+# draft
 #: crates/greycard-ui/src/panel/missing.rs
-#, fuzzy
-#| msgid "opening the library index..."
 msgid "Shown when the library has been indexed."
-msgstr "正在開啟圖庫索引..."
+msgstr "圖庫完成索引後顯示。"
 
 #: crates/greycard-ui/src/panel/missing.rs
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "Counting..."
 msgstr "正在計算..."
 
+# draft
 #: crates/greycard-ui/src/panel/missing.rs
-#, fuzzy
-#| msgid "no library is indexed"
 msgid "Nothing forgotten: the library is being indexed."
-msgstr "沒有已編入索引的圖庫"
-
-#: crates/greycard-ui/src/panel/missing.rs
-#, fuzzy
-#| msgid "Forget {n} missing frame"
-#| msgid_plural "Forget {n} missing frames"
-msgid "Forgetting the missing frames..."
-msgstr "忘記 {n} 張遺失的相片"
+msgstr "未忘記任何相片：圖庫正在索引。"
 
 # draft
 #: crates/greycard-ui/src/panel/missing.rs
-#, fuzzy
-#| msgid "The sidecars could not be moved; see the log."
-msgid "The missing frames could not be forgotten; see the log."
-msgstr "無法移動附屬檔案；見記錄檔。"
+msgid "Forgetting the missing frames..."
+msgstr "正在忘記遺失的相片..."
 
+# draft
 #: crates/greycard-ui/src/panel/missing.rs
-#, fuzzy
-#| msgid "Forget {n} missing frame"
-#| msgid_plural "Forget {n} missing frames"
+msgid "The missing frames could not be forgotten; see the log."
+msgstr "無法忘記遺失的相片；見記錄檔。"
+
+# draft
+#: crates/greycard-ui/src/panel/missing.rs
 msgid "Forgot {n} missing frame."
 msgid_plural "Forgot {n} missing frames."
-msgstr[0] "忘記 {n} 張遺失的相片"
+msgstr[0] "已忘記 {n} 張遺失的相片。"
 
 #. Models list: a model's state
 #: crates/greycard-ui/src/panel/models.rs
@@ -10905,6 +10984,19 @@ msgstr "正在移動附屬檔案..."
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "The sidecars could not be moved; see the log."
 msgstr "無法移動附屬檔案；見記錄檔。"
+
+# draft
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Another group is already named \"{new}\"."
+msgid "Another preset is already named \"{name}\"."
+msgstr "已有另一個群組名為「{new}」。"
+
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Save preset"
+msgid "Rename preset"
+msgstr "儲存預設集"
 
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "a group needs a name"
@@ -11520,8 +11612,10 @@ msgid "Name the new version"
 msgstr "為新版本命名"
 
 #: crates/greycard-ui/src/panel/versions.rs
-msgid "Rename the version"
-msgstr "重新命名版本"
+#, fuzzy
+#| msgid "Rename version..."
+msgid "Rename version"
+msgstr "重新命名版本..."
 
 # draft
 #: crates/greycard-ui/src/panel/versions.rs
@@ -11686,21 +11780,17 @@ msgstr "負片"
 msgid "color mixer"
 msgstr "混色器"
 
+# draft
 #: crates/greycard-ui/src/panel/viewport.rs
-#, fuzzy
-#| msgid "click something neutral; Esc to finish"
 msgid "Film is off while picking; click something neutral; Esc to finish"
-msgstr "按一下中性色的部分；按 Esc 結束"
+msgstr "取樣時底片已關閉；按一下中性色的部分；按 Esc 結束"
 
+# draft
 #: crates/greycard-ui/src/panel/viewport.rs
-#, fuzzy
-#| msgid ""
-#| "defringe is off while picking; zoom to 1:1 and click a fringe; Esc to "
-#| "finish"
 msgid ""
 "defringe and Film are off while picking; zoom to 1:1 and click a fringe; Esc "
 "to finish"
-msgstr "取樣時去除色邊已關閉；縮放到 1:1 並按一下色邊；按 Esc 結束"
+msgstr "取樣時去除色邊和底片已關閉；縮放到 1:1 並按一下色邊；按 Esc 結束"
 
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click something neutral; Esc to finish"
@@ -11800,46 +11890,36 @@ msgstr "相機 JPEG，{w} × {h}"
 # draft
 #. On the photo: a kept picture of the frame's edit
 #: crates/greycard-ui/src/placeholder.rs
-#, fuzzy
-#| msgid "Make previews"
 msgid "Edit preview"
-msgstr "產生預覽"
+msgstr "編輯預覽"
 
 # draft
 #. On the photo: greycard's own kept copy
 #: crates/greycard-ui/src/placeholder.rs
-#, fuzzy
-#| msgid "Local previews"
 msgid "Local preview"
 msgstr "本機預覽"
 
 # draft
 #. On the photo: the camera's JPEG file, not the raw's preview
 #: crates/greycard-ui/src/placeholder.rs
-#, fuzzy
-#| msgid "JPEG beside a raw"
 msgid "JPEG beside the raw"
 msgstr "RAW 檔案旁的 JPEG"
 
 # draft
 #: crates/greycard-ui/src/placeholder.rs
-#, fuzzy
-#| msgid "JPEG beside a raw"
 msgid "Small JPEG beside the raw"
-msgstr "RAW 檔案旁的 JPEG"
+msgstr "RAW 檔案旁的小尺寸 JPEG"
 
+# draft
 #. On the photo: the JPEG inside the raw
 #: crates/greycard-ui/src/placeholder.rs
-#, fuzzy
-#| msgid "camera preview"
 msgid "Camera preview"
 msgstr "相機預覽"
 
+# draft
 #: crates/greycard-ui/src/placeholder.rs
-#, fuzzy
-#| msgid "camera preview"
 msgid "Small camera preview"
-msgstr "相機預覽"
+msgstr "小尺寸相機預覽"
 
 #. Culling status: the zoom when the picture is fitted to the window
 #: crates/greycard-ui/src/placeholder.rs
@@ -12335,16 +12415,15 @@ msgid "{n} frame moved or is gone; {not_applied}"
 msgid_plural "{n} frames moved or are gone; {not_applied}"
 msgstr[0] "{n} 張相片已移動或不存在；{not_applied}"
 
+# draft
 #: crates/greycard-ui/src/rows.rs
 msgid "gave up on {}: the sidecars took too long to read"
-msgstr ""
+msgstr "放棄處理 {}：讀取附屬檔案耗時過長"
 
 # draft
 #: crates/greycard-ui/src/rows.rs
-#, fuzzy
-#| msgid "{name} could not be read; see the log"
 msgid "{name}: could not read its sidecar"
-msgstr "無法讀取 {name}；見記錄檔"
+msgstr "{name}：無法讀取其附屬檔案"
 
 #: crates/greycard-ui/src/rows.rs
 msgid ": left out"
@@ -12521,9 +12600,10 @@ msgstr[0] "關鍵字 {words}"
 msgid "No keyword {word}"
 msgstr "無關鍵字 {word}"
 
+# draft
 #: crates/greycard-ui/src/tags.rs
 msgid "No copyright status"
-msgstr ""
+msgstr "無版權狀態"
 
 #: crates/greycard-ui/src/tags.rs
 msgid "Capture time {}"
@@ -12563,66 +12643,65 @@ msgstr "無圖說"
 msgid "Captioned"
 msgstr "有圖說"
 
+# draft
 #: crates/greycard-ui/src/tags.rs
-#, fuzzy
-#| msgid "Author"
 msgid "No author"
-msgstr "作者"
-
-#: crates/greycard-ui/src/tags.rs
-#, fuzzy
-#| msgid "Author"
-msgid "Author set"
-msgstr "作者"
-
-#: crates/greycard-ui/src/tags.rs
-#, fuzzy
-#| msgid "Copyright"
-msgid "No copyright"
-msgstr "版權"
-
-#: crates/greycard-ui/src/tags.rs
-#, fuzzy
-#| msgid "Copyright"
-msgid "Copyright set"
-msgstr "版權"
-
-#: crates/greycard-ui/src/tags.rs
-msgid "No usage terms"
-msgstr ""
-
-#: crates/greycard-ui/src/tags.rs
-msgid "Usage terms set"
-msgstr ""
-
-#: crates/greycard-ui/src/tags.rs
-msgid "No copyright web page"
-msgstr ""
-
-#: crates/greycard-ui/src/tags.rs
-msgid "Copyright web page set"
-msgstr ""
-
-#: crates/greycard-ui/src/tags.rs
-#, fuzzy
-#| msgid "No edit"
-msgid "No e-mail"
-msgstr "不含編輯"
-
-#: crates/greycard-ui/src/tags.rs
-msgid "E-mail set"
-msgstr ""
-
-#: crates/greycard-ui/src/tags.rs
-msgid "No website"
-msgstr ""
+msgstr "無作者"
 
 # draft
 #: crates/greycard-ui/src/tags.rs
-#, fuzzy
-#| msgid "Position set"
+msgid "Author set"
+msgstr "已設定作者"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "No copyright"
+msgstr "無版權"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "Copyright set"
+msgstr "已設定版權"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "No usage terms"
+msgstr "無使用條款"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "Usage terms set"
+msgstr "已設定使用條款"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "No copyright web page"
+msgstr "無版權網頁"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "Copyright web page set"
+msgstr "已設定版權網頁"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "No e-mail"
+msgstr "無電子郵件"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "E-mail set"
+msgstr "已設定電子郵件"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+msgid "No website"
+msgstr "無網站"
+
+# draft
+#: crates/greycard-ui/src/tags.rs
 msgid "Website set"
-msgstr "已設定位置"
+msgstr "已設定網站"
 
 # draft
 #. Any of the location's four, set or cleared.
@@ -12715,33 +12794,35 @@ msgid ""
 "it"
 msgstr "{name} 中沒有直接包含的相片：開啟「包含子資料夾」可檢視其下的相片"
 
+# draft
 #: crates/greycard-ui/src/tree/make.rs
 msgid "That name cannot be used for a folder."
-msgstr ""
+msgstr "此名稱不能用作資料夾名稱。"
 
+# draft
 #: crates/greycard-ui/src/tree/make.rs
 msgid "A folder's name cannot have a slash."
-msgstr ""
+msgstr "資料夾名稱不能包含斜線。"
 
+# draft
 #: crates/greycard-ui/src/tree/make.rs
 msgid "A folder's name cannot have a colon."
-msgstr ""
+msgstr "資料夾名稱不能包含冒號。"
 
+# draft
 #: crates/greycard-ui/src/tree/make.rs
-#, fuzzy
-#| msgid "{name} is there already"
 msgid "\"{name}\" is there already."
-msgstr "{name} 已存在"
+msgstr "「{name}」已存在。"
 
+# draft
 #: crates/greycard-ui/src/tree/make.rs
-#, fuzzy
-#| msgid "the rejects folder cannot be read: {e}"
 msgid "The folder was not made: {e}"
-msgstr "無法讀取排除資料夾：{e}"
+msgstr "未能建立資料夾：{e}"
 
+# draft
 #: crates/greycard-ui/src/tree/make.rs
 msgid "{} made"
-msgstr ""
+msgstr "已建立 {}"
 
 # draft
 #: crates/greycard-ui/src/update.rs
@@ -12763,6 +12844,9 @@ msgstr "正在檢查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
+
+#~ msgid "Rename the version"
+#~ msgstr "重新命名版本"
 
 # draft
 #~ msgid "{name} pinned on the left"

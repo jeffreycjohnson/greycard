@@ -20,6 +20,79 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// The profile directory a test reads in place of the one its
+    /// process has, as [`LOOK_STORE`] is for the looks.
+    pub(crate) static PROFILE_STORE: RefCell<Option<std::path::PathBuf>> =
+        const { RefCell::new(None) };
+}
+
+/// A look folder of the test's own under the build folder, with the
+/// window's looks off its thread, and both put back as it goes.
+pub(crate) struct LooksHere(pub(crate) Scratch);
+
+impl LooksHere {
+    pub(crate) fn new(what: &str) -> LooksHere {
+        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/scratch")
+            .join(format!("looks-{what}-{}", std::process::id()));
+        std::fs::create_dir_all(at.join("looks")).unwrap();
+        let here = LooksHere(Scratch::at(at));
+        LOOK_STORE.with(|s| *s.borrow_mut() = Some(here.dir()));
+        crate::panel::assets::OFF_THREAD.set(true);
+        here
+    }
+
+    pub(crate) fn dir(&self) -> std::path::PathBuf {
+        self.0.join("looks")
+    }
+
+    pub(crate) fn put(&self, name: &str) {
+        let path = self.dir().join(format!("{name}.cube"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            "LUT_3D_SIZE 2\n".to_string() + &"0.5 0.5 0.5\n".repeat(8),
+        )
+        .unwrap();
+    }
+
+    /// Until a walk begun after `asked` is done; its answer is then
+    /// taken in as the event loop would. `asked` is from after the test
+    /// changed the folder and before it asked for the walk: one out
+    /// since before may have caught the change half made, and what it
+    /// found is another listing too, so a new one is no sign.
+    pub(crate) fn come(&self, state: &Rc<Shared>, app: &App, asked: std::time::Instant) {
+        self.walked(asked);
+        crate::panel::assets::looks_came(&mut state.borrow_mut(), app);
+    }
+
+    /// A walk from before, done and held behind the window's back: what
+    /// one that was out while the test changed the folder may leave, its
+    /// answer not taken in.
+    pub(crate) fn walk_out(&self) {
+        let dir = self.dir();
+        std::thread::spawn(move || greycard_edit_io::looks::refresh_in(&dir))
+            .join()
+            .unwrap();
+    }
+
+    /// Until a walk begun after `asked` is done.
+    pub(crate) fn walked(&self, asked: std::time::Instant) {
+        while !greycard_edit_io::looks::walked_since(&self.dir(), asked) {
+            assert!(asked.elapsed().as_secs() < 60, "no walk came");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+impl Drop for LooksHere {
+    fn drop(&mut self) {
+        crate::panel::assets::OFF_THREAD.set(false);
+        LOOK_STORE.with(|s| *s.borrow_mut() = None);
+    }
+}
+
 /// The windows a test's thread has shown, hidden as the thread ends.
 /// A shown window is held by the backend, and with it every callback
 /// and the state and worker they hold, so none would drop: each
@@ -1550,4 +1623,42 @@ pub(crate) fn toast_kind(app: &App) -> Option<crate::ToastKind> {
     let items = app.global::<crate::ToastState>().get_items();
     let last = items.row_count().checked_sub(1)?;
     items.row_data(last).map(|t| t.kind)
+}
+
+/// The open frame as a raw edited through a DCP whose matrix is not the
+/// file's own, its develop up at As shot. The white a develop through
+/// the file's own profile lands with. The DCP is the one already read,
+/// with no file of it on disk.
+pub(crate) fn edited_through_a_dcp(app: &App, state: &Rc<Shared>) -> crate::worker::WhiteBase {
+    use crate::worker::WhiteBase;
+    use greycard_core::color::{WhitePoint, profile_from_frame, resolve_white_balance};
+    let frame = crate::panel::viewport::tests::daylight_frame();
+    let own = profile_from_frame(&frame).unwrap();
+    let mut other = frame.clone();
+    other.calibrations[0].color_matrix = vec![0.8, -0.1, -0.1, -0.4, 1.3, 0.1, 0.0, -0.2, 0.9];
+    let dcp = profile_from_frame(&other).unwrap();
+    let white = |profile| {
+        let shot = resolve_white_balance(&frame, profile, WhitePoint::AsShot).unwrap();
+        WhiteBase::from(&shot, 1.0)
+    };
+    let (owns, dcps) = (white(&own), white(&dcp));
+    app.set_as_shot(true);
+    let mut st = state.borrow_mut();
+    let mut edit = st.develop.edit.clone();
+    edit.camera.profile = greycard_edit::camera::ProfileChoice::Named("Body Vivid".into());
+    crate::panel::edit::show_edit(&st, &edit, app, None);
+    st.develop.white_profile = Some(("Body Vivid".into(), dcp));
+    st.develop.edit = edit;
+    st.develop.base_white = Some(dcps);
+    st.develop.frame = Some((std::sync::Arc::new(frame), Box::new(own)));
+    owns
+}
+
+/// Whether `m` leaves a picture as it is.
+pub(crate) fn is_identity(m: &greycard_core::color::Matrix3) -> bool {
+    m.iter().enumerate().all(|(r, row)| {
+        row.iter()
+            .enumerate()
+            .all(|(c, v)| (v - if r == c { 1.0 } else { 0.0 }).abs() < 1e-5)
+    })
 }

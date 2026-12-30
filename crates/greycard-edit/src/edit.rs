@@ -1689,6 +1689,16 @@ mod tests {
             glowing.develop_key_with(&[], None),
             filmed.develop_key_with(&[], None)
         );
+        // And its format, which at 35 mm is left out.
+        let mut large = filmed.clone();
+        large.film.format = crate::FilmFormat::FourFive;
+        assert_eq!(Edit::from_json(&large.to_json()).unwrap(), large);
+        assert_ne!(
+            large.develop_key_with(&[], None),
+            filmed.develop_key_with(&[], None)
+        );
+        large.film.format = crate::FilmFormat::Mm35;
+        assert_eq!(large.to_json(), filmed.to_json());
         // An empty document is the default edit, made under the first
         // process, at the sharpen's twenty iterations an edit that
         // leaves them out has; unknown fields are ignored.

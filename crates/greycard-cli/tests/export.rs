@@ -809,3 +809,64 @@ fn a_bare_name_into_the_folder_we_are_in_is_named_as_a_full_path_is() {
         );
     }
 }
+
+/// `greycard presets --apply` gives a film preset with no format the one
+/// each raw's size picks, recorded in its sidecar, and leaves a raw that
+/// has a film already at its own format.
+#[test]
+fn a_film_preset_applied_takes_the_format_each_raw_s_size_picks() {
+    use greycard_edit::{Edit, FilmFormat, Preset, Section, Sidecar, preset::Store};
+    let (home, shoot) = own_folder("film-format");
+    let small = shoot.join("IMG_1.dng");
+    let large = shoot.join("pano.dng");
+    dng(&large, 21_016, 8);
+    let mut film = Edit::default();
+    film.film.enabled = true;
+    film.film.negative = "kodak_gold_200".into();
+    film.film.paper = "kodak_portra_endura".into();
+    film.film.base = Some(-0.28);
+    let store = home.0.join("presets");
+    Store::at(store.clone())
+        .save(&Preset::from_edit("Gold", &film, &[Section::Film]))
+        .unwrap();
+    let applied = || {
+        let ran = Command::new(env!("CARGO_BIN_EXE_greycard"))
+            .args(["presets", "--apply", "Gold", "--dir"])
+            .arg(&store)
+            .args([&small, &large])
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env("XDG_CONFIG_HOME", home.0.join("config"))
+            .env("XDG_DATA_HOME", home.0.join("data"))
+            .env("XDG_CACHE_HOME", home.0.join("cache"))
+            .env("XDG_STATE_HOME", home.0.join("state"))
+            .output()
+            .expect("greycard runs");
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert!(ran.status.success(), "{said}");
+        String::from_utf8_lossy(&ran.stdout).into_owned()
+    };
+    let format = |raw: &Path| {
+        let sidecar = Sidecar::load_as_file(raw).unwrap().unwrap();
+        assert!(sidecar.current().film.enabled);
+        sidecar.current().film.format
+    };
+    applied();
+    assert_eq!(format(&small), FilmFormat::Mm35);
+    assert_eq!(format(&large), FilmFormat::SixNine);
+    // Again: nothing to change.
+    let said = applied();
+    assert_eq!(said.matches("unchanged").count(), 2, "{said}");
+    // 35 mm chosen on the large one, and another film: the preset's film
+    // goes on, and the format stays.
+    let mut sidecar = Sidecar::load_as_file(&large).unwrap().unwrap();
+    let mut own = sidecar.current().clone();
+    own.film.negative = "kodak_portra_400".into();
+    own.film.format = FilmFormat::Mm35;
+    assert!(sidecar.record(own));
+    sidecar.save(&large).unwrap();
+    applied();
+    let sidecar = Sidecar::load_as_file(&large).unwrap().unwrap();
+    assert_eq!(sidecar.current().film.negative, "kodak_gold_200");
+    assert_eq!(format(&large), FilmFormat::Mm35);
+}

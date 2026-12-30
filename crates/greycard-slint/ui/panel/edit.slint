@@ -1231,6 +1231,22 @@ export component FilmSection inherits Section {
         : root.film-filter == "green" ? 4
         : root.film-filter == "blue" ? 5
         : 0;
+    // The film's size, by `greycard_edit::FilmFormat`'s names.
+    in-out property <string> film-format: "35mm";
+    property <[MenuOption]> format-options: [
+        { key: "35mm", label: @tr("35 mm") },
+        { key: "6x6", label: @tr("120 (6 × 6)") },
+        { key: "6x7", label: @tr("120 (6 × 7)") },
+        { key: "6x9", label: @tr("120 (6 × 9)") },
+        { key: "4x5", label: @tr("4 × 5") },
+        { key: "8x10", label: @tr("8 × 10") },
+    ];
+    property <int> format-index: root.film-format == "6x6" ? 1
+        : root.film-format == "6x7" ? 2
+        : root.film-format == "6x9" ? 3
+        : root.film-format == "4x5" ? 4
+        : root.film-format == "8x10" ? 5
+        : 0;
     callback develop-changed();
     // Whether the film data is here. Without it the section offers the
     // download in its place, said as Settings' Models category says it
@@ -1352,6 +1368,30 @@ export component FilmSection inherits Section {
             options: root.filter-options;
             selected(id) => {
                 root.film-filter = id;
+                root.develop-changed();
+            }
+        }
+    }
+    if root.available: HorizontalLayout {
+        padding-bottom: Theme.space-1;
+        film-format-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            // Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+            text: @tr("film size" => "Format");
+            color: root.film-enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        film-format-menu := DropdownButton {
+            accessible-name: film-format-words.text;
+            enabled: root.film-enabled;
+            text: root.format-options[root.format-index].label;
+            current: root.film-format;
+            options: root.format-options;
+            selected(id) => {
+                root.film-format = id;
                 root.develop-changed();
             }
         }

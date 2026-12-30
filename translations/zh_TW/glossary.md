@@ -7,8 +7,10 @@ Source of the terms: the Traditional Chinese Lightroom Classic (LrC)
 and Photoshop first, the camera makers' Taiwanese menus (Canon, Sony,
 Nikon, Fujifilm) where Adobe has none, and the words Taiwanese
 photographers and Taiwan's desktop software use where neither has
-one. It is written for Taiwan; Hong Kong and Macau users get it too,
-as the nearest catalog, and a reader there may find words to change.
+one. It is written for Taiwan; Macau users get it too, as the nearest
+catalog, and a reader there may find words to change. Hong Kong has
+its own catalog, `zh_HK`, and a glossary beside it listing where the
+words differ.
 
 It is not the Simplified catalog in other characters. The column
 “zh_CN” gives the Simplified catalog's word where Taiwan's differs,

@@ -1288,8 +1288,21 @@ pub fn place(folder: Option<&Path>, sub: Option<&Path>) -> String {
 }
 
 /// The status line once the set is done with: how many were written,
-/// where (`place`), and what did not go.
+/// where (`place`), and what did not go: a lone failure with its
+/// reason, more of them by their count.
 pub fn finished_line(tally: &Tally, total: usize, place: &str, seconds: f64) -> String {
+    let mut s = finished_counts(tally, total, place, seconds);
+    match tally.failed.as_slice() {
+        [] => {}
+        [(name, why)] => s.push_str(&format!(" ({name}: {why})")),
+        _ => s.push_str(" (see the log)"),
+    }
+    s
+}
+
+/// [`finished_line`] with the failures as a count alone, for a place
+/// that lists each one under it.
+pub fn finished_counts(tally: &Tally, total: usize, place: &str, seconds: f64) -> String {
     let mut s = if tally.canceled > 0 {
         format!("export stopped: {} of {total} exported", tally.exported)
     } else {
@@ -1306,11 +1319,6 @@ pub fn finished_line(tally: &Tally, total: usize, place: &str, seconds: f64) -> 
     s.push_str(&crate::ai::parts_words(true, tally.parts));
     if !tally.failed.is_empty() {
         s.push_str(&format!(", {} failed", tally.failed.len()));
-        if let [(name, why)] = tally.failed.as_slice() {
-            s.push_str(&format!(" ({name}: {why})"));
-        } else {
-            s.push_str(" (see the log)");
-        }
     }
     s
 }
@@ -1428,6 +1436,10 @@ mod tests {
         assert_eq!(
             line,
             "exported 2 frames to /tmp/out in 2.5 s, 2 failed (see the log)"
+        );
+        assert_eq!(
+            finished_counts(&t, 4, &place(Some(Path::new("/tmp/out")), None), 2.5),
+            "exported 2 frames to /tmp/out in 2.5 s, 2 failed"
         );
         // One failure is said in full.
         let one = Tally {

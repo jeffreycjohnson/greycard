@@ -82,6 +82,52 @@ fn a_failed_export_is_red_and_stays() {
     assert!(jobs.get(id).is_none());
 }
 
+/// The frames that failed are kept by job, a line each, until that job
+/// is dismissed; a job stopped after a failure ends failed, so that it
+/// stays with them.
+#[test]
+fn failures_are_kept_by_job_until_dismissed() {
+    let mut jobs = Jobs::default();
+    let why = |n: &str| (format!("{n}.CR3"), "disk full".to_string());
+    let (_, a) = export_of(3);
+    let (_, b) = export_of(3);
+    let first = jobs.start("a".into(), 3, a);
+    let second = jobs.start("b".into(), 3, b);
+    jobs.keep_failures(first, &[why("1"), why("2")]);
+    jobs.finish(first, false, "1 written, 2 failed".into());
+    jobs.keep_failures(second, &[why("3")]);
+    jobs.finish(second, true, "stopped, 1 failed".into());
+    jobs.let_go(std::time::Instant::now() + LINGER * 2);
+    let kept = |jobs: &Jobs, id| jobs.get(id).unwrap().row(false).failures;
+    assert_eq!(kept(&jobs, first), "1.CR3: disk full\n2.CR3: disk full");
+    assert_eq!(kept(&jobs, second), "3.CR3: disk full");
+    assert_eq!(jobs.get(second).unwrap().phase, Phase::Failed);
+    jobs.dismiss(first);
+    assert!(jobs.get(first).is_none());
+    assert_eq!(kept(&jobs, second), "3.CR3: disk full");
+}
+
+/// A row lists so many failures and no more, each on one line of a
+/// bounded length; its own line still counts them all.
+#[test]
+fn a_rows_failures_are_bounded() {
+    let mut jobs = Jobs::default();
+    let (_, of) = export_of(3);
+    let id = jobs.start("a".into(), 3, of);
+    let mut kept = |failed: &[(String, String)]| {
+        jobs.keep_failures(id, failed);
+        jobs.get(id).unwrap().row(false).failures.to_string()
+    };
+    let mut failed = vec![("a\nb.CR3".to_string(), "é\r\n".repeat(1000)); MOST_FAILURES];
+    let whole = kept(&failed);
+    assert_eq!(whole.lines().count(), MOST_FAILURES);
+    assert!(whole.starts_with("a b.CR3: é  é"), "{whole:.40}");
+    assert!(whole.lines().all(|l| l.chars().count() < 320));
+    assert!(whole.ends_with("é  …"), "the reason cut, not the list");
+    failed.resize(300_000, ("c.CR3".into(), "disk full".into()));
+    assert_eq!(kept(&failed), format!("{whole}\n…"));
+}
+
 /// Stopped is its own end, not a failure, and goes as a done job does;
 /// a job still running stays.
 #[test]
@@ -581,6 +627,35 @@ fn a_failed_jobs_reason_wraps_on_the_list() {
             });
         put(&[("merging", false), (long, true), (&path, true)]);
         capture("wrapped", scale);
+        // Forty frames that failed, more than the list is tall, one by a
+        // long name: its × is in sight, and the words stay clear of it.
+        let mut jobs = Jobs::default();
+        let (_, of) = export_of(40);
+        let id = jobs.start("Export 40 frames to Exports".into(), 40, of);
+        let why = "writing Exports/IMG.jpg: no space left on the device";
+        let mut failed: Vec<_> = (0..40)
+            .map(|i| (format!("IMG_{i:04}.CR3"), why.to_string()))
+            .collect();
+        // A name longer than the row, with nowhere to break.
+        failed[3].0 = format!("{}.CR3", "a_name_with_no_spaces_".repeat(11));
+        jobs.keep_failures(id, &failed);
+        jobs.finish(id, false, "exported 0 frames, 40 failed".into());
+        jobs.show(&app);
+        settle(&app);
+        let words = bounds_of(&all_by_id(&app, "JobLine::failures-text")[0]);
+        let cross = bounds_of(&all_by_id(&app, "JobLine::dismiss-button")[0]);
+        let (at, pane) = by_id(&app, "TopBar::jobs-scroll");
+        assert!(words.1.height > pane.height, "at {scale}: every line there");
+        assert!(words.0.x + words.1.width <= cross.0.x, "at {scale}: clear");
+        assert!(
+            cross.0.y >= at.y && cross.0.y + cross.1.height <= at.y + pane.height,
+            "at {scale}: the × {cross:?} in sight in {at:?} {pane:?}"
+        );
+        assert!(
+            cross.0.x + cross.1.width <= at.x + pane.width,
+            "at {scale}: the × {cross:?} inside {at:?} {pane:?}"
+        );
+        capture("failures", scale);
         // One job alone: its line's height and its row's.
         let lay = |line: &str, failed: bool| {
             put(&[(line, failed)]);
