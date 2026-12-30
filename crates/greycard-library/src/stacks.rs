@@ -526,6 +526,30 @@ mod tests {
         assert_eq!(gather(vec![p("/x")], |f| f.as_path(), &[]), [p("/x")]);
     }
 
+    /// A write a full disk cuts short leaves the stack that was there,
+    /// and a temporary file a killed write left is no stack.
+    #[test]
+    fn a_failed_write_leaves_the_last_stack() {
+        let dir = scratch("write-fails");
+        let mut stack = Stack {
+            id: "a".into(),
+            made: 1,
+            open: false,
+            refs: Vec::new(),
+            lineage: Default::default(),
+        };
+        stack.write(&dir).unwrap();
+        stack.open = true;
+        greycard_edit::fail_next_write(true);
+        assert!(stack.write(&dir).is_err());
+        let kept = std::fs::read(file_of(&dir, "a")).unwrap();
+        std::fs::write(dir.join(".~a.json.4242-0.tmp"), kept).unwrap();
+        let read = read_folder(&dir, VERSION).list;
+        assert_eq!(read.len(), 1);
+        assert!(!read[0].open);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A pipe in the place of a stack's file is refused at once and left
     /// where it is.
     #[cfg(unix)]

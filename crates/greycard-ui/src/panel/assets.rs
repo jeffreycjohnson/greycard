@@ -2966,7 +2966,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.sheets.preset_checks = preset_checks(&edit);
             show_preset_checks(&mut st, &app);
             app.set_preset_name("".into());
+            app.set_preset_taken("".into());
             app.set_preset_open(true);
+        });
+    }
+    // The name as it is typed: one a preset has makes Save Replace.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_preset_name_edited(move |typed| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let taken = crate::panel::preset_list::taken(&state.borrow(), &typed, None);
+            app.set_preset_taken(taken.unwrap_or_default().into());
         });
     }
     // The sheet's checks: a row, all of them, and how the masks land.
@@ -3049,9 +3061,29 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_status(tr!("choose what the preset carries").into());
                 return;
             }
+            // Never over a preset the sheet has not named: one another
+            // window saved since is asked about first.
+            let there = st
+                .develop
+                .preset_store
+                .as_ref()
+                .and_then(|s| s.holding(&preset.name));
+            if app.get_preset_taken().is_empty()
+                && let Some(there) = &there
+            {
+                let said = crate::panel::preset_list::there_is(&there.preset.name);
+                app.set_preset_taken(said.into());
+                return;
+            }
             app.set_preset_open(false);
             match st.develop.preset_store.as_ref().map(|s| s.save(&preset)) {
                 Some(Ok(path)) => {
+                    // Saved over in another case, it has the new
+                    // spelling, which the import finds it by.
+                    if let Some(there) = there.filter(|t| t.preset.name != preset.name) {
+                        let old = &there.preset.name;
+                        crate::panel::import::preset_renamed(&st, &app, old, &preset.name);
+                    }
                     app.set_status(
                         tr!(
                             "saved {name} ({carried}) to {path}",

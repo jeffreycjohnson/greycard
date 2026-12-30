@@ -617,7 +617,7 @@ fn the_sheet_renames_a_look_and_everything_of_the_folder_that_names_it() {
     assert!(app.get_look_rename_open());
     assert_eq!(
         crate::panel::unmarked(app.get_look_rename_title()),
-        "Rename the look Neon"
+        "Rename look Neon"
     );
     assert_eq!(app.get_look_rename_name(), "Neon");
     assert!(!app.get_look_rename_ready());

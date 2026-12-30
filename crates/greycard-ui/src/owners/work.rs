@@ -91,6 +91,8 @@ pub(crate) struct Work {
     /// to the file's sidecar once the file is listed and read. A raw
     /// tool's file's as well (Edit in).
     pub(crate) merge_edits: HashMap<PathBuf, crate::panel::merge::HeldEdit>,
+    /// The brackets the menus' merges to HDR know of in the selection.
+    pub(crate) brackets: crate::panel::merge::Offer,
     /// The writes behind the saves to the archives' copies (§233):
     /// see [`sync`].
     pub(crate) sync: sync::Sync,

@@ -458,8 +458,25 @@ msgstr "Nieuw masker"
 msgid "Merge"
 msgstr "Samenvoegen"
 
+# draft
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "{n} foto samenvoegen tot HDR"
+msgstr[1] "{n} foto's samenvoegen tot HDR"
+
 #: crates/greycard-slint/ui/app.slint
 msgid "Merge to HDR"
+msgstr "Samenvoegen tot HDR"
+
+#. Menu bar: Frame, all the frames of several brackets merged into one picture
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge to HDR"
+msgid "Merge to one HDR"
 msgstr "Samenvoegen tot HDR"
 
 # draft
@@ -4399,6 +4416,10 @@ msgid "CULLING"
 msgstr "SCHIFTEN"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Clear a rating by pressing its key again"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SIDECARS"
 msgstr "SIDECARS"
 
@@ -8177,7 +8198,9 @@ msgid "{}, under {}"
 msgstr "{}, onder {}"
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Rename the collection"
+#, fuzzy
+#| msgid "Rename the collection"
+msgid "Rename collection"
 msgstr "De verzameling hernoemen"
 
 #: crates/greycard-ui/src/panel/collections.rs
@@ -10649,7 +10672,9 @@ msgid "{} is a link; rename the look in its folder by hand"
 msgstr "{} is een koppeling; hernoem de look met de hand in de map ervan"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Rename the look {shown}"
+#, fuzzy
+#| msgid "Rename the look {shown}"
+msgid "Rename look {shown}"
 msgstr "De look {shown} hernoemen"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
@@ -10938,17 +10963,6 @@ msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
 msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
 msgstr[0] ""
 msgstr[1] ""
-
-# draft
-#. Jobs list: one merge for each bracket, one after another
-#: crates/greycard-ui/src/panel/merge/brackets.rs
-#, fuzzy
-#| msgid "Merge {n} frame to HDR"
-#| msgid_plural "Merge {n} frames to HDR"
-msgid "Merge {n} bracket to HDR"
-msgid_plural "Merge {n} brackets to HDR"
-msgstr[0] "{n} foto samenvoegen tot HDR"
-msgstr[1] "{n} foto's samenvoegen tot HDR"
 
 #. Jobs list: a run of HDR merges at its end, finished or stopped
 #: crates/greycard-ui/src/panel/merge/brackets.rs
@@ -11535,6 +11549,19 @@ msgstr "De sidecars verplaatsen..."
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "The sidecars could not be moved; see the log."
 msgstr "De sidecars konden niet worden verplaatst; zie de log."
+
+# draft
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Another group is already named \"{new}\"."
+msgid "Another preset is already named \"{name}\"."
+msgstr "Er heet al een andere groep \"{new}\"."
+
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Save preset"
+msgid "Rename preset"
+msgstr "Voorinstelling opslaan"
 
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "a group needs a name"
@@ -12189,8 +12216,10 @@ msgid "Name the new version"
 msgstr "Geef de nieuwe versie een naam"
 
 #: crates/greycard-ui/src/panel/versions.rs
-msgid "Rename the version"
-msgstr "De versie hernoemen"
+#, fuzzy
+#| msgid "Rename version..."
+msgid "Rename version"
+msgstr "Versie hernoemen..."
 
 # draft
 #: crates/greycard-ui/src/panel/versions.rs
@@ -13506,6 +13535,9 @@ msgstr "Controleren..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "de releasepagina is geopend in de browser: {url}"
+
+#~ msgid "Rename the version"
+#~ msgstr "De versie hernoemen"
 
 # draft
 #~ msgid "{name} pinned on the left"

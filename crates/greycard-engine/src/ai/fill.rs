@@ -4,6 +4,7 @@
 
 use super::*;
 use greycard_ai::borrow::{Own, borrowed};
+use greycard_ai::remove::Partway;
 
 /// Why a fill was not made: the patch is left as it was either way.
 #[derive(Debug, Clone)]
@@ -35,7 +36,8 @@ pub enum NoFill {
     /// time.
     Later,
     /// Given up before it was made, its patch gone from the edit since
-    /// ([`Ai::set_fill_wanted`]). Not a failure, and nothing is kept.
+    /// ([`Ai::set_fill_wanted`]); or a removal put aside for a develop
+    /// ([`Ai::set_fill_pauses`]). Not a failure, and no fill is kept.
     GivenUp,
 }
 
@@ -73,6 +75,10 @@ pub(crate) fn fill_ram(window: Window, engine: Engine, loaded: bool) -> u64 {
 /// Asked in the making of a fill whether its patch is still in the
 /// edit ([`Ai::set_fill_wanted`]).
 pub type FillWanted = Arc<dyn Fn(&Patch) -> bool + Send + Sync>;
+
+/// Asked between the UNet calls of a removal, told how many this run of
+/// it has made, whether to put it aside ([`Ai::set_fill_pauses`]).
+pub type FillPauses = Arc<dyn Fn(usize) -> bool + Send + Sync>;
 
 /// A fill made: the patch, window and engine it was made for, what
 /// the crop hid of the window ([`crate::shown::fingerprint`]), the
@@ -1628,6 +1634,13 @@ impl Ai {
         if gone() {
             return given_up();
         }
+        // Nor is a removal begun with another frame waiting to open.
+        let pauses = self.fill_pauses.clone();
+        if engine == Engine::Remove && pauses.as_ref().is_some_and(|p| p(0)) {
+            tracing::info!("fill {}: not begun, a frame waits to open", patch.name());
+            self.fill_put_aside = true;
+            return Err(NoFill::GivenUp);
+        }
         #[cfg(any(test, feature = "testing"))]
         if let Some(v) = self.fill_by_test.filter(|_| engine != Engine::Remove) {
             assert!(!v.is_nan(), "a test's model panics");
@@ -1823,6 +1836,11 @@ impl Ai {
                     let patch = patch.clone();
                     Box::new(move || !w(&patch))
                 }));
+                remove.pause_when(
+                    pauses.map(|p| -> greycard_ai::remove::PauseWhen {
+                        Box::new(move |made| p(made))
+                    }),
+                );
                 if let Err(e) = remove.set_steps(steps_for(patch)) {
                     if past_four(window) {
                         tracing::info!("fill {}: the remove failed ({e}); LaMa's", patch.name());
@@ -1835,10 +1853,15 @@ impl Ai {
                         NoFill::Failed(e.to_string()),
                     ));
                 }
+                // One put aside before, for this one to go on with if it
+                // is the same.
+                remove.set_partway(self.partway.take());
                 let said = self.shorts_said();
                 let made = self.run_removal(patch, window, (side, last), (&input, &hole), told);
                 if let Some(remove) = self.remove.as_mut() {
                     remove.stop_when(None);
+                    remove.pause_when(None);
+                    self.partway = remove.take_partway();
                 }
                 // Whether its context outlived it, for the next removal.
                 self.note_context();
@@ -1849,7 +1872,16 @@ impl Ai {
                     }
                     Err(greycard_ai::runtime::Error::Stopped) => {
                         self.say_shorts(said);
-                        return given_up();
+                        if gone() {
+                            return given_up();
+                        }
+                        let (made, of) = self.partway.as_ref().map_or((0, 0), Partway::calls);
+                        tracing::info!(
+                            "fill {}: put aside after {made} of its {of} UNet calls, for a develop",
+                            patch.name()
+                        );
+                        self.fill_put_aside = true;
+                        return Err(NoFill::GivenUp);
                     }
                     Err(e) => {
                         tracing::debug!("remove: {e}");

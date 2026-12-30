@@ -1174,6 +1174,38 @@ fn the_move_on_switch_is_in_the_settings_sheet() {
     assert!(!state.borrow().culling.cull_move_on);
 }
 
+/// The rating keys' switch is under CULLING too, off until it is
+/// clicked; what it was left at is kept, and a file from before it,
+/// or one that has it and a field no build knows, reads.
+#[test]
+fn the_rating_keys_switch_is_in_the_settings_sheet_and_kept() {
+    let app = crate::testing::window(0);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_settings_category("Library".into());
+    app.invoke_settings_asked();
+    crate::testing::settle(&app);
+    const ID: &str = "SettingsSheet::rating-key-toggle";
+    assert_eq!(crate::testing::count_id(&app, ID), 1);
+    assert!(!state.borrow().culling.rating_key_clears);
+    crate::testing::click_switch_by_id(&app, ID);
+    assert!(app.get_rating_key_clears());
+    assert!(state.borrow().culling.rating_key_clears);
+
+    let dir = scratch("rating-key");
+    let path = dir.join("settings.json");
+    std::fs::write(&path, r#"{"cull_move_on": true}"#).unwrap();
+    let old = settings::Settings::load_from(&path);
+    assert!(old.cull_move_on && !old.rating_key_clears, "absent is off");
+    let on = state.borrow().culling.rating_key_clears;
+    settings::Settings::change_at(&path, |s| s.rating_key_clears = on);
+    let read = settings::Settings::load_from(&path);
+    assert!(read.cull_move_on && read.rating_key_clears);
+
+    crate::testing::click_switch_by_id(&app, ID);
+    assert!(!state.borrow().culling.rating_key_clears);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// Move on in the right panel's VIEW, in the Loupe and in Compare, is
 /// the Settings sheet's switch: one setting, which either flips and
 /// both show, kept as it is flipped and read back at the next start.

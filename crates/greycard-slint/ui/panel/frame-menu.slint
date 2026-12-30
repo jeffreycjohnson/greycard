@@ -180,6 +180,11 @@ export component FrameMenu inherits Rectangle {
     /// Merge to HDR, over the selection: offered with more than one
     /// frame chosen.
     callback merge-hdr();
+    /// How many brackets the selection was found to be. Over two or more
+    /// Merge to HDR names them, and the item under it merges the
+    /// selection as one picture. As known when the menu opened.
+    in property <int> brackets;
+    callback merge-one-hdr();
     /// Merge to Panorama, the same.
     callback merge-pano();
     /// Merge to Focus stack, the same.
@@ -313,8 +318,14 @@ export component FrameMenu inherits Rectangle {
             activated => { root.stack-brackets(); }
         }
         if !root.queue && root.count > 1: PopItem {
-            text: @tr("Merge to HDR");
+            text: root.brackets > 1 ? @tr("Merge {n} bracket to HDR" | "Merge {n} brackets to HDR" % root.brackets)
+                : @tr("Merge to HDR");
             activated => { root.merge-hdr(); }
+        }
+        if !root.queue && root.count > 1 && root.brackets > 1: PopItem {
+            // Frame menu: all the frames of several brackets merged into one picture
+            text: @tr("Merge to one HDR");
+            activated => { root.merge-one-hdr(); }
         }
         if !root.queue && root.count > 1: PopItem {
             text: @tr("Merge to panorama");

@@ -803,10 +803,12 @@ Bridge and darktable spell it; a pick is written in a field of
 greycard's own that other apps do not read.
 
 The creator, the copyright and its status, the usage terms and their web
-page, and the creator's e-mail and website in an `.xmp` are kept with the
-frame and written into its [exports](export.md). greycard does not show
-them or let you change them yet. A `.gcd` that holds any of them opens
-read-only in an earlier greycard.
+page, the creator's e-mail, website, phone, and address, and whether the
+frame may be used for data mining are read from an `.xmp`, kept with the
+frame, and written into its [exports](export.md). greycard does not show
+the phone, the address, or the data mining, or let you change them yet. A
+`.gcd` that holds any of these fields opens read-only in an earlier
+greycard.
 
 A JPEG, TIFF, JPEG XL, or DNG that another program saved its title, caption,
 keywords, rating, or label inside shows them too. An `.xmp` beside the

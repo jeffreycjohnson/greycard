@@ -110,7 +110,8 @@ fn stood_at(st: &State, c: usize) -> Stood {
 /// read for how they stand before `preset` goes onto them, the session
 /// not knowing yet: each once. Every one for a crop, and for an
 /// anamorphic lens's squeeze those whose own crop it refits
-/// (`Preset::needs_stance`).
+/// (`Preset::needs_stance`), and for a film that names no format those
+/// with no film yet, whose size picks it.
 fn stances_unread(
     st: &State,
     preset: &Preset,
@@ -121,7 +122,12 @@ fn stances_unread(
     let mut paths: Vec<PathBuf> = Vec::new();
     for p in cells
         .iter()
-        .filter(|&&c| preset.needs_stance(&geometry_at(st, c)))
+        .filter(|&&c| {
+            preset.needs_stance(&geometry_at(st, c))
+                || (preset.leaves_film_format()
+                    && !film_at(st, c).chosen()
+                    && raw_size_known(st, c).is_none())
+        })
         .filter_map(|&c| st.path_at(c))
         .map(PathBuf::as_path)
         .chain(also)
@@ -164,6 +170,30 @@ fn crop_for(st: &State, preset: &Preset, c: usize, edit: Option<&Edit>) -> Prese
         );
     }
     fitted
+}
+
+/// The film of cell `c`'s line as it is, a new edit's where it has none.
+fn film_at(st: &State, c: usize) -> greycard_edit::Film {
+    st.line(c)
+        .map(|l| l.current().film.clone())
+        .unwrap_or_default()
+}
+
+/// The size cell `c`'s raw develops at, as far as the session knows
+/// without a read; `None` for a picture.
+fn raw_size_known(st: &State, c: usize) -> Option<(u32, u32)> {
+    st.path_at(c)
+        .and_then(|p| super::browser::known_raw_size(st, p))
+}
+
+/// `preset` as it reaches cell `c`, for what turns on how large its frame
+/// is and how it stands: its film's format where it names none
+/// (`preset_fit::film_fitted`), and its crop ([`crop_for`]), over `edit`
+/// where the caller holds the frame's, else its line's.
+fn frame_for(st: &State, preset: &Preset, c: usize, edit: Option<&Edit>) -> Preset {
+    let onto = edit.map_or_else(|| film_at(st, c), |e| e.film.clone());
+    let sized = crate::preset_fit::film_fitted(preset, &onto, || raw_size_known(st, c));
+    crop_for(st, &sized, c, edit)
 }
 
 /// [`preset_for_curve`] with the raw's As shot given, read before
@@ -629,7 +659,7 @@ fn lay_shifted_over_targets(
                 });
                 let shot = whites.get(&c).copied().flatten();
                 let preset = &preset_for_target(st, own.as_ref().unwrap_or(preset), c, shot);
-                let preset = &crop_for(st, preset, c, None);
+                let preset = &frame_for(st, preset, c, None);
                 st.line_mut(c).is_some_and(|mut line| {
                     greycard_edit::apply_preset_to_line(&mut line, preset, learned_from, label)
                 })
@@ -1582,7 +1612,7 @@ pub(crate) fn apply_preset_to(
         .cull
         .is_none()
         .then(|| read_edit(app, &st.develop.edit, st.develop.target));
-    let current_preset = crop_for(st, &current_preset, c, shown.as_ref());
+    let current_preset = frame_for(st, &current_preset, c, shown.as_ref());
     // The same tail a set's report gives a left-off frame
     // (`preset_onto_words`, through `profile_left_off_words`), built
     // from a `Synced` of one frame so the words are exactly the same
@@ -2257,7 +2287,7 @@ fn lay_paste(
         current_left_off = left_off;
         current_demosaic_off = demosaic_off;
         let edit = read_edit(app, &st.develop.edit, st.develop.target);
-        let fits = crop_for(st, &fits, c, Some(&edit));
+        let fits = frame_for(st, &fits, c, Some(&edit));
         let applied = crate::clipboard::laid(&fits, pasted.learned_from, &edit);
         if applied != edit {
             if let Some(edit) = panel_state(st, edit)

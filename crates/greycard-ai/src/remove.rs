@@ -225,6 +225,64 @@ pub type Ask<'a> = dyn FnMut(Load) -> std::result::Result<(), String> + 'a;
 /// [`Error::Stopped`] ([`Remove::stop_when`]).
 pub type StopWhen = Box<dyn Fn() -> bool + Send>;
 
+/// Asked between the UNet calls of a removal, told how many this run of
+/// it has made: a yes puts it aside there, to go on later
+/// ([`Remove::pause_when`]).
+pub type PauseWhen = Box<dyn Fn(usize) -> bool + Send>;
+
+/// A removal put aside between its UNet calls: what the rest of it
+/// needs, half a megabyte at 1024. Given back to a [`Remove`]
+/// ([`Remove::set_partway`]), the same removal goes on from it to the
+/// answer it would have had, to the bit; any other passes it by.
+pub struct Partway {
+    /// [`print_of`] the removal it is of.
+    of: [u8; 32],
+    /// The window without what is under the hole, encoded.
+    masked: Vec<f32>,
+    /// The sampler's latents, after `done` of its steps.
+    x: Vec<f32>,
+    done: usize,
+    calls: usize,
+}
+
+impl Partway {
+    /// The UNet calls made, and of how many.
+    pub fn calls(&self) -> (usize, usize) {
+        (self.done, self.calls)
+    }
+}
+
+/// What a removal is known by, for one put aside to be gone on with:
+/// everything its answer is made from. The window's and the hole's own
+/// values are in it, not a rounded print of them, so a removal is only
+/// ever gone on with in the picture it began in.
+fn print_of(
+    image: &Rgbf,
+    hole: &[f32],
+    noise: &[f32],
+    pipeline: Pipeline,
+    unet: &std::path::Path,
+    provider: Provider,
+) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(format!(
+        "{}x{} {pipeline:?} {provider:?} {}",
+        image.width,
+        image.height,
+        unet.display()
+    ));
+    let mut bytes = Vec::with_capacity(1 << 16);
+    for values in [&image.data[..], hole, noise] {
+        for some in values.chunks(1 << 14) {
+            bytes.clear();
+            bytes.extend(some.iter().flat_map(|v| v.to_le_bytes()));
+            hash.update(&bytes);
+        }
+    }
+    hash.finalize().into()
+}
+
 /// How the three sessions share the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Memory {
@@ -1113,6 +1171,96 @@ impl Lcm {
     }
 }
 
+/// The sampler, a step at a time: its latents between two steps are
+/// all it carries, so a removal can be put aside there ([`Partway`]).
+enum Sampler {
+    /// The timesteps, and their sigmas with a final zero.
+    Euler(Vec<f32>, Vec<f32>),
+    Lcm(Lcm),
+}
+
+impl Sampler {
+    fn new(steps: Steps) -> Self {
+        match steps {
+            Steps::Euler25 => {
+                let (ts, sigmas) = schedule(STEPS, STRENGTH);
+                Sampler::Euler(ts, sigmas)
+            }
+            Steps::Lcm4 => Sampler::Lcm(Lcm::new(LCM_STEPS, STRENGTH)),
+        }
+    }
+
+    /// How many steps, a UNet call each.
+    fn calls(&self) -> usize {
+        match self {
+            Sampler::Euler(ts, _) => ts.len(),
+            Sampler::Lcm(lcm) => lcm.timesteps.len(),
+        }
+    }
+
+    /// The latents the first step starts from.
+    fn start(&self, latents: &[f32], noise: &[f32]) -> Vec<f32> {
+        match self {
+            Sampler::Euler(_, sigmas) => latents
+                .iter()
+                .zip(noise)
+                .map(|(z, e)| z + e * sigmas[0])
+                .collect(),
+            Sampler::Lcm(lcm) => lcm.start(latents, &noise[..latents.len()]),
+        }
+    }
+
+    /// The `i`th step on `x`.
+    fn step(
+        &self,
+        i: usize,
+        x: &mut [f32],
+        noise: &[f32],
+        mut unet: impl FnMut(&[f32], f32) -> Result<Vec<f32>>,
+    ) -> Result<()> {
+        let n = x.len();
+        let check = |eps: &[f32]| {
+            if eps.len() == n {
+                Ok(())
+            } else {
+                Err(Error::Shape(format!("{} values from the UNet", eps.len())))
+            }
+        };
+        match self {
+            Sampler::Euler(ts, sigmas) => {
+                let scale = 1.0 / (sigmas[i] * sigmas[i] + 1.0).sqrt();
+                let input: Vec<f32> = x.iter().map(|&v| v * scale).collect();
+                let eps = unet(&input, ts[i])?;
+                check(&eps)?;
+                let dt = sigmas[i + 1] - sigmas[i];
+                for (v, e) in x.iter_mut().zip(&eps) {
+                    *v += dt * e;
+                }
+            }
+            Sampler::Lcm(lcm) => {
+                let eps = unet(x, lcm.timesteps[i] as f32)?;
+                check(&eps)?;
+                let fresh = (i + 1 < self.calls()).then(|| &noise[(i + 1) * n..(i + 2) * n]);
+                lcm.step(i, x, &eps, fresh);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `noise` is what `steps` takes over `n` latents
+/// ([`Steps::noises`]).
+fn noise_fits(steps: Steps, n: usize, noise: &[f32]) -> Result<()> {
+    if noise.len() != steps.noises() * n {
+        return Err(Error::Shape(format!(
+            "{} noise values for {} latents and {steps:?}",
+            noise.len(),
+            n
+        )));
+    }
+    Ok(())
+}
+
 /// The sampler's loop, from the image's latents (scaled) and `noise`
 /// ([`Steps::noises`] latents of it, one after another) to the clean
 /// latents, with `unet` answering the noise for the model's input and
@@ -1123,54 +1271,13 @@ pub fn sample(
     noise: &[f32],
     mut unet: impl FnMut(&[f32], f32) -> Result<Vec<f32>>,
 ) -> Result<Vec<f32>> {
-    let n = latents.len();
-    if noise.len() != steps.noises() * n {
-        return Err(Error::Shape(format!(
-            "{} noise values for {} latents and {steps:?}",
-            noise.len(),
-            n
-        )));
+    noise_fits(steps, latents.len(), noise)?;
+    let sampler = Sampler::new(steps);
+    let mut x = sampler.start(latents, noise);
+    for i in 0..sampler.calls() {
+        sampler.step(i, &mut x, noise, &mut unet)?;
     }
-    let check = |eps: &[f32]| {
-        if eps.len() == n {
-            Ok(())
-        } else {
-            Err(Error::Shape(format!("{} values from the UNet", eps.len())))
-        }
-    };
-    match steps {
-        Steps::Euler25 => {
-            let (ts, sigmas) = schedule(STEPS, STRENGTH);
-            let mut x: Vec<f32> = latents
-                .iter()
-                .zip(noise)
-                .map(|(z, e)| z + e * sigmas[0])
-                .collect();
-            for i in 0..ts.len() {
-                let scale = 1.0 / (sigmas[i] * sigmas[i] + 1.0).sqrt();
-                let input: Vec<f32> = x.iter().map(|&v| v * scale).collect();
-                let eps = unet(&input, ts[i])?;
-                check(&eps)?;
-                let dt = sigmas[i + 1] - sigmas[i];
-                for (v, e) in x.iter_mut().zip(&eps) {
-                    *v += dt * e;
-                }
-            }
-            Ok(x)
-        }
-        Steps::Lcm4 => {
-            let lcm = Lcm::new(LCM_STEPS, STRENGTH);
-            let mut x = lcm.start(latents, &noise[..n]);
-            let calls = lcm.timesteps.len();
-            for i in 0..calls {
-                let eps = unet(&x, lcm.timesteps[i] as f32)?;
-                check(&eps)?;
-                let fresh = (i + 1 < calls).then(|| &noise[(i + 1) * n..(i + 2) * n]);
-                lcm.step(i, &mut x, &eps, fresh);
-            }
-            Ok(x)
-        }
-    }
+    Ok(x)
 }
 
 /// `n` standard normals from `seed`: SplitMix64 (Steele, Lea, and
@@ -1746,25 +1853,69 @@ impl Graph for Gated {
 #[cfg(any(test, feature = "testing"))]
 pub type LoadByTest = std::sync::Arc<dyn Fn(Load) -> Box<dyn std::any::Any + Send> + Send + Sync>;
 
+/// Told before each UNet call of a test's graphs
+/// ([`Remove::varying_by_test`]).
+#[cfg(any(test, feature = "testing"))]
+pub type CallByTest = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// A test's graph, whose answers are flat: from the decoder, the middle
-/// grey (0.18, encoded) a flat window is shown to the remove at.
+/// grey (0.18, encoded) a flat window is shown to the remove at. With
+/// `varying`, each answer goes by what it was given, a little.
 #[cfg(any(test, feature = "testing"))]
 struct Flat {
     part: Part,
+    varying: Option<CallByTest>,
     _held: Box<dyn std::any::Any + Send>,
 }
 
 #[cfg(any(test, feature = "testing"))]
 impl Graph for Flat {
-    fn vae(&mut self, [_, _, h, w]: [usize; 4], _: &[f32]) -> Result<Vec<f32>> {
+    fn vae(&mut self, [_, _, h, w]: [usize; 4], given: &[f32]) -> Result<Vec<f32>> {
+        if self.varying.is_some() {
+            // The means of the picture's blocks of 8, a channel's latents
+            // each, and back.
+            return Ok(match self.part {
+                Part::Decoder => (0..3 * (h * 8) * (w * 8))
+                    .map(|i| {
+                        let (c, y, x) = (i / (h * w * 64), i / (w * 8) % (h * 8), i % (w * 8));
+                        given[(c * h + y / 8) * w + x / 8]
+                    })
+                    .collect(),
+                _ => {
+                    let mut means = vec![0.0; 4 * (h / 8) * (w / 8)];
+                    for (i, v) in given.iter().enumerate() {
+                        let (c, y, x) = (i / (h * w), i / w % h, i % w);
+                        means[(c * (h / 8) + y / 8) * (w / 8) + x / 8] += v / 64.0;
+                    }
+                    means
+                }
+            });
+        }
         Ok(match self.part {
             Part::Decoder => vec![-0.0774; 3 * (h * 8) * (w * 8)],
             _ => vec![0.0; 4 * (h / 8) * (w / 8)],
         })
     }
 
-    fn unet(&mut self, side: usize, _: Vec<f16>, _: f32, _: &Conditions) -> Result<Vec<f32>> {
-        Ok(vec![0.0; 4 * side * side])
+    fn unet(&mut self, side: usize, sample: Vec<f16>, t: f32, _: &Conditions) -> Result<Vec<f32>> {
+        let n = 4 * side * side;
+        if let Some(told) = &self.varying {
+            told();
+            // The noise that leads to the masked window's latents, moved a
+            // little by the ones it was given: the next step's by every
+            // step's before it.
+            let alpha = alphas_cumprod()[t as usize];
+            let (sa, sb) = (alpha.sqrt() as f32, (1.0 - alpha).sqrt() as f32);
+            let masked = &sample[sample.len() - n..];
+            return Ok((0..n)
+                .map(|i| {
+                    let x = sample[i].to_f32();
+                    let clean = masked[i].to_f32() + 0.003 * (3.0 * x + t).sin();
+                    (x - sa * clean) / sb
+                })
+                .collect());
+        }
+        Ok(vec![0.0; n])
     }
 }
 
@@ -2031,9 +2182,16 @@ pub struct Remove {
     ran: Option<(Steps, usize, Way)>,
     /// What ends a removal part way ([`Remove::stop_when`]).
     stop: Option<StopWhen>,
+    /// What puts one aside part way ([`Remove::pause_when`]).
+    pause: Option<PauseWhen>,
+    /// One put aside, for the removal it is of to go on with.
+    partway: Option<Partway>,
     /// What loads the graphs in a test ([`Remove::loading_by_test`]).
     #[cfg(any(test, feature = "testing"))]
     load_by_test: Option<LoadByTest>,
+    /// [`Remove::varying_by_test`].
+    #[cfg(any(test, feature = "testing"))]
+    varying_by_test: Option<CallByTest>,
 }
 
 impl Remove {
@@ -2117,7 +2275,11 @@ impl Remove {
             ran: None,
             #[cfg(any(test, feature = "testing"))]
             load_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            varying_by_test: None,
             stop: None,
+            pause: None,
+            partway: None,
         })
     }
 
@@ -2277,7 +2439,11 @@ impl Remove {
             size: MAX,
             ran: None,
             load_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            varying_by_test: None,
             stop: None,
+            pause: None,
+            partway: None,
         }
     }
 
@@ -2288,6 +2454,16 @@ impl Remove {
         self.load_by_test = Some(load);
         // Apart from the process's, which other tests let go.
         UNET_BY_TEST.set(Some(Box::leak(Box::new(held::Slot::new()))));
+        self
+    }
+
+    /// [`Remove::loading_by_test`]'s graphs with answers that go by what
+    /// they are given, so one step run twice, missed, or run on another's
+    /// latents is seen in the picture; `told` is called before each UNet
+    /// call.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn varying_by_test(mut self, told: CallByTest) -> Self {
+        self.varying_by_test = Some(told);
         self
     }
 
@@ -2302,6 +2478,26 @@ impl Remove {
     /// for removals that run through.
     pub fn stop_when(&mut self, stop: Option<StopWhen>) {
         self.stop = stop;
+    }
+
+    /// The removals from here are put aside once `pause`, asked where
+    /// [`Remove::stop_when`]'s is, says so: they end in
+    /// [`Error::Stopped`] as well, and [`Remove::take_partway`] has what
+    /// they had made. None for removals that run through.
+    pub fn pause_when(&mut self, pause: Option<PauseWhen>) {
+        self.pause = pause;
+    }
+
+    /// A removal put aside, for the next removal to go on with if it is
+    /// the same one.
+    pub fn set_partway(&mut self, partway: Option<Partway>) {
+        self.partway = partway;
+    }
+
+    /// The removal put aside, if one was, or the one given that was not
+    /// gone on with.
+    pub fn take_partway(&mut self) -> Option<Partway> {
+        self.partway.take()
     }
 
     /// The way the next removal runs.
@@ -2670,6 +2866,7 @@ impl Remove {
         if let Some(load) = &self.load_by_test {
             return Ok(Box::new(Flat {
                 part,
+                varying: self.varying_by_test.clone(),
                 _held: load(self.load_of(part, size)),
             }));
         }
@@ -2852,22 +3049,42 @@ impl Remove {
             tiled: self.tiles(size),
             ..Times::default()
         };
+        noise_fits(self.steps, 4 * l * l, noise)?;
+        let steps = self.steps;
+        let sampler = Sampler::new(steps);
+        let of = sampler.calls();
+        // Only where one may be put aside or was: an export's never is.
+        let print = (self.pause.is_some() || self.partway.is_some()).then(|| {
+            let unet = self.path(Part::Unet, size);
+            print_of(image, hole, noise, pipeline, &unet, self.provider)
+        });
+        let resumed = self.partway.take_if(|p| Some(p.of) == print);
         let (picture, masked, square) = inputs(image, hole, size, pipeline);
         let mask = latent_mask(&square, size, pipeline.pool());
 
-        let t = Instant::now();
-        let ((image_lat, masked_lat), load) = self.with(Part::Encoder, size, ask, |s| {
-            let shape = [1, 3, size, size];
-            Ok((s.vae(shape, &picture)?, s.vae(shape, &masked)?))
-        })?;
-        times.loads += load;
-        times.encode = t.elapsed().as_secs_f64() - load;
-        if image_lat.len() != 4 * l * l || masked_lat.len() != 4 * l * l {
-            return Err(Error::Shape(format!(
-                "the encoder gave {} latents for {size}",
-                image_lat.len()
-            )));
-        }
+        let (mut x, masked_lat, begun) = match resumed {
+            Some(p) => {
+                log::info!("remove: goes on after {} of its {of} UNet calls", p.done);
+                (p.x, p.masked, p.done)
+            }
+            None => {
+                let t = Instant::now();
+                let ((image_lat, masked_lat), load) = self.with(Part::Encoder, size, ask, |s| {
+                    let shape = [1, 3, size, size];
+                    Ok((s.vae(shape, &picture)?, s.vae(shape, &masked)?))
+                })?;
+                times.loads += load;
+                times.encode = t.elapsed().as_secs_f64() - load;
+                if image_lat.len() != 4 * l * l || masked_lat.len() != 4 * l * l {
+                    return Err(Error::Shape(format!(
+                        "the encoder gave {} latents for {size}",
+                        image_lat.len()
+                    )));
+                }
+                let latents: Vec<f32> = image_lat.iter().map(|z| z * SCALE).collect();
+                (sampler.start(&latents, noise), masked_lat, 0)
+            }
+        };
 
         let mask16: Vec<f16> = mask.iter().map(|&v| f16::from_f32(v)).collect();
         let masked16: Vec<f16> = masked_lat
@@ -2885,53 +3102,81 @@ impl Remove {
             pooled: self.pooled.clone(),
             ids,
         };
-        let latents: Vec<f32> = image_lat.iter().map(|z| z * SCALE).collect();
-        let steps = self.steps;
         // Out of `self`, which the UNet's run borrows.
-        let stop = self.stop.take();
+        let (stop, pause) = (self.stop.take(), self.pause.take());
         let asked = || stop.as_ref().is_some_and(|s| s());
-        let mut calls = 0;
+        let aside = |made: usize| pause.as_ref().is_some_and(|p| p(made));
+        let mut done = begun;
         // Each call's seconds, and the card's memory after the first,
         // for the log: a card that reads its weights from the system's
         // memory is many times slower, and nothing else says so.
         let mut took: Vec<f64> = Vec::new();
         let mut card = None;
-        let of = steps.calls();
-        told(0, of);
+        told(done, of);
         let t = Instant::now();
-        let sampled = self.with(Part::Unet, size, ask, |s| {
-            sample(steps, &latents, noise, |input, timestep| {
-                if asked() {
-                    return Err(Error::Stopped);
+        // One with only its decode left opens no UNet, and one put aside
+        // before its first call here opens none either.
+        let mut put_aside = !asked() && aside(0);
+        let sampled = if done == of || put_aside {
+            Ok(((), 0.0))
+        } else {
+            self.with(Part::Unet, size, ask, |s| {
+                while done < of {
+                    if asked() {
+                        return Err(Error::Stopped);
+                    }
+                    if aside(done - begun) {
+                        put_aside = true;
+                        return Ok(());
+                    }
+                    sampler.step(done, &mut x, noise, |input, timestep| {
+                        let mut sample: Vec<f16> = Vec::with_capacity(9 * l * l);
+                        sample.extend(input.iter().map(|&v| f16::from_f32(v)));
+                        sample.extend_from_slice(&mask16);
+                        sample.extend_from_slice(&masked16);
+                        let call = Instant::now();
+                        let eps = s.unet(l, sample, timestep, &with)?;
+                        took.push(call.elapsed().as_secs_f64());
+                        if took.len() == 1 {
+                            card = runtime::webgpu_memory_said();
+                        }
+                        Ok(eps)
+                    })?;
+                    done += 1;
+                    told(done, of);
                 }
-                calls += 1;
-                let mut sample: Vec<f16> = Vec::with_capacity(9 * l * l);
-                sample.extend(input.iter().map(|&v| f16::from_f32(v)));
-                sample.extend_from_slice(&mask16);
-                sample.extend_from_slice(&masked16);
-                let call = Instant::now();
-                let eps = s.unet(l, sample, timestep, &with)?;
-                took.push(call.elapsed().as_secs_f64());
-                if took.len() == 1 {
-                    card = runtime::webgpu_memory_said();
-                }
-                told(calls, of);
-                Ok(eps)
+                Ok(())
             })
-        });
+        };
         let stopped = asked();
-        self.stop = stop;
+        put_aside |= sampled.is_ok() && aside(done - begun);
+        (self.stop, self.pause) = (stop, pause);
         // Said of a removal stopped or failed part way as well.
         if !took.is_empty() {
             log::info!("remove: {}", calls_said(size, of, &took, card.as_deref()));
         }
-        let (x, load) = sampled?;
+        // One the card fell short of as its UNet was opened again is asked
+        // for again, and goes on too.
+        let short = done > 0 && matches!(sampled, Err(Error::Short(_)));
+        if !stopped && (put_aside || short) {
+            log::info!("remove: put aside after {done} of its {of} UNet calls");
+            self.partway = print.map(|print| Partway {
+                of: print,
+                masked: masked_lat,
+                x,
+                done,
+                calls: of,
+            });
+            sampled?;
+            return Err(Error::Stopped);
+        }
+        let ((), load) = sampled?;
         if stopped {
             return Err(Error::Stopped);
         }
         times.loads += load;
         times.steps = t.elapsed().as_secs_f64() - load;
-        times.unet_calls = calls;
+        times.unet_calls = done - begun;
         if x.iter().any(|v| !v.is_finite()) {
             return Err(Error::Implausible("the latents are not finite".into()));
         }
@@ -4439,6 +4684,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 Ok::<Loaded, ()>(Box::new(Flat {
                     part: Part::Unet,
+                    varying: None,
                     _held: Box::new(()),
                 }))
             })
@@ -4499,6 +4745,144 @@ mod tests {
         assert_eq!(*loads.lock().unwrap(), [Part::Encoder, Part::Unet]);
         remove.stop_when(None);
         remove.remove_window(&image, &hole, 1).expect("made");
+    }
+
+    /// Whatever a removal's answer is made from makes it another one to go
+    /// on with: a value of the window or the hole by its last bit, the
+    /// window's shape, the seed, the sampler, the side, the store, the
+    /// pipeline, and the provider.
+    #[test]
+    fn a_removal_is_known_by_all_its_answer_is_made_from() {
+        let image = Rgbf::new(6, 4, vec![0.25; 72]);
+        let hole = vec![0.5; 24];
+        let noise = normals(64, 1);
+        let store = Store::at("models");
+        let unet = unet_path(&store, Steps::Euler25, 512);
+        let gpu = Provider::WebGpu;
+        let ours = Pipeline::Ours;
+        let mut prints = vec![print_of(&image, &hole, &noise, ours, &unet, gpu)];
+        assert_eq!(prints[0], print_of(&image, &hole, &noise, ours, &unet, gpu));
+        let up = |v: f32| f32::from_bits(v.to_bits() + 1);
+        for at in [0, 71] {
+            let mut moved = image.clone();
+            moved.data[at] = up(moved.data[at]);
+            prints.push(print_of(&moved, &hole, &noise, ours, &unet, gpu));
+        }
+        let mut moved = hole.clone();
+        moved[23] = up(moved[23]);
+        prints.push(print_of(&image, &moved, &noise, ours, &unet, gpu));
+        let turned = Rgbf::new(4, 6, image.data.clone());
+        prints.push(print_of(&turned, &hole, &noise, ours, &unet, gpu));
+        prints.push(print_of(&image, &hole, &normals(64, 2), ours, &unet, gpu));
+        for other in [
+            unet_path(&store, Steps::Lcm4, 512),
+            unet_path(&store, Steps::Euler25, 1024),
+            unet_path(&Store::at("others"), Steps::Euler25, 512),
+        ] {
+            prints.push(print_of(&image, &hole, &noise, ours, &other, gpu));
+        }
+        let reference = Pipeline::Reference;
+        prints.push(print_of(&image, &hole, &noise, reference, &unet, gpu));
+        prints.push(print_of(&image, &hole, &noise, ours, &unet, Provider::Cpu));
+        let all: std::collections::HashSet<_> = prints.iter().collect();
+        assert_eq!(all.len(), prints.len());
+    }
+
+    /// A removal put aside after any of its UNet calls, and again after
+    /// each one from there, ends as one never put aside to the bit, by
+    /// either sampler and with the window taken down; the encoder is not
+    /// run again, nor the UNet opened for one with its decode alone left.
+    /// Another picture's, seed's, or sampler's passes it by, and it is
+    /// still there after.
+    #[test]
+    fn a_removal_put_aside_goes_on_to_the_same_bits() {
+        use std::sync::{Arc, Mutex, atomic::AtomicUsize, atomic::Ordering::SeqCst};
+        // Put aside after so many calls: the ends and the middle, and one
+        // with the window taken down.
+        let cases: [(Steps, (usize, usize), &[usize]); 3] = [
+            (Steps::Euler25, (300, 260), &[0, 1, 12, 24]),
+            (Steps::Lcm4, (300, 260), &[0, 1, 2, 3]),
+            (Steps::Lcm4, (1100, 700), &[1]),
+        ];
+        for (steps, (w, h), ats) in cases {
+            let wave = |i: usize| ((i % w) as f32 * 0.05).sin() * ((i / w) as f32 * 0.07).cos();
+            let data = (0..w * h).flat_map(|i| [0.46 + 0.2 * wave(i); 3]).collect();
+            let image = Rgbf::new(w, h, data);
+            let mut hole = vec![0.0; w * h];
+            for y in h / 2 - 20..h / 2 + 20 {
+                hole[y * w + w / 2 - 20..y * w + w / 2 + 20].fill(1.0);
+            }
+            let loads = Arc::new(Mutex::new(Vec::new()));
+            let calls = Arc::new(AtomicUsize::new(0));
+            let (seen, made) = (loads.clone(), calls.clone());
+            let mut remove = Remove::for_test(None, true)
+                .loading_by_test(Arc::new(move |load: Load| {
+                    seen.lock().unwrap().push(load.part);
+                    Box::new(())
+                }))
+                .varying_by_test(Arc::new(move || {
+                    made.fetch_add(1, SeqCst);
+                }));
+            remove.steps = steps;
+            let bits = |out: Rgbf| out.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            let whole = bits(remove.remove_window(&image, &hole, 1).expect("made"));
+            assert!(whole != bits(remove.remove_window(&image, &hole, 2).expect("made")));
+            let of = steps.calls();
+
+            for &at in ats {
+                calls.store(0, SeqCst);
+                loads.lock().unwrap().clear();
+                remove.pause_when(Some(Box::new(move |made| made >= at)));
+                let mut told = Vec::new();
+                let mut tell = |n: usize, _: usize| told.push(n);
+                let out = remove.remove_window_told(&image, &hole, 1, &mut tell);
+                assert!(matches!(out, Err(Error::Stopped)), "{steps:?} {at}");
+                assert_eq!(calls.load(SeqCst), at);
+                assert!(!loads.lock().unwrap().contains(&Part::Decoder));
+                let aside = remove.take_partway().expect("put aside");
+                assert_eq!(aside.calls(), (at, of));
+                remove.pause_when(None);
+
+                // Others pass it by.
+                remove.set_partway(Some(aside));
+                assert!(bits(remove.remove_window(&image, &hole, 2).expect("made")) != whole);
+                let mut moved = image.clone();
+                moved.data[0] += 1.0 / 255.0;
+                remove.remove_window(&moved, &hole, 1).expect("made");
+                assert_eq!(remove.partway.as_ref().map(Partway::calls), Some((at, of)));
+
+                calls.store(0, SeqCst);
+                loads.lock().unwrap().clear();
+                let mut tell = |n: usize, _: usize| told.push(n);
+                let out = remove.remove_window_told(&image, &hole, 1, &mut tell);
+                assert!(bits(out.expect("made")) == whole, "{steps:?} after {at}");
+                assert_eq!(calls.load(SeqCst), of - at);
+                assert_eq!(told, (0..=at).chain(at..=of).collect::<Vec<_>>());
+                assert_eq!(loads.lock().unwrap().contains(&Part::Unet), at < of);
+                assert!(!loads.lock().unwrap().contains(&Part::Encoder));
+                assert!(remove.partway.is_none(), "gone on with");
+            }
+
+            // Put aside after every call.
+            calls.store(0, SeqCst);
+            remove.pause_when(Some(Box::new(|made| made > 0)));
+            let mut runs = 0;
+            let out = loop {
+                runs += 1;
+                match remove.remove_window(&image, &hole, 1) {
+                    Err(Error::Stopped) => assert!(runs <= of),
+                    out => break out.expect("made"),
+                }
+            };
+            assert_eq!((runs, calls.load(SeqCst)), (of + 1, of));
+            assert!(bits(out) == whole, "{steps:?} after every call");
+
+            // One nobody wants any more leaves nothing to go on with.
+            remove.stop_when(Some(Box::new(|| true)));
+            let out = remove.remove_window(&image, &hole, 1);
+            assert!(matches!(out, Err(Error::Stopped)));
+            assert!(remove.partway.is_none());
+        }
     }
 
     /// Every graph is asked for right before it is loaded, by its part

@@ -424,29 +424,7 @@ pub fn name_refusal(name: &str) -> Option<String> {
     if name.contains("..") {
         return Some("A look's name cannot hold two dots in a row.".into());
     }
-    // Windows keeps these for devices with any extension after them,
-    // so `CON.cube` is no file there either.
-    let device = name
-        .split('.')
-        .next()
-        .unwrap_or(name)
-        .trim_end()
-        .to_uppercase();
-    let port = device
-        .strip_prefix("COM")
-        .or_else(|| device.strip_prefix("LPT"))
-        .is_some_and(|n| {
-            matches!(
-                n,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        });
-    let reserved = port
-        || matches!(
-            device.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        );
-    if reserved {
+    if is_device(name) {
         return Some(format!(
             "\"{}\" is a device's name on Windows, not a file's.",
             name.split('.').next().unwrap_or(name).trim_end()
@@ -466,6 +444,30 @@ pub fn name_refusal(name: &str) -> Option<String> {
         return Some("That name is too long for a file name.".into());
     }
     None
+}
+
+/// Whether Windows keeps `name` for a device, with any extension after
+/// it, so `CON.cube` is no file there either.
+pub(crate) fn is_device(name: &str) -> bool {
+    let device = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end()
+        .to_uppercase();
+    let port = device
+        .strip_prefix("COM")
+        .or_else(|| device.strip_prefix("LPT"))
+        .is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        });
+    port || matches!(
+        device.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    )
 }
 
 /// Whether `c` is a format character (Unicode's Cf): zero-width and

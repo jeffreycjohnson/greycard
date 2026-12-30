@@ -117,8 +117,9 @@ export component CropSection inherits Section {
                 primary: root.crop-mode;
                 clicked => { root.crop-clicked(); }
             }
-            // A drag outside the crop turns the picture and one inside
-            // moves the crop: this one shot makes the next drag draw
+            // A drag from the photo outside the crop draws a new one,
+            // one inside moves the crop, and one from off the photo
+            // turns the picture: this one shot makes the next drag draw
             // wherever it starts, as Alt does for a drag. As the Level
             // does, it brings crop mode with it.
             draw-button := PanelButton {

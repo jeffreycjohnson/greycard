@@ -278,6 +278,10 @@ pub struct Settings {
     /// selection on to the next frame. Off by default: the key and
     /// the arrow are two presses until a culler asks for one.
     pub cull_move_on: bool,
+    /// Whether a rating key clears the rating when every selected frame
+    /// has it already, as a label key does its label. Off by default: a
+    /// second pass that presses 3 on a frame at 3 means to keep it.
+    pub rating_key_clears: bool,
     /// The Loupe's mode the last run left it in: Cull (true) or
     /// Develop. Library has no mode of its own. Written as it changes.
     pub loupe_cull: bool,
@@ -1250,6 +1254,7 @@ impl Default for Settings {
             mask_rows: None,
             strip_look: StripLook::default(),
             cull_move_on: false,
+            rating_key_clears: false,
             loupe_cull: false,
             cull_developed: false,
             menu_bar_shown: false,
@@ -1620,20 +1625,13 @@ impl Settings {
             tracing::warn!("settings directory {}: {e}", dir.display());
             return;
         }
-        // Through a temporary and a rename: the file is written as
-        // choices change, and a process ended mid-write must leave the
-        // old file whole rather than half of the new one.
-        // Named for the process, so two windows never rename each
-        // other's half-written file into place; given the old file's
-        // permissions.
-        let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        let written = std::fs::write(&temporary, text).and_then(|()| {
-            if let Ok(old) = std::fs::metadata(path) {
-                std::fs::set_permissions(&temporary, old.permissions())?;
-            }
-            std::fs::rename(&temporary, path)
-        });
-        match written {
+        // Whole and on the disk before it takes the old one's place: a
+        // process ended, or a machine gone down, mid-write leaves the
+        // old settings. Under a name of this write's own, so two windows
+        // never write into one; with the old file's permissions. On the
+        // window's thread, so nothing may call this per frame or per
+        // step of a drag: the choices go by a tick (`CHOICES_EVERY`).
+        match greycard_edit::rewrite_synced(path, text.as_bytes()) {
             Ok(()) => {
                 if let Ok(mut w) = WRITTEN.lock() {
                     w.insert(asked.to_path_buf());
@@ -1641,7 +1639,6 @@ impl Settings {
             }
             Err(e) => {
                 tracing::warn!("settings not saved to {}: {e}", path.display());
-                let _ = std::fs::remove_file(&temporary);
             }
         }
     }
@@ -1700,6 +1697,26 @@ mod tests {
         mine.save_to(&link);
         assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(Settings::load_from(&real), mine);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A save that a full disk cuts short leaves the settings as they
+    /// were, readable, and nothing beside them; a process killed in the
+    /// middle of one leaves a file nothing reads.
+    #[test]
+    fn a_failed_save_leaves_the_settings_as_they_were() {
+        let dir = crate::testing::scratch_dir("settings-fails");
+        let file = dir.join("settings.json");
+        let was = Settings::change_at(&file, |s| s.ui_scale = 125);
+        greycard_edit::fail_next_write(true);
+        Settings::change_at(&file, |s| s.ui_scale = 150);
+        assert!(!greycard_edit::fail_next_write(false), "it was tried");
+        assert_eq!(Settings::load_from(&file), was);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::write(dir.join(".~settings.json.4242-0.tmp"), "{\"ui_").unwrap();
+        assert_eq!(Settings::load_from(&file), was);
+        let now = Settings::change_at(&file, |s| s.ui_scale = 150);
+        assert_eq!(Settings::load_from(&file), now);
         crate::testing::remove_dir_retry(&dir);
     }
 
@@ -2114,6 +2131,7 @@ mod tests {
                 dividers: false,
             },
             cull_move_on: true,
+            rating_key_clears: true,
             loupe_cull: true,
             cull_developed: true,
             menu_bar_shown: true,

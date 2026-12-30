@@ -1188,7 +1188,7 @@ fn reset_crop_mode_state(st: &mut State, app: &App) -> bool {
     mid_drag | turning
 }
 
-/// A turn by a drag outside the crop put down mid-drag (crop mode
+/// A turn by a drag from off the photo put down mid-drag (crop mode
 /// left, culling entered, another frame opened): its release then
 /// finds no turn, so the grid and the hold go now. No callback, with
 /// the state borrowed: the rest records the turn as it records a
@@ -1200,6 +1200,28 @@ pub(crate) fn turn_dropped(st: &mut State, app: &App) -> bool {
     app.set_angle_moving(false);
     crate::panel::edit::hold_dropped(app);
     true
+}
+
+/// Whether a point of the view (logical pixels) lies on the photo
+/// itself in crop mode: inside the source's outline as the geometry
+/// turns, tilts, and stretches it, not in a wedge a turn leaves at the
+/// frame's corners, nor on the canvas round it. A drag from there
+/// draws a new crop, through the same mapping its anchor takes, and
+/// one from anywhere else turns the picture.
+fn photo_at(st: &State, app: &App, x: f32, y: f32) -> bool {
+    let (sw, sh) = (
+        st.develop.source_size.0 as f32,
+        st.develop.source_size.1 as f32,
+    );
+    if sw <= 0.0 || sh <= 0.0 {
+        return false;
+    }
+    let geometry = read_geometry(app);
+    let (pw, ph) = geometry.plane_size(sw, sh);
+    let at = view_to_plane(st, app, x, y);
+    let at = (at.0 * pw, at.1 * ph);
+    let (u, v) = geometry.to_source(at, sw, sh);
+    geometry.in_front(at, sw, sh) && (0.0..=sw).contains(&u) && (0.0..=sh).contains(&v)
 }
 
 /// How near the crop's center, in view pixels, the pointer says
@@ -1215,7 +1237,7 @@ fn bearing(center: (f32, f32), at: (f32, f32)) -> Option<f32> {
     (dx.hypot(dy) >= TURN_DEAD_ZONE).then(|| (-dy).atan2(dx).to_degrees())
 }
 
-/// A turn of the picture by a left drag outside the crop, as in
+/// A turn of the picture by a left drag from off the photo, as in
 /// Lightroom: the Angle follows the pointer's sweep about the crop's
 /// center. The center is the one on screen at the press, so a view
 /// refitted to the turning picture does not move the pivot under the
@@ -1377,8 +1399,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
-    // A drag outside the crop with Draw in hand or Alt held (or
-    // inside it with either): a fresh crop from the press point, drawn
+    // Read in a binding too (the pointer's shape), so a state held
+    // elsewhere is answered rather than waited on.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_crop_photo_at(move |x, y| {
+            let Some(app) = app_weak.upgrade() else {
+                return false;
+            };
+            state.try_borrow().is_ok_and(|st| photo_at(&st, &app, x, y))
+        });
+    }
+    // A drag from the photo outside the crop, or from anywhere with
+    // Draw in hand or Alt held: a fresh crop from the press point, drawn
     // to the pointer and held to the aspect in force, exactly as the
     // Slint side only calls this once a drag has cleared a few pixels.
     {
@@ -1440,7 +1473,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
-    // A left drag outside the crop with no tool in hand turns the
+    // A left drag from off the photo with no tool in hand turns the
     // picture (`Turn`), by the Angle slider's own path: its value set
     // and `geometry-changed` called, the crop refitted there, the grid
     // on while it moves (`angle-moving`), and the hold a slider's drag

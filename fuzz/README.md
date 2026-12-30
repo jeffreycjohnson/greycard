@@ -44,7 +44,11 @@ tests and fixtures (`canon_modes`'s notes by the core's ignored
 `write_mode_seeds` and `write_white_seeds`, with `GREYCARD_MODES_SEEDS`
 naming the folder).
 What a run adds to a corpus is ignored by git.
-`picture_head`, `tiff_budget`, `icc`, and `camera_style` have none yet.
+`tiff_budget`, `icc`, and `camera_style` have none yet.
+`picture_head` has none committed: its seeds (a JPEG and its EXIF for
+each maker whose note names a lens) are built by the core's ignored
+`write_picture_head_seeds`, with `GREYCARD_PICTURE_SEEDS` naming the
+folder, `corpus/picture_head` to run from them.
 `camera_frame` has none committed: its seeds (a tiled mask and a
 striped one with a packet crop) are built by the core's ignored
 `write_camera_frame_seeds`, with `GREYCARD_FRAME_SEEDS` naming the

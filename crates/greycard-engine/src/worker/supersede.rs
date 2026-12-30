@@ -212,9 +212,9 @@ impl<'a> Superseded<'a> {
 
 /// Whether the work of a walk of `steps` under `plan` from step `at` to
 /// its next kept point would be started from by a walk of one of
-/// `lists`. The developed picture the window's CPU walk keeps is no
-/// window's walk's to start from (`develop_with` takes it), so a walk
-/// past its last other point has nothing ahead to keep.
+/// `lists`. The developed picture is not counted: the window's CPU walk
+/// keeps it for an export and a save (`develop_with` takes it), and a
+/// film's on the device is one sharpen from the point before it.
 fn serves_ahead(steps: &[Step], plan: &[Place], at: usize, lists: &[List]) -> bool {
     let next = (at..steps.len()).find_map(|m| match steps[m] {
         Step::Keep(keep) if keep != Keep::Developed => Some((m, keep)),

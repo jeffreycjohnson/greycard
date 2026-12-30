@@ -216,6 +216,13 @@ selected; not in Develop. The same switch is at the
 foot of **VIEW** in the Loupe and Compare. See
 [Move on](culling.md#move-on).
 
+#### Clear a rating by pressing its key again
+
+Off by default: a rating key sets its rating, and pressing it again
+changes nothing. On, pressing **3** on a frame that has 3 stars clears
+them, as a label key clears its label. With several frames selected,
+the key clears the rating only when they all have it.
+
 ### Sidecars
 
 #### Edits go

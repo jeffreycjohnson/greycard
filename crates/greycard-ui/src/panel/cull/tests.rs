@@ -444,6 +444,59 @@ fn cull_drawing_its_old_frame_after_develop_moved_writes_it_again() {
     assert_eq!(kept.last_file(), kept.canonical(0), "Cull's again");
 }
 
+/// Develops landing one after another write the settings once a second:
+/// the first at once, the one it rests on at the tick, and those passed
+/// over never; the close keeps one still held back, and a frame chosen
+/// in Cull since goes over it.
+#[test]
+fn develops_landing_fast_write_the_settings_once_a_tick() {
+    let kept = Kept::bare("last-file-fast", 4);
+    to_develop(&mut kept.state.borrow_mut(), &kept.app, &kept.worker);
+    kept.state.borrow_mut().culling.landed_every = std::time::Duration::from_secs(3600);
+    let land = |frame: usize| {
+        let mut st = kept.state.borrow_mut();
+        st.current = Some(frame);
+        crate::panel::startup::remember_last_file(&mut st);
+    };
+    land(0);
+    assert_eq!(kept.last_file(), kept.canonical(0), "the first at once");
+    let synced = greycard_edit::synced_writes();
+    for frame in [1, 2, 3] {
+        land(frame);
+    }
+    assert_eq!(kept.last_file(), kept.canonical(0), "held back");
+    assert_eq!(greycard_edit::synced_writes(), synced, "no write");
+    // A folder opened meanwhile lands on the frame seen last, not on
+    // the one in the file.
+    assert_eq!(
+        crate::panel::startup::last_file(&kept.state.borrow()),
+        Some(PathBuf::from(kept.canonical(3)))
+    );
+    kept.tick();
+    assert_eq!(kept.last_file(), kept.canonical(3), "at the tick");
+    assert_eq!(
+        crate::panel::startup::last_file(&kept.state.borrow()),
+        Some(PathBuf::from(kept.canonical(3))),
+        "by the file"
+    );
+    kept.plant("planted");
+    kept.tick();
+    assert_eq!(kept.last_file(), "planted", "once");
+
+    land(1);
+    crate::panel::startup::after_loop(&kept.app, &kept.state, &kept.choices);
+    assert_eq!(kept.last_file(), kept.canonical(1), "at the close");
+
+    land(2);
+    {
+        let mut st = kept.state.borrow_mut();
+        to_cull(&mut st, &kept.app, &kept.worker);
+    }
+    kept.step_bare(0);
+    kept.tick();
+    assert_eq!(kept.last_file(), kept.canonical(0), "Cull's, chosen after");
+}
+
 /// The writes after the loop returns (`after_loop`, for a loop
 /// whose exit hook did not run) keep the frame Cull rests on.
 #[test]
@@ -8120,6 +8173,105 @@ fn a_rating_in_library_works_and_moves_on_with_no_toggle() {
     assert_eq!(state.borrow().current, Some(0));
 }
 
+/// The setting that has a rating key pressed again clear the rating, in
+/// every view the keys work in: off, the second press leaves it; on,
+/// the second press clears it, and another key's stars replace it.
+#[test]
+fn a_rating_key_pressed_again_clears_only_with_the_setting_on() {
+    let (app, state, _worker) = modes_window();
+    assert!(!app.get_rating_key_clears(), "off by default");
+    let rating = |i: usize| state.borrow().sidecars[i].meta.rating;
+    let check = |view: &str| {
+        let i = state.borrow().current.expect("a frame");
+        app.set_rating_key_clears(false);
+        app.invoke_rating_key_clears_changed();
+        press(&app, "3");
+        press(&app, "3");
+        assert_eq!(rating(i), 3, "{view}: off, it stays");
+        app.set_rating_key_clears(true);
+        app.invoke_rating_key_clears_changed();
+        press(&app, "3");
+        assert_eq!(rating(i), 0, "{view}: on, it clears");
+        press(&app, "1");
+        assert_eq!(rating(i), 1, "{view}: set");
+        press(&app, "3");
+        assert_eq!(rating(i), 3, "{view}: another key's stars");
+        press(&app, "0");
+        press(&app, "0");
+        assert_eq!(rating(i), 0, "{view}: 0 is no toggle");
+        assert_eq!(state.borrow().current, Some(i), "{view}: stayed");
+    };
+    assert_eq!(seen(&app, &state), Seen::Develop);
+    check("Develop");
+    crate::testing::click_workspace_tab(&app, "library");
+    assert_eq!(seen(&app, &state), Seen::Library);
+    check("grid");
+    app.invoke_lightbox_enter();
+    assert!(app.get_lightbox());
+    check("lightbox");
+    app.invoke_lightbox_leave();
+    crate::testing::open_loupe(&app);
+    assert_eq!(seen(&app, &state), Seen::CullCamera);
+    check("Loupe");
+    pick_picture(&app, "developed");
+    assert_eq!(seen(&app, &state), Seen::CullDeveloped);
+    check("Loupe, developed");
+    pick_picture(&app, "camera");
+    press(&app, "c");
+    crate::testing::settle(&app);
+    assert!(app.get_compare() > 1);
+    check("Compare");
+}
+
+/// With the setting on: a mixed selection is made uniform before a
+/// press clears it, a held key is one press, undo brings the stars
+/// back, Move on steps after a clear as after any key, and the frame
+/// menu's Rating still sets what it names.
+#[test]
+fn a_rating_key_that_clears_keeps_the_other_keys_rules() {
+    let (app, state, _worker) = modes_window();
+    crate::testing::click_workspace_tab(&app, "library");
+    app.set_rating_key_clears(true);
+    app.invoke_rating_key_clears_changed();
+    let ratings = || -> Vec<u8> {
+        let st = state.borrow();
+        st.sidecars.iter().map(|s| s.meta.rating).collect()
+    };
+    press(&app, "3");
+    app.invoke_frame_clicked(3, true, false);
+    press(&app, "3");
+    assert_eq!(ratings(), [0, 0, 3, 3, 0, 0], "mixed: all set");
+    press(&app, "3");
+    assert_eq!(ratings(), [0; 6], "all the same: cleared");
+    assert_eq!(crate::testing::toast(&app), "No stars");
+    app.invoke_undo();
+    assert_eq!(ratings(), [0, 0, 3, 3, 0, 0], "one step back");
+    app.invoke_undo();
+    assert_eq!(ratings(), [0, 0, 3, 0, 0, 0], "each its own stars");
+    press(&app, Key::Escape);
+
+    // Held: the repeats do not flicker the rating.
+    app.invoke_select(0);
+    let text: slint::SharedString = "2".into();
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    assert_eq!(ratings()[0], 2);
+
+    // The menu names a value.
+    app.invoke_menu_meta("rating".into(), 2);
+    assert_eq!(ratings()[0], 2);
+
+    app.set_cull_move_on(true);
+    app.invoke_cull_move_on_changed();
+    press(&app, "2");
+    assert_eq!(ratings()[0], 0);
+    assert_eq!(state.borrow().current, Some(1), "moved on");
+}
+
 /// A rating in Library's loupe (culling) moves on.
 #[test]
 fn a_rating_in_the_loupes_cull_moves_on() {
@@ -12950,4 +13102,41 @@ fn one_frame_left_in_compare_on_developed_keeps_its_tile() {
     kept.redraw();
     assert_eq!(state.borrow().culling.compare_tiles.iter().count(), 1);
     assert_eq!(app.get_picture_pill(), "", "the tile has its own");
+}
+
+/// Film switched on in Cull goes to the culled frame at the format that
+/// frame's size picks, not the last-opened one's; one that has its film
+/// already keeps its own format.
+#[test]
+fn a_film_switched_on_in_cull_picks_by_the_culled_frame() {
+    use greycard_edit::FilmFormat;
+    let app = window(3);
+    let (state, _worker) = state_for(&app, folder(3));
+    app.invoke_select(0);
+    crate::panel::film::offer(&app, greycard_engine::film::made_pack());
+    let mut st = state.borrow_mut();
+    for (f, long) in [(0, 6000), (1, 21_016), (2, 21_016)] {
+        let path = st.path_of(f).clone();
+        st.develop.opened_sizes.retain(|(p, _)| *p != path);
+        st.develop.opened_sizes.push((path, Some((long, 4000))));
+    }
+    let mut own = Edit::default();
+    own.film.negative = "test_film".into();
+    own.film.paper = "test_paper".into();
+    own.film.base = Some(0.0);
+    st.sidecars[2].record(own);
+    enter_cull(&mut st, &app, 1);
+    let plain = st.develop.edit.clone();
+    for (frame, want) in [
+        (0, FilmFormat::Mm35),
+        (1, FilmFormat::SixNine),
+        (2, FilmFormat::Mm35),
+    ] {
+        st.current = Some(frame);
+        crate::panel::film::show(&app, &plain.film);
+        app.set_film_enabled(true);
+        let edit = control_over_frame(&mut st, &app).expect("the switch moved");
+        assert!(edit.film.acts());
+        assert_eq!(edit.film.format, want, "{frame}");
+    }
 }

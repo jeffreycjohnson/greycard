@@ -428,7 +428,18 @@ msgid "Merge"
 msgstr ""
 
 #: crates/greycard-slint/ui/app.slint
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-slint/ui/app.slint
 msgid "Merge to HDR"
+msgstr ""
+
+#. Menu bar: Frame, all the frames of several brackets merged into one picture
+#: crates/greycard-slint/ui/app.slint
+msgid "Merge to one HDR"
 msgstr ""
 
 #: crates/greycard-slint/ui/app.slint
@@ -4041,6 +4052,10 @@ msgid "CULLING"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Clear a rating by pressing its key again"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SIDECARS"
 msgstr ""
 
@@ -7415,7 +7430,7 @@ msgid "{}, under {}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Rename the collection"
+msgid "Rename collection"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
@@ -9542,7 +9557,7 @@ msgid "{} is a link; rename the look in its folder by hand"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Rename the look {shown}"
+msgid "Rename look {shown}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs
@@ -9792,13 +9807,6 @@ msgstr ""
 #: crates/greycard-ui/src/panel/merge/brackets.rs
 msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
 msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
-msgstr[0] ""
-msgstr[1] ""
-
-#. Jobs list: one merge for each bracket, one after another
-#: crates/greycard-ui/src/panel/merge/brackets.rs
-msgid "Merge {n} bracket to HDR"
-msgid_plural "Merge {n} brackets to HDR"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -10289,6 +10297,14 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "The sidecars could not be moved; see the log."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/preset_list.rs
+msgid "Another preset is already named \"{name}\"."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/preset_list.rs
+msgid "Rename preset"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/preset_list.rs
@@ -10890,7 +10906,7 @@ msgid "Name the new version"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/versions.rs
-msgid "Rename the version"
+msgid "Rename version"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/versions.rs

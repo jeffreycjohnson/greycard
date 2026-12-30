@@ -603,7 +603,11 @@ pub fn brackets_in(
     let frames = |rows: &[Row]| rows.iter().map(|r| r.frame.clone()).collect::<Vec<_>>();
     let wanted = changing(&frames(&rows));
     let read = wanted.len();
-    take_heads(&mut rows, &wanted, beat, threads);
+    let on = || {
+        beat();
+        true
+    };
+    take_heads(&mut rows, &wanted, &on, threads);
     let brackets = shots(&rows, group(&frames(&rows)));
     let said = brackets
         .iter()
@@ -638,12 +642,14 @@ pub struct Of {
 /// folder's: a group's frames are looked at as if the folder's others were
 /// in stacks, so no bracket takes a frame of two groups. An uneven bracket
 /// that [`group`] has in pieces is one here ([`joined`]). The folder's rows
-/// are read once, and each file's head once.
+/// are read once, and each file's head once. `go_on` is asked after each
+/// head read, from the reading threads: at no, the rest are not read, and
+/// what is returned is of no use.
 pub fn brackets_of(
     lib: &Library,
     folder: &Path,
     groups: &[HashSet<PathBuf>],
-    beat: &(dyn Fn() + Sync),
+    go_on: &(dyn Fn() -> bool + Sync),
     threads: usize,
 ) -> Result<Vec<Of>> {
     let mut rows = lib.bracket_rows(folder)?;
@@ -660,7 +666,7 @@ pub fn brackets_of(
         .flat_map(|g| changing(&frames(&rows, g)))
         .collect();
     let wanted: Vec<usize> = wanted.into_iter().collect();
-    take_heads(&mut rows, &wanted, beat, threads);
+    take_heads(&mut rows, &wanted, go_on, threads);
     let found: Vec<Of> = groups
         .iter()
         .map(|group| {
@@ -753,8 +759,13 @@ fn shots(rows: &[Row], brackets: Vec<Bracket>) -> Vec<Shots> {
 }
 
 /// What the index lacks, read from the heads of rows `wanted` into them.
-fn take_heads(rows: &mut [Row], wanted: &[usize], beat: &(dyn Fn() + Sync), threads: usize) {
-    for (i, (probe, noted)) in read_heads(rows, wanted, beat, threads) {
+fn take_heads(
+    rows: &mut [Row],
+    wanted: &[usize],
+    go_on: &(dyn Fn() -> bool + Sync),
+    threads: usize,
+) {
+    for (i, (probe, noted)) in read_heads(rows, wanted, go_on, threads) {
         let f = &mut rows[i].frame;
         f.milliseconds = probe.milliseconds;
         f.serial = probe.body_serial;
@@ -776,12 +787,13 @@ const AUTO_BRACKET: u16 = 2;
 /// What a file's head says: its probe, and its maker's word of a bracket.
 type Head = (greycard_core::decode::Probe, Option<bool>);
 
-/// The heads of rows `wanted`, read on up to `threads` threads, `beat`
-/// called after each; a file that will not say is left out, at debug.
+/// The heads of rows `wanted`, read on up to `threads` threads until
+/// `go_on`, asked after each, says no; a file that will not say is left
+/// out, at debug.
 fn read_heads(
     rows: &[Row],
     wanted: &[usize],
-    beat: &(dyn Fn() + Sync),
+    go_on: &(dyn Fn() -> bool + Sync),
     threads: usize,
 ) -> Vec<(usize, Head)> {
     let next = AtomicUsize::new(0);
@@ -809,7 +821,9 @@ fn read_heads(
                         }
                         Err(e) => log::debug!("{}: its head: {e}", path.display()),
                     }
-                    beat();
+                    if !go_on() {
+                        break;
+                    }
                 }
             });
         }

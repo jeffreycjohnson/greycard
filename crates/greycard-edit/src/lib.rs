@@ -106,10 +106,12 @@ pub use sections::{
     Demosaic, Detail, DisplayCurve, HotPixels, LEARNED_CHROMA, Learned, Light, Noise, STRUCTURE,
     Sharpen, Tone, WhiteBalance,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use sidecar::fail_next_write;
 pub use sidecar::{
     Asides, Bytes, Checked, CopyIs, FileStat, Floors, Listing, NotSaved, OnDisk, Placement,
     SIDECAR_FOLDER, STAGED, Saved, Settled, Sidecar, Staged, aside_at, asides_among, asides_of,
-    looked_not_there, replace_synced, write_synced,
+    looked_not_there, replace_synced, rewrite_synced, staged_for,
 };
 #[cfg(feature = "testing")]
 pub use sidecar::{changed_reads, synced_writes};
@@ -247,15 +249,17 @@ pub const VERSION: u32 = 10;
 /// a sky's gradient came out as a step at each side, as far as its rim
 /// bears the slope out, and a stroke's from across its width, 2026-12-27;
 /// and a picture file with a grey profile is read by that profile's
-/// curve, where it was read by sRGB's, 2026-12-28;
-/// and the profiled denoise runs on a picture file, where it ran on
-/// raws alone, 2026-12-29.
+/// curve, where it was read by sRGB's, 2026-12-28; and a Panasonic raw
+/// that records as-shot blue exactly equal to green, as its black and
+/// white mode does, takes its as-shot white from red alone, where it
+/// was green, 2026-12-29; and the profiled denoise runs on a picture
+/// file, where it ran on raws alone, 2026-12-29.
 /// A picture whose aberration is not measured on a Bayer mosaic, and
 /// whose edit leaves Highlights, Midtones, Shadows, and Whites at zero,
 /// globally and in every mask, and has no refined mask under a Light
 /// section off with an Exposure set, and no Heal, and whose file has no
-/// grey profile and is no picture file under the profiled denoise,
-/// renders as at 17.
+/// grey profile and no such white, and is no picture file under the
+/// profiled denoise, renders as at 17.
 pub const PROCESS: u32 = 18;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a

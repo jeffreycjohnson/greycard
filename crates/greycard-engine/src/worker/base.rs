@@ -95,10 +95,11 @@ pub(super) struct FrameKept {
     /// edit saved, and says nothing kept when it went without.
     pub developed_as: Option<(Edit, u8)>,
     /// The last develop's picture where it ended at a film's whole
-    /// print: the half floats sent to the window, which a save's
-    /// pictures are made of (`keep::developed_picture`). The developed
-    /// picture kept before the film is the scene it had yet to print,
-    /// and on a device there is no texture of the print. The window
+    /// print in memory: the half floats sent to the window, which a
+    /// save's pictures are made of (`keep::developed_picture`). The
+    /// developed picture kept before the film is the scene it had yet
+    /// to print. None where the device printed it, whose texture a save
+    /// reads (`ShownTexture`). The window
     /// lets its copy go once the picture is up, so this is a picture
     /// of the frame's size held here alone, eight bytes a pixel,
     /// charged to the open frame by the memory policy
@@ -351,8 +352,10 @@ impl FrameKept {
 /// the sharpen, one more picture the size of the frame held for a
 /// slider the CPU's sharpen is quick at. On the device it keeps the
 /// picture before the sharpen, which a sharpen move starts from, and
-/// its developed picture is the viewport's texture. The refined masks'
-/// picture is tapped from the patched picture, in memory either way.
+/// its developed picture is the viewport's texture; but under a film it
+/// keeps the picture the film prints, which was read back for it, so a
+/// move of what the film alone reads is the print and nothing before
+/// it. The refined masks' picture is tapped from the patched picture, in memory either way.
 pub(super) fn window_steps(
     edit: &Edit,
     facts: &Facts,
@@ -361,8 +364,11 @@ pub(super) fn window_steps(
 ) -> (Steps, Vec<Place>) {
     let purpose = Purpose::Viewport;
     let mut steps = stages(edit, &purpose, facts, lenses);
+    let printed = steps
+        .ops()
+        .any(|s| matches!(s, crate::stages::Stage::Film(_)));
     steps.steps.retain(|s| match s {
-        Step::Keep(Keep::Developed) => !lent,
+        Step::Keep(Keep::Developed) => !lent || printed,
         Step::Keep(Keep::PreSharpen) => lent,
         _ => true,
     });
@@ -373,7 +379,8 @@ pub(super) fn window_steps(
 /// A held slider's list for `edit`, its picture reduced by `factor`
 /// ([`Purpose::Held`]), and where each step runs with a device lent. It
 /// ends at the viewport's texture, and keeps nothing past the reduced
-/// picture: every move changes what follows it.
+/// picture, which every move changes, but under a film the picture it
+/// prints: a move of what the film alone reads prints that again.
 pub(super) fn held_steps(
     edit: &Edit,
     facts: &Facts,
@@ -382,9 +389,14 @@ pub(super) fn held_steps(
 ) -> (Steps, Vec<Place>) {
     let purpose = Purpose::Held(factor);
     let mut steps = stages(edit, &purpose, facts, lenses);
-    steps
-        .steps
-        .retain(|s| !matches!(s, Step::Keep(Keep::Developed | Keep::PreSharpen)));
+    let printed = steps
+        .ops()
+        .any(|s| matches!(s, crate::stages::Stage::Film(_)));
+    steps.steps.retain(|s| match s {
+        Step::Keep(Keep::Developed) => printed,
+        Step::Keep(Keep::PreSharpen) => false,
+        _ => true,
+    });
     let plan = crate::walk::plan(&steps, &purpose, true);
     (steps, plan)
 }

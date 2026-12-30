@@ -1493,6 +1493,22 @@ impl Ai {
         self.fill_wanted = wanted;
     }
 
+    /// What says, between the UNet calls of a removal, whether a develop
+    /// waits on it: the worker sets it for a round of the window's fills,
+    /// never for an export's. A yes puts the removal aside
+    /// ([`NoFill::GivenUp`], [`Ai::take_fill_put_aside`]) with what it
+    /// had made, and the same removal asked again goes on from there to
+    /// the same bits ([`greycard_ai::remove::Partway`]). Nothing of it is
+    /// a fill till then, in memory or on the disk.
+    pub fn set_fill_pauses(&mut self, pauses: Option<super::fill::FillPauses>) {
+        self.fill_pauses = pauses;
+    }
+
+    /// Whether a fill was put aside since last asked.
+    pub fn take_fill_put_aside(&mut self) -> bool {
+        std::mem::take(&mut self.fill_put_aside)
+    }
+
     /// Whether a release is set ([`Ai::set_card_release`]), for a test
     /// that it is cleared after its job.
     #[cfg(test)]
@@ -2675,6 +2691,9 @@ impl Ai {
             mask_short: _,
             card_release: _,
             fill_wanted: _,
+            fill_pauses: _,
+            partway: _,
+            fill_put_aside: _,
             on_cpu: _,
             mask_cpu: _,
             stepped_down: _,
@@ -2847,6 +2866,9 @@ impl Ai {
             mask_short: _,
             card_release: _,
             fill_wanted: _,
+            fill_pauses: _,
+            partway: _,
+            fill_put_aside: _,
             on_cpu: _,
             mask_cpu: _,
             stepped_down: _,

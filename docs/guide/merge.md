@@ -16,11 +16,15 @@ brightest frame and the highlights of the darkest.
   seconds. Each merge is a job on the jobs list at the right of the
   top bar, in the order asked; one asked while another runs waits.
 - Select several closed stacks, as **Stack brackets** makes them, or
-  several brackets' frames, and **Merge to HDR** merges each bracket by
-  itself, one after another, and skips the rest and those merged
-  already. They are one job on the jobs list: its Stop ends it after
-  the merge in hand, and a bracket that could not be merged is listed
-  under it with the reason.
+  several brackets' frames, and the item reads **Merge 2 brackets to
+  HDR**, or however many there are: it merges each bracket by itself,
+  one after another, and skips the rest and those merged already. To
+  blend them all into one picture instead, choose **Merge to one HDR**
+  under it, which takes every frame of the closed stacks and the frames
+  selected of the rest; their stacks become one, and **Undo** puts them
+  back. The brackets' merges are one job on the jobs list: its Stop ends
+  it after the merge in hand, and a bracket that could not be merged is
+  listed under it with the reason.
 - The merge is a DNG beside the first frame, named after it:
   `IMG_0001-HDR.dng`, or `IMG_0001-HDR-1.dng` when that name is taken.
   When the frames share one folder and you are not in a collection, it

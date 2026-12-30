@@ -144,8 +144,8 @@ static MOVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 /// Change one field of the settings file, unless this is a batch run
 /// or a test, which leave the user's settings alone. The close of the
-/// window keeps these fields (the sidecars' two and culling's move-on
-/// switch) from the file rather than the panel, so the file is the
+/// window keeps these fields (the sidecars' two and culling's two
+/// switches) from the file rather than the panel, so the file is the
 /// place they live.
 pub(crate) fn keep(st: &State, change: impl FnOnce(&mut settings::Settings)) {
     if st.window.batch || cfg!(test) {

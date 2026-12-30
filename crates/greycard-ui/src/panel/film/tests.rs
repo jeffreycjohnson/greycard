@@ -925,3 +925,116 @@ fn capture_the_negative_in_the_film_tab() {
     app.set_panel_tab("Develop".into());
     shot(&app, "3-develop-tab");
 }
+
+/// Film switched on for the first time on a large picture starts at the
+/// format its size picks: in the edit, in the menu, and in the history's
+/// step, one step that undo takes back. From there it is the edit's own:
+/// 35 mm picked by hand stays through the switch.
+#[test]
+fn a_first_switch_on_picks_a_larger_format_for_a_large_picture() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, film::made_pack());
+    sized(&state, (21_016, 11_608));
+    let plain = state.borrow().develop.edit.clone();
+    show_edit(&state.borrow(), &plain, &app, None);
+    assert_eq!(read_edit(&app, &plain, None).film, plain.film);
+    let before = state.borrow().sidecars[0].states();
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert_eq!(app.get_film_format(), "6x9");
+    assert_eq!(state.borrow().develop.edit.film.format, FilmFormat::SixNine);
+    let recorded = || {
+        let st = state.borrow();
+        st.sidecars[0].states() > before && st.sidecars[0].current().film.base.is_some()
+    };
+    assert!(until(&app, recorded), "the step never landed");
+    {
+        let st = state.borrow();
+        let line = &st.sidecars[0].line;
+        assert_eq!(line.states(), before + 1, "one step");
+        assert_eq!(line.current().film.format, FilmFormat::SixNine);
+        assert_eq!(
+            line.describe(line.position()).as_deref(),
+            Some("Film on, Film format 120 (6 × 9)")
+        );
+    }
+    app.invoke_undo();
+    assert!(state.borrow().develop.edit.film.is_default());
+    assert_eq!(app.get_film_format(), "35mm");
+    app.invoke_redo();
+    assert_eq!(app.get_film_format(), "6x9");
+    for (enabled, format) in [(true, "35mm"), (false, "35mm"), (true, "35mm")] {
+        app.set_film_enabled(enabled);
+        app.set_film_format(format.into());
+        app.invoke_develop_changed();
+        let film = state.borrow().develop.edit.film.clone();
+        assert_eq!((film.enabled, film.format), (enabled, FilmFormat::Mm35));
+    }
+}
+
+/// An edit that has its film already, with no format written, is a 35 mm
+/// one on a large picture too: shown, moved, and switched off and on.
+#[test]
+fn an_edit_with_its_film_keeps_35_mm_on_a_large_picture() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, film::made_pack());
+    sized(&state, (21_016, 11_608));
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    assert_eq!(app.get_film_format(), "35mm");
+    assert_eq!(read_edit(&app, &edit, None).film, edit.film);
+    app.set_film_exposure(0.5);
+    assert_eq!(read_edit(&app, &edit, None).film.format, FilmFormat::Mm35);
+    edit.film.enabled = false;
+    show_edit(&state.borrow(), &edit, &app, None);
+    app.set_film_enabled(true);
+    assert_eq!(read_edit(&app, &edit, None).film.format, FilmFormat::Mm35);
+}
+
+/// A size the open has not said yet is read from the raw's own header at
+/// the switch; an ordinary picture, and a file that will not say, start
+/// at 35 mm.
+#[test]
+fn a_switch_on_before_the_size_is_known_reads_the_header() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, film::made_pack());
+    let plain = state.borrow().develop.edit.clone();
+    let switched_on = || {
+        show_edit(&state.borrow(), &plain, &app, None);
+        app.set_film_enabled(true);
+        read_edit(&app, &plain, None).film.format
+    };
+    let scratch = greycard_core::testing::Scratch::new("film-format-header");
+    let raw = scratch.path().join("pano.dng");
+    let dng = greycard_core::testing::own_render::linear_dng_sized(12_000, 8);
+    std::fs::write(&raw, dng).unwrap();
+    FRAME.with(|f| *f.borrow_mut() = Some((raw, None)));
+    assert_eq!(switched_on(), FilmFormat::SixSix);
+    let gone = scratch.path().join("gone.dng");
+    FRAME.with(|f| *f.borrow_mut() = Some((gone, None)));
+    assert_eq!(switched_on(), FilmFormat::Mm35);
+    sized(&state, (6000, 4000));
+    assert_eq!(switched_on(), FilmFormat::Mm35);
+}
+
+/// The open frame's size, as its open says it.
+fn sized(state: &std::rc::Rc<crate::Shared>, size: (u32, u32)) {
+    let mut st = state.borrow_mut();
+    let path = st.path_of(0).clone();
+    st.develop.opened_sizes.retain(|(p, _)| *p != path);
+    st.develop.opened_sizes.push((path, Some(size)));
+    panel_frame(&st, Some(0));
+}

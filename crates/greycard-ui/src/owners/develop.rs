@@ -282,7 +282,7 @@ pub(crate) struct Develop {
     /// The anchor of a crop being drawn fresh from a press outside
     /// today's, fractions of the leveled plane, [`Crop`]'s own units.
     pub(crate) crop_draw: Option<(f32, f32)>,
-    /// A turn of the picture by a drag outside the crop, in flight.
+    /// A turn of the picture by a drag from off the photo, in flight.
     pub(crate) crop_turn: Option<crate::panel::crop::Turn>,
     /// The aspect the crop opens under on a frame with no crop of its
     /// own (the Settings sheet's choice, `settings.crop_start`), and

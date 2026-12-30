@@ -90,7 +90,7 @@ pub fn notice(change: &Change) -> String {
     match change {
         // The undo list's name for a change: 'Undo: No stars'
         Change::Rating(0) => tr!("No stars"),
-        Change::Rating(n) => tr!("{n} star" | "{n} stars" % *n),
+        Change::Rating(n) | Change::RatingToggle(n) => tr!("{n} star" | "{n} stars" % *n),
         Change::Flag(Flag::Pick) => tr!("Pick"),
         Change::Flag(Flag::Reject) => tr!("Rejected"),
         Change::Flag(Flag::None) => tr!("Unflagged"),
@@ -178,7 +178,7 @@ pub fn signed(secs: i64) -> String {
 pub fn hidden_by_filter(change: &Change, who: &str, many: bool, filter: &str) -> String {
     let done = match change {
         // In 'N frames rated 3 and hidden by the filter'
-        Change::Rating(n) => tr!("rated {n}", n = n),
+        Change::Rating(n) | Change::RatingToggle(n) => tr!("rated {n}", n = n),
         Change::Flag(Flag::Pick) => tr!("picked"),
         Change::Flag(Flag::Reject) => tr!("rejected"),
         Change::Flag(Flag::None) => tr!("unflagged"),

@@ -245,7 +245,7 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
         return match read_beat() {
             Some(beat) => read_beating(&mut paced, hint, &*beat),
             None => {
-                let mut buf = Vec::with_capacity(hint);
+                let mut buf = crate::fs::with_room(hint)?;
                 std::io::Read::read_to_end(&mut paced, &mut buf)?;
                 Ok(buf)
             }
@@ -325,7 +325,7 @@ impl std::io::Read for Paced {
 }
 
 /// All of `r`, a quarter megabyte a read, `beat` after each; `hint` is
-/// how many bytes to make room for.
+/// how many bytes to make room for, an error where there is none.
 pub fn read_beating(
     r: &mut dyn std::io::Read,
     hint: usize,
@@ -333,7 +333,7 @@ pub fn read_beating(
 ) -> std::io::Result<Vec<u8>> {
     // Room for the last read's quarter megabyte too, so the last
     // resize does not move it all.
-    let mut buf = Vec::with_capacity(hint + BEAT_READ);
+    let mut buf = crate::fs::with_room(hint.saturating_add(BEAT_READ))?;
     read_onto(r, &mut buf, beat)?;
     Ok(buf)
 }
@@ -342,6 +342,7 @@ pub fn read_beating(
 fn read_onto(r: &mut dyn std::io::Read, buf: &mut Vec<u8>, beat: &dyn Fn()) -> std::io::Result<()> {
     loop {
         let at = buf.len();
+        buf.try_reserve(BEAT_READ)?;
         buf.resize(at + BEAT_READ, 0);
         match r.read(&mut buf[at..]) {
             Ok(0) => {
@@ -412,9 +413,7 @@ pub fn camera_rating_read(path: impl AsRef<Path>) -> std::io::Result<CameraRatin
             None => Ok(found),
         };
     }
-    let Some(mut sparse) = sparse::Sparse::new(file, len) else {
-        return Ok(CameraRating::default());
-    };
+    let mut sparse = sparse::Sparse::new(file, len)?;
     sparse.fetch(0, sparse::HEAD)?;
     Ok(rating::read(&mut sparse))
 }
@@ -1174,6 +1173,18 @@ pub fn orientation_path(path: impl AsRef<Path>) -> Result<Orientation> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// Room for a hint that cannot be had is an error, before a read.
+    #[test]
+    fn a_hint_there_is_no_room_for_is_an_error() {
+        for hint in [usize::MAX, usize::MAX / 2] {
+            let read = super::read_beating(&mut &b"abc"[..], hint, &|| panic!("no read"));
+            let kind = read.err().map(|e| e.kind());
+            assert_eq!(kind, Some(std::io::ErrorKind::OutOfMemory));
+        }
+        let read = super::read_beating(&mut &b"abc"[..], 0, &|| {}).unwrap();
+        assert_eq!(read, b"abc");
+    }
 
     /// A JPEG beside a raw is read as every picture is: one too short a
     /// file for the size its frame claims is refused before its pixels

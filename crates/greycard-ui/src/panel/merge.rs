@@ -19,7 +19,7 @@
 //! memory, as it holds an edit made there, until the window is closed.
 //!
 //! A selection of several brackets is a merge a bracket, one after
-//! another ([`brackets`]).
+//! another, or one merge of them all when that is asked ([`brackets`]).
 //!
 //! A merge that keeps its recipe and has its frames beside it is made
 //! again from the Noise section's row (the engine's `merge::again`), its
@@ -47,7 +47,7 @@ use crate::worker::Worker;
 use crate::{App, Shared, State};
 
 mod brackets;
-pub(crate) use brackets::stop;
+pub(crate) use brackets::{Offer, offer, stop};
 
 /// The merges asked and not yet run, whether one is running, and the
 /// runs of many brackets among them. Shared by the window's thread and
@@ -244,25 +244,32 @@ struct Made {
 
 /// The frame menu's Merge to HDR, Merge to Panorama, or Merge to Focus
 /// stack: the frames chosen, each file once. A bracket's merge looks
-/// first for several brackets among them ([`brackets`]).
-pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
-    let mut cells: Vec<usize> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for c in chosen_frames(st) {
-        let f = st.file_of(c);
-        if seen.insert(f) {
-            cells.push(c);
-        }
-    }
+/// first for several brackets among them ([`brackets`]), unless they were
+/// asked as `one`.
+pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind, one: bool) {
+    let cells = chosen_files(st);
     if cells.len() < 2 {
-        app.set_status(tr!("select two frames or more to merge").into());
+        app.set_status(too_few().into());
         return;
     }
-    if kind == Kind::Hdr && brackets::ask(st, app, worker, &cells) {
+    if kind == Kind::Hdr && brackets::ask(st, app, worker, &cells, one) {
         return;
     }
     let job = Job::Merge(merge_of(st, app, kind, &cells));
     queue(st, app, worker, job);
+}
+
+/// The cells of the frames chosen, one a file.
+fn chosen_files(st: &State) -> Vec<usize> {
+    let mut seen = std::collections::HashSet::new();
+    let mut cells = chosen_frames(st);
+    cells.retain(|&c| seen.insert(st.file_of(c)));
+    cells
+}
+
+/// The status line for a merge of fewer frames than one takes.
+fn too_few() -> String {
+    tr!("select two frames or more to merge")
 }
 
 /// The merge of the frames at `cells`, one cell a file.
@@ -1101,7 +1108,11 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
                 version: None,
             }];
             refs.extend(sources);
-            st.views.stacks.make(refs);
+            let (_, step) = st.views.stacks.make_all(vec![refs]);
+            // Stacks the user had made one: Undo puts them back.
+            if step.before.len() > 1 {
+                st.culling.tags.record(step);
+            }
             crate::panel::stacks::settle(st, app, worker);
         }
     }
@@ -1241,7 +1252,11 @@ pub(crate) fn held(st: &mut State) {
 /// The indexer has written rows: a merged file among them is listed
 /// now.
 pub(crate) fn indexed(state: &Rc<Shared>, app: &App) {
-    let relist = std::mem::take(&mut state.borrow_mut().work.merge_relist);
+    let relist = {
+        let mut st = state.borrow_mut();
+        brackets::stale(&mut st);
+        std::mem::take(&mut st.work.merge_relist)
+    };
     if relist && let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) {
         crate::roots::refresh_view(state, app, &worker);
     }
@@ -1249,17 +1264,23 @@ pub(crate) fn indexed(state: &Rc<Shared>, app: &App) {
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-    for kind in [Kind::Hdr, Kind::Pano, Kind::Focus] {
+    for (kind, one) in [
+        (Kind::Hdr, false),
+        (Kind::Hdr, true),
+        (Kind::Pano, false),
+        (Kind::Focus, false),
+    ] {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app_weak.clone());
         let asked = move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            ask(&mut state.borrow_mut(), &app, &worker, kind);
+            ask(&mut state.borrow_mut(), &app, &worker, kind, one);
             #[cfg(test)]
             run_sent(&state, &app, &worker);
         };
         match kind {
+            Kind::Hdr if one => app.on_merge_one_hdr(asked),
             Kind::Hdr => app.on_merge_hdr(asked),
             Kind::Pano => app.on_merge_pano(asked),
             Kind::Focus => app.on_merge_focus(asked),

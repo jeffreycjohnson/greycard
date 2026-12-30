@@ -280,6 +280,28 @@ fn named<'a>(st: &'a State, name: &str) -> Option<&'a preset::Entry> {
         .find(|e| preset::shown_name(&e.preset.name) == wanted)
 }
 
+/// The preset called `old` is called `new` now: the one the sheet
+/// remembers, here and in the settings, when it is that one.
+pub(crate) fn preset_renamed(st: &State, app: &App, old: &str, new: &str) {
+    let was = |name: &str| !name.is_empty() && preset::same_name(name, old);
+    if was(&app.get_import_preset()) {
+        app.set_import_preset(new.into());
+    }
+    let Some(file) = st
+        .window
+        .settings_file
+        .as_ref()
+        .filter(|_| !st.window.batch)
+    else {
+        return;
+    };
+    settings::Settings::change_at(file, |kept| {
+        if was(&kept.import.preset) {
+            kept.import.preset = new.to_string();
+        }
+    });
+}
+
 /// The options the sheet makes, when it makes any.
 fn options(st: &State, app: &App) -> Option<Options> {
     let preset_name = app.get_import_preset();

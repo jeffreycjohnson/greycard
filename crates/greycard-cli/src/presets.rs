@@ -124,6 +124,12 @@ pub(crate) fn presets(
             }
             // The tone curve's switch only on a DCP that carries one.
             let preset = entry.preset.settled(&greycard_edit_io::Stores::user());
+            // A film that names no format keeps the raw's own film's, or
+            // takes the one its size picks where it has none yet.
+            let film = &sidecar.current().film;
+            let preset = greycard_engine::preset_fit::film_fitted(&preset, film, || {
+                greycard_engine::preset_fit::raw_size(file)
+            });
             // A crop of the frame's own held to a ratio is fitted to it
             // again on the picture desqueezed, as in the window; the
             // frame's shape is read only for one that needs it.

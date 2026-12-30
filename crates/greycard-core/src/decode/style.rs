@@ -1445,7 +1445,8 @@ impl<R: Read + Seek> Tiff<R> {
             )));
         }
         self.r.seek(SeekFrom::Start(at))?;
-        let mut buf = vec![0; n as usize];
+        let n = usize::try_from(n).map_err(std::io::Error::other)?;
+        let mut buf = crate::fs::zeroed(n)?;
         self.r.read_exact(&mut buf)?;
         Ok(buf)
     }
@@ -4302,6 +4303,17 @@ fn olympus_frame(
 pub(crate) mod tests {
     use super::*;
     use ::rawler::formats::tiff::GenericTiffReader;
+
+    /// A piece no buffer can hold is an error, and the next is read.
+    #[test]
+    fn a_piece_no_buffer_can_hold_is_an_error() {
+        let mut tiff = Tiff {
+            r: std::io::Cursor::new(vec![7u8; 100]),
+            len: u64::MAX,
+        };
+        assert!(tiff.read_at(0, u64::MAX / 2).is_err());
+        assert_eq!(tiff.read_at(10, 3).unwrap(), [7, 7, 7]);
+    }
 
     /// A JPEG said to be 0 or 1 bytes long is a head of that many bytes
     /// and no EXIF, not a panic; so is a RAF whose header says so, read

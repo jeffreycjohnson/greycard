@@ -42,7 +42,9 @@ wrong way up, as **[** and **]** do.
 The keys and the menu act on every selected frame (Ctrl+click or
 Shift+click to select more than one, Ctrl+A for every frame shown).
 A label key on a mixed selection sets the label on all of them; press
-it again to clear it from all.
+it again to clear it from all. A rating key does the same once **Clear
+a rating by pressing its key again** is on, in **Settings** ›
+**Library** under **CULLING**.
 
 A rating, flag and label belong to the file, so a frame and its
 [versions](presets-and-history.md#versions-of-a-frame) share them: set
@@ -551,8 +553,9 @@ top, until you open it.
   bracketed are found by its mark; others only when nothing else
   explains the steps, so a bracket dialed by hand may be left out.
   Frames already in a stack are left as they are. To merge the
-  brackets, select their stacks and choose **Merge to HDR**; for one
-  alone, open its stack and select its frames.
+  brackets, select their stacks and choose **Merge 2 brackets to HDR**,
+  or however many there are; for one alone, open its stack, select its
+  frames, and choose **Merge to HDR**.
 - **Set as top of stack** on the frame menu, or **Shift+S** in the
   grid, puts a frame on top. **Shift+[** and **Shift+]** in the grid
   move the frame you are on up or down in its stack; moved to the first

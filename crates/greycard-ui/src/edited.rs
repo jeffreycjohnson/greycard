@@ -127,19 +127,24 @@ pub(crate) fn film_moved(st: &mut crate::State) {
     }
 }
 
-/// What the window is doing, as the reduced develops go by it: the frame
-/// open in the editor, or none while culling, in the grid (`grid`), or
-/// with no frame. Said on every report of the strip's or the grid's
-/// range, and on the way into culling.
+/// What the window is doing, as the fills, the prefetch, and the reduced
+/// develops go by it: the frame open in the editor, or none while
+/// culling, in the grid, or with no frame. Said wherever that changes:
+/// a frame chosen, the list gone or renumbered, the open file followed
+/// to another path, culling entered or left, and the grid opened or
+/// closed (`on_grid_moved`). An open sent says its frame on its own
+/// (`Worker::send`), under the grid too, where this takes it back; the
+/// grid closed on the frame still open sends none, so nothing else says
+/// it there. Never left to the strip's report, which a hidden strip
+/// does not send (issue 1211).
 pub(crate) fn note_editing(
     st: &mut crate::State,
     app: &crate::App,
     worker: &crate::worker::Worker,
-    grid: bool,
 ) {
     let open = st
         .current
-        .filter(|_| st.culling.cull.is_none() && !grid)
+        .filter(|_| st.culling.cull.is_none() && !app.get_grid_open())
         .and_then(|c| st.key_of(c));
     let back = open.is_some() && !worker.edited().any_open();
     // The highlight fill's round waits while the editor is left: its

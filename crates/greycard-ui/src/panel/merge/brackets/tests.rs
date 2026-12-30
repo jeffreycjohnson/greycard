@@ -13,6 +13,23 @@ use crate::Shared;
 use crate::roots::{View, land_sent, open_view};
 use crate::testing::{state_for, window};
 
+thread_local! {
+    /// The menus' looks kept from being made, for a test to land; none
+    /// lets each be made where it is asked.
+    static HELD: RefCell<Option<Vec<(u64, Search)>>> = const { RefCell::new(None) };
+}
+
+/// The menus' look `search` given back to be made, or kept.
+pub(super) fn hold(key: u64, search: Search) -> Option<Search> {
+    HELD.with(|h| match h.borrow_mut().as_mut() {
+        Some(held) => {
+            held.push((key, search));
+            None
+        }
+        None => Some(search),
+    })
+}
+
 /// A bracket's exposures, over the middle one's, and their shutters.
 const STEPS: [(f32, (u32, u32)); 3] = [(1.0 / 3.8, (1, 400)), (1.0, (1, 100)), (3.8, (1, 25))];
 
@@ -125,24 +142,60 @@ impl Card {
         crate::panel::stacks::settle(&mut st, &self.app, &self.worker);
     }
 
+    /// The frames `names` selected, or all listed for none.
+    fn select(&self, names: &[&str]) {
+        let mut st = self.state.borrow_mut();
+        let cells: Vec<usize> = match names {
+            [] => (0..st.cells.len()).collect(),
+            names => names
+                .iter()
+                .map(|n| {
+                    let f = st.file_by_path(&self.shoot.join(n)).unwrap();
+                    st.own_cell(f).unwrap()
+                })
+                .collect(),
+        };
+        st.current = Some(cells[0]);
+        st.views.picked = cells;
+        crate::panel::browser::show_set(&mut st, &self.app);
+    }
+
     /// Merge to HDR over the frames `names`, or all listed for none.
     fn merge(&self, names: &[&str]) {
-        {
-            let mut st = self.state.borrow_mut();
-            let cells: Vec<usize> = match names {
-                [] => (0..st.cells.len()).collect(),
-                names => names
-                    .iter()
-                    .map(|n| {
-                        let f = st.file_by_path(&self.shoot.join(n)).unwrap();
-                        st.own_cell(f).unwrap()
-                    })
-                    .collect(),
-            };
-            st.current = Some(cells[0]);
-            st.views.picked = cells;
-        }
+        self.select(names);
         self.app.invoke_merge_hdr();
+    }
+
+    /// Merge to one HDR over the same.
+    fn merge_one(&self, names: &[&str]) {
+        self.select(names);
+        self.app.invoke_merge_one_hdr();
+    }
+
+    /// How many brackets the frame menu and the menu bar say the frames
+    /// `names` are.
+    fn offered(&self, names: &[&str]) -> i32 {
+        self.select(names);
+        self.app.invoke_bar_facts_asked();
+        let bar = self.app.get_menu_brackets();
+        self.app.invoke_frame_menu_asked(-1);
+        assert_eq!(self.app.get_menu_brackets(), bar, "the two menus agree");
+        bar
+    }
+
+    /// The index brought up to what is on disk, and the list with it.
+    fn index(&mut self) {
+        self.writer
+            .index_tree(self.shoot.parent().unwrap(), &mut |_| {})
+            .unwrap();
+        self.list();
+    }
+
+    /// The names of the frames the merge `name` says it was made from.
+    fn made_from(&self, name: &str) -> Vec<String> {
+        let mut frames = tag_of(&self.shoot.join(name)).unwrap().frames;
+        frames.sort();
+        frames
     }
 
     /// The merges written, by name.
@@ -688,7 +741,7 @@ fn a_run_asked_again_before_its_end_makes_no_second_copies() {
         if !std::mem::replace(&mut again, true) {
             let (state, app) = (state.upgrade().unwrap(), app.unwrap());
             let worker = worker.upgrade().unwrap();
-            super::super::ask(&mut state.borrow_mut(), &app, &worker, Kind::Hdr);
+            super::super::ask(&mut state.borrow_mut(), &app, &worker, Kind::Hdr, false);
             assert_eq!(
                 app.get_status(),
                 "not merged: no bracket to merge among the selected frames"
@@ -720,7 +773,7 @@ fn a_closed_stack_brings_the_frames_a_search_hides() {
         a.members.remove(at);
         a.refs.remove(at);
         let c = st.own_cell(a.members[0].file).unwrap();
-        let group = closed(&st, a, c);
+        let group = closed(&st, a, c, true);
         let names: Vec<String> = group.frames.iter().map(|f| file_name(&f.path)).collect();
         assert_eq!(names, ["A1.dng", "A0.dng", "A2.dng"]);
         st.current = None;
@@ -750,5 +803,342 @@ fn the_merge_takes_its_tops_place_on_screen() {
     land_sent(&card.state, &card.app, &card.worker);
     assert_eq!(on_screen(&card), "A1-HDR.dng");
     assert_eq!(card.app.get_thumbs().row_count(), 3, "still closed");
+    card.done();
+}
+
+const A_AND_B: [&str; 6] = ["A0.dng", "A1.dng", "A2.dng", "B0.dng", "B1.dng", "B2.dng"];
+
+/// The menus name the brackets, and offer them as one picture, only where
+/// the selection is two or more: not over one bracket, one and a stray
+/// frame, or stacks that are no bracket's.
+#[test]
+fn one_merge_is_offered_only_over_several_brackets() {
+    let mut shots = THREE.to_vec();
+    shots.extend([("D0.dng", 1, 4), ("D1.dng", 1, 4)]);
+    let card = Card::of("merge-one-offered", &shots);
+    assert_eq!(card.offered(&["A0.dng"]), 0);
+    assert_eq!(card.offered(&A_AND_B[..3]), 0);
+    assert_eq!(card.offered(&A_AND_B[..4]), 0);
+    assert_eq!(card.offered(&A_AND_B), 2);
+    assert_eq!(card.offered(&[]), 3);
+    assert_eq!(card.offered(&A_AND_B[..2]), 0, "gone with the selection");
+
+    card.stack(&["A1.dng", "A0.dng", "A2.dng"]);
+    card.stack(&["B1.dng", "B0.dng", "B2.dng"]);
+    card.stack(&["D0.dng", "D1.dng"]);
+    assert_eq!(card.offered(&["A1.dng", "B1.dng"]), 2);
+    assert_eq!(card.offered(&["A1.dng", "B1.dng", "D0.dng"]), 2);
+    assert_eq!(
+        card.offered(&["A1.dng", "D0.dng"]),
+        1,
+        "one, and no second item"
+    );
+    assert_eq!(card.offered(&["A1.dng"]), 0);
+    card.done();
+}
+
+/// The frame menu opened over the grid's first frame.
+fn open_frame_menu(app: &App) {
+    crate::testing::settle(app);
+    let cell = crate::testing::keyed(app, "GridSheet::cell", 0)
+        .and_then(|c| c.query_descendants().match_id("GridSheet::ct").find_first())
+        .unwrap();
+    let (at, size) = (cell.absolute_position(), cell.size());
+    crate::testing::click_with(
+        app,
+        slint::platform::PointerEventButton::Right,
+        at.x + size.width / 2.0,
+        at.y + size.height / 2.0,
+    );
+}
+
+/// The frame menu's merges to HDR, as it reads.
+fn frame_menu_hdrs(app: &App) -> Vec<String> {
+    let entries = crate::testing::menu_entries(app);
+    let said = entries.iter().filter_map(|e| e.accessible_label());
+    said.map(|l| l.to_string())
+        .filter(|l| l.ends_with("HDR"))
+        .collect()
+}
+
+/// Both menus as they are drawn: two items over two brackets, the one
+/// picture's right under the brackets'. Over one bracket the frame menu
+/// has the one item as ever, and the bar keeps the second, off.
+#[test]
+fn both_menus_show_the_same_two_items() {
+    use slint::platform::{Key, PointerEventButton};
+
+    let card = Card::of("merge-one-menus", &THREE[..6]);
+    let app = &card.app;
+    app.set_menu_bar_drawn(true);
+    app.set_menu_bar_shown(true);
+    let one = crate::i18n::text("Merge to HDR");
+    let two = [
+        tr!("Merge {n} bracket to HDR" | "Merge {n} brackets to HDR" % 2),
+        crate::i18n::text("Merge to one HDR"),
+    ];
+    let hdr = |l: &String| *l == one || two.contains(l);
+    let frame_menu = || -> Vec<String> {
+        open_frame_menu(app);
+        let said = frame_menu_hdrs(app);
+        crate::testing::press(app, Key::Escape);
+        crate::testing::settle(app);
+        said
+    };
+    let texts = || {
+        slint::platform::update_timers_and_animations();
+        i_slint_backend_testing::ElementHandle::find_by_element_type_name(app, "Text")
+            .filter(|e| e.size().width > 0.0)
+            .collect::<Vec<_>>()
+    };
+    let click = |words: &str| {
+        let e = texts()
+            .into_iter()
+            .find(|e| e.accessible_label().is_some_and(|l| l == words));
+        e.unwrap_or_else(|| panic!("no {words:?} drawn"))
+            .mock_single_click(PointerEventButton::Left);
+    };
+    let menu_bar = || -> Vec<String> {
+        // On screen as the bar knows it, which needs a frame open.
+        app.set_selected(0);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(150));
+        app.invoke_bar_facts_asked();
+        click(&tr!("menu" => "Frame"));
+        click(&crate::i18n::text("Merge"));
+        let mut rows = texts();
+        rows.sort_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y));
+        let said = rows.iter().filter_map(|e| e.accessible_label());
+        let said = said.map(|l| l.to_string()).filter(hdr).collect();
+        crate::testing::press(app, Key::Escape);
+        crate::testing::press(app, Key::Escape);
+        crate::testing::settle(app);
+        said
+    };
+
+    card.select(&A_AND_B);
+    assert_eq!(frame_menu(), two);
+    assert_eq!(menu_bar(), two);
+    card.select(&A_AND_B[..3]);
+    assert_eq!(frame_menu(), [one.as_str()]);
+    assert_eq!(menu_bar(), [one.as_str(), two[1].as_str()]);
+
+    let asked = Rc::new(std::cell::Cell::new(0));
+    let a = asked.clone();
+    app.on_merge_one_hdr(move || a.set(a.get() + 1));
+    for (names, times) in [(&A_AND_B[..3], 0), (&A_AND_B[..], 1)] {
+        card.select(names);
+        app.set_selected(0);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(150));
+        app.invoke_bar_facts_asked();
+        click(&tr!("menu" => "Frame"));
+        click(&crate::i18n::text("Merge"));
+        click(&two[1]);
+        assert_eq!(asked.get(), times);
+        crate::testing::press(app, Key::Escape);
+        crate::testing::press(app, Key::Escape);
+        crate::testing::settle(app);
+    }
+    card.done();
+}
+
+/// A look still being made when the selection moves on says nothing of the
+/// new one, and only the last selection waits its turn after it.
+#[test]
+fn a_look_overtaken_says_nothing() {
+    let card = Card::of("merge-one-late", &THREE);
+    HELD.with(|h| *h.borrow_mut() = Some(Vec::new()));
+    let ask = |names: &[&str]| {
+        card.select(names);
+        card.app.invoke_bar_facts_asked();
+    };
+    ask(&A_AND_B);
+    ask(&[]);
+    ask(&A_AND_B[..4]);
+    let land = || {
+        let (key, search) = HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            let held = h.as_mut().unwrap();
+            assert_eq!(held.len(), 1, "one look at a time");
+            held.remove(0)
+        });
+        let found = search.run();
+        looked(&mut card.state.borrow_mut(), &card.app, key, &search, found);
+        card.app.get_menu_brackets()
+    };
+    assert_eq!(land(), 0, "of a selection gone");
+    ask(&A_AND_B);
+    assert_eq!(land(), 0, "one bracket and a frame, and gone too");
+    assert_eq!(land(), 2);
+    // Left and come back to: the look stopped halfway does not count.
+    ask(&[]);
+    ask(&A_AND_B);
+    ask(&[]);
+    assert_eq!(land(), 0);
+    assert_eq!(land(), 3);
+    HELD.with(|h| assert!(h.borrow_mut().take().unwrap().is_empty()));
+    card.done();
+}
+
+/// A look that lands with the frame menu open leaves its rows where they
+/// are, and the next opening has what it found, with no second look.
+#[test]
+fn an_open_frame_menu_keeps_its_rows() {
+    let card = Card::of("merge-one-open-menu", &THREE[..6]);
+    let app = &card.app;
+    HELD.with(|h| *h.borrow_mut() = Some(Vec::new()));
+    card.select(&A_AND_B);
+    open_frame_menu(app);
+    let one = [crate::i18n::text("Merge to HDR")];
+    assert_eq!(frame_menu_hdrs(app), one);
+    let (key, search) = HELD.with(|h| h.borrow_mut().as_mut().unwrap().remove(0));
+    let found = search.run();
+    looked(&mut card.state.borrow_mut(), app, key, &search, found);
+    assert_eq!(app.get_menu_brackets(), 2);
+    crate::testing::settle(app);
+    assert_eq!(frame_menu_hdrs(app), one);
+    crate::testing::press(app, slint::platform::Key::Escape);
+    open_frame_menu(app);
+    assert_eq!(frame_menu_hdrs(app).len(), 2);
+    HELD.with(|h| assert!(h.borrow_mut().take().unwrap().is_empty()));
+    card.done();
+}
+
+/// A merge made before is no frame of the one merge where the frames are
+/// not taken by their stacks either: the one open stack all selected.
+#[test]
+fn one_merge_leaves_out_a_merge_among_the_frames() {
+    let mut card = Card::of("merge-one-again", &THREE[..6]);
+    card.merge_one(&[]);
+    card.index();
+    card.open(true);
+    card.merge_one(&[]);
+    assert_eq!(card.app.get_status(), "merged 6 frames into A0-HDR-1.dng");
+    assert_eq!(card.made_from("A0-HDR-1.dng"), A_AND_B);
+    card.done();
+}
+
+/// The brackets' stacks made one by the merge are put back by one Undo,
+/// the merge left as a file of no stack.
+#[test]
+fn an_undo_gives_the_stacks_back() {
+    let card = Card::of("merge-one-undo", &THREE[..6]);
+    card.stack(&["A0.dng", "A1.dng", "A2.dng"]);
+    card.stack(&["B0.dng", "B1.dng", "B2.dng"]);
+    let two = card.stacks();
+    card.merge_one(&[]);
+    assert_eq!(card.stacks().len(), 1);
+    card.app.invoke_undo();
+    assert_eq!(card.stacks(), two);
+    assert_eq!(card.written(), ["A0-HDR.dng"]);
+    card.done();
+}
+
+/// Two brackets of no stack asked as one picture are one merge of all six,
+/// which is neither bracket's: asked by the bracket after, each is made.
+/// And with both made, the one picture still is.
+#[test]
+fn one_merge_and_the_brackets_merges_do_not_stand_for_each_other() {
+    let mut card = Card::of("merge-one-loose", &THREE[..6]);
+    card.merge_one(&[]);
+    assert_eq!(card.app.get_status(), "merged 6 frames into A0-HDR.dng");
+    assert_eq!(card.jobs()[0][0], "Merge 6 frames to HDR");
+    assert_eq!(card.written(), ["A0-HDR.dng"]);
+    assert_eq!(card.made_from("A0-HDR.dng"), A_AND_B);
+    let mut all = vec!["A0-HDR.dng"];
+    all.extend(A_AND_B);
+    assert_eq!(card.stacks(), [all]);
+
+    // Its stack opened: every frame of it selected, the merge too.
+    card.index();
+    card.open(true);
+    assert_eq!(card.offered(&[]), 2);
+    card.merge(&[]);
+    assert_eq!(card.app.get_status(), "merged 2 of 2 brackets");
+    let three = ["A0-HDR-1.dng", "A0-HDR.dng", "B0-HDR.dng"];
+    assert_eq!(card.written(), three);
+    assert_eq!(card.made_from("A0-HDR-1.dng"), A_AND_B[..3]);
+    assert_eq!(card.made_from("B0-HDR.dng"), A_AND_B[3..]);
+
+    // The brackets' own merges, on top of their stacks, keep neither the
+    // offer nor the one merge from being made, and are no frames of it.
+    card.index();
+    card.open(false);
+    let tops = ["A0-HDR-1.dng", "B0-HDR.dng"];
+    assert_eq!(card.offered(&tops), 2);
+    card.merge_one(&tops);
+    assert_eq!(card.app.get_status(), "merged 6 frames into A0-HDR-2.dng");
+    assert_eq!(card.made_from("A0-HDR-2.dng"), A_AND_B);
+    card.done();
+}
+
+/// Closed stacks give all their frames to the one merge, one that is no
+/// bracket's too, and the open ones the frames selected; it goes on top of
+/// one stack of them.
+#[test]
+fn one_merge_takes_every_frame_of_a_closed_stack() {
+    let mut shots = THREE.to_vec();
+    shots.extend([("D0.dng", 1, 4), ("D1.dng", 1, 4)]);
+    let card = Card::of("merge-one-stacks", &shots);
+    card.stack(&["A1.dng", "A0.dng", "A2.dng"]);
+    card.stack(&["B1.dng", "B0.dng", "B2.dng"]);
+    card.stack(&["C1.dng", "C0.dng", "C2.dng"]);
+    card.stack(&["D0.dng", "D1.dng"]);
+    {
+        let mut st = card.state.borrow_mut();
+        let c = st
+            .views
+            .stacks
+            .list
+            .iter()
+            .find(|s| s.refs[0].hint.ends_with("C1.dng"));
+        let id = c.unwrap().id.clone();
+        st.views.stacks.set_open(&id, true);
+        crate::panel::stacks::settle(&mut st, &card.app, &card.worker);
+    }
+    card.merge_one(&["A1.dng", "B1.dng", "C0.dng", "D0.dng"]);
+    assert_eq!(card.app.get_status(), "merged 9 frames into A1-HDR.dng");
+    let nine = [&A_AND_B[..], &["C0.dng", "D0.dng", "D1.dng"]].concat();
+    assert_eq!(card.made_from("A1-HDR.dng"), nine);
+    assert_eq!(card.written(), ["A1-HDR.dng"]);
+    let stacks = card.stacks();
+    assert_eq!(
+        stacks[0],
+        [
+            "A1-HDR.dng",
+            "A1.dng",
+            "A0.dng",
+            "A2.dng",
+            "B1.dng",
+            "B0.dng",
+            "B2.dng",
+            "C0.dng",
+            "D0.dng",
+            "D1.dng"
+        ]
+    );
+    assert_eq!(stacks[1..], [["C1.dng", "C2.dng"]]);
+    card.done();
+}
+
+/// The one merge asks for the memory of all its frames, and refused it says
+/// why as any merge does, writes nothing, and leaves the stacks.
+#[test]
+fn one_merge_refused_its_memory_says_why() {
+    let card = Card::of("merge-one-memory", &THREE[..6]);
+    card.stack(&["A0.dng", "A1.dng", "A2.dng"]);
+    card.stack(&["B0.dng", "B1.dng", "B2.dng"]);
+    let lent = lend(&[0]);
+    card.merge_one(&[]);
+    assert_eq!(lent.lock().unwrap().asked, [0]);
+    let said = card.app.get_status();
+    assert!(
+        said.starts_with("not merged: these frames need about "),
+        "{said}"
+    );
+    assert!(card.written().is_empty());
+    assert_eq!(
+        card.stacks(),
+        [A_AND_B[..3].to_vec(), A_AND_B[3..].to_vec()]
+    );
     card.done();
 }

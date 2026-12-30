@@ -520,7 +520,24 @@ msgstr "合併"
 
 # draft
 #: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "將 {n} 張相片合併為 HDR"
+
+# draft
+#: crates/greycard-slint/ui/app.slint
 msgid "Merge to HDR"
+msgstr "合併為 HDR"
+
+# draft
+#. Menu bar: Frame, all the frames of several brackets merged into one picture
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge to HDR"
+msgid "Merge to one HDR"
 msgstr "合併為 HDR"
 
 # draft
@@ -4898,6 +4915,10 @@ msgstr "上次的檢視"
 msgid "CULLING"
 msgstr "揀相"
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Clear a rating by pressing its key again"
+msgstr ""
+
 # draft
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SIDECARS"
@@ -8961,7 +8982,9 @@ msgstr "{}，位於 {} 下"
 
 # draft
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Rename the collection"
+#, fuzzy
+#| msgid "Rename the collection"
+msgid "Rename collection"
 msgstr "重新命名收藏集"
 
 # draft
@@ -11462,7 +11485,9 @@ msgstr "{} 是連結；請在其資料夾中手動重新命名該風格"
 
 # draft
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Rename the look {shown}"
+#, fuzzy
+#| msgid "Rename the look {shown}"
+msgid "Rename look {shown}"
 msgstr "重新命名風格 {shown}"
 
 # draft
@@ -11762,16 +11787,6 @@ msgstr "將設定貼至所選相片"
 msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
 msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
 msgstr[0] ""
-
-# draft
-#. Jobs list: one merge for each bracket, one after another
-#: crates/greycard-ui/src/panel/merge/brackets.rs
-#, fuzzy
-#| msgid "Merge {n} frame to HDR"
-#| msgid_plural "Merge {n} frames to HDR"
-msgid "Merge {n} bracket to HDR"
-msgid_plural "Merge {n} brackets to HDR"
-msgstr[0] "將 {n} 張相片合併為 HDR"
 
 # draft
 #. Jobs list: a run of HDR merges at its end, finished or stopped
@@ -12349,6 +12364,20 @@ msgstr "正在移動附屬檔案..."
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "The sidecars could not be moved; see the log."
 msgstr "無法移動附屬檔案；見日誌。"
+
+# draft
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Another group is already named \"{new}\"."
+msgid "Another preset is already named \"{name}\"."
+msgstr "已有另一個群組名為「{new}」。"
+
+# draft
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Save preset"
+msgid "Rename preset"
+msgstr "儲存預設"
 
 # draft
 #: crates/greycard-ui/src/panel/preset_list.rs
@@ -13072,8 +13101,10 @@ msgstr "為新版本命名"
 
 # draft
 #: crates/greycard-ui/src/panel/versions.rs
-msgid "Rename the version"
-msgstr "重新命名版本"
+#, fuzzy
+#| msgid "Rename version..."
+msgid "Rename version"
+msgstr "重新命名版本..."
 
 # draft
 #: crates/greycard-ui/src/panel/versions.rs
@@ -14510,6 +14541,10 @@ msgstr "正在檢查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
+
+# draft
+#~ msgid "Rename the version"
+#~ msgstr "重新命名版本"
 
 # draft
 #~ msgid " beside each original"

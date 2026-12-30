@@ -174,11 +174,7 @@ impl Kept {
             if let Some(d) = file.parent() {
                 std::fs::create_dir_all(d)?;
             }
-            static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let part = file.with_extension(format!("json.{}-{n}.part", std::process::id()));
-            greycard_edit::write_synced(&part, text.as_bytes())?;
-            std::fs::rename(&part, file)
+            greycard_edit::replace_synced(file, text.as_bytes())
         };
         if let Err(e) = write() {
             tracing::warn!("carried sets: {} not written: {e}", file.display());
@@ -834,5 +830,36 @@ impl Carrier {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains(folder)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is kept is written whole: a write a full disk cuts short
+    /// leaves the deletions kept before it.
+    #[test]
+    fn a_failed_write_leaves_what_was_kept() {
+        let dir =
+            std::env::temp_dir().join(format!("greycard-carried-fails-{}", std::process::id()));
+        greycard_render::testing::remove_dir_retry(&dir);
+        let file = dir.join(STATE);
+        let gone = |id: &str| Gone {
+            id: id.into(),
+            kind: greycard_library::carry::Kind::Collection,
+            lineage: Default::default(),
+        };
+        let mut kept = Kept::load(file.clone()).unwrap();
+        kept.state.gone.push(gone("a"));
+        kept.save();
+        kept.state.gone.push(gone("b"));
+        greycard_edit::fail_next_write(true);
+        kept.save();
+        assert!(!greycard_edit::fail_next_write(false), "it was tried");
+        let read = Kept::load(file).unwrap().state.gone;
+        assert_eq!(read, [gone("a")]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        greycard_render::testing::remove_dir_retry(&dir);
     }
 }

@@ -525,8 +525,19 @@ pub(super) fn develop_with(
         // would not run the sharpen, whose blend and measure the
         // viewport shows, and a walk with a device ends at the
         // viewport's texture. (The fill round's list never starts from
-        // it: the picture without the fill is another list's.)
-        h.kept.take_working(Keep::Developed);
+        // it: the picture without the fill is another list's.) A held
+        // slider's walk starts from it: it is never sharpened, and what
+        // it keeps is its own, so a move that leaves the Detail section
+        // and the effects alone is the film's alone. So does a print's on
+        // the device: nothing of the sharpen but the picture reaches the
+        // viewport there, and a move of what the film reads, the Exposure
+        // it spends among it, is then the print and nothing before it.
+        let print_alone = gpu.is_some()
+            && steps.ops().any(|s| matches!(s, Stage::Film(_)))
+            && h.kept.serves(&steps, &plan, Keep::Developed);
+        if !print_alone && !matches!(how, Walk::Held(..)) {
+            h.kept.take_working(Keep::Developed);
+        }
     }
     let print = ai.base_print(edit, turn, crate::mask_base::Size::Full);
     // A round whose base is not kept makes it again, the learned
@@ -742,9 +753,12 @@ pub(super) fn develop_with(
     h.on_gpu = crate::walk::base_on_device(&steps, &walked.places);
     // A develop with a device lent that came back in memory ran
     // nothing of the edit there past the inline ops: what the device
-    // holds was for another edit, and goes. One without a device
-    // leaves the window's as they are.
-    if gpu.is_some() && !matches!(walked.buf, Buf::Texture(_)) {
+    // holds was for another edit, and goes; so where the film, which
+    // reads a picture in memory, left its print on the device. One
+    // without a device leaves the window's as they are, and a held
+    // slider's keeps what its next move reads.
+    let print = walked.meta.source.is_film() && !matches!(how, Walk::Held(..));
+    if gpu.is_some() && (print || !matches!(walked.buf, Buf::Texture(_))) {
         h.kept.forget_device();
     }
     // A run the device declined went on on the CPU, which kept its
@@ -758,6 +772,11 @@ pub(super) fn develop_with(
         .is_some_and(|pre| !Arc::ptr_eq(pre, &h.patched_picture()))
     {
         h.kept.take_working(Keep::PreSharpen);
+    }
+    // And a film the device did not print has its print in memory: the
+    // picture before it goes too, the one or the other being held.
+    if gpu.is_some() && print && !matches!(walked.buf, Buf::Texture(_)) {
+        h.kept.take_working(Keep::Developed);
     }
     let patched = h.patched_picture();
     // The refined masks' picture, made only for an edit that refines a

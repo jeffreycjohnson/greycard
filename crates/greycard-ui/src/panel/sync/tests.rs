@@ -5265,6 +5265,110 @@ fn a_paste_carries_the_film_whole() {
     }
 }
 
+/// A paste, a sync, and a preset with a film that names no format give
+/// each frame with no film yet the one its own size picks, the frame on
+/// screen and the rest alike, and leave one that has a film its format;
+/// one that names a format lays it on every frame.
+#[test]
+fn a_film_with_no_format_takes_each_frames_own() {
+    use greycard_edit::FilmFormat;
+    let app = window(3);
+    let (state, worker) = state_for(&app, folder(3));
+    let mut gold = Edit::default();
+    gold.film.enabled = true;
+    gold.film.negative = "kodak_gold_200".into();
+    gold.film.paper = "kodak_portra_endura".into();
+    gold.film.base = Some(-0.28);
+    let mut sheet = gold.clone();
+    sheet.film.format = FilmFormat::FourFive;
+    let choice = Choice::whole(&[Section::Film]);
+    for on_screen in [0, 1, 2] {
+        app.invoke_select(on_screen);
+        let mut st = state.borrow_mut();
+        for (f, long) in [(0, 6000), (1, 21_016), (2, 12_000)] {
+            let path = st.path_at(f).unwrap().clone();
+            let stance = greycard_core::decode::Stance {
+                size: Some((long, 4000)),
+                ..Default::default()
+            };
+            st.develop.stances.insert(path, stance);
+        }
+        let own = [FilmFormat::Mm35, FilmFormat::SixNine, FilmFormat::SixSix];
+        for (edit, want) in [(&gold, own), (&sheet, [FilmFormat::FourFive; 3])] {
+            let formats = |st: &State| {
+                [0, 1, 2].map(|f| {
+                    let film = st.line(f).unwrap().current().film.clone();
+                    assert_eq!(film.negative, "kodak_gold_200", "{f}");
+                    film.format
+                })
+            };
+            let preset = Preset::from_edit("Gold", edit, &[Section::Film]);
+            let probe = |_: &State, _| None;
+            // Every frame with no film, the panel with the one on screen.
+            for f in [0, 1, 2] {
+                st.line_mut(f).unwrap().record(Edit::default());
+            }
+            take_current(&mut st, &app, &worker);
+            apply_preset_to(&mut st, &app, &worker, &preset, &[0, 1, 2], &[], probe);
+            assert_eq!(formats(&st), want, "a preset, {on_screen} on screen");
+            // The first frame's, onto the other two: with no film, then
+            // with one at a format of their own, 35 mm on a large
+            // picture among them, on and off.
+            let named = edit.film.format != FilmFormat::Mm35;
+            let sized = [want[1], want[2]];
+            for (had, enabled) in [
+                (None, false),
+                (Some([FilmFormat::Mm35, FilmFormat::EightTen]), true),
+                (Some([FilmFormat::EightTen, FilmFormat::Mm35]), false),
+            ] {
+                let want = had.filter(|_| !named).unwrap_or(sized);
+                let put_off = |st: &mut State| {
+                    for (f, i) in [(1, 0), (2, 1)] {
+                        let mut off = Edit::default();
+                        if let Some(formats) = had {
+                            off.film.enabled = enabled;
+                            off.film.negative = "kodak_portra_400".into();
+                            off.film.paper = "kodak_portra_endura".into();
+                            off.film.base = Some(0.0);
+                            off.film.format = formats[i];
+                        }
+                        st.line_mut(f).unwrap().record(off);
+                    }
+                    take_current(st, &app, &worker);
+                };
+                put_off(&mut st);
+                apply_preset_to(&mut st, &app, &worker, &preset, &[1, 2], &[], probe);
+                assert_eq!(formats(&st)[1..], want, "a preset, {on_screen}, {had:?}");
+                put_off(&mut st);
+                copy_settings_of(&mut st, &app, 0);
+                paste_onto(&mut st, &app, &worker, &[1, 2], &choice, &[], probe);
+                assert_eq!(formats(&st)[1..], want, "a paste, {on_screen}, {had:?}");
+                if on_screen == 0 {
+                    put_off(&mut st);
+                    let shift = SyncShift::default();
+                    sync_onto(&mut st, &app, 0, &[1, 2], &choice, shift, &[], probe);
+                    assert_eq!(formats(&st)[1..], want, "a sync, {had:?}");
+                }
+            }
+        }
+        // Nothing to read for a size known, a format named, or a frame
+        // that has a film.
+        for f in [0, 1, 2] {
+            st.line_mut(f).unwrap().record(Edit::default());
+        }
+        let left = Preset::from_edit("Gold", &gold, &[Section::Film]);
+        assert!(stances_unread(&st, &left, &[0, 1, 2], None).is_empty());
+        st.develop.stances.clear();
+        st.develop.opened_sizes.clear();
+        assert_eq!(stances_unread(&st, &left, &[0, 1, 2], None).len(), 3);
+        let named = Preset::from_edit("Gold", &sheet, &[Section::Film]);
+        assert!(stances_unread(&st, &named, &[0, 1, 2], None).is_empty());
+        st.line_mut(1).unwrap().record(gold.clone());
+        assert_eq!(stances_unread(&st, &left, &[0, 1, 2], None).len(), 2);
+        take_current(&mut st, &app, &worker);
+    }
+}
+
 /// A paste lays the LENS BLUR section but its Focus, which each frame
 /// it lands on takes as Auto; a paste of the Light alone leaves every
 /// frame's lens blur as it was.

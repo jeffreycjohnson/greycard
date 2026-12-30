@@ -189,6 +189,18 @@ impl FilmFormat {
         }
     }
 
+    /// What the history calls it: the panel's own menu words.
+    pub fn words(self) -> &'static str {
+        match self {
+            FilmFormat::Mm35 => "35 mm",
+            FilmFormat::SixSix => "120 (6 × 6)",
+            FilmFormat::SixSeven => "120 (6 × 7)",
+            FilmFormat::SixNine => "120 (6 × 9)",
+            FilmFormat::FourFive => "4 × 5",
+            FilmFormat::EightTen => "8 × 10",
+        }
+    }
+
     /// The format of `name`, 35 mm for one this build does not know.
     pub fn from_name(name: &str) -> Self {
         Self::ALL
@@ -225,6 +237,14 @@ impl Film {
     /// Whether this is the default, which a sidecar leaves out.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether a film was ever chosen: the first switch-on names the
+    /// stocks and settles the format with them, so from there no format
+    /// written means 35 mm. Before it, the format is still the picture's
+    /// size to pick (`greycard_engine::film::format_for`).
+    pub fn chosen(&self) -> bool {
+        !self.negative.is_empty()
     }
 
     /// Whether it acts: switched on with both stocks named. Whether

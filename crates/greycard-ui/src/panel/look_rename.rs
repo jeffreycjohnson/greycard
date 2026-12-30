@@ -555,7 +555,7 @@ pub(crate) fn open(st: &mut State, app: &App, name: &str) {
     };
     app.set_look_rename_title(
         tr!(
-            "Rename the look {shown}",
+            "Rename look {shown}",
             shown = crate::panel::name_mark(&shown)
         )
         .into(),

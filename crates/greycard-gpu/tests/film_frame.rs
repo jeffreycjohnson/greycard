@@ -826,6 +826,36 @@ fn banded_prints_are_the_whole_to_the_bit() {
     assert_eq!(bits(&banded), bits(&whole));
 }
 
+/// The print written for the viewport beside the one handed back is, to
+/// the bit, that one's halves, and holds no more of the card than a print
+/// asks for.
+#[test]
+fn a_print_shown_is_the_halves_of_the_print() {
+    let Some(ctx) = context() else { return };
+    let pack = pack();
+    for (w, h) in [(331, 219), (640, 427)] {
+        let img = scene(w, h);
+        let sp = SpatialParams::for_film(&pack.profiles["test_film"], pixel_um(35.0, w, h), 1);
+        let f = film(&pack, "test_film", &Params::new(), &sp);
+        let passes = ctx.film_passes(&f).unwrap();
+        let mut work = WorkingImage::new(w, h);
+        work.data.copy_from_slice(&img.data);
+        let up = ctx.upload(&work).unwrap();
+        let (print, shown) = ctx.film_print_shown(up, &passes, &|| false).unwrap();
+        let held = ctx.film_print_held();
+        assert!(held <= 38 * (w * h) as u64, "{w}x{h}: {held} held");
+        let print = ctx.download(&print).unwrap();
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&print.data), bits(&print_on_gpu(&ctx, &f, &img)));
+        let bytes = ctx.read_viewport_rows(&shown, 0, h as u32).unwrap();
+        let want: Vec<u8> = (print.data.as_chunks::<3>().0.iter())
+            .flat_map(|p| [p[0], p[1], p[2], 0.0])
+            .flat_map(|v| half::f16::from_f32(greycard_core::image::admit(v)).to_le_bytes())
+            .collect();
+        assert!(bytes == want, "{w}x{h}");
+    }
+}
+
 /// The bytes a print asks the card's room for cover the most it holds
 /// at once, its pictures and its planes, the grain and the halation on
 /// and off, at sizes whose coarse grids round differently.
@@ -1009,3 +1039,112 @@ fn print_timing() {
 /// for a machine whose load changes between a submission measured and
 /// the next.
 const PACED_LONGEST: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The film's blurs, for a measurement: each kernel's taps, and the
+/// pixels to a cell where it runs on the coarse grid.
+fn taps(f: &Film) -> String {
+    use greycard_film::spatial::Blur;
+    let one = |b: &Blur| match b {
+        Blur::None => "none".to_string(),
+        Blur::Fir(k) => format!("{}", k.len()),
+        Blur::Coarse { block, kernel } => format!("{} by {block}", kernel.len()),
+    };
+    let mix = |m: &Mixture| {
+        let parts: Vec<String> = m.parts.iter().map(|(_, b)| one(b)).collect();
+        format!("[{}]", parts.join(", "))
+    };
+    let plans = f.plans();
+    let halation = plans.halation;
+    let scatter = halation.and_then(|h| h.scatter.as_ref());
+    let halo = halation.and_then(|h| h.halo.as_ref());
+    format!(
+        "taps: scatter {}, bounces {}, couplers {}, clouds {}, last {}, unsharp {}",
+        scatter.map_or(String::new(), |(_, m)| m.each_ref().map(mix).join(" ")),
+        halo.map_or(String::new(), |(_, m, _)| m.each_ref().map(mix).join(" ")),
+        plans.couplers.map_or(String::new(), mix),
+        plans.grain.map_or(String::new(), |g| format!(
+            "{:?}",
+            g.clouds.each_ref().map(|r| r.each_ref().map(one))
+        )),
+        plans.grain.map_or(String::new(), |g| one(&g.last)),
+        plans.unsharp.map_or(String::new(), |(b, _)| one(b)),
+    )
+}
+
+/// What each part of a print costs, the card waited for after each, on
+/// the real pack in `GREYCARD_FILM_DATA` (a negative on its paper and a
+/// slide), or without one on the made pack's film, at the sizes
+/// `GREYCARD_PRINT_SIZES` lists (`1500x1000`, comma between them), each
+/// reduced by the factor after an `/` where it has one, as a held
+/// slider's is. Run on a card as `print_timing` is.
+#[test]
+#[ignore = "a measurement"]
+fn print_parts() {
+    let Some(ctx) = context() else { return };
+    let (pack, paper, stocks) = match std::env::var_os(DATA_ENV) {
+        Some(dir) => {
+            let pack = Pack::open(&PathBuf::from(dir)).unwrap();
+            let slide = (pack.films().find(|p| p.is_slide()))
+                .map(|p| p.id.clone())
+                .expect("a slide");
+            let stocks = vec![("kodak_portra_400".to_string(), false), (slide, true)];
+            (pack, "kodak_portra_endura", stocks)
+        }
+        None => (pack(), "test_paper", vec![("test_film".into(), false)]),
+    };
+    let sizes = std::env::var("GREYCARD_PRINT_SIZES").unwrap_or("1200x800/5,3000x2000/2".into());
+    for size in sizes.split(',') {
+        let (size, k) = size.split_once('/').unwrap_or((size, "1"));
+        let k: u32 = k.parse().unwrap();
+        let (w, h) = size.split_once('x').unwrap();
+        let (w, h): (usize, usize) = (w.parse().unwrap(), h.parse().unwrap());
+        let img = scene(w, h);
+        let mut work = WorkingImage::new(w, h);
+        work.data.copy_from_slice(&img.data);
+        for (stock, scan) in &stocks {
+            let (stock, scan) = (stock.as_str(), *scan);
+            let params = Params {
+                scan_film: scan,
+                ..Params::new()
+            };
+            let sp = SpatialParams::for_film(&pack.profiles[stock], pixel_um(35.0, w, h), 1)
+                .reduced_by(k);
+            let f = Film::new(&pack, stock, paper, &params, &sp).unwrap();
+            println!("{size}/{k} {stock}: {}", taps(&f));
+            let passes = ctx.film_passes(&f).unwrap();
+            for _ in 0..2 {
+                let _ = ctx.film_print(ctx.upload(&work).unwrap(), &passes).unwrap();
+            }
+            // Each part's least of a few rounds.
+            let mut least: Vec<(&str, f64)> = Vec::new();
+            let (mut sent, mut back) = (f64::MAX, f64::MAX);
+            for _ in 0..5 {
+                let t = std::time::Instant::now();
+                let up = ctx.upload(&work).unwrap();
+                sent = sent.min(t.elapsed().as_secs_f64());
+                let (print, parts) = ctx.film_print_parts(up, &passes).unwrap();
+                let t = std::time::Instant::now();
+                let _ = ctx.download(&print).unwrap();
+                back = back.min(t.elapsed().as_secs_f64());
+                if least.is_empty() {
+                    least = parts;
+                } else {
+                    for (a, b) in least.iter_mut().zip(parts) {
+                        a.1 = a.1.min(b.1);
+                    }
+                }
+            }
+            let whole: f64 = least.iter().map(|(_, s)| s).sum();
+            let said: Vec<String> = (least.iter())
+                .map(|(n, s)| format!("{n} {:.1} ms ({:.0}%)", s * 1e3, 100.0 * s / whole))
+                .collect();
+            println!(
+                "{w}x{h}/{k} {stock}: upload {:.1} ms, {}, all {:.1} ms, read back {:.1} ms",
+                sent * 1e3,
+                said.join(", "),
+                whole * 1e3,
+                back * 1e3
+            );
+        }
+    }
+}

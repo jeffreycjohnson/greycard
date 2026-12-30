@@ -787,6 +787,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     opened.remove(0);
                 }
                 opened.push((path, size));
+                crate::panel::film::panel_frame(&st, Some(c));
                 crate::panel::cull::size_opened(&mut st, app);
             }
             // A mosaic's aberration is measured on it, and the
@@ -2141,11 +2142,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 let edit = st.develop.edit.clone();
                 crate::panel::browser::walked_to(&mut st, i);
                 let job = crate::panel::browser::open_job(&mut st, app, i, edit);
-                WORKER.with(|w| {
-                    if let Some(w) = &*w.borrow() {
-                        w.send(job);
-                    }
-                });
+                if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
+                    worker.send(job);
+                    // The open says its frame, under the grid too.
+                    crate::edited::note_editing(&mut st, app, &worker);
+                }
             }
         }
         Outcome::LensesFetchFailed { message } => {

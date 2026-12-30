@@ -110,6 +110,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
       white in force (As shot, a preset, Film reference, or Custom);
       cyberspeck offers to build it, Alan's to look at first (issue
       1078)
+- [ ] The Color Grading wheels and the vectorscope sit a quarter turn
+      apart (red at the right of the wheels, near the top of the scope):
+      whether to turn the wheels to the scope, the scope to the wheels,
+      or leave both, is not decided; the owner is used to the wheels as
+      they are, as Lightroom's are (issue 1109)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -189,11 +194,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       a white channel, not only a camera entry in rawler; the learned
       denoise will not fit it either; one sample in hand, its 6x6
       layout and black levels differ from the X-T5's (discussion 988)
-- [ ] A Lumix LX3 raw opens with a green cast when shot in the camera's
-      black and white mode: the file records blue equal to green, and
-      red as a color frame does (two such frames and a color one
-      compared). Take the white from red alone when a Panasonic raw
-      records blue exactly equal to green; being built (issue 984)
 - [ ] A preset able to carry the learned denoiser's tier alone, a part
       of its own under Noise in the save menu, unchecked at first; the
       blend stays each frame's own (issue 909)
@@ -201,6 +201,22 @@ Requests nobody has agreed to yet. A line here is not a promise.
       other makers it renames (Canon, Nikon, Panasonic, Olympus, Pentax,
       and Samsung), as PR 1065 does for Sony; first find a lens that
       misses its lensfun entry for it (issue 975)
+- [ ] A DNG made by Adobe's converter from a Panasonic S5 raw is said to
+      show a straight line curved, where the RW2 shows it straight, and
+      straight again with the file's warp switched off in the reporter's
+      fork: either the warp is applied wrongly or the converter already
+      straightened the samples (emails, 2026-12-27 and 2026-12-28);
+      waits on the file
+- [ ] Denoise leaves color blotches on a Sony a1 II raw at ISO 51200:
+      its red and blue noise comes in clumps 4 to 16 px wide, not
+      independent grains, so the shared noise measure reads red and blue
+      too low and both denoisers leave the clumps. Raising red's and
+      blue's variance by 1.5 cut the 4 px color residue by 30 to 56%
+      (Learned) and 21 to 28% (Profiled) on the frame. To build: measure
+      the clumping and raise the red and blue level only on such frames,
+      with a process bump and a trial of its own for Profiled; whether
+      the camera or the decoder makes the clumps is not known (issue
+      1199, one frame)
 
 ### Masks, fill, and models
 
@@ -396,8 +412,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A grey card set in one click: the white balance that makes the
       spot neutral and the Exposure that brings it to middle grey, as
       one step in the history; whether that is 118 in an sRGB file or
-      where the display curve shows middle grey, about 148, is to be
-      chosen (an email, 2026-12-24)
+      where the display curve shows middle grey, about 148: the asker
+      expects 118, with 148 or an offset as an option, and found that
+      where the sample sits on the card matters, which several points
+      with their R−G, B−G, and stops made plain (emails, 2026-12-24
+      and 2026-12-28)
 - [ ] A scale beside the perspective sliders to bring back what was
       pushed out, as darktable has, and the empty corners of a crop
       past the edge kept transparent for a pixel editor (§844;
@@ -498,8 +517,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       restarts, and named sets of checks to pick from; today it opens on
       the defaults and only a paste or a middle click takes the last
       ones, for the session (issue 726)
-- [ ] A preset renamed from its right-click menu, and a save under a
-      name already in use asks before writing over it (issue 811)
 - [ ] A Heal's or Clone's source judged by what is inside it too, not
       only its surroundings, so a strand of hair is not copied onto
       skin (issue 861)
@@ -783,13 +800,13 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The Import menu's To as one list, the roots and then Choose...,
       and a chosen folder that is in no root said so, with an offer to
       add it (issue 898)
-- [ ] A setting, off by default, that has a rating key pressed again
-      clear the rating, as the label keys do: over a selection, only
-      when every frame has that rating (issue 1188, 2026-12-29)
 - [ ] A Rebuild index button, in the notice when the index will not open
       and in Settings > Library: keeps the waiting archive writes and
       the sidecars owed to moved frames, sets a damaged file aside as
       .broken; after PR 1161 (issue 1197)
+- [ ] The setting that has a rating key clear on a second press (§1140)
+      covering the pick and reject keys too, over a selection only when
+      every frame has that flag (issue 1188, 2026-12-30)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -929,6 +946,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the contact's address and phone, headline, credit line, source,
       job title, and instructions; named one by one, or passed through
       as they are (issue 1182, 2026-12-29)
+- [ ] The Event Name and the Digital Source Type of a frame's XMP
+      carried into its exports, with the other IPTC fields (issue 1182,
+      2026-12-30)
 
 ### Speed and memory
 
@@ -969,6 +989,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       slider turned by the wheel lags more (the owner's M5, 2026-12-28)
 - [ ] The Develop panel's own scrolling stutters while Film is on and
       develops run (the owner's M5, 2026-12-28)
+- [ ] In Develop, a quick reduced picture of a frame just opened while
+      the full one is made, by itself and with no setting, so stepping
+      through large raws on a slow machine is not a wait at each (issue
+      1175, asked as a lock on the preview's resolution)
 
 ### Platforms, packaging, and code health
 
@@ -1080,6 +1104,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
       wgpu 30 asks for Metal shader language 3.2 by the macOS version
       and the patched compiler stops at 3.1; a patched wgpu-hal that
       steps down, until a release has wgpu PR 10725 (issue 1151)
+- [ ] On Windows 11 with 0.15.0 the picture stopped following the edit
+      on one Olympus raw: sliders moved, a luminance mask's overlay did
+      not show, and Exposure changed nothing, until another frame was
+      opened and this one opened again; not reproduced by the reporter,
+      no log yet (an email, 2026-12-29); waits on their log
 
 ### The interface
 
@@ -1334,6 +1363,26 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A held key on a click of a section's title: one folds every
       section of the tab, another all but the one clicked; beside the
       menu's Fold all (issue 913)
+- [ ] Two windows writing presets at the same instant are not locked
+      against each other: a save landing mid-rename can leave the old
+      name as a second preset, and a double-click on Save can replace a
+      name another window has just taken (§1138's review); the import
+      refusals still say "there is a preset called X already" where the
+      sheets say "Another preset is already named X"
+- [ ] After a pick in the menu bar's Frame > Flag or Frame > Label the
+      window likely loses the keys, as Frame > Rating did until §1140
+      (found by reading; the cure there was root.menu-done() after
+      each); with the rating key set to clear, a key pressed twice fast
+      on an unrated frame sets and then clears it
+- [ ] Buttons dragged between the side strips and the top bar, removed,
+      and brought back, in one stored layout with today's as the
+      default; Alan's RFC, in four stages (discussion 1209, 2026-12-30)
+- [ ] Moving the open frame within the view (panel/move_frames.rs) never
+      reopens it under its new path, so its sliders may not develop
+      until it is opened again (found by reading in issue 1211's review,
+      not run); a held fill still shows no words, since fills have no
+      jobs row; with the strip hidden, previews made ahead in the Loupe
+      follow the last rows shown, not the current frame
 
 ## Leftovers
 
@@ -1680,6 +1729,17 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       merge stays a white dot, since only NaN is repaired; on a mosaic
       it is left to the hot pixel pass. No fuzz target feeds float DNG
       samples, and no real float DNG holding NaN was tried (§1119)
+- [ ] A Panasonic or Olympus JPEG edited before 0.11.0 (§608) has lens
+      corrections on in its sidecar, found no lens then, and is now
+      corrected though the camera mostly corrected it already: few
+      pictures, but silent; a rule at the sidecar read (process under
+      18, lens from the file's note, no EXIF lens) would keep them as
+      they were (issue 343's review)
+- [ ] A Panasonic raw whose custom white balance happens to record blue
+      exactly equal to green loses its tint (the black and white fix of
+      issue 984 takes the white from red alone); rare, and Temp and Tint
+      mend it. Kept previews of such frames on a library a master build
+      already opened are remade only when the edit changes
 
 ### Masks, fill, and models
 
@@ -1945,6 +2005,16 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       said (§1109)
 - [ ] The guide's masks page says that a mask's Shadows and Highlights,
       added to the picture's, stop at the slider's limit (issue 1181)
+- [ ] Three test processes of greycard-ai ended in a crash at exit on a
+      5070 Ti after every test had passed (the unit tests and the remove
+      tests, real model on the card; §1135's run), which fits the exit
+      crash headless.rs describes; not checked without the fill change
+- [ ] On lavapipe the learned X-Trans denoiser's balanced and best tiers
+      fail with an ONNX Runtime error in a Conv (the ignored model
+      tests; master does it too, the fast tier passes), and on a 5070 Ti
+      processes that used the models often crash as they exit after
+      their tests pass, old builds included (card runs of PRs 1203 to
+      1206, 2026-12-30)
 
 ### Develop tools and film
 
@@ -2133,6 +2203,31 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       a real card, or by hand; the viewport maps, cull sizes, the
       backslash and beside views, and the pp3 and Lightroom paths were
       read, not tested
+- [ ] The film print's blurs through shared memory, set aside in §1134
+      as slower on lavapipe, ran about 10 % quicker on a 5070 Ti (a
+      whole 24 MP print 72 against 80 ms): worth reopening, timed on
+      real cards only
+- [ ] A film export on the GPU differs from --cpu-ops in scattered
+      single pixels with grain on (12,000 of 305 million samples past 1
+      % on a 102 MP frame; it looks like grain tipping, not proved, and
+      predates §1134)
+- [ ] In the crop's 16 px band outside each side a slip of a pixel or
+      two resizes the crop, since handles have no drag threshold, and a
+      click there neither zooms nor opens the frame menu; a draw dragged
+      back to its start leaves the smallest crop (§1137's review)
+- [ ] The crop's new draw, turn, and resize cursors (§1137) and its
+      drags were never tried by hand, on a touchpad, on a Mac, or on
+      Windows
+- [ ] Film's format by size (§1139): the default preset for new edits
+      never picks, so a film in it is 35 mm at any size; a 35 mm film
+      pasted onto a frame at a larger format no longer takes it back to
+      35 mm, since the file leaves 35 mm out and cannot say it was
+      meant; the 3.5 µm limit behind the sizes was worked out, not
+      judged by eye on a real panorama
+- [ ] In Cull, switching Film on over a frame that has its own film,
+      when the last-opened frame has none, replaces that frame's stocks
+      with the defaults (panel/cull.rs control_over_frame; found by
+      reading in §1139's review, older than it)
 
 ### Library, sidecars, culling, and search
 
@@ -2592,6 +2687,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       again (`took_up` in `panel/lightroom.rs`), so a stack found gone
       during it may stay on screen until the next relist; no test runs
       the real path from the writer through the event loop to the window
+- [ ] Two roots of one name told apart in ROOTS by where each is, as
+      Import's To does (PR 1212)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -2679,6 +2776,15 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       older than §1129); the refusal is a plain text error a batch
       cannot tell from other failures; nothing was run on a Mac, on
       Windows, or on real raws over 10 MP
+- [ ] An HDR merge of frames from different scenes is not refused: a
+      failed alignment counts as unmoved and the frames are blended
+      anyway (merge/mod.rs check_moved), which Merge to one HDR makes
+      easier to reach; refuse, or ask, when the alignment fails (§1133's
+      second review)
+- [ ] The merge menus' look for brackets (§1133) was never timed on a
+      slow share or a 5,000-frame selection, a read hung on a dead share
+      cannot be stopped (the item stays Merge to HDR), and for about 150
+      ms after a selection change the menu bar can show the old count
 
 ### Export and interop with other apps
 
@@ -3539,3 +3645,24 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       description and convert in the window only where the compositor
       passes sRGB through (read from Mutter 51.2 and KWin sources, not
       measured)
+- [ ] Tethering on Windows (§1136) is compiled only and has never run
+      there: the first run on a real Windows machine tells whether the
+      COM calls work, which device info layout arrives, whether
+      parameters go as VT_UI4, and whether Cancel frees a silent call;
+      testers get --list and --info only until the owner's Canon passes
+- [ ] In the Windows tether transport a cancel sent after 20 s of
+      silence can land late and hit the next command
+      (transport/relay.rs, Shared::cancel in wpd.rs): settle it before
+      --follow goes to any tester (§1136's review)
+- [ ] The Windows tether transport reports no events, and --winusb finds
+      only cameras that are part of a composite device (§1136)
+- [ ] The settings file and the export queue are synced to disk on the
+      window's thread (§1141): on a slow or network home it can hitch
+      about once a second while choices change, and on Windows a file
+      held by another program can stall the window 1.8 s; move both
+      writes off the window's thread. Model, runtime, and lens downloads
+      still write their own way (greycard-ai cannot reach the writer
+      without a new crate edge)
+- [ ] §1141 was never run on Windows or a Mac, nor against a real full
+      disk, power cut, or read-only folder; a link under a shipped
+      preset's name is replaced when its drive is only unplugged

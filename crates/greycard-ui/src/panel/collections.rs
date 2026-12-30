@@ -824,7 +824,7 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
             String::new(),
         ),
         Asked::Rename(id) => (
-            tr!("Rename the collection"),
+            tr!("Rename collection"),
             tr!("A slash puts it in sets: Clients/2026/Cover"),
             true,
             tr!("Rename"),

@@ -31,6 +31,29 @@ bracket; a raw's own JPEG is no frame. A stack of two brackets is two
 merges. Where one frame is of none we skip the stack rather than guess
 which were meant.
 
+**One picture of them all.** Two overlapping brackets of one scene may be
+meant as six frames of one picture, and what a merge will do should be
+plain before it is asked. So over two brackets or more the item reads
+**Merge 2 brackets to HDR**, and under it **Merge to one HDR** merges the
+selection as one: every frame of its closed stacks, a stack that is no
+bracket's too, the frames selected of open ones, and the loose frames
+selected. A raw's JPEG and a merge made before are no frames of it. It is
+a single merge in all else, asks for the memory of all its frames, and
+goes on top of one stack of them. The stacks it was made from become that
+one, and Undo gives them back: unlike a bracket's merge, it takes apart
+what was there. The two kinds never stand for each other: a tag names all
+of a merge's frames, so six are not a bracket of three. The number is of
+the brackets found, those merged already among them, or the second item
+would go once a run was done. It is found as the run finds them, on a
+thread of its own, when the selection settles or the frame menu opens on
+a new one: once a selection, unless the index has changed, and one look
+at a time. A look at a selection left stops at the next frame's head.
+Until it is known, and over a selection that is one merge anyway, the
+item is **Merge to HDR**, which still looks for itself. The second item
+is then left out of the frame menu and disabled in the menu bar, as each
+does with what does not apply (§993), and a menu open keeps the rows it
+opened with.
+
 **One bracket in pieces.** An uneven bracket, dialed by hand, may be
 found as two: two pairs, or an even part and a pair. Split so
 it would be two poor merges where there was one good one. So two found one

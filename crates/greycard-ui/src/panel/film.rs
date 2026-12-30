@@ -15,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -22,10 +23,12 @@ use greycard_edit::{Film, FilmFormat, LensFilter};
 use greycard_engine::film::{self, Pack};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::{App, MenuOption, STATE};
+use crate::{App, MenuOption, STATE, State};
 
 /// A pairing: the negative's id and the paper's.
 type Pair = (String, String);
+/// A file and the size it develops at, none until known.
+type PanelFrame = (PathBuf, Option<(u32, u32)>);
 
 thread_local! {
     /// The pack the window offers the section from, once read
@@ -36,6 +39,9 @@ thread_local! {
     /// pairing, each with the thread's answer to come.
     static ASKED: RefCell<HashMap<Pair, Receiver<Result<f32, String>>>> =
         RefCell::new(HashMap::new());
+    /// The panel's file and the size it develops at, once known
+    /// ([`panel_frame`]): what a first switch-on picks the format by.
+    static FRAME: RefCell<Option<PanelFrame>> = const { RefCell::new(None) };
     /// The timer that looks for the answers while any is out.
     static LOOKS: slint::Timer = slint::Timer::default();
 }
@@ -204,6 +210,32 @@ pub(crate) fn show_stocks(app: &App, film: &Film) {
     );
 }
 
+/// The panel is cell `c`'s, or no file's: the frame a first switch-on of
+/// the film picks its format by.
+pub(crate) fn panel_frame(st: &State, c: Option<usize>) {
+    let frame = c.and_then(|c| st.path_at(c)).map(|p| {
+        let size = crate::panel::browser::known_raw_size(st, p);
+        (p.clone(), size)
+    });
+    FRAME.with(|f| *f.borrow_mut() = frame);
+}
+
+/// The format the panel's frame picks by its size, 35 mm where its file
+/// will not say. A size the open has not said yet is read from the
+/// file's header here, once: it is wanted for the switch just pressed.
+fn picked_format() -> FilmFormat {
+    FRAME.with(|f| {
+        let mut f = f.borrow_mut();
+        let Some((path, size)) = f.as_mut() else {
+            return FilmFormat::default();
+        };
+        if size.is_none() {
+            *size = crate::preset_fit::raw_size(path);
+        }
+        size.map_or_else(FilmFormat::default, film::format_for)
+    })
+}
+
 /// The film as the panel holds it, over `base`'s: `base` itself where
 /// nothing moved, so opening a frame records nothing. The first change
 /// names the stocks a switch-on picks where none is named yet; a pair
@@ -212,7 +244,8 @@ pub(crate) fn show_stocks(app: &App, film: &Film) {
 /// match is asked of a thread of its own ([`ask`]), never made here,
 /// and written into the edit when it comes back ([`landed`]); the
 /// develop matches the pair itself meanwhile. The menus offer only the
-/// data's stocks.
+/// data's stocks. With the stocks goes the format the picture's size
+/// picks, on the panel at once so that the next read has it too.
 pub(crate) fn read(app: &App, base: &Film) -> Film {
     let mut f = Film {
         enabled: app.get_film_enabled(),
@@ -241,6 +274,10 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
     let Some(pack) = pack_here() else {
         return f;
     };
+    if !base.chosen() && f.format == FilmFormat::default() {
+        f.format = picked_format();
+        app.set_film_format(f.format.name().into());
+    }
     if f.negative.is_empty() {
         f.negative = film::default_negative(&pack).unwrap_or_default();
     }

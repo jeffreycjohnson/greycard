@@ -2216,7 +2216,6 @@ pub(crate) fn write_look(
     model: &Model,
     over: bool,
 ) -> std::io::Result<PathBuf> {
-    use std::io::Write as _;
     let file_name = file_part(name);
     let title = greycard_edit::look::fitted_title(file_name, fitted_on, Some(frames));
     let declared = greycard_edit::look::fitted_declarations(
@@ -2253,17 +2252,12 @@ pub(crate) fn write_look(
     };
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{stem}.cube"));
-    let part = folder.join(format!("{stem}.cube.part"));
-    let mut file = std::fs::File::create(&part)?;
-    file.write_all(greycard_match::cube::cube_text(model, &title, &declared).as_bytes())?;
-    greycard_core::fs::sync_file(&file, &part, true)?;
-    drop(file);
+    let text = greycard_match::cube::cube_text(model, &title, &declared);
+    let staged = greycard_edit::Staged::write(&path, text.as_bytes())?;
     if over {
-        std::fs::rename(&part, &path)?;
+        staged.commit()?;
     } else {
-        greycard_edit::rename_noreplace(&part, &path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&part);
-        })?;
+        staged.commit_new()?;
     }
     Ok(path)
 }
@@ -4606,6 +4600,37 @@ mod tests {
         let p = plan(&pair, &HashMap::new(), DisplayCurve::Agx, false);
         assert!(p[0].is_fit());
         assert!(matches!(&p[1], Plan::Borrow { from, .. } if from == "Canon EOS R6m2"));
+    }
+
+    /// A refit over a look that a full disk cuts short leaves the table
+    /// that was there; one whose name was taken since is left too, and
+    /// neither leaves a part file, nor is one a killed fit left listed.
+    #[test]
+    fn a_failed_write_leaves_the_table_that_was_there() {
+        let store = scratch_store("write-fails");
+        let x: Vec<[f32; 3]> = (0..2000u32)
+            .map(|i| [i % 13, i % 11, i % 7].map(|v| 0.05 + v as f32 / 14.0))
+            .collect();
+        let model = Model::fit(&x, &x, LutParams::default());
+        let g = group_of(Vec::new());
+        let write = |over| {
+            let agx = DisplayCurve::Agx;
+            write_look(&store, "My R6", &g, &g.camera, 22, agx, &model, over)
+        };
+        let path = write(false).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(!before.is_empty());
+        greycard_edit::fail_next_write(true);
+        let e = write(true).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::StorageFull);
+        let e = write(false).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&store).unwrap().count(), 1);
+        std::fs::write(store.join(".~My R6.agx.cube.4242-0.tmp"), &before).unwrap();
+        assert_eq!(greycard_edit_io::looks::list_in(&store).len(), 1);
+        write(true).unwrap();
+        crate::testing::remove_dir_retry(&store);
     }
 
     /// A refit of a renamed look under AgX writes the AgX table under

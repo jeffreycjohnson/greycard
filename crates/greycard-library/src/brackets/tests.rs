@@ -486,6 +486,7 @@ fn a_groups_brackets_are_its_own() {
     let beats = AtomicUsize::new(0);
     let beat = || {
         beats.fetch_add(1, Ordering::Relaxed);
+        true
     };
     let group = |names: &[&str]| -> HashSet<PathBuf> {
         names.iter().map(|n| dir.join(format!("{n}.tif"))).collect()
@@ -515,6 +516,15 @@ fn a_groups_brackets_are_its_own() {
     let rest: Vec<Vec<String>> = found.iter().map(|o| stems(&o.rest)).collect();
     assert_eq!(rest, [vec![], vec!["gone"], vec!["6", "7"], vec![]]);
     assert_eq!(beats.load(Ordering::Relaxed), 6);
+
+    // Told to stop, no thread reads a second head.
+    let read = AtomicUsize::new(0);
+    let stop = || {
+        read.fetch_add(1, Ordering::Relaxed);
+        false
+    };
+    brackets_of(&lib, &dir, &groups, &stop, 2).unwrap();
+    assert!((1..=2).contains(&read.load(Ordering::Relaxed)));
 }
 
 /// The fixture without the word, and with no program to go by, is none.
@@ -568,7 +578,7 @@ fn a_raws_other_files_are_not_there() {
     // Of a stack of them all, the merge is told from the copies.
     let all = ["a.CR3", "a.dng", "a-HDR.dng", "A.tif", "d-1.dng"];
     let group = all.iter().map(|n| dir.join(n)).collect();
-    let of = brackets_of(&lib, &dir, &[group], &|| (), 2).unwrap();
+    let of = brackets_of(&lib, &dir, &[group], &|| true, 2).unwrap();
     assert_eq!(of[0].merged, [dir.join("a-HDR.dng")]);
     assert_eq!(of[0].rest, [dir.join("a.CR3"), dir.join("d-1.dng")]);
 }
