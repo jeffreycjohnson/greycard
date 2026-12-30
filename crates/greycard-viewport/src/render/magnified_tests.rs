@@ -439,7 +439,7 @@ fn a_turned_star_field_is_the_exports_with_no_dark_ring() {
     );
     renderer.upload(&Halves::from_image(&image, None));
     let v = View {
-        matrix: g.matrix(),
+        matrix: g.matrix(sw, sh),
         persp: g.perspective(sw, sh),
         plane: g.plane_size(sw, sh),
         cubic: true,
