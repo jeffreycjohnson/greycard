@@ -21,6 +21,8 @@ design note behind it.
 
 ### Develop
 
+- On a Canon raw, the white balance presets are now the camera's own, as its file records them ([§1132](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1132-camera-white-balance-presets.md)).
+- Desqueeze a picture shot with an anamorphic lens, by 1.33, 1.5, 1.8, 2, or a number you type (issue 212, [§1130](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1130-an-anamorphic-desqueeze.md)).
 - On a Mac or an integrated GPU, the denoiser and the AI masks now count the memory they share with the system, and make room or take smaller tiles when short (issue 181, [§1128](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1128-every-model-counts-shared-memory.md)).
 - Film has a Format, from 35 mm to 8 × 10: on a larger format the grain and glow are finer against the frame, which keeps a large picture sharp ([§1122](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1122-film-format.md)).
 - Film gains Kodak Vision 2383 and 2393 prints and Vision3 200T and 500T, with their tungsten and projector lights. Thanks to @ToSMaverick (PR 1118, [§1113](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1113-k75p-and-t-illuminants.md))!
@@ -80,6 +82,9 @@ design note behind it.
 
 ### Merge
 
+- Merge to HDR on several bracket stacks, or on frames that hold several brackets, now merges each bracket in turn as one job ([§1133](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1133-merge-every-bracket.md)).
+- An HDR merge checks its memory before it starts, and every merge has the editor give back its own before refusing ([§1129](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1129-an-hdr-merge-asks-for-its-memory.md)).
+- A panorama or focus stack of X-Trans frames developed by Mimizan asks for the memory it really holds, about four times what it asked before.
 - A panorama may now be as large as free memory allows, up to 500 MP, where 100 MP was the most ([§1108](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1108-a-panorama-as-large-as-memory-allows.md)).
 - A focus stack of 45 MP frames takes 3.5–9% less time, with the same merged result. Thanks to @Ragua1 (PR 879, [§1023](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1023-the-phase-refinements-score-on-the-fits-planes.md))!
 - A focus stack of 45 MP frames takes about 4% less time again, with the same merged result. Thanks to @Ragua1 (PR 880, [§1037](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1037-the-stacks-expansion-onto-its-level.md))!
@@ -88,6 +93,7 @@ design note behind it.
 
 ### Interface
 
+- On Windows, a start on the last folder no longer hands Explorer and Edit in a path in the long `\\?\` form.
 - Choosing a look or a camera profile no longer pauses the window while its file is read; a large look table took a fifth of a second ([§1127](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1127-the-look-table-off-the-windows-thread.md)).
 - Deleting or renaming a look and the camera match no longer pause the window to read the looks folder, and a look added during a match is never written over ([§1125](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1125-the-look-sheets-off-the-windows-thread.md)).
 - Opening LOOK no longer pauses the window while the looks folder is read, and looks added outside greycard show without a restart ([§1120](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1120-the-looks-listing-held.md)).
@@ -162,6 +168,7 @@ design note behind it.
 
 ### Library
 
+- With **With subfolders** left on, greycard now starts in the folder you had open, subfolders included, on the same photo (issue 1190).
 - Stack, Unstack, and Stack bursts undo with Ctrl+Z in one step, and taking many stacks apart no longer holds the window ([§1126](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1126-undoing-a-stack-action.md)).
 - Stacks removed while a carried folder was away are no longer brought back from it after more than 512 removals, and a stack whose new file the disk refused keeps its old ones.
 - A camera or lens that files spell differently is listed once in the filters, the Info card, and METADATA (issue 225, [§1121](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1121-one-camera-one-name.md)).

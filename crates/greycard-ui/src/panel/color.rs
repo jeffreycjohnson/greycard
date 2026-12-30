@@ -10,6 +10,7 @@ use greycard_edit::{Edit, LocalWhite, Tint, WhiteBalance, WhiteShift};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::panel::by_name;
+use crate::panel::viewport::NeutralMiss;
 use crate::worker::{WhiteBase, Worker};
 use crate::{App, Shared, State, finish, wheel};
 
@@ -1210,7 +1211,8 @@ pub(crate) fn forget_before_as_shot(st: &mut State) {
     st.develop.before_as_shot = None;
 }
 
-/// The white balance presets on Auto's menu, in its order: the key the
+/// The white balance presets on Auto's menu, in its order, for a camera
+/// whose file carries none of its own ([`camera_preset`]): the key the
 /// menu passes back (its English words; the menu shows them
 /// translated) and the light it names in the global sliders' own
 /// terms, kelvin and Duv, the scale As shot reads a camera's gains
@@ -1229,12 +1231,64 @@ pub(crate) const WHITE_PRESETS: [(&str, f32, f32); 6] = [
     ("Flash", 5500.0, 0.0),
 ];
 
-/// A preset's temperature and tint, by its key.
-pub(crate) fn white_preset(key: &str) -> Option<(f32, f32)> {
-    WHITE_PRESETS
-        .iter()
-        .find(|(k, ..)| *k == key)
-        .map(|&(_, temperature, tint)| (temperature, tint))
+/// A preset's temperature and tint, by its key: the open camera's own
+/// where its file carries them ([`camera_preset`]), else the light of
+/// [`WHITE_PRESETS`]. `None` for a key that is no preset; `Waiting`
+/// while the camera's may be on the way, so a pick never lands on the
+/// one light or the other by how soon it was made.
+pub(crate) fn white_preset(st: &mut State, key: &str) -> Option<Result<(f32, f32), NeutralMiss>> {
+    let &(_, temperature, tint) = WHITE_PRESETS.iter().find(|(k, ..)| *k == key)?;
+    Some(camera_preset(st, key).map(|own| own.unwrap_or((temperature, tint))))
+}
+
+/// The open frame's camera's own light for a preset, from the gains its
+/// maker note keeps for it, read through the profile the edit is
+/// converted through, as the Neutral dropper reads its own: the develop
+/// then multiplies by the camera's gains. `None` where the file carries
+/// none.
+fn camera_preset(st: &mut State, key: &str) -> Result<Option<(f32, f32)>, NeutralMiss> {
+    // Until its decode lands the frame in hand is the last one's.
+    if st.develop.as_shot_white.is_none() {
+        let may = st
+            .current
+            .and_then(|c| st.path_at(c))
+            .is_some_and(|p| greycard_core::decode::may_have_camera_whites(p));
+        return if may {
+            Err(NeutralMiss::Waiting)
+        } else {
+            Ok(None)
+        };
+    }
+    let own = st.develop.frame.as_ref().and_then(|(frame, _)| {
+        let whites = &frame.shot.camera_whites;
+        match key {
+            "Daylight" => whites.daylight,
+            "Cloudy" => whites.cloudy,
+            "Shade" => whites.shade,
+            "Tungsten" => whites.tungsten,
+            "Fluorescent" => whites.fluorescent,
+            "Flash" => whites.flash,
+            _ => None,
+        }
+    });
+    let Some(gains) = own else {
+        return Ok(None);
+    };
+    if !profile_in_hand(st) {
+        return Err(NeutralMiss::Waiting);
+    }
+    let profile = white_profile(st).ok_or(NeutralMiss::NoProfile)?;
+    match greycard_core::color::temp_tint_of_gains(&profile, gains) {
+        Ok(light) => {
+            let (cct, duv) = (light.cct as f32, light.duv as f32);
+            tracing::debug!("white balance: the camera's own {key}, {cct:.0} K, Duv {duv:+.4}");
+            Ok(Some((cct.clamp(2000.0, 12000.0), duv.clamp(-0.05, 0.05))))
+        }
+        Err(e) => {
+            tracing::warn!("white balance: the camera's own {key}: {e}; the fixed light instead");
+            Ok(None)
+        }
+    }
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
@@ -1271,9 +1325,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             if app.get_picture_open() || white_refused(&state.borrow(), &app) {
                 return;
             }
-            let Some((temperature, tint)) = white_preset(key.as_str()) else {
-                tracing::warn!("white balance: no preset {key:?}");
-                return;
+            let light = white_preset(&mut state.borrow_mut(), key.as_str());
+            let (temperature, tint) = match light {
+                Some(Ok(light)) => light,
+                Some(Err(miss)) => {
+                    app.set_status(miss.said(false).into());
+                    return;
+                }
+                None => {
+                    tracing::warn!("white balance: no preset {key:?}");
+                    return;
+                }
             };
             app.set_as_shot(false);
             app.set_temperature(temperature);
@@ -1328,7 +1390,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 // is in.
                 if !app.get_local_wb_kept() && !profile_in_hand(&mut state.borrow_mut()) {
                     app.set_local_wb_on(false);
-                    let miss = crate::panel::viewport::NeutralMiss::Waiting;
+                    let miss = NeutralMiss::Waiting;
                     app.set_status(miss.said(false).into());
                     return;
                 }

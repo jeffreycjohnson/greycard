@@ -4704,13 +4704,33 @@ pub(crate) fn told(app: &App, told: Told) {
             crate::roots::show(&st, app);
             let wanted = st.views.library.wanted.take();
             // The index is open: the last folder kept for its failing is
-            // not wanted any more.
-            st.launch.last_folder = None;
+            // not wanted any more, unless the folder restored has nothing
+            // in it (`roots::land`).
+            if st.launch.restored.is_none() {
+                st.launch.last_folder = None;
+            }
             drop(st);
             reread(&state, app, false);
             if let (Some(view), Some(worker)) = (wanted, crate::WORKER.with(|w| w.borrow().clone()))
             {
                 crate::roots::open_view(&state, app, &worker, view);
+                // The window's own reader would not open, and the view
+                // waits on it: the folder restored gives way to the last
+                // one, as with no index.
+                let last = {
+                    let mut st = state.borrow_mut();
+                    let waits = st.launch.restored.is_some() && st.views.library.wanted.is_some();
+                    waits
+                        .then(|| {
+                            st.launch.restored = None;
+                            st.launch.last_folder.take()
+                        })
+                        .flatten()
+                };
+                if let Some(dir) = last {
+                    tracing::info!("opening the last folder {} instead", dir.display());
+                    crate::panel::browser::open_folder(&state, app, &worker, &dir);
+                }
             }
         }
         Told::Background {
@@ -4918,6 +4938,7 @@ pub(crate) fn told(app: &App, told: Told) {
             // A launch that was to open its start folder's view opens
             // the last folder instead, as it would with no root.
             let last = st.launch.last_folder.take();
+            st.launch.restored = None;
             let last = last.filter(|_| wanted.is_some() && st.files.is_empty());
             st.views.index_progress = None;
             // Said for the session: a folder opened clears the row's

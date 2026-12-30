@@ -121,6 +121,11 @@
 "Yl"
 "1×"
 "2×"
+# The squeezes an anamorphic lens is named by.
+"1.33×"
+"1.33"
+"1.5×"
+"1.8×"
 
 # A typeface, by its name: the paths' face before the system's own is set.
 "Menlo"

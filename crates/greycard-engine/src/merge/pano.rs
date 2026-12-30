@@ -58,6 +58,8 @@ use greycard_core::{CameraImage, decode::RawMetadata};
 use greycard_edit::Edit;
 use rayon::prelude::*;
 
+use super::give::{self, Editor};
+use super::room::Develop;
 use super::{Files, Progress, Sources, Step, Walked, heads, walk_loaded};
 use crate::stages::{CaFitRef, Facts, MergeCa, MergeInput};
 use crate::walk::{DenoiserMemory, Models};
@@ -89,6 +91,10 @@ pub const SPREAD_MOST: usize = 1_600_000_000;
 /// first and a tenth. A walk with the learned denoiser holds more
 /// ([`Network`]).
 pub const WALK_BYTES_A_PIXEL: u64 = 56;
+/// [`WALK_BYTES_A_PIXEL`] under Mimizan, which searches its prior on the
+/// whole frame: 251 counted by the allocator (`tests/pano_memory.rs`),
+/// and a tenth.
+pub const WALK_BYTES_A_PIXEL_MIMIZAN: u64 = 276;
 /// [`WALK_BYTES_A_PIXEL`] with the learned denoiser: a second picture,
 /// the plain demosaic beside the network's. Measured at 51 on a 60 MP
 /// frame and 49 on a 103 MP one, where the same walks without held 38
@@ -123,7 +129,7 @@ const PANO_RESIDUAL: f32 = 0.25;
 /// strips in hand: its samples, 12, and what is packed, up to 6.
 const WRITE_BYTES_A_PIXEL: u64 = 18;
 /// The rows the DNG's writer packs in a strip.
-const STRIP_ROWS: u64 = 256;
+pub(super) const STRIP_ROWS: u64 = 256;
 /// What the writer holds a pixel of a strip while it packs it: the half
 /// floats and the compressor's symbols, 28 resident and 62 set aside, as
 /// its buffers double. What is set aside counts: Windows charges it.
@@ -161,6 +167,9 @@ pub struct Options {
     /// Where a freed block goes, in place of trying the allocator: for a
     /// test of the limit.
     pub freed: Option<Freed>,
+    /// The window's editor, whose own memory goes before the merge is
+    /// refused for want of it; none where nothing else is held.
+    pub editor: Option<Editor>,
 }
 
 impl Default for Options {
@@ -175,6 +184,7 @@ impl Default for Options {
             geometry: None,
             memory: None,
             freed: None,
+            editor: None,
         }
     }
 }
@@ -324,7 +334,7 @@ fn area(rect: &Rect) -> u64 {
 /// Or, where it is the larger, the file's writing: its samples and the
 /// writer's copy of them for the digest, 24 a pixel, or its samples,
 /// what is packed, and one strip in hand. The strips packed at once are
-/// held to the same total ([`strips_at_once`]).
+/// held to the same total ([`packed_within`]).
 pub fn wants(region: Rect, frame: usize, tiles: &[Rect]) -> u64 {
     let per = |bytes: u64, pixels: u64| bytes.saturating_mul(pixels);
     let shared = |a: Option<&Rect>, b: Option<&Rect>| -> u64 {
@@ -351,8 +361,7 @@ pub fn wants(region: Rect, frame: usize, tiles: &[Rect]) -> u64 {
     let bands = per(64, area(&region)) / 3;
     let all = bands
         .saturating_add(beside)
-        .max(per(24, area(&region)))
-        .max(per(WRITE_BYTES_A_PIXEL, area(&region)).saturating_add(strip_bytes(region.width)));
+        .max(writing(region.width, region.height));
     all.saturating_add(all / 10)
 }
 
@@ -393,7 +402,7 @@ pub fn wants_until_told(blend: u64, region: Rect, strips: usize) -> u64 {
 /// strips in hand and nothing of it given back before the end: the
 /// writer's copy of the samples for the digest (12 a pixel), what is
 /// packed (up to 6), and the strips.
-fn writing_kept(region: Rect, strips: usize) -> u64 {
+pub(super) fn writing_kept(region: Rect, strips: usize) -> u64 {
     area(&region).saturating_mul(18).saturating_add(
         (region.width as u64)
             .saturating_mul(STRIP_ROWS)
@@ -409,6 +418,18 @@ fn say_held(at: &str) {
     }
 }
 
+/// What the writing of a `width` by `height` file holds: its samples and
+/// the writer's copy of them for the digest, or its samples, what is
+/// packed, and one strip in hand.
+pub(super) fn writing(width: usize, height: usize) -> u64 {
+    let pixels = (width as u64).saturating_mul(height as u64);
+    pixels.saturating_mul(24).max(
+        pixels
+            .saturating_mul(WRITE_BYTES_A_PIXEL)
+            .saturating_add(strip_bytes(width)),
+    )
+}
+
 /// What the writer holds of a strip of a file `width` across in hand.
 fn strip_bytes(width: usize) -> u64 {
     (width as u64)
@@ -421,12 +442,33 @@ fn strip_bytes(width: usize) -> u64 {
 /// strip in hand holds [`strip_bytes`]. The writer packs one a thread,
 /// and with a thread for each of a wide panorama's few strips that was
 /// more than its blend held.
-fn strips_at_once(width: usize, height: usize, bytes: u64) -> usize {
+pub(super) fn strips_at_once(width: usize, height: usize, bytes: u64) -> usize {
     let pixels = (width as u64).saturating_mul(height as u64);
     let left = bytes.saturating_sub(pixels.saturating_mul(WRITE_BYTES_A_PIXEL));
     usize::try_from(left / strip_bytes(width).max(1))
         .unwrap_or(usize::MAX)
         .max(1)
+}
+
+/// `write`, which writes a `width` by `height` file, run with as many
+/// strips packed at once as fit in the `bytes` the merge was let have
+/// ([`strips_at_once`]): on threads of their own where that is under the
+/// pool's.
+pub(super) fn packed_within<T: Send>(
+    (width, height): (usize, usize),
+    bytes: u64,
+    write: impl FnOnce() -> T + Send,
+) -> Result<T> {
+    let most = strips_at_once(width, height, bytes);
+    if most >= rayon::current_num_threads() {
+        return Ok(write());
+    }
+    log::info!("merge: {most} of the file's strips packed at once, to stay in the memory");
+    Ok(rayon::ThreadPoolBuilder::new()
+        .num_threads(most)
+        .build()
+        .context("the writer's threads")?
+        .install(write))
 }
 
 /// Where the learned denoiser runs in a walk that has it.
@@ -464,13 +506,21 @@ impl Network {
 /// held together. On shared memory they are, a session keeping its
 /// buffers after a run, so there the one is asked over the other, and
 /// never less than on the processor, where a device's failure can put
-/// the run.
-pub fn walk_wants(frames: usize, frame: usize, network: Option<Network>) -> u64 {
+/// the run. Under Mimizan a frame is [`WALK_BYTES_A_PIXEL_MIMIZAN`]; the
+/// learned denoiser still makes its plain picture, once the network has
+/// run and beside the network's, 12 more.
+pub fn walk_wants(frames: usize, frame: usize, develop: Develop, network: Option<Network>) -> u64 {
     let of = |bytes: u64| bytes.saturating_mul(frame as u64);
-    let pair = of(WALK_BYTES_A_PIXEL_LEARNED);
+    let (plain, pair) = match develop {
+        Develop::Mimizan => (
+            WALK_BYTES_A_PIXEL_MIMIZAN,
+            of(WALK_BYTES_A_PIXEL_MIMIZAN + 12),
+        ),
+        Develop::Demosaic | Develop::Linear => (WALK_BYTES_A_PIXEL, of(WALK_BYTES_A_PIXEL_LEARNED)),
+    };
     let on_cpu = |tier| pair.max(of(NETWORK_BYTES_A_PIXEL).saturating_add(Network::working(tier)));
     let walk = match network {
-        None => of(WALK_BYTES_A_PIXEL),
+        None => of(plain),
         Some(Network::Card) => pair,
         Some(Network::Cpu(tier)) => on_cpu(tier),
         Some(Network::Shared(tier, needs)) => pair.saturating_add(needs).max(on_cpu(tier)),
@@ -482,13 +532,17 @@ pub fn walk_wants(frames: usize, frame: usize, network: Option<Network>) -> u64 
 /// Where `model`, a tier, runs for frames like `raw`; none where it is
 /// not to be had, or the frames have no mosaic it takes, and the plain
 /// demosaic stands in.
-fn network_of(
+pub(super) fn network_of(
     model: &'static greycard_ai::Model,
     raw: &RawFrame,
     models: &mut dyn Models,
 ) -> Option<Network> {
     // As the walk's plan has it: a frame already demosaiced loads no
-    // network, and is asked for none.
+    // network, nor does any once the card has lost it, and neither is
+    // asked for one.
+    if crate::ai::learned_off_card() {
+        return None;
+    }
     let xtrans = match &raw.layout {
         SensorLayout::Cfa(p) if p.is_xtrans() => true,
         SensorLayout::Cfa(p) if is_bayer(p) => false,
@@ -523,7 +577,7 @@ fn enough_and_free(wants: u64, free: u64) -> (String, String) {
 
 /// What this process can be given of `memory` bytes: no more than it
 /// can address.
-fn addressable(memory: u64) -> u64 {
+pub(super) fn addressable(memory: u64) -> u64 {
     memory.min(usize::MAX as u64)
 }
 
@@ -534,17 +588,22 @@ fn addressable(memory: u64) -> u64 {
 pub fn walk_room(
     frames: usize,
     frame: usize,
+    develop: Develop,
     network: Option<Network>,
     memory: Option<u64>,
 ) -> Result<()> {
     let Some(memory) = memory.map(addressable) else {
         return Ok(());
     };
-    let wants = walk_wants(frames, frame, network);
+    let wants = walk_wants(frames, frame, develop, network);
     log::info!(
-        "merge: walking {frames} frames of {:.1} MP{} wants about {} MiB; {} MiB available, {} \
+        "merge: walking {frames} frames of {:.1} MP{}{} wants about {} MiB; {} MiB available, {} \
          to be left",
         frame as f64 / 1e6,
+        match develop {
+            Develop::Mimizan => " by Mimizan",
+            Develop::Demosaic | Develop::Linear => "",
+        },
         match network {
             None => String::new(),
             Some(Network::Cpu(tier)) => format!(", the {tier:?} denoiser on the CPU,"),
@@ -555,6 +614,13 @@ pub fn walk_room(
         memory >> 20,
         KEEP_FREE >> 20
     );
+    frames_fit(wants, memory)
+}
+
+/// Whether frames whose merge `wants` so many bytes fit in `memory`
+/// bytes with [`KEEP_FREE`] to spare; refused in the words a panorama's
+/// walk and a bracket share.
+pub(super) fn frames_fit(wants: u64, memory: u64) -> Result<()> {
     if wants.saturating_add(KEEP_FREE) > memory {
         let (enough, free) = enough_and_free(wants, memory);
         bail!(
@@ -781,7 +847,12 @@ fn laid(
     // What the machine can give, asked anew at each check: the first
     // pass has let its frames go by the second. As measured, or none: a
     // failed reading is not the whole of the machine's memory.
-    let available = || options.memory.or_else(greycard_ai::ram::measured_available);
+    // Short of what a check `wants` and the reserve, the editor's own is
+    // let go first.
+    let available = |wants: u64| {
+        let needs = wants.saturating_add(KEEP_FREE);
+        give::available(needs, options.memory, options.editor.as_ref())
+    };
     say_held("before the frames are read");
     // One body: the frames' heads, before anything is read whole.
     heads(sources, Some(anchor))?;
@@ -852,12 +923,10 @@ fn laid(
         }
         if k == anchor {
             let network = options.denoiser.and_then(|m| network_of(m, &raw, models));
-            walk_room(
-                n,
-                raw.width.saturating_mul(raw.height),
-                network,
-                available(),
-            )?;
+            let develop = Develop::of(&raw.layout, edit);
+            let frame = raw.width.saturating_mul(raw.height);
+            let memory = available(walk_wants(n, frame, develop, network));
+            walk_room(n, frame, develop, network, memory)?;
             raw_size = (raw.width, raw.height);
             focal_mm = raw.shot.focal_length;
             // The reference's lens is the panorama's: the profile is
@@ -1388,7 +1457,7 @@ fn laid(
         Freed::WhenTold => wants_until_told(wants_bytes, region, strips),
         Freed::Kept => wants_kept_bytes,
     };
-    room((crop.width, crop.height), asked, available())?;
+    room((crop.width, crop.height), asked, available(asked))?;
     let seam_points = (0..n)
         .map(|k| seam_point(&composite, k as u16, inner, crop))
         .collect();
@@ -1554,19 +1623,7 @@ fn laid(
         drop(writer);
         Ok(())
     };
-    // As many strips packed at once as fit in what the blend was let
-    // have, on threads of their own where that is under the pool's.
-    let most = strips_at_once(crop.width, crop.height, wants_bytes);
-    let written = if most < rayon::current_num_threads() {
-        log::info!("merge: {most} of the file's strips packed at once, to stay in the memory");
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(most)
-            .build()
-            .context("the writer's threads")?
-            .install(write)
-    } else {
-        write()
-    };
+    let written = packed_within((crop.width, crop.height), wants_bytes, write)?;
     if let Err(e) = written {
         return Err(e.context(format!("writing {}", reserved.out().display())));
     }
@@ -2881,9 +2938,37 @@ mod tests {
     /// The walk is asked for one frame whole and a reduced copy of each.
     #[test]
     fn a_walk_wants_one_frame_and_each_ones_copy() {
-        let of = |n| walk_wants(n, 6_400_000, None);
+        let of = |n| walk_wants(n, 6_400_000, Develop::Demosaic, None);
         assert_eq!(of(1), 56 * 6_400_000 + 1_200_000);
         assert_eq!(of(20), 56 * 6_400_000 + 20 * 1_200_000);
+    }
+
+    /// Under Mimizan a walk is asked for what its search holds, on an
+    /// X-Trans frame alone, and with the learned denoiser for the
+    /// network's picture beside it; the frames' other demosaics, and a
+    /// frame with none, ask as they did.
+    #[test]
+    fn a_walk_by_mimizan_wants_its_search() {
+        use greycard_edit::Demosaic;
+        let xtrans = SensorLayout::Cfa(greycard_core::raw::CfaPattern::xtrans());
+        let bayer = SensorLayout::Cfa(greycard_core::raw::CfaPattern::rggb());
+        for &demosaic in Demosaic::ALL {
+            let edit = Edit {
+                demosaic,
+                ..Edit::default()
+            };
+            let of = |layout: &SensorLayout, network| {
+                walk_wants(0, 40_000_000, Develop::of(layout, &edit), network)
+            };
+            let mimizan = matches!(demosaic, Demosaic::Mimizan | Demosaic::MimizanBilinear);
+            let (plain, learned) = if mimizan { (276, 288) } else { (56, 68) };
+            assert_eq!(of(&xtrans, None), plain * 40_000_000, "{demosaic:?}");
+            let card = Some(Network::Card);
+            assert_eq!(of(&xtrans, card), learned * 40_000_000, "{demosaic:?}");
+            for layout in [&bayer, &SensorLayout::Linear, &SensorLayout::Monochrome] {
+                assert_eq!(of(layout, None), 56 * 40_000_000, "{demosaic:?}");
+            }
+        }
     }
 
     /// With the learned denoiser the walk is asked for more: a second
@@ -2893,7 +2978,7 @@ mod tests {
     #[test]
     fn a_denoised_walk_wants_more() {
         use Tier::{Balanced, Best, Fast};
-        let of = |frame, network| walk_wants(0, frame, network);
+        let of = |frame, network| walk_wants(0, frame, Develop::Demosaic, network);
         for frame in [6_000_000, 24_000_000, 103_000_000] {
             let card = of(frame, Some(Network::Card));
             assert_eq!(card, 68 * frame as u64);
@@ -3032,7 +3117,7 @@ mod tests {
             assert!(far || made.is_err());
             far
         };
-        let at = |network| walk_wants(2, W * H, network) + KEEP_FREE;
+        let at = |network| walk_wants(2, W * H, Develop::Demosaic, network) + KEEP_FREE;
         let cpu = at(Some(Network::Cpu(Tier::Balanced)));
         let card = at(Some(Network::Card));
         let shared = at(Some(Network::Shared(Tier::Balanced, 3 * GB)));
@@ -3128,7 +3213,7 @@ mod tests {
             room((10_000, 10_001), 0, None).unwrap_err().to_string(),
             "the panorama would be 101 MP, and 100 MP is the most; merge fewer frames"
         );
-        assert!(walk_room(usize::MAX, usize::MAX, None, None).is_ok());
+        assert!(walk_room(usize::MAX, usize::MAX, Develop::Mimizan, None, None).is_ok());
     }
 
     /// No memory lets through what the file cannot hold, and the sums
@@ -3156,14 +3241,20 @@ mod tests {
             ..huge
         };
         assert_eq!(wants(round, 0, &[]), u64::MAX);
-        assert_eq!(walk_wants(usize::MAX, usize::MAX, None), u64::MAX);
+        assert_eq!(
+            walk_wants(usize::MAX, usize::MAX, Develop::Mimizan, None),
+            u64::MAX
+        );
         let cpu = Some(Network::Cpu(Tier::Best));
-        assert_eq!(walk_wants(usize::MAX, usize::MAX, cpu), u64::MAX);
+        assert_eq!(
+            walk_wants(usize::MAX, usize::MAX, Develop::Mimizan, cpu),
+            u64::MAX
+        );
         let shared = Some(Network::Shared(Tier::Best, u64::MAX));
-        assert_eq!(walk_wants(1, 1, shared), u64::MAX);
+        assert_eq!(walk_wants(1, 1, Develop::Demosaic, shared), u64::MAX);
         assert!(room((1, 1), u64::MAX, Some(u64::MAX - 1)).is_err());
         assert!(room((usize::MAX, usize::MAX), 0, Some(u64::MAX)).is_err());
-        assert!(walk_room(2, usize::MAX, None, Some(GB)).is_err());
+        assert!(walk_room(2, usize::MAX, Develop::Demosaic, None, Some(GB)).is_err());
     }
 
     /// The strips packed at once are what fits beside the samples, one
@@ -3265,7 +3356,7 @@ mod tests {
             names.sort();
             names
         };
-        let walk = walk_wants(files.len(), W * H, None) + KEEP_FREE;
+        let walk = walk_wants(files.len(), W * H, Develop::Demosaic, None) + KEEP_FREE;
         let (made, steps) = run(walk - 1);
         assert_eq!(
             made.unwrap_err().to_string(),
@@ -3295,8 +3386,31 @@ mod tests {
         assert!(run(enough - 1).0.is_err());
         // Where what is freed is kept, it is not enough.
         assert!(run_where(enough, Freed::Kept).0.is_err());
-        let enough = free.wants_kept_bytes + KEEP_FREE;
-        assert!(run_where(enough, Freed::Kept).0.is_ok());
+        let kept = free.wants_kept_bytes + KEEP_FREE;
+        assert!(run_where(kept, Freed::Kept).0.is_ok());
+
+        // The editor's own let go before each check that is short: before
+        // the walk, and again before the blend.
+        for (gives, made) in [([0, walk, enough], true), ([0, walk, enough - 1], false)] {
+            let gives = give::Gives::new(&gives);
+            let ran = pano(
+                &files,
+                &Edit::default(),
+                &Options {
+                    editor: Some(Editor(gives.clone())),
+                    freed: Some(Freed::GivenBack),
+                    on_exists: OnExists::Overwrite,
+                    ..options()
+                },
+                &mut crate::walk::NoModels,
+                &|_: Step| {},
+            );
+            assert_eq!(ran.is_ok(), made);
+            if let Ok(r) = ran {
+                assert!(std::fs::read(&r.out).unwrap() == bytes);
+            }
+            assert_eq!(*gives.asked.lock().unwrap(), [walk, enough]);
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

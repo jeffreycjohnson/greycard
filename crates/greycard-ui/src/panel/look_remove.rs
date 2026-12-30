@@ -1322,13 +1322,14 @@ mod tests {
         here.put("Two");
         let app = window(2);
         let (state, _worker) = state_for(&app, crate::testing::folder(2));
+        let asked = std::time::Instant::now();
         {
             let mut st = state.borrow_mut();
             st.window.deletes_allowed = true;
             st.develop.edit.look_lut.lut = greycard_edit::look::LutChoice::Named("One".into());
             crate::panel::assets::looks_wanted(&mut st, &app);
         }
-        here.come(&state, &app, 0);
+        here.come(&state, &app, asked);
         (app, state, greycard_edit_io::disk::touches_here())
     }
 
@@ -1375,8 +1376,7 @@ mod tests {
         assert!(!app.get_look_removable());
         assert_eq!(greycard_edit_io::disk::touches_here(), touches);
         drop(stall);
-        here.walked(asked);
-        crate::panel::assets::looks_came(&mut state.borrow_mut(), &app);
+        here.come(&state, &app, asked);
         assert_eq!(listed_names(&state), ["Two"]);
     }
 
@@ -1398,16 +1398,19 @@ mod tests {
         drop(stall);
 
         here.put("One");
-        let was = state.borrow().develop.looks_kept.generation();
+        let asked = std::time::Instant::now();
         crate::panel::assets::looks_wanted(&mut state.borrow_mut(), &app);
-        here.come(&state, &app, was);
+        here.come(&state, &app, asked);
         app.set_status("".into());
         app.invoke_look_remove_asked();
         assert!(app.get_look_remove_open());
-        let was = state.borrow().develop.looks_kept.generation();
+        // A walk finds the folder half gone: Two not there, One still.
+        std::fs::remove_file(here.dir().join("Two.cube")).unwrap();
+        here.walk_out();
         greycard_core::testing::rename_retry(here.dir(), here.0.join("away"));
+        let asked = std::time::Instant::now();
         crate::panel::assets::looks_wanted(&mut state.borrow_mut(), &app);
-        here.come(&state, &app, was);
+        here.come(&state, &app, asked);
         assert!(!app.get_look_remove_open());
         assert_eq!(app.get_status(), none);
         assert_eq!(greycard_edit_io::disk::touches_here(), touches);

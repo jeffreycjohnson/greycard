@@ -437,6 +437,9 @@ pub(super) struct Shelf {
     /// What the open frame holds at the last sizing, as the machine's
     /// memory counts it.
     open: u64,
+    /// The cap and the budget a merge's hold took the place of
+    /// ([`Shelf::hold_to_what_is_left`]), none with no such hold.
+    held_from: Option<(Budget, Budget)>,
     /// What a model holds beside the open frame between its runs, on
     /// unified memory: the remove's sessions after a fill
     /// ([`Shelf::set_beside`]). A prefetch makes no base into it.
@@ -457,6 +460,7 @@ impl Shelf {
             cap: budget,
             machine: None,
             open: 0,
+            held_from: None,
             beside: 0,
             held: VecDeque::new(),
             alone: VecDeque::new(),
@@ -673,6 +677,27 @@ impl Shelf {
             went += 1;
         }
         (went, freed)
+    }
+
+    /// Hold no more than is on the shelf now, whatever is opened, until
+    /// [`Shelf::hold_no_more`]: a merge was let have the rest. One base at
+    /// most stays that.
+    pub(super) fn hold_to_what_is_left(&mut self) {
+        if self.cap == Budget::One {
+            return;
+        }
+        self.held_from.get_or_insert((self.cap, self.budget));
+        self.cap = Budget::Bytes(self.bytes());
+        self.budget = self.cap;
+    }
+
+    /// The merge is over: the budget is what it was, and worked out
+    /// again at the next sizing.
+    pub(super) fn hold_no_more(&mut self) {
+        if let Some((cap, budget)) = self.held_from.take() {
+            self.cap = cap;
+            self.budget = budget;
+        }
     }
 
     /// The bases on the shelf.
@@ -3002,5 +3027,165 @@ mod tests {
         ai.set_removes_ran_by_test(false);
         shelf.set_beside(ai.held_beside(true));
         assert_eq!(shelf.room_to_make(&file("n"), (one, 2 * one), &[]), Ok(0));
+    }
+
+    /// A merge short of memory has the open frame's learned pair first,
+    /// as a fill short of shared memory does, then the shelf's pairs and
+    /// its bases, the oldest first, then the models' sessions; each only
+    /// while it is still short. The open frame's base stays, and a move
+    /// of the strength makes the pair again. A session on a card of its
+    /// own stays, and what goes without coming free is not followed by
+    /// the rest of the shelf.
+    #[test]
+    fn a_merge_lets_go_in_the_policy_s_order_and_no_more_than_it_is_short() {
+        use super::super::merge_memory::{Ask, Held, Went, answer};
+        use crate::ai::Ai;
+        let input = crate::walk::Input::Raw(raw(32, 24));
+        const HELD: u64 = 1 << 20;
+        // The shelf's older frame with a pair of its own, and one without.
+        let pair = paired(0.5).kept.pair_bytes();
+        let plain = {
+            let mut s = Shelf::new(Budget::Bytes(1 << 30));
+            s.put(file("plain"), base(&warmer(), 0, 32, 24), false);
+            s.bytes()
+        };
+        let whole = {
+            let mut s = Shelf::new(Budget::Bytes(1 << 30));
+            s.put(file("old"), paired(0.5), false);
+            s.bytes()
+        };
+        let (old, all) = (whole - pair, pair + whole + plain);
+        assert!(pair > 0 && old > 0 && plain > 0);
+        let is = |pair, bases, shelf, sessions| Went {
+            pair,
+            bases,
+            shelf,
+            sessions,
+        };
+        for (what, short, moves, shared, want) in [
+            ("fits", 0, true, true, is(0, 0, 0, false)),
+            ("a byte", 1, true, true, is(pair, 0, 0, false)),
+            ("the pair", pair, true, true, is(pair, 0, 0, false)),
+            ("over it", pair + 1, true, true, is(pair, 0, pair, false)),
+            (
+                "over the pairs",
+                2 * pair + 1,
+                true,
+                true,
+                is(pair, 1, whole, false),
+            ),
+            ("all", all, true, true, is(pair, 2, whole + plain, false)),
+            (
+                "over all",
+                all + 1,
+                true,
+                true,
+                is(pair, 2, whole + plain, true),
+            ),
+            (
+                "on a card",
+                all + 1,
+                true,
+                false,
+                is(pair, 2, whole + plain, false),
+            ),
+            (
+                "kept by the allocator",
+                1,
+                false,
+                false,
+                is(pair, 0, pair, false),
+            ),
+        ] {
+            let mut open = cpu_points(FrameKept::walked_with(
+                &input,
+                &learned(0.5),
+                0,
+                &mut Network,
+            ));
+            let image = open.image.clone();
+            let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+            shelf.put(file("old"), paired(0.5), false);
+            shelf.put(file("plain"), base(&warmer(), 0, 32, 24), false);
+            let mut ai = Ai::for_test(
+                greycard_ai::Store::at("no-store"),
+                vec![greycard_ai::Provider::WebGpu, greycard_ai::Provider::Cpu],
+            );
+            ai.freed_by_test = HELD;
+            let (mut a, mut b, mut c) = (None, None, None);
+            let needs = 10 * HELD;
+            let (ask, heard) = Ask::by_test(needs, 1, move |went| {
+                Some(needs - short + if moves { went } else { 0 })
+            });
+            answer(
+                ask,
+                Held {
+                    base: Some(&mut open),
+                    shelf: Some(&mut shelf),
+                    open: Some(std::path::Path::new("open")),
+                    models: Some((&mut ai, [&mut a, &mut b, &mut c])),
+                    shared,
+                },
+            );
+            assert_eq!(heard.try_recv(), Ok(want), "{what}");
+            assert_eq!(shelf.bytes(), whole + plain - want.shelf, "{what}");
+            assert_eq!(ai.freed_by_test, if want.sessions { 0 } else { HELD });
+            // The open frame draws from the same base.
+            assert!(open.kept.holds(Keep::Base), "{what}");
+            assert!(Arc::ptr_eq(&open.image, &image), "{what}");
+            assert_eq!(open.kept.holds(Keep::Pair), want.pair == 0, "{what}");
+            move_strength(&mut open, &input, 0.3);
+            // Held to what is left until the merge is over.
+            assert!(!shelf.put(file("more"), base(&Edit::default(), 0, 96, 64), false));
+            shelf.hold_no_more();
+            assert!(shelf.put(file("more"), base(&Edit::default(), 0, 96, 64), false));
+        }
+    }
+
+    /// Where the allocator keeps what is freed, the shelf goes only as far
+    /// as shows it. A system that says what is free in coarse steps, as a
+    /// Mac does, is not taken for one: the shelf goes on until it shows.
+    #[test]
+    fn a_merge_does_not_empty_the_shelf_where_nothing_comes_free() {
+        use super::super::merge_memory::{Ask, Held, answer};
+        let one = {
+            let mut s = Shelf::new(Budget::Bytes(1 << 30));
+            s.put(file("0"), base(&warmer(), 0, 32, 24), false);
+            s.bytes()
+        };
+        let coarse = |went: u64| went / (one * 3 / 2) * (one * 3 / 2);
+        let needs = 100 * one;
+        type Seen<'a> = &'a (dyn Fn(u64) -> u64 + Sync);
+        let nothing: Seen = &|_| 0;
+        let all: Seen = &|went| went;
+        let steps: Seen = &coarse;
+        for (what, short, seen, goes) in [
+            ("kept", 4 * one, nothing, 2),
+            ("kept, little short", 1, nothing, 2),
+            ("comes free", 4 * one, all, 4),
+            ("in steps", one, steps, 2),
+            ("in steps, more short", 3 * one, steps, 4),
+        ] {
+            let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+            for k in 0..5 {
+                shelf.put(file(&k.to_string()), base(&warmer(), 0, 32, 24), false);
+            }
+            let says: Vec<u64> = (0..=5).map(|k| needs - short + seen(k * one)).collect();
+            let (ask, heard) = Ask::by_test(needs, 2 * one, move |went| {
+                Some(says[(went / one) as usize])
+            });
+            answer(
+                ask,
+                Held {
+                    base: None,
+                    shelf: Some(&mut shelf),
+                    open: None,
+                    models: None,
+                    shared: false,
+                },
+            );
+            assert_eq!(heard.try_recv().unwrap().bases, goes, "{what}");
+            assert_eq!(shelf.len(), 5 - goes, "{what}");
+        }
     }
 }

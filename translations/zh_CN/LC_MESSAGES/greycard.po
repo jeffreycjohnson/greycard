@@ -1595,6 +1595,18 @@ msgstr "拉伸"
 msgid "Shear"
 msgstr "倾斜"
 
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid "Custom aspect"
+msgid "Custom desqueeze"
+msgstr "自定长宽比"
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "全部复位"
@@ -7695,15 +7707,15 @@ msgid "{n} raw has no fixed picture style and is not grouped."
 msgid_plural "{n} raws have no fixed picture style and are not grouped."
 msgstr[0] "{n} 张 RAW 没有固定的照片风格，未分组。"
 
-#: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
-msgstr "已有名为“{new}”的风格。"
-
 # draft
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Another group is already named \"{new}\"."
 msgstr "已有另一个组名为“{new}”。"
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr "已有名为“{new}”的风格。"
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -9871,6 +9883,7 @@ msgstr "已停止：预览缓存已满"
 
 # draft
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "已停止"
 
@@ -10202,10 +10215,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "风格文件夹中现在没有 {old} 的文件；未重命名任何内容"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "{old} 已经是它的名称"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old} 未重命名：{why}"
 
@@ -10221,6 +10230,10 @@ msgstr "{old} 未重命名：{why}；未做任何更改"
 msgid "renaming {old} to {new}..."
 msgstr "正在将 {old} 重命名为 {new}..."
 
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "正在重命名：正在读取和写入编辑..."
+
 # draft
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
@@ -10231,8 +10244,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "未重命名：仍在读取文件夹的编辑"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "正在重命名：正在读取和写入编辑..."
+msgid "{old} is its name already"
+msgstr "{old} 已经是它的名称"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"
@@ -10368,6 +10381,7 @@ msgid "merging: writing the file"
 msgstr "正在合并：写入文件"
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr "未合并：{why}"
@@ -10385,6 +10399,37 @@ msgstr[0] "已将 {n} 张照片合并为 {name}"
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "{line}; {why}"
 msgstr "{line}；{why}"
+
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Paste them onto the selected frames"
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr "将设置粘贴到所选照片"
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+
+# draft
+#. Jobs list: one merge for each bracket, one after another
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "将 {n} 张照片合并到 HDR"
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Imported {done} of {n} preset"
+#| msgid_plural "Imported {done} of {n} presets"
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] "已导入 {n} 个预设中的 {done} 个"
 
 # draft
 #: crates/greycard-ui/src/panel/missing.rs

@@ -123,10 +123,19 @@ pub(crate) fn presets(
                 );
             }
             // The tone curve's switch only on a DCP that carries one.
-            let edit = entry
-                .preset
-                .settled(&greycard_edit_io::Stores::user())
-                .applied(sidecar.current());
+            let preset = entry.preset.settled(&greycard_edit_io::Stores::user());
+            // A crop of the frame's own held to a ratio is fitted to it
+            // again on the picture desqueezed, as in the window; the
+            // frame's shape is read only for one that needs it.
+            let onto = &sidecar.current().geometry;
+            let at = greycard_edit::geometry::Stood {
+                shape: preset
+                    .needs_stance(onto)
+                    .then(|| greycard_edit_io::on_disk::frame_shape(file, sidecar.turn))
+                    .flatten(),
+                facing: None,
+            };
+            let edit = preset.crop_onto(onto, at).applied(sidecar.current());
             let label = greycard_edit::history::preset_label(&entry.preset.name);
             if sidecar.record_as(edit, Some(label)) {
                 write_back(&mut sidecar, file)?;
@@ -448,6 +457,53 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&d);
     }
 
+    /// `--apply` of a desqueeze fits a crop the frame holds to a ratio
+    /// to it again on the picture desqueezed, as the window does.
+    #[test]
+    fn a_desqueeze_applied_keeps_a_crop_to_its_ratio() {
+        use greycard_edit::geometry::{Aspect, Crop};
+        let d = std::env::temp_dir().join(format!(
+            "greycard-cli-preset-desqueeze-{}",
+            std::process::id()
+        ));
+        greycard_core::testing::remove_dir_retry(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let store = d.join("store");
+        let gcp = d.join("scope.gcp");
+        std::fs::write(
+            &gcp,
+            r#"{"name": "Scope", "parts": ["lens.desqueeze"], "edit": {"geometry": {"desqueeze": 2.0}}}"#,
+        )
+        .unwrap();
+        super::presets(&[], &[gcp], false, None, Some(store.clone())).unwrap();
+        let png = d.join("frame.png");
+        image::RgbImage::new(60, 40).save(&png).unwrap();
+        let mut sidecar = greycard_edit::Sidecar::default();
+        let mut edit = sidecar.current().clone();
+        edit.geometry.crop = Some(Crop::of([0.2, 0.0, 2.0 / 3.0, 1.0]));
+        edit.geometry.aspect = Aspect::Ratio { w: 1.0, h: 1.0 };
+        assert!(sidecar.record_as(edit, None));
+        sidecar.save(&png).unwrap();
+        super::presets(
+            std::slice::from_ref(&png),
+            &[],
+            false,
+            Some("Scope"),
+            Some(store),
+        )
+        .unwrap();
+        let g = greycard_edit::Sidecar::load_as_file(&png)
+            .unwrap()
+            .unwrap()
+            .current()
+            .geometry
+            .clone();
+        let c = g.crop.unwrap();
+        assert_eq!(g.desqueeze, 2.0);
+        assert!((c.w * 120.0 / (c.h * 40.0) - 1.0).abs() < 1e-3, "{c:?}");
+        greycard_core::testing::remove_dir_retry(&d);
+    }
+
     /// `--apply` on a frame a newer greycard made (§724) applies
     /// nothing and fails in the window's words; the sidecar is left as
     /// it was.
@@ -480,7 +536,7 @@ mod tests {
         assert_eq!(
             e.to_string(),
             format!(
-                "{}: read-only: made with a newer greycard (it asks for schema 46 to write \
+                "{}: read-only: made with a newer greycard (it asks for schema 48 to write \
                  it), so Fine Grain was not applied",
                 raw.display()
             )
@@ -489,9 +545,9 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&d);
     }
 
-    /// A sidecar a build at schema 46 wrote, past this build's write
+    /// A sidecar a build at schema 48 wrote, past this build's write
     /// floor.
-    const NEWER: &str = r#"{"floors": {"read": 10, "write": 46}, "current": {"version": 46, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
+    const NEWER: &str = r#"{"floors": {"read": 10, "write": 48}, "current": {"version": 48, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
 
     /// `--import` refuses a name the store has and says how to
     /// replace it, tries every file whatever is refused, and fails at

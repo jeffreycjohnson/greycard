@@ -186,6 +186,21 @@ too tall for the building under it. Two more sliders put that right:
 
 A stretch does not undo the correction: lines it stood up stay up.
 
+**Desqueeze** is for pictures shot with an anamorphic lens, which come
+out of the camera squeezed along the frame's long side. Pick the
+squeeze your lens is named by (**1.33×**, **1.5×**, **1.8×**, or
+**2×**), or **Custom** and type it, from 1 to 3. The picture is made
+exactly that much longer and its short side stays as it is: a 6000 ×
+4000 frame at 1.33× exports at 7980 × 4000. A frame shot upright is made
+taller instead. The crop, the masks, and the retouching stay where they
+are on the picture, and a crop with a fixed aspect is fitted to that
+aspect again. **Off** shows the frame as the camera recorded it.
+
+**Desqueeze** is copied with **Lens** in a paste, a sync, or a preset,
+since it belongs to the lens and not to the framing. A paste or a sync
+from a frame at **Off** turns it off; a preset saved at **Off** leaves
+each frame's own.
+
 Correcting perspective leaves empty corners. Crop them away
 afterward.
 

@@ -2063,6 +2063,111 @@ mod tests {
         teardown(s);
     }
 
+    /// A stack the writer found gone leaves the list on screen, though an
+    /// undo that changed nothing came before the window heard of it.
+    #[test]
+    fn a_stack_found_gone_leaves_the_rows_after_an_idle_undo() {
+        let s = setup("undo-lost");
+        let app = &s.app;
+        choose(&s, 1, &[2]);
+        app.invoke_stack_make();
+        let made = s.state.borrow().views.stacks.list[0].id.clone();
+        choose(&s, 3, &[4]);
+        app.invoke_stack_make();
+        {
+            let mut st = s.state.borrow_mut();
+            let store = std::mem::take(&mut st.views.stacks);
+            st.views.stacks = store.threaded(|| {});
+            let other = st.views.stacks.list.iter().find(|l| l.id != made);
+            let other = other.unwrap().id.clone();
+            // Taken apart by hand: the undo of the last Stack has nothing
+            // to put back.
+            st.views.stacks.remove_at(&other, &[1]);
+            settle(&mut st, app, &s.worker);
+            assert!(st.views.stacks.wait());
+            let dir = greycard_library::stacks::dir_in(&s.dir.join(crate::collections::DIR));
+            std::fs::remove_file(greycard_library::stacks::file_of(&dir, &made)).unwrap();
+            st.views.stacks.set_open(&made, true);
+            assert!(st.views.stacks.wait());
+        }
+        assert_eq!(rows(app), ["x0.tif", "x1.tif [2]", "x3.tif", "x4.tif"]);
+        app.invoke_undo();
+        lost_elsewhere(&s.state, app, &s.worker);
+        assert_eq!(
+            rows(app),
+            ["x0.tif", "x1.tif", "x2.tif", "x3.tif", "x4.tif"]
+        );
+        teardown(s);
+    }
+
+    /// The same where a pass brings copies that show nothing of the
+    /// stacks: revisions alone of one that is here, then those and a
+    /// collection. Each writes a stack, and says nothing changed.
+    #[test]
+    fn a_stack_found_gone_leaves_the_rows_after_a_pass_of_revisions() {
+        use greycard_library::carry::{Item, read_folder};
+        for with_a_collection in [false, true] {
+            let s = setup(&format!("pass-lost-{with_a_collection}"));
+            let app = &s.app;
+            choose(&s, 1, &[2]);
+            app.invoke_stack_make();
+            let made = s.state.borrow().views.stacks.list[0].id.clone();
+            choose(&s, 3, &[4]);
+            app.invoke_stack_make();
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let called = || calls.load(std::sync::atomic::Ordering::SeqCst);
+            let mut theirs = {
+                let mut st = s.state.borrow_mut();
+                let store = std::mem::take(&mut st.views.stacks);
+                let heard = calls.clone();
+                st.views.stacks = store.threaded(move || {
+                    heard.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                });
+                let stacks = &mut st.views.stacks;
+                let dir = greycard_library::stacks::dir_in(&s.dir.join(crate::collections::DIR));
+                std::fs::remove_file(greycard_library::stacks::file_of(&dir, &made)).unwrap();
+                stacks.set_open(&made, true);
+                assert!(stacks.wait());
+                stacks.list.iter().find(|l| l.id != made).unwrap().clone()
+            };
+            // Its top changed and put back elsewhere: the same stack, with
+            // two revisions more.
+            let other = theirs.id.clone();
+            for at in [2, 3] {
+                theirs.refs.swap(0, 1);
+                theirs.stamp(at, "elsewhere");
+            }
+            let theirs_revs = theirs.lineage.revs.clone();
+            let shoot = s.files[0].parent().unwrap();
+            greycard_library::carry::put(shoot, &Item::Stack(theirs)).unwrap();
+            if with_a_collection {
+                let mut picks = crate::collections::Collection::new("Picks");
+                let hint = crate::collections::hint_of(&s.files[0]);
+                picks.refs = vec![Reference {
+                    hash: "h0".into(),
+                    hint,
+                    version: None,
+                }];
+                picks.stamp(1, "elsewhere");
+                greycard_library::carry::put(shoot, &Item::Collection(picks)).unwrap();
+            }
+            let before = called();
+            crate::panel::carried::landed(&s.state, app, &read_folder(shoot));
+            {
+                let st = s.state.borrow();
+                assert!(st.views.stacks.wait());
+                let revs = &st.views.stacks.stack(&other).unwrap().lineage.revs;
+                assert!(theirs_revs.iter().all(|r| revs.contains(r)), "taken in");
+                let picks = usize::from(with_a_collection);
+                assert_eq!(st.views.collections.list.len(), picks);
+            }
+            assert!(called() > before, "the window is called again");
+            lost_elsewhere(&s.state, app, &s.worker);
+            assert_eq!(rows(app), ["x0.tif", "x1.tif", "x2.tif", "x3.tif [2]"]);
+            teardown(s);
+        }
+    }
+
     /// How long the window's thread is held by Unstack over a whole list
     /// and by its undo and redo, the choosing and the list made again
     /// with them, carried copies on: timed, not judged. The counts as in

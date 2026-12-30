@@ -1987,6 +1987,10 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     if let Some(stops) = frame.shot.exposure_lift.filter(|s| *s != 0.0) {
         log::info!("exposed {stops:.1} stops under its rendering by its dynamic range");
     }
+    if takes_camera_whites(&frame, decoder.format_hint()) {
+        frame.shot.camera_whites = super::canon_whites::canon_whites(source.buf());
+        log::debug!("the camera's own presets: {:?}", frame.shot.camera_whites);
+    }
     // After the shot: the table reads its ISO and exposure, and the
     // maker note's capture modes.
     if decoder.format_hint() == ::rawler::decoders::FormatHint::CR3 {
@@ -2032,6 +2036,19 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         );
     }
     Ok((frame, metadata))
+}
+
+/// Whether the camera's own white balance presets are gains on this
+/// frame's samples: a Canon mosaic's the camera has not balanced. A
+/// reduced-size CR2 is samples the camera has already worked on, and we
+/// have none to check its gains on. A CR2's multiple exposure is a
+/// mosaic already balanced, which rawler gives as-shot gains of one,
+/// while its table still holds the presets' gains.
+fn takes_camera_whites(frame: &RawFrame, hint: ::rawler::decoders::FormatHint) -> bool {
+    use ::rawler::decoders::FormatHint;
+    matches!(hint, FormatHint::CR3 | FormatHint::CR2)
+        && matches!(frame.layout, SensorLayout::Cfa(_))
+        && frame.as_shot_coefficients != Some([1.0; 3])
 }
 
 /// One of a DNG's IFDs, `None` for every other format. rawler hands
@@ -2456,6 +2473,7 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
         focus_point: None,
         exposure_lift: None,
         pixels_per_site: None,
+        camera_whites: Default::default(),
     }
 }
 
@@ -6777,6 +6795,24 @@ pub(super) mod tests {
         frame.shot.iso = Some(iso);
         frame.shot.exposure_time = Some(t);
         frame
+    }
+
+    /// The camera's presets are for a Canon mosaic as the sensor left
+    /// it: not for one the camera balanced (a multiple exposure), for
+    /// three samples a pixel, or for another format.
+    #[test]
+    fn the_cameras_presets_are_for_samples_it_has_not_balanced() {
+        use ::rawler::decoders::FormatHint;
+        let mut frame = canon_frame("EOS 5D Mark III", 2048.0, 15000.0, 100, 0.01);
+        frame.as_shot_coefficients = Some([2.0, 1.0, 1.5]);
+        assert!(takes_camera_whites(&frame, FormatHint::CR2));
+        assert!(takes_camera_whites(&frame, FormatHint::CR3));
+        assert!(!takes_camera_whites(&frame, FormatHint::DNG));
+        let mut balanced = frame.clone();
+        balanced.as_shot_coefficients = Some([1.0; 3]);
+        assert!(!takes_camera_whites(&balanced, FormatHint::CR2));
+        frame.layout = SensorLayout::Linear;
+        assert!(!takes_camera_whites(&frame, FormatHint::CR2));
     }
 
     /// A measured capture gets its saturation; another body, ISO,

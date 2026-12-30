@@ -347,6 +347,8 @@ pub(super) fn run(
                 // everything it holds are dropped here, on the thread
                 // that made them, before the process goes.
                 if q.stopping {
+                    // A merge waiting on us is held to what is free.
+                    q.merge_asks.clear();
                     // A save still waiting for the editor's quiet
                     // (`keep::due`) is made now, from what is in hand.
                     if let Some(job) = q.keeps.pop_front() {
@@ -511,6 +513,33 @@ pub(super) fn run(
                             q.masks.push_back((key, shape, model, opened_path.clone()));
                         }
                     }
+                }
+                // A merge short of memory, before the next job takes any:
+                // what can be made again let go, off the lock. The
+                // sessions stay for a round of fills under way.
+                if let Some(ask) = q.merge_asks.pop_front() {
+                    q.doing = Some(("a merge's memory", Instant::now()));
+                    drop(q);
+                    let here = unified::Here::of(here_by_test).or_by(gpu.as_ref());
+                    super::merge_memory::answer(
+                        ask,
+                        super::merge_memory::Held {
+                            base: base.as_mut(),
+                            shelf: shelf.as_mut(),
+                            open: opened_path.as_deref(),
+                            models: fills_due
+                                .is_none()
+                                .then_some((&mut ai, [&mut people_ai, &mut set_ai, &mut masks_ai])),
+                            shared: here.fitted_ram().is_some(),
+                        },
+                    );
+                    q = lock.lock().expect("worker queue");
+                    continue;
+                }
+                if q.merges_hold == 0
+                    && let Some(shelf) = shelf.as_mut()
+                {
+                    shelf.hold_no_more();
                 }
                 // A save's pictures once the editor is quiet, so their
                 // read back is not on the card while a slider moves;
@@ -766,7 +795,13 @@ pub(super) fn run(
                     frame_open: edited.any_open(),
                     device_lost: q.gpu_lost.is_some(),
                 };
-                let due = prefetch::due(&mut q.neighbors, &mut depth_said, &now);
+                // None into what a merge was let have; it wakes us when
+                // it is over.
+                let due = if q.merges_hold > 0 {
+                    Due::Nothing
+                } else {
+                    prefetch::due(&mut q.neighbors, &mut depth_said, &now)
+                };
                 prefetch::settle_reservation(&due, &edited, wake);
                 match due {
                     Due::Fetch(n) => {

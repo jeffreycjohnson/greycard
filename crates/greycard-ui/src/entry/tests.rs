@@ -37,7 +37,8 @@ fn a_field_keeps_its_decimals_in_a_language_with_a_decimal_comma() {
         testing::settle(&app);
         let (at, size) = testing::slider_field(&app, EXPOSURE);
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-        testing::press(&app, slint::platform::Key::End);
+        // Not End: on a Mac a text field leaves it alone.
+        testing::press(&app, slint::platform::Key::RightArrow);
         testing::type_text(&app, "5");
         testing::press(&app, slint::platform::Key::Return);
         assert_eq!(app.get_exposure(), 0.45, "{tag:?}");

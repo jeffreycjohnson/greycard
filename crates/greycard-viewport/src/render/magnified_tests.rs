@@ -453,7 +453,7 @@ fn a_free_crops_blocks_are_the_exports_pixels() {
                 );
                 renderer.upload(&Halves::from_image(&image, None));
                 let v = View {
-                    matrix: g.matrix(),
+                    matrix: g.matrix(sw, sh),
                     persp: g.perspective(sw, sh),
                     plane: (pw, ph),
                     cubic: g.resamples(),
@@ -542,7 +542,7 @@ fn a_stretched_and_sheared_draw_is_the_exports_pixels() {
         );
         renderer.upload(&Halves::from_image(&image, None));
         let v = View {
-            matrix: g.matrix(),
+            matrix: g.matrix(sw, sh),
             persp: g.perspective(sw, sh),
             plane: g.plane_size(sw, sh),
             cubic: g.resamples(),
@@ -625,7 +625,7 @@ fn a_perspective_at_part_strength_is_the_exports_pixels() {
         );
         renderer.upload(&Halves::from_image(&image, None));
         let v = View {
-            matrix: g.matrix(),
+            matrix: g.matrix(sw, sh),
             persp: g.perspective(sw, sh),
             plane: g.plane_size(sw, sh),
             cubic: g.resamples(),
@@ -843,7 +843,7 @@ fn a_crop_past_the_edge_is_the_exports_black() {
         };
         let on_picture = |x: u32, y: u32| share(x, y, 1.0) >= 1.0;
         let base = View {
-            matrix: g.matrix(),
+            matrix: g.matrix(sw, sh),
             persp: g.perspective(sw, sh),
             plane: g.plane_size(sw, sh),
             cubic: g.resamples(),
@@ -949,7 +949,7 @@ fn past_the_edge_a_pixel_keeps_its_share() {
         // either way on a card: a sixteenth of the picture's level.
         for zoom in [1u32, 4] {
             let v = View {
-                matrix: g.matrix(),
+                matrix: g.matrix(sw, sh),
                 persp: g.perspective(sw, sh),
                 plane: g.plane_size(sw, sh),
                 cubic: g.resamples(),
@@ -1109,7 +1109,7 @@ fn grain_past_1_to_1_is_the_exports_magnified() {
                     zoom,
                     blocks,
                     center,
-                    matrix: g.matrix(),
+                    matrix: g.matrix(sw, sh),
                     persp: g.perspective(sw, sh),
                     plane: g.plane_size(sw, sh),
                     cubic: g.resamples(),

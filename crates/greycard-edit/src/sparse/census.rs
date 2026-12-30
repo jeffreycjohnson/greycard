@@ -65,8 +65,8 @@ use crate::{
     grain::Grain,
     harmony::{Harmony, Rule},
     levels::{
-        CURVATURE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL, HARMONY_LEVEL,
-        NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
+        CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL,
+        HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
     },
     look::LutChoice,
 };
@@ -171,6 +171,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
     ("enum Demosaic::MimizanBilinear", 33, "variant"),
     ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
+    ("geometry.desqueeze", DESQUEEZE_LEVEL, "1.0"),
     ("geometry.fill_edge", FILL_EDGE_LEVEL, "false"),
     ("adjustments[].masking_brush", QUICK_BRUSH_LEVEL, "null"),
     ("grading.harmony", HARMONY_LEVEL, "null"),
@@ -848,6 +849,7 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         stretch,
         shear,
         strength,
+        desqueeze,
         crop => opt_of(crop_tree),
         aspect => aspect_tree,
         portrait,
@@ -1324,6 +1326,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
     e.geometry.strength = 70.0;
+    e.geometry.desqueeze = 1.8;
     e.geometry.past_edge = true;
     e.geometry.fill_edge = true;
     e.negative = Negative {
@@ -2319,6 +2322,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
         e.geometry.strength = crate::geometry::FULL_STRENGTH;
+        e.geometry.desqueeze = 1.0;
         e.own_render = None;
         e.own_tone_curve = false;
         e.grading.harmony = None;

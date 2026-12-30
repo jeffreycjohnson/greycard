@@ -165,6 +165,9 @@ does from the folder tree when it is a root or under one: its folders
 as tiles, or everything under it with **With subfolders** on. Under no
 root, the last folder opens.
 
+With **With subfolders** left on, **Last folder** opens the folder you
+had open, with everything under it, when it is a root or under one.
+
 greycard opens where you left off: Library's grid, Library's Loupe,
 or Develop. A file you open greycard with opens in Develop.
 

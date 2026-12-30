@@ -1489,6 +1489,16 @@ msgstr ""
 msgid "Shear"
 msgstr ""
 
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Custom desqueeze"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr ""
@@ -7257,12 +7267,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
+msgid "Another group is already named \"{new}\"."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/camera_match.rs
-msgid "Another group is already named \"{new}\"."
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/camera_match.rs
@@ -9286,6 +9296,7 @@ msgid "stopped: the previews' cache is full"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr ""
 
@@ -9595,10 +9606,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr ""
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr ""
 
@@ -9615,6 +9622,10 @@ msgid "renaming {old} to {new}..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
 msgstr ""
 
@@ -9623,7 +9634,7 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
+msgid "{old} is its name already"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs
@@ -9753,6 +9764,7 @@ msgid "merging: writing the file"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr ""
@@ -9771,6 +9783,31 @@ msgstr[1] ""
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "{line}; {why}"
 msgstr ""
+
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr ""
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Jobs list: one merge for each bracket, one after another
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/missing.rs
 msgid "The library index could not be read."

@@ -1546,6 +1546,8 @@ impl Exif {
             // The index keeps it for a frame's start (`RowMeta::lift`),
             // not for the exposure the panel shows.
             exposure_lift: None,
+            // Not kept by the index: a preset reads the decode's.
+            camera_whites: Default::default(),
             pixels_per_site: None,
             // The index does not keep it: what the picker lists is the
             // same either way, and the develop reads it from the decode.

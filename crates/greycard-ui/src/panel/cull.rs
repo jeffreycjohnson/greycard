@@ -2959,7 +2959,7 @@ fn tile_view(
         blocks: how.blocks,
         center: (center.0 * scale, center.1 * scale),
         on_grid: true,
-        matrix: geometry.matrix(),
+        matrix: geometry.matrix(tw, th),
         plane: geometry.plane_size(tw, th),
         frame_origin: frame.origin,
         frame_size: frame.size,
@@ -4488,7 +4488,8 @@ pub(crate) fn ask_scope(st: &mut State, app: &App, c: usize) {
         flip,
         ..Geometry::default()
     }
-    .matrix();
+    // Turns alone, which are the same on a source of any size.
+    .matrix(1.0, 1.0);
     let scope = st.develop.scope;
     let Some(cull) = st.culling.cull.as_mut() else {
         return;

@@ -229,7 +229,9 @@ On a raw, the arrow at the right of **Auto** (or a right-click on it)
 opens the presets: **Daylight**, **Cloudy**, **Shade**, **Tungsten**,
 **Fluorescent**, and **Flash**. Each sets **Temperature** and
 **Tint** to that light and turns **As shot** off, one step in the
-history, as **Auto** is. They are the same light on every camera:
+history, as **Auto** is. On a Canon raw whose file keeps the
+camera's own presets, they are the camera's, as its menu has them. On
+any other raw, they are the same light on every camera:
 
 | Preset | Temperature | Tint |
 |---|---|---|

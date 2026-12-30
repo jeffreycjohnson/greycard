@@ -57,15 +57,24 @@ impl LooksHere {
         .unwrap();
     }
 
-    /// Until the walk asked has another listing than `than` held; its
-    /// answer is then taken in as the event loop would.
-    pub(crate) fn come(&self, state: &Rc<Shared>, app: &App, than: u64) {
-        let since = std::time::Instant::now();
-        while greycard_edit_io::looks::held_in(&self.dir()).is_none_or(|l| l.generation == than) {
-            assert!(since.elapsed().as_secs() < 60, "no listing came");
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+    /// Until a walk begun after `asked` is done; its answer is then
+    /// taken in as the event loop would. `asked` is from after the test
+    /// changed the folder and before it asked for the walk: one out
+    /// since before may have caught the change half made, and what it
+    /// found is another listing too, so a new one is no sign.
+    pub(crate) fn come(&self, state: &Rc<Shared>, app: &App, asked: std::time::Instant) {
+        self.walked(asked);
         crate::panel::assets::looks_came(&mut state.borrow_mut(), app);
+    }
+
+    /// A walk from before, done and held behind the window's back: what
+    /// one that was out while the test changed the folder may leave, its
+    /// answer not taken in.
+    pub(crate) fn walk_out(&self) {
+        let dir = self.dir();
+        std::thread::spawn(move || greycard_edit_io::looks::refresh_in(&dir))
+            .join()
+            .unwrap();
     }
 
     /// Until a walk begun after `asked` is done.

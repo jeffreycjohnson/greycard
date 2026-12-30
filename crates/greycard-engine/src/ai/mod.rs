@@ -45,6 +45,7 @@ mod fill_disk;
 mod fill_mark;
 mod mattes;
 mod memory;
+mod merge_room;
 mod models;
 mod parts;
 mod rasters;

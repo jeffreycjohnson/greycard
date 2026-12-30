@@ -46,6 +46,9 @@ mod highlight_rounds;
 mod keep;
 mod let_go;
 mod masks;
+mod merge_memory;
+#[cfg(test)]
+mod merge_memory_tests;
 // One measurement, read from /proc: Linux only, its helpers with it.
 #[cfg(all(test, target_os = "linux"))]
 mod memory_tests;
@@ -89,6 +92,7 @@ use self::{
 
 pub use self::base::{cached, run_tiling};
 pub(crate) use self::base::{learned_failure, network};
+pub use self::merge_memory::MergeMemory;
 #[cfg(any(test, feature = "testing"))]
 pub use self::prefetch::{behind_prefetch, claim};
 pub use self::thumbs::{
@@ -1024,6 +1028,12 @@ struct Queue {
     /// the window's wiring.
     #[cfg(any(test, feature = "testing"))]
     remote_checks_by_test: (usize, Option<prefetch::RemoteFs>),
+    /// Merges short of the machine's memory, for the worker to let go of
+    /// what it can make again ([`MergeMemory`]).
+    merge_asks: std::collections::VecDeque<merge_memory::Ask>,
+    /// How many merges under way were let have the editor's memory: no
+    /// neighbor is prefetched into it.
+    merges_hold: usize,
     /// The newest open or develop; an older one still queued is dropped.
     develop: Option<Job>,
     /// What the worker's thread is on, by `Job::kind`, and since when:

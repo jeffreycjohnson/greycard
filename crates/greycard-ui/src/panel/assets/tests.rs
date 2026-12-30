@@ -3665,7 +3665,6 @@ fn look_opens_without_a_walk_and_shows_what_changed() {
     let here = LooksHere::new("open");
     here.put("One");
     let walks = greycard_edit_io::looks::walks_here();
-    let from = |state: &Rc<Shared>| state.borrow().develop.looks_kept.from;
     {
         let mut st = state.borrow_mut();
         st.develop.edit.look_lut = LookLut {
@@ -3681,17 +3680,18 @@ fn look_opens_without_a_walk_and_shows_what_changed() {
     assert_eq!(app.get_look_warning(), "");
     assert_eq!(app.get_look_note(), "");
 
+    let asked = std::time::Instant::now();
     app.invoke_looks_wanted();
-    here.come(&state, &app, 0);
+    here.come(&state, &app, asked);
     assert_eq!(look_names(&app), [NONE, "One"]);
     assert_ne!(app.get_look_note(), "", "the table described");
 
     // Added by hand: on show already is the list held, then the new.
     here.put("Two");
-    let was = from(&state);
+    let asked = std::time::Instant::now();
     app.invoke_looks_wanted();
     assert!(look_names(&app).contains(&"One".to_string()));
-    here.come(&state, &app, was);
+    here.come(&state, &app, asked);
     assert_eq!(look_names(&app), [NONE, "One", "Two"]);
 
     // Nothing changed: the chosen table is not asked for again.
@@ -3705,9 +3705,9 @@ fn look_opens_without_a_walk_and_shows_what_changed() {
 
     // The folder gone: the look is missing, and the folder named.
     greycard_core::testing::rename_retry(here.dir(), here.0.join("away"));
-    let was = from(&state);
+    let asked = std::time::Instant::now();
     app.invoke_looks_wanted();
-    here.come(&state, &app, was);
+    here.come(&state, &app, asked);
     assert_eq!(look_names(&app), [NONE, "One"]);
     assert_ne!(app.get_look_warning(), "");
     assert!(state.borrow().develop.look_for.is_none(), "asked again");
@@ -3740,8 +3740,9 @@ fn a_look_not_there_is_missing_once_the_walk_is_done() {
     let label = || app.get_look_rows().row_data(1).unwrap().label.to_string();
     assert_eq!(label(), "Ghost");
     assert_eq!(app.get_look_warning(), "");
+    let asked = std::time::Instant::now();
     app.invoke_looks_wanted();
-    here.come(&state, &app, 0);
+    here.come(&state, &app, asked);
     assert_eq!(look_names(&app), [NONE, "Ghost"]);
     assert_eq!(label(), "Ghost (missing)");
     assert_ne!(app.get_look_warning(), "");
@@ -3762,26 +3763,26 @@ fn a_look_a_sheet_finds_is_listed() {
         lut: LutChoice::Named("One".into()),
         strength: 1.0,
     };
-    let from = |state: &Rc<Shared>| state.borrow().develop.looks_kept.from;
+    let asked = std::time::Instant::now();
     app.invoke_looks_wanted();
-    here.come(&state, &app, 0);
+    here.come(&state, &app, asked);
     assert_eq!(look_names(&app), [NONE, "One"]);
 
     let touches = greycard_edit_io::disk::touches_here();
     here.put("Two");
-    let was = from(&state);
+    let asked = std::time::Instant::now();
     crate::panel::look_remove::ask(&mut state.borrow_mut(), &app);
     assert!(app.get_look_remove_open(), "over the listing held");
-    here.come(&state, &app, was);
+    here.come(&state, &app, asked);
     assert_eq!(look_names(&app), [NONE, "One", "Two"]);
     assert_eq!(app.get_look_name(), "One");
     app.invoke_look_remove_answered(0);
 
     here.put("Three");
-    let was = from(&state);
+    let asked = std::time::Instant::now();
     crate::panel::look_rename::ask(&mut state.borrow_mut(), &app);
     assert!(app.get_look_rename_open(), "over the listing held");
-    here.come(&state, &app, was);
+    here.come(&state, &app, asked);
     assert_eq!(look_names(&app), [NONE, "One", "Three", "Two"]);
     assert_eq!(greycard_edit_io::disk::touches_here(), touches);
 }
@@ -3804,13 +3805,14 @@ fn a_look_not_listed_is_answered_by_a_walk() {
         };
         show_looks(&st, &st.develop.edit.look_lut, &app);
     };
+    let asked = std::time::Instant::now();
     app.invoke_looks_wanted();
-    here.come(&state, &app, 0);
-    let from = state.borrow().develop.looks_kept.from;
+    here.come(&state, &app, asked);
 
     choose("Late");
     app.set_status("".into());
     let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+    let asked = std::time::Instant::now();
     crate::panel::look_remove::ask(&mut state.borrow_mut(), &app);
     // A walk from before it was asked has nothing to say of it.
     looks_came(&mut state.borrow_mut(), &app);
@@ -3818,7 +3820,7 @@ fn a_look_not_listed_is_answered_by_a_walk() {
     assert_eq!(app.get_status(), "");
     here.put("Late");
     drop(stall);
-    here.come(&state, &app, from);
+    here.come(&state, &app, asked);
     assert!(app.get_look_remove_open());
     app.invoke_look_remove_answered(0);
 
@@ -3826,8 +3828,7 @@ fn a_look_not_listed_is_answered_by_a_walk() {
     let asked = std::time::Instant::now();
     crate::panel::look_rename::ask(&mut state.borrow_mut(), &app);
     assert_eq!(app.get_status(), "");
-    here.walked(asked);
-    looks_came(&mut state.borrow_mut(), &app);
+    here.come(&state, &app, asked);
     assert!(!app.get_look_rename_open());
     assert_eq!(
         app.get_status(),
@@ -3862,8 +3863,9 @@ fn measure_look_opening() {
             .set_dirs(here.dir(), here.0.join("profiles"));
         // The headers read, as the start has them, and settled.
         std::thread::sleep(std::time::Duration::from_millis(2100));
+        let asked = std::time::Instant::now();
         app.invoke_looks_wanted();
-        here.come(&state, &app, 0);
+        here.come(&state, &app, asked);
         let median = |step: &mut dyn FnMut()| {
             let mut took: Vec<_> = (0..15)
                 .map(|_| {
@@ -3928,8 +3930,9 @@ fn measure_the_look_sheets_and_a_save() {
             lut: LutChoice::Named("Maker 1/Look 1".into()),
             strength: 1.0,
         };
+        let asked = std::time::Instant::now();
         app.invoke_looks_wanted();
-        here.come(&state, &app, 0);
+        here.come(&state, &app, asked);
         let dir = here.dir();
         let walk = median(&mut || {
             greycard_edit_io::looks::refresh_in(&dir);

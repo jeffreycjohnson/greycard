@@ -189,13 +189,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
       a white channel, not only a camera entry in rawler; the learned
       denoise will not fit it either; one sample in hand, its 6x6
       layout and black levels differ from the X-T5's (discussion 988)
-- [ ] A Lumix LX3 raw opens with a green cast: the file itself records
-      blue equal to green under Auto, in its tags and its maker note,
-      and we read it as recorded; other LX3 samples record a normal
-      blue, so no rule is known yet; the reporter's was shot in the
-      camera's black and white mode, and other editors show it green
-      too; two more raws are linked on the issue, one in color, to
-      compare (issue 984)
+- [ ] A Lumix LX3 raw opens with a green cast when shot in the camera's
+      black and white mode: the file records blue equal to green, and
+      red as a color frame does (two such frames and a color one
+      compared). Take the white from red alone when a Panasonic raw
+      records blue exactly equal to green; being built (issue 984)
 - [ ] A preset able to carry the learned denoiser's tier alone, a part
       of its own under Noise in the save menu, unchecked at first; the
       blend stays each frame's own (issue 909)
@@ -785,6 +783,13 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The Import menu's To as one list, the roots and then Choose...,
       and a chosen folder that is in no root said so, with an offer to
       add it (issue 898)
+- [ ] A setting, off by default, that has a rating key pressed again
+      clear the rating, as the label keys do: over a selection, only
+      when every frame has that rating (issue 1188, 2026-12-29)
+- [ ] A Rebuild index button, in the notice when the index will not open
+      and in Settings > Library: keeps the waiting archive writes and
+      the sidecars owed to moved frames, sets a damaged file aside as
+      .broken; after PR 1161 (issue 1197)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -919,6 +924,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A larger Export view with previews, or Export as a page of its
       own, beside the quick Export menu and on the same preset tree;
       chaminaud's concept, opengeek's sketch (PR 908, 2026-12-29)
+- [ ] The IPTC fields of a frame's XMP that greycard does not know,
+      carried into its exports: data mining (`plus:DataMining`) first,
+      the contact's address and phone, headline, credit line, source,
+      job title, and instructions; named one by one, or passed through
+      as they are (issue 1182, 2026-12-29)
 
 ### Speed and memory
 
@@ -1434,6 +1444,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       the edit's profile by the code, with no test of their own; and the
       Original under a real DCP has not been seen by eye (issue 843, a
       review, 2026-12-29)
+- [ ] Camera white balance presets leftovers (§1132): Nikon has no
+      preset table we could read in a Z6III or D800 file, a Coolpix NRW
+      not looked at; no CR2 and no CR3 body older than the R5 read, so
+      Flash's row there is unknown; reduced-size CR2s keep the fixed
+      six; a pick on a raw that never decodes waits forever; the fuzz
+      target compiled, not run; not tried by hand in the window
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -1927,6 +1943,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] A kept fill remade after a cleared cache or on another machine
       comes with the newer detail and the export changes with nothing
       said (§1109)
+- [ ] The guide's masks page says that a mask's Shadows and Highlights,
+      added to the picture's, stop at the slider's limit (issue 1181)
 
 ### Develop tools and film
 
@@ -2107,6 +2125,14 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       by itself when first switched on for a picture over 10000 px. The
       CPU print takes 1.1 to 1.4 times 35 mm at a panorama's pitch; no
       real stock, real card, or 244 MP picture was tried
+- [ ] Desqueeze leftovers (§1130): a desqueeze along the other side, for
+      a tall panorama, a lens turned in its mount, or a near-square
+      frame; the grid's camera preview shown desqueezed before the
+      edit's own picture is made; paste and sync of Lens from a frame at
+      Off clear a frame's desqueeze; not tried on a real anamorphic raw,
+      a real card, or by hand; the viewport maps, cull sizes, the
+      backslash and beside views, and the pp3 and Lightroom paths were
+      read, not tested
 
 ### Library, sidecars, culling, and search
 
@@ -2549,6 +2575,23 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] A sync, paste, or preset still waiting on its reads when the
       window closes is only logged; for a moment after a `.dcp` is
       replaced in place, a pick can still read the old one (§1127)
+- [ ] Leftovers of the start with subfolders (issue 1190): Start in >
+      Chosen folder with photos of its own opens from the disk with the
+      switch showing off, though With subfolders is on; a start
+      restoring a folder with subfolders shows an empty window while a
+      slow index opens, and stays empty if the index read hangs for 60
+      s, where it should open the last folder; a start whose last photo
+      is gone and whose index fails, or has nothing under the kept
+      folder, shows an empty window or folder, not the folder chooser;
+      not tried in the real window, on Windows, on a Mac, or on a slow
+      share
+- [ ] Stacks found gone, leftovers (§1126): a session whose stacks
+      writer thread would not start still drops a stack found gone
+      without showing the list again, when a pass brings only revisions;
+      a Lightroom import reads the stacks again without showing the list
+      again (`took_up` in `panel/lightroom.rs`), so a stack found gone
+      during it may stay on screen until the next relist; no test runs
+      the real path from the writer through the event loop to the window
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -2628,6 +2671,14 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       hand within about 2 s a frame is still stacked; a run has no
       cancel; the bracket fields are read from frame heads at each run,
       and keeping them needs a library schema step
+- [ ] Merge memory leftovers (§1129): a merge too large even with the
+      editor's memory let go still empties the shelf before it is
+      refused; a batch of merges short of memory waits up to 30 s for a
+      busy worker at each merge; a merge that panics leaves the window's
+      merge queue marked as running, and later merges never start (read,
+      older than §1129); the refusal is a plain text error a batch
+      cannot tell from other failures; nothing was run on a Mac, on
+      Windows, or on real raws over 10 MP
 
 ### Export and interop with other apps
 
@@ -3477,3 +3528,14 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] `a_share_back_with_a_pass_stuck_for_good_…` times out under load:
       1 in 30 at load 20, on master before the stack undo too (the
       indexer's timeout)
+- [ ] On Windows a frame on a network share keeps its path in the long
+      \\?\UNC form after a start on the last folder, as elsewhere in the
+      app; it works, and Explorer or Edit in may still refuse it (the
+      plain-form fix covers drive letters only)
+- [ ] The MONITOR profile may be applied twice on Wayland where the
+      compositor converts for the screen itself: KWin when the output's
+      color source is ICC or EDID, and GNOME 50 and later in a monitor's
+      sdr-native mode (off by default); read the output's image
+      description and convert in the window only where the compositor
+      passes sRGB through (read from Mutter 51.2 and KWin sources, not
+      measured)

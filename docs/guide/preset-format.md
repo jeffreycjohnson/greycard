@@ -8,7 +8,8 @@ both editors' processing; some settings or masks may have no equivalent.
 
 The file does not contain a photograph, a look table, or a camera or
 lens profile. A look or profile is named and must be available
-separately. A preset does not carry a crop, straighten, other geometry,
+separately. A preset does not carry a crop, straighten, other geometry
+(but for an anamorphic lens's desqueeze, which goes with the lens),
 retouch, or the learned denoiser. Those are frame edits, rather than
 preset settings.
 
@@ -88,7 +89,7 @@ The `parts` names are:
 - `lens.profile`, `lens.vignetting`,
   `lens.profile-chromatic-aberration`,
   `lens.manual-chromatic-aberration`, `lens.distortion`, `lens.scale`,
-  `lens.defringe`
+  `lens.desqueeze`, `lens.defringe`
 - `detail.texture`, `detail.clarity`, `detail.structure`, `detail.dehaze`
 - `vignette.amount`, `vignette.midpoint`, `vignette.feather`,
   `vignette.roundness`, `vignette.center`
@@ -113,6 +114,14 @@ selects `edit.light.exposure`. The color-curve parts `red-green` and
 | `lens.distortion` | `manual` |
 | `lens.scale` | `auto_scale`, `scale` |
 | `lens.defringe` | `defringe` and the radius, threshold, and purple and green window fields |
+
+`lens.desqueeze` carries `edit.geometry.desqueeze`, and so does `lens`
+whole: how many times as long a picture shot with an
+anamorphic lens is made, from `1` (none, and left out) to `3`; a number
+outside that is taken as the nearer end. It is the one field of
+`edit.geometry` a preset carries. A preset of `lens` whole that leaves it
+out leaves each frame the desqueeze it has; one that is to take it off
+lists the part `lens.desqueeze`.
 
 `vignette.amount` carries `place` as well as `amount`. The other
 individual parts select the corresponding field in their section. Bloom,
@@ -508,7 +517,8 @@ Neither list is a newer-version compatibility promise.
 Paths are relative to `edit`: `[]` means an array element, and
 `{kind}` or `{mode}` selects a variant, not a literal JSON key.
 These rows include optional fields accepted by the reader, even where
-the writer leaves them out. Frame-only geometry, retouch, learned
+the writer leaves them out. Frame-only geometry (all but
+`desqueeze`), retouch, learned
 denoising, and frame metadata are not preset controls.
 
 A quick-brush association may be carried with a mask.
@@ -566,7 +576,7 @@ the mask, or the picture.
 | `curves` | `blue`, `blue_yellow`, `enabled`, `green`, `parametric`, `red`, `red_green`, `rgb` |
 | `curves.parametric` | `darks`, `highlights`, `lights`, `shadows`, `splits` |
 | `detail` | `clarity`, `dehaze`, `enabled`, `output_sharpen`, `output_sharpen_radius`, `output_sharpen_threshold`, `sharpen`, `structure`, `texture` |
-| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `grading`, `grain`, `highlight_fill`, `hot_pixels`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `negative`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
+| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `geometry`, `grading`, `grain`, `highlight_fill`, `hot_pixels`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `negative`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
 | `effects` | `bloom`, `diffusion`, `halation` |
 | `effects.bloom` | `amount`, `enabled`, `radius`, `threshold` |
 | `effects.diffusion` | `amount`, `enabled`, `radius` |
@@ -578,6 +588,7 @@ the mask, or the picture.
 | `grading.midtones` | `hue`, `saturation` |
 | `grading.shadows` | `hue`, `saturation` |
 | `grain` | `amount`, `enabled`, `kind`, `roughness`, `size` |
+| `geometry` | `desqueeze` |
 | `lens` | `auto_scale`, `ca_blue`, `ca_mode`, `ca_red`, `chosen`, `chromatic_aberration`, `defringe`, `defringe_green_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_purple_amount`, `defringe_purple_center`, `defringe_purple_width`, `defringe_radius`, `defringe_threshold`, `distortion`, `enabled`, `manual`, `profile`, `scale`, `vignetting` |
 | `lens.chosen` | `database`, `lcp` |
 | `lens_blur` | `amount`, `boost`, `enabled`, `focus`, `range`, `shape` |
