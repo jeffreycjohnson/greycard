@@ -1618,6 +1618,18 @@ msgstr "Uitrekken"
 msgid "Shear"
 msgstr "Scheeftrekken"
 
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid "Custom aspect"
+msgid "Custom desqueeze"
+msgstr "Aangepaste verhouding"
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "Alles resetten"
@@ -7999,15 +8011,15 @@ msgid_plural "{n} raws have no fixed picture style and are not grouped."
 msgstr[0] "{n} raw heeft geen vaste beeldstijl en is niet gegroepeerd."
 msgstr[1] "{n} raws hebben geen vaste beeldstijl en zijn niet gegroepeerd."
 
-#: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
-msgstr "Er is al een look met de naam \"{new}\"."
-
 # draft
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Another group is already named \"{new}\"."
 msgstr "Er heet al een andere groep \"{new}\"."
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr "Er is al een look met de naam \"{new}\"."
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -10335,6 +10347,7 @@ msgstr "gestopt: de cache voor voorvertoningen is vol"
 
 # draft
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "gestopt"
 
@@ -10710,10 +10723,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "{old} heeft nu geen bestand in de lookmap; er is niets hernoemd"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "{old} heet al zo"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old} is niet hernoemd: {why}"
 
@@ -10729,6 +10738,10 @@ msgstr "{old} is niet hernoemd: {why}; er is niets veranderd"
 msgid "renaming {old} to {new}..."
 msgstr "{old} hernoemen naar {new}..."
 
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "Hernoemen: de bewerkingen worden gelezen en geschreven..."
+
 # draft
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
@@ -10739,8 +10752,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "niet hernoemd: de bewerkingen van de map werden nog gelezen"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "Hernoemen: de bewerkingen worden gelezen en geschreven..."
+msgid "{old} is its name already"
+msgstr "{old} heet al zo"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"
@@ -10893,6 +10906,7 @@ msgid "merging: writing the file"
 msgstr "samenvoegen: het bestand schrijven"
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr "niet samengevoegd: {why}"
@@ -10911,6 +10925,40 @@ msgstr[1] "{n} foto's samengevoegd tot {name}"
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "{line}; {why}"
 msgstr "{line}; {why}"
+
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Paste them onto the selected frames"
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr "Ze op de geselecteerde foto's plakken"
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+msgstr[1] ""
+
+# draft
+#. Jobs list: one merge for each bracket, one after another
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "{n} foto samenvoegen tot HDR"
+msgstr[1] "{n} foto's samenvoegen tot HDR"
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Imported {done} of {n} preset"
+#| msgid_plural "Imported {done} of {n} presets"
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] "{done} van {n} voorinstelling geïmporteerd"
+msgstr[1] "{done} van {n} voorinstellingen geïmporteerd"
 
 #: crates/greycard-ui/src/panel/missing.rs
 #, fuzzy

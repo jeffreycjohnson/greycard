@@ -27,6 +27,7 @@ fn a_merge_that_went_without_the_tier_says_why() {
                     edit: None,
                 }),
                 lands: Lands::Beside { stack: None },
+                of: None,
             },
         );
         app.get_status().to_string()

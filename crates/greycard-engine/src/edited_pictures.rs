@@ -1930,7 +1930,9 @@ pub struct Made {
 
 /// The whole factor a developed picture of `source` is reduced by before
 /// its geometry, so its frame is still at least [`BIG`] on its long edge
-/// and is brought to it by one resize that is less than a halving.
+/// and is brought to it by one resize that is less than a halving. A
+/// desqueeze makes the frame longer than the pixels it is drawn from, so
+/// the source is reduced by that much less.
 pub fn factor_for(
     source: (u32, u32),
     geometry: &Geometry,
@@ -1938,7 +1940,8 @@ pub fn factor_for(
 ) -> usize {
     let frame = geometry.frame(source.0 as f32, source.1 as f32, camera);
     let long = frame.size.0.max(frame.size.1);
-    ((long / BIG as f32).floor() as usize).max(1)
+    let (fx, fy) = geometry.unsqueeze(source.0 as f32, source.1 as f32);
+    ((long / fx.max(fy) / BIG as f32).floor() as usize).max(1)
 }
 
 /// The viewport's texture read back `factor` times smaller each way:
@@ -2655,6 +2658,12 @@ pub mod tests {
             ..Geometry::default()
         };
         assert_eq!(factor_for((8192, 5464), &cropped, None), 2);
+        // Desqueezed, the frame is longer and its pixels no more.
+        let long = Geometry {
+            desqueeze: 2.0,
+            ..Geometry::default()
+        };
+        assert_eq!(factor_for((8192, 5464), &long, None), 4);
     }
 
     /// The reduced develop's pictures read the color mean over the

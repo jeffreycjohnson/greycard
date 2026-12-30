@@ -3203,6 +3203,119 @@ fn the_strength_slider_sets_the_geometry_and_lays_the_grid() {
     assert_eq!(super::read_geometry(&app).strength, FULL_STRENGTH);
 }
 
+/// The Desqueeze row: a squeeze picked goes on the geometry, one typed
+/// in the Custom box too, a crop held to a ratio is that ratio on the
+/// picture desqueezed, and Reset all takes it off. With
+/// `GREYCARD_DESQUEEZE_CAPTURE_DIR` set, pictures of it go there.
+#[test]
+fn the_desqueeze_row_sets_the_geometry() {
+    use greycard_edit::geometry::{Aspect, Crop, MAX_DESQUEEZE, SQUEEZES};
+    crate::testing::drawing_backend();
+    let (app, state, _worker) = crop_tab();
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    let capture = |name: &str| {
+        crate::testing::settle(&app);
+        if let Some(dir) = std::env::var_os("GREYCARD_DESQUEEZE_CAPTURE_DIR") {
+            let s = app.window().take_snapshot().expect("a drawing backend");
+            image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec())
+                .expect("a whole frame")
+                .save(std::path::PathBuf::from(dir).join(format!("{name}.png")))
+                .expect("saving the capture");
+        }
+    };
+    let by = |app: &App| super::read_geometry(app).desqueeze;
+    assert_eq!((by(&app), app.get_desqueeze_name().as_str()), (1.0, "Off"));
+    // Every squeeze the list offers, by the name the list has for it.
+    for f in SQUEEZES {
+        app.set_desqueeze_name(f.to_string().into());
+        app.invoke_desqueeze_picked();
+        assert_eq!(by(&app), f);
+        let g = super::read_geometry(&app);
+        assert!(g.crop.is_none(), "no crop made of it");
+        super::show_geometry(&g, &app);
+        assert_eq!(app.get_desqueeze_name(), f.to_string().as_str());
+    }
+    capture("picked");
+    // Custom starts from the number in force and moves nothing.
+    app.set_desqueeze_name("Custom".into());
+    app.invoke_desqueeze_picked();
+    assert_eq!((by(&app), app.get_desqueeze_custom().as_str()), (2.0, "2"));
+    crate::testing::settle(&app);
+    let (p, size) = crate::testing::by_id(&app, "PerspectiveSection::custom-desqueeze-field");
+    crate::testing::click(&app, p.x + size.width / 2.0, p.y + size.height / 2.0);
+    for _ in 0..4 {
+        crate::testing::press(&app, slint::platform::Key::Backspace);
+    }
+    crate::testing::type_text(&app, "1.6");
+    assert_eq!(by(&app), 2.0, "not until it is accepted");
+    crate::testing::press(&app, slint::platform::Key::Return);
+    assert_eq!(by(&app), 1.6);
+    capture("custom");
+    let g = super::read_geometry(&app);
+    super::show_geometry(&g, &app);
+    assert_eq!(app.get_desqueeze_name(), "Custom");
+    // What is no squeeze leaves the one in force.
+    for text in ["", "wide", "0.5", "9", "NaN", "inf"] {
+        app.set_desqueeze_custom(text.into());
+        app.invoke_desqueeze_typed();
+        assert_eq!(
+            (by(&app), app.get_desqueeze_custom().as_str()),
+            (1.6, "1.6"),
+            "{text}"
+        );
+    }
+    assert_eq!(super::typed_desqueeze(" 1,33× "), Some(1.33));
+    assert_eq!(super::typed_desqueeze("3"), Some(MAX_DESQUEEZE));
+    // A square held to on the squeezed frame is a square on the wide one,
+    // as large a share of the picture; and back, the crop it was.
+    let mut square = greycard_edit::Geometry {
+        crop: Some(Crop::of([0.25, 0.125, 0.5, 0.75])),
+        aspect: Aspect::Ratio { w: 1.0, h: 1.0 },
+        ..Default::default()
+    };
+    super::show_geometry(&square, &app);
+    app.set_desqueeze_name("2".into());
+    app.invoke_desqueeze_picked();
+    let c = super::read_geometry(&app).crop.unwrap();
+    assert!((c.w * 12000.0 - c.h * 4000.0).abs() < 2.0, "{c:?}");
+    app.set_desqueeze_name("Off".into());
+    app.invoke_desqueeze_picked();
+    let c = super::read_geometry(&app).crop.unwrap();
+    assert!(
+        (c.w - 0.5).abs() < 1e-3 && (c.h - 0.75).abs() < 1e-3,
+        "{c:?}"
+    );
+    // A free crop stands where it was on the picture.
+    square.aspect = Aspect::Free;
+    super::show_geometry(&square, &app);
+    app.set_desqueeze_name("1.5".into());
+    app.invoke_desqueeze_picked();
+    assert_eq!(super::read_geometry(&app).crop, square.crop);
+    app.invoke_geometry_reset();
+    assert_eq!((by(&app), app.get_desqueeze_name().as_str()), (1.0, "Off"));
+}
+
+/// A squeeze picked is one step of the history, taken back and brought
+/// again with its row.
+#[test]
+fn a_desqueeze_picked_is_one_step_to_undo() {
+    let (app, state, _worker) = crop_tab();
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    let states = |state: &Rc<crate::Shared>| state.borrow().line(0).unwrap().states();
+    let before = states(&state);
+    app.set_desqueeze_name("1.33".into());
+    app.invoke_desqueeze_picked();
+    wait(2000);
+    crate::panel::edit::record_panel(&mut state.borrow_mut(), &app);
+    assert_eq!(states(&state), before + 1);
+    app.invoke_undo();
+    assert_eq!(super::read_geometry(&app).desqueeze, 1.0);
+    assert_eq!(app.get_desqueeze_name(), "Off");
+    app.invoke_redo();
+    assert_eq!(super::read_geometry(&app).desqueeze, 1.33);
+    assert_eq!(app.get_desqueeze_name(), "1.33");
+}
+
 /// One perspective slider resting while another still moves leaves
 /// the grid on; it goes when both rest.
 #[test]

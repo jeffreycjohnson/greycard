@@ -290,8 +290,9 @@ impl Files {
         }
     }
 
-    /// The same, written on a thread; `wake` is called there when a
-    /// change found stacks gone from the disk ([`Files::lost`]).
+    /// The same, written on a thread; `wake` is called there after each
+    /// job while stacks found gone from the disk are not yet let go of
+    /// ([`Files::lost`]), so it must not wait for the window.
     pub(super) fn on_a_thread(mut self, wake: impl Fn() + Send + 'static) -> Files {
         let Some(By::Caller(disk)) = self.by.take() else {
             return self;
@@ -323,6 +324,12 @@ impl Files {
             }
         });
         self
+    }
+
+    /// Whether a thread does the writing, and calls for what it finds
+    /// gone.
+    pub(super) fn threaded(&self) -> bool {
+        matches!(self.by, Some(By::Thread { .. }))
     }
 
     fn send(&mut self, job: Job) {

@@ -5008,6 +5008,50 @@ fn a_sync_takes_the_crop_only_when_ticked_that_once() {
     assert_eq!(state.borrow().sidecars[2].current().light.exposure, 0.7);
 }
 
+/// A desqueeze goes with the lens in a paste, onto the frame the camera
+/// held on end too, whose long side is its height; and a crop that
+/// frame holds to a ratio, with the paste's own crop off, is that ratio
+/// on the picture desqueezed.
+#[test]
+fn a_pasted_desqueeze_keeps_a_frames_own_crop_to_its_ratio() {
+    use greycard_edit::geometry::{Aspect, Crop};
+    let (app, state, _worker) = two_frames();
+    shapes(&state);
+    let square = Aspect::Ratio { w: 1.0, h: 1.0 };
+    {
+        let mut st = state.borrow_mut();
+        for (f, crop) in [
+            (1, [0.0, 0.0, 2.0 / 3.0, 1.0]),
+            (2, [0.0, 0.0, 1.0, 2.0 / 3.0]),
+        ] {
+            let mut line = st.line_mut(f).unwrap();
+            let mut e = line.current().clone();
+            e.geometry.crop = Some(Crop::of(crop));
+            e.geometry.aspect = square;
+            line.record(e);
+        }
+    }
+    app.invoke_select(0);
+    app.set_geo_desqueeze(2.0);
+    app.invoke_copy_asked();
+    app.invoke_select(2);
+    state.borrow_mut().views.picked = vec![1, 2];
+    app.invoke_paste_asked();
+    press_id(&app, "CarryList::uncheck-all");
+    tick(&app, "lens");
+    app.invoke_sync_applied();
+    assert_eq!(app.get_geo_desqueeze(), 2.0, "the open frame's panel");
+    let st = state.borrow();
+    for (f, w, h) in [(1, 3000.0, 2000.0), (2, 2000.0, 3000.0)] {
+        let g = &st.sidecars[f].current().geometry;
+        assert_eq!((g.desqueeze, g.aspect), (2.0, square), "frame {f}");
+        let (pw, ph) = g.plane_size(w, h);
+        assert_eq!(pw.max(ph), 6000.0);
+        let c = g.crop.unwrap();
+        assert!((c.w * pw / (c.h * ph) - 1.0).abs() < 1e-3, "{f}: {c:?}");
+    }
+}
+
 /// A frame whose stance cannot be read (no file here) takes the rest
 /// of a paste and not the crop: a crop is never laid as fractions
 /// that may not fit its aspect.

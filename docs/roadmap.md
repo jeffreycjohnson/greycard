@@ -218,7 +218,9 @@ What we mean to build, in no order within a theme.
       projection left alone; then an optional straighten (issue 364)
 - [ ] A JPEG's lens found from its own tags and shown with its
       corrections off, so an old camera's uncorrected JPEG is two
-      clicks from corrected, not a search (issue 343)
+      clicks from corrected, not a search; first Panasonic's and
+      Olympus's, whose maker note we already read for a raw, then older
+      Canons'; a GX85 pair is in hand (issue 343)
 
 ### Masks, fill, and models
 
@@ -331,7 +333,8 @@ What we mean to build, in no order within a theme.
 ### Develop tools and film
 
 - [ ] With Film on, the six tone sliders act on the scene, before the film
-      (issue 1004, agreed there): Contrast, Shadows, Midtones, Highlights,
+      (issue 1004, agreed there; iblazhko builds it, asked on the issue
+      2026-12-28, and we take the film print's speed): Contrast, Shadows, Midtones, Highlights,
       Whites, and Blacks do the same job with Film on or off, global and
       in a mask, and §1013's print readings go. The Film section gains a
       slider for going past paper white, and perhaps one for going below
@@ -377,8 +380,6 @@ What we mean to build, in no order within a theme.
       than the mixer's eight bands: one skin tone or one sky without
       its neighbors. A color-range mask does the picking already
       (the owner, 2026-11-29)
-- [ ] White balance presets from the camera's own, where a maker
-      note carries them (Canon, Nikon), under the fixed six (§636)
 - [ ] A Compress slider in the Light section: the guide plane of §85
       pulled toward mid grey by a strength, so bright regions come
       down and dark ones up together and the texture inside each rides
@@ -397,9 +398,6 @@ What we mean to build, in no order within a theme.
       table (issue 419)
 - [ ] Edits made to every selected frame as they are made, the
       sections chosen once (issue 110, 2026-11-09)
-- [ ] An anamorphic desqueeze: the lens's squeeze typed in or picked
-      (1.33, 1.5, 1.8, 2.0), stretching one axis exactly, apart from
-      the perspective's aspect adjust (issue 212)
 - [ ] A preset that carries metadata fields (caption, a manual
       lens's name) beside the develop settings (issue 343)
 - [ ] Presets compared before applying: two or four applied side by
@@ -591,9 +589,6 @@ What we mean to build, in no order within a theme.
       channel at a time (§747)
 - [ ] A luminance range mask on a merge with headroom: lightness
       reads under the reference frame's, 0.49 of it at 3 stops (§741)
-- [ ] The merge asked of every bracket's stack at once, so a whole
-      card is merged in one step: the brackets are found and stacked
-      (§1124), each still merged by hand (§523)
 - [ ] A bracketed panorama in one step: the selection's frames
       grouped into brackets by their exposure steps, each bracket
       merged, and the results stitched; today each bracket is merged

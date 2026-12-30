@@ -161,8 +161,8 @@ pub(crate) fn reset_section(
             back.angle = o.angle;
             *g = back;
         }
-        // What a new edit has, no keystone, stretch, or shear and the
-        // strength at full, reads the same whichever way the picture
+        // What a new edit has, no keystone, stretch, shear, or desqueeze
+        // and the strength at full, reads the same whichever way the picture
         // is turned.
         "perspective" => {
             g.vertical = o.vertical;
@@ -170,6 +170,7 @@ pub(crate) fn reset_section(
             g.stretch = o.stretch;
             g.shear = o.shear;
             g.strength = o.strength;
+            g.desqueeze = o.desqueeze;
         }
         _ => return false,
     }
@@ -247,6 +248,7 @@ pub(crate) fn section_at_reset(
                 && g.stretch == o.stretch
                 && g.shear == o.shear
                 && g.strength == o.strength
+                && g.desqueeze == o.desqueeze
         }
         _ => true,
     }

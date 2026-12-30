@@ -992,6 +992,38 @@ pub struct Shot {
     /// names is not picked for it by itself (`greycard_lens::picked_correction`);
     /// one picked by hand still is. Our own merges say so in their tag.
     pub merged: bool,
+    /// The gains the camera itself would use for each of its white
+    /// balance presets, where its maker note says; empty for the rest.
+    pub camera_whites: CameraWhites,
+}
+
+/// A camera's own white balance presets: the gains it keeps for each
+/// light, red, green, and blue with green at 1, on the scale of
+/// [`RawFrame::as_shot_coefficients`]. Bodies of one model differ a
+/// little, each calibrated by its maker. None for a preset the file does
+/// not carry.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CameraWhites {
+    pub daylight: Option<[f64; 3]>,
+    pub cloudy: Option<[f64; 3]>,
+    pub shade: Option<[f64; 3]>,
+    pub tungsten: Option<[f64; 3]>,
+    pub fluorescent: Option<[f64; 3]>,
+    pub flash: Option<[f64; 3]>,
+}
+
+impl CameraWhites {
+    /// The six, in the order of the fields.
+    pub fn each(&self) -> [Option<[f64; 3]>; 6] {
+        [
+            self.daylight,
+            self.cloudy,
+            self.shade,
+            self.tungsten,
+            self.fluorescent,
+            self.flash,
+        ]
+    }
 }
 
 /// What the frame was shot at, in words, for a display to show: the
@@ -1467,6 +1499,7 @@ mod tests {
             exposure_lift: None,
             pixels_per_site: None,
             merged: false,
+            camera_whites: Default::default(),
         };
         let s = shot.summary("Canon", "Canon EOS R5");
         assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF 50mm F1.2L USM");

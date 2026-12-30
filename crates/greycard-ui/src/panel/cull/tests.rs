@@ -215,7 +215,7 @@ impl Kept {
     }
 
     fn canonical(&self, cell: usize) -> String {
-        std::fs::canonicalize(&self.files[cell])
+        dunce::canonicalize(&self.files[cell])
             .unwrap()
             .to_string_lossy()
             .into_owned()
@@ -660,7 +660,7 @@ impl Kept {
     /// launch does; none when there is none to restore.
     fn next_run(&self) -> Option<String> {
         let kept = crate::settings::Settings::load().shared.last_file;
-        let last = crate::panel::startup::launch_paths("", &kept).1?;
+        let last = crate::panel::startup::launch_paths("", &kept, "").1?;
         let files = crate::files::list_files(last.parent().unwrap(), false).unwrap();
         start_on(files, Some(last))
     }
@@ -683,7 +683,7 @@ fn start_on(files: Vec<PathBuf>, last: Option<PathBuf>) -> Option<String> {
     let st = state.borrow();
     let path = st.path_of(st.launch.select_at_start?);
     Some(
-        std::fs::canonicalize(path)
+        dunce::canonicalize(path)
             .unwrap()
             .to_string_lossy()
             .into_owned(),
@@ -2899,7 +2899,7 @@ fn views_as_drawn_before(
                 pixel: scale,
                 center: (center.0 * scale, center.1 * scale),
                 on_grid: true,
-                matrix: geometry.matrix(),
+                matrix: geometry.matrix(tw, th),
                 plane: geometry.plane_size(tw, th),
                 frame_origin: frame.origin,
                 frame_size: frame.size,

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::tr;
 use greycard_edit::geometry::{
     self, Aspect, Crop, FULL_STRENGTH, FourRefused, Geometry, Guide, GuideStroke, GuideTool,
-    Guides, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
+    Guides, Handle, MAX_ANGLE, MAX_DESQUEEZE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -28,12 +28,53 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_geo_stretch(geometry.stretch);
     app.set_geo_shear(geometry.shear);
     app.set_geo_strength(geometry.strength);
+    show_desqueeze(app, geometry.desqueeze);
     set_crop(app, geometry.crop);
     show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
     app.set_geo_past_edge(geometry.past_edge);
     app.set_geo_fill_edge(geometry.fill_edge);
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
+}
+
+/// Put a desqueeze on the panel: by its name in the list, or as Custom
+/// with its number in the box.
+fn show_desqueeze(app: &App, by: f32) {
+    let named = if by <= 1.0 {
+        "Off".to_string()
+    } else if geometry::SQUEEZES.contains(&by) {
+        by.to_string()
+    } else {
+        app.set_desqueeze_custom(by.to_string().into());
+        "Custom".to_string()
+    };
+    app.set_geo_desqueeze(by.max(1.0));
+    app.set_desqueeze_name(named.into());
+}
+
+/// The panel's desqueeze set to `by`, the crop with it: one held to a
+/// ratio is fitted to it again at the share of the picture it had, and
+/// a free one, or none, stands.
+fn desqueeze_by(app: &App, by: f32) {
+    let was = app.get_geo_desqueeze().max(1.0);
+    app.set_geo_desqueeze(by);
+    if app.get_geo_has_crop() {
+        // The kept area is in the plane's pixels, which are now as many
+        // times more as the picture is longer.
+        app.set_crop_kept_area(app.get_crop_kept_area() * by / was);
+        app.invoke_geometry_changed();
+    } else {
+        app.invoke_view_changed();
+    }
+}
+
+/// A desqueeze as typed: a number from 1 to the most there is, with a
+/// comma for its point where it was typed so, and an `x` or `×` after
+/// it passed over. None for what is no such number.
+fn typed_desqueeze(text: &str) -> Option<f32> {
+    let text = text.trim().trim_end_matches(['x', 'X', '×']).trim_end();
+    let by: f32 = text.replace(',', ".").parse().ok()?;
+    (1.0..=MAX_DESQUEEZE).contains(&by).then_some(by)
 }
 
 /// The guide's kept strokes on the view, two points each: held in
@@ -1116,6 +1157,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         stretch: app.get_geo_stretch().clamp(-MAX_STRETCH, MAX_STRETCH),
         shear: app.get_geo_shear().clamp(-MAX_SHEAR, MAX_SHEAR),
         strength: app.get_geo_strength().clamp(0.0, FULL_STRENGTH),
+        desqueeze: app.get_geo_desqueeze().clamp(1.0, MAX_DESQUEEZE),
         crop: app.get_geo_has_crop().then(|| Crop {
             x: app.get_geo_crop_x(),
             y: app.get_geo_crop_y(),
@@ -1513,6 +1555,38 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.invoke_view_changed();
         });
     }
+    // A desqueeze picked, or typed in the Custom box: a change of the
+    // geometry, which fits a crop held to a ratio again. Custom picked
+    // moves nothing, its box starting from the number in force.
+    {
+        let app_weak = app.as_weak();
+        app.on_desqueeze_picked(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let name = app.get_desqueeze_name();
+            if name == "Custom" {
+                app.set_desqueeze_custom(app.get_geo_desqueeze().to_string().into());
+                return;
+            }
+            desqueeze_by(&app, name.parse().unwrap_or(1.0));
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_desqueeze_typed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let was = app.get_geo_desqueeze();
+            let by = typed_desqueeze(app.get_desqueeze_custom().as_str()).unwrap_or(was);
+            // What was read, or what is in force when nothing was.
+            app.set_desqueeze_custom(by.to_string().into());
+            if by != was {
+                desqueeze_by(&app, by);
+            }
+        });
+    }
     // The crop let past the picture's edge, or held on it again. Held
     // again, the stored crop is drawn in about its own center
     // (`Geometry::drawn_in`): a refit would start from the crop in
@@ -1594,6 +1668,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_geo_stretch(0.0);
             app.set_geo_shear(0.0);
             app.set_geo_strength(FULL_STRENGTH);
+            show_desqueeze(&app, 1.0);
             app.set_geo_turns(0);
             app.set_geo_flip(false);
             set_crop(&app, None);

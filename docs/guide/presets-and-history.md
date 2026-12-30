@@ -492,7 +492,7 @@ own picture.
   correction keeps its own straighten and takes the crop alone.
   **Crop** starts unchecked every time the menu opens.
 - The turns, the flips, the perspective and the retouch are never
-  copied.
+  copied. **Desqueeze**, for an anamorphic lens, goes with **Lens**.
 - A camera profile goes only to frames from the same camera. The status
   line names any frame it skipped.
 - **Noise** brings the learned denoiser and its blends along, unlike a

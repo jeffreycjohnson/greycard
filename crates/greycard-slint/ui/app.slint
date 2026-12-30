@@ -2779,6 +2779,13 @@ export component App inherits Window {
     in-out property <float> geo-stretch: 0;
     in-out property <float> geo-shear: 0;
     in-out property <float> geo-strength: 100;
+    // An anamorphic lens's squeeze undone (`Geometry.desqueeze`), and
+    // the row's words for it, which the Rust side keeps.
+    in-out property <float> geo-desqueeze: 1;
+    in-out property <string> desqueeze-name: "Off";
+    in-out property <string> desqueeze-custom;
+    callback desqueeze-picked();
+    callback desqueeze-typed();
     in-out property <int> geo-turns: 0;
     in-out property <bool> geo-flip: false;
     callback geometry-turned(int);
@@ -8303,6 +8310,10 @@ export component App inherits Window {
                                     geo-stretch <=> root.geo-stretch;
                                     geo-shear <=> root.geo-shear;
                                     geo-strength <=> root.geo-strength;
+                                    desqueeze-name <=> root.desqueeze-name;
+                                    desqueeze-custom <=> root.desqueeze-custom;
+                                    desqueeze-picked => { root.desqueeze-picked(); }
+                                    desqueeze-typed => { root.desqueeze-typed(); }
                                     perspective-moving <=> root.perspective-moving;
                                     geometry-settled => { root.geometry-settled(); }
                                     crop-toggled => { root.crop-toggled(); }

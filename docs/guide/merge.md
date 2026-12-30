@@ -15,6 +15,12 @@ brightest frame and the highlights of the darkest.
   says each frame as it is read; a 45-megapixel frame takes a few
   seconds. Each merge is a job on the jobs list at the right of the
   top bar, in the order asked; one asked while another runs waits.
+- Select several closed stacks, as **Stack brackets** makes them, or
+  several brackets' frames, and **Merge to HDR** merges each bracket by
+  itself, one after another, and skips the rest and those merged
+  already. They are one job on the jobs list: its Stop ends it after
+  the merge in hand, and a bracket that could not be merged is listed
+  under it with the reason.
 - The merge is a DNG beside the first frame, named after it:
   `IMG_0001-HDR.dng`, or `IMG_0001-HDR-1.dng` when that name is taken.
   When the frames share one folder and you are not in a collection, it

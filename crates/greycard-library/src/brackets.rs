@@ -476,6 +476,17 @@ pub struct Row {
     /// The frame [`group`] takes: from the index alone until
     /// [`brackets_in`] reads the file's head.
     pub frame: Frame,
+    /// Another frame's picture, and no frame of its own here.
+    pub beside: Option<Beside>,
+}
+
+/// What a file that stands for a raw beside it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beside {
+    /// Its picture or its DNG, or an export of ours.
+    Copy,
+    /// A DNG merged from it and others.
+    Merge,
 }
 
 /// One bracket's rows, as [`Bracket`] has them.
@@ -533,6 +544,7 @@ impl Library {
                 path: path_from_bytes(&r.get::<_, Vec<u8>>(0)?),
                 hash: r.get(1)?,
                 frame,
+                beside: None,
             };
             Ok((row, r.get::<_, bool>(11)?, r.get::<_, bool>(12)?))
         })?;
@@ -557,7 +569,12 @@ impl Library {
                     .any(|(at, _)| raw(&stem[..at], false) || raw(&stem[..at], true));
             let twin = (is_dng(&row.path) || !is_raw(&row.path)) && raw(&stem, false)
                 || !is_raw(&row.path) && raw(&stem, true);
-            if *export || merged || twin {
+            if merged {
+                row.beside = Some(Beside::Merge);
+            } else if *export || twin {
+                row.beside = Some(Beside::Copy);
+            }
+            if row.beside.is_some() {
                 row.frame.taken = None;
             }
         }
@@ -586,7 +603,158 @@ pub fn brackets_in(
     let frames = |rows: &[Row]| rows.iter().map(|r| r.frame.clone()).collect::<Vec<_>>();
     let wanted = changing(&frames(&rows));
     let read = wanted.len();
-    for (i, (probe, noted)) in read_heads(&rows, &wanted, beat, threads) {
+    take_heads(&mut rows, &wanted, beat, threads);
+    let brackets = shots(&rows, group(&frames(&rows)));
+    let said = brackets
+        .iter()
+        .filter(|b| b.rows[0].frame.said.is_some())
+        .count();
+    log::info!(
+        "{}: {} exposure brackets in {} frames, {said} by the camera's word; {read} heads read",
+        folder.display(),
+        brackets.len(),
+        rows.len(),
+    );
+    Ok(Found { brackets, read })
+}
+
+/// What [`brackets_of`] found in one group of frames.
+#[derive(Debug, Default)]
+pub struct Of {
+    /// In the order they were taken.
+    pub brackets: Vec<Shots>,
+    /// The group's frames in no bracket, those the index does not hold
+    /// among them. A raw's own JPEG or DNG is no frame of its own, and is
+    /// not named.
+    pub rest: Vec<PathBuf>,
+    /// The DNGs that may be merged from these brackets: those in the
+    /// group, and those in the folder named after a bracket's frame. What
+    /// each was merged from, its own tag says.
+    pub merged: Vec<PathBuf>,
+}
+
+/// The exposure brackets of each of `groups`, some frames of one folder of
+/// the index each (paths as it keys them), as [`brackets_in`] finds a
+/// folder's: a group's frames are looked at as if the folder's others were
+/// in stacks, so no bracket takes a frame of two groups. An uneven bracket
+/// that [`group`] has in pieces is one here ([`joined`]). The folder's rows
+/// are read once, and each file's head once.
+pub fn brackets_of(
+    lib: &Library,
+    folder: &Path,
+    groups: &[HashSet<PathBuf>],
+    beat: &(dyn Fn() + Sync),
+    threads: usize,
+) -> Result<Vec<Of>> {
+    let mut rows = lib.bracket_rows(folder)?;
+    let frames = |rows: &[Row], group: &HashSet<PathBuf>| -> Vec<Frame> {
+        rows.iter()
+            .map(|r| Frame {
+                apart: r.frame.apart || !group.contains(&r.path),
+                ..r.frame.clone()
+            })
+            .collect()
+    };
+    let wanted: BTreeSet<usize> = groups
+        .iter()
+        .flat_map(|g| changing(&frames(&rows, g)))
+        .collect();
+    let wanted: Vec<usize> = wanted.into_iter().collect();
+    take_heads(&mut rows, &wanted, beat, threads);
+    let found: Vec<Of> = groups
+        .iter()
+        .map(|group| {
+            let of = frames(&rows, group);
+            let brackets = shots(&rows, joined(self::group(&of), &of));
+            let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+            let mut rest = group.clone();
+            let mut stems = HashSet::new();
+            for row in brackets.iter().flat_map(|b| &b.rows) {
+                rest.remove(&row.path);
+                stems.extend(stem(&row.path));
+            }
+            let mut merged = Vec::new();
+            for row in rows.iter().filter(|r| r.beside.is_some()) {
+                let ours = rest.remove(&row.path);
+                let named = || {
+                    stem(&row.path).is_some_and(|s| {
+                        s.match_indices('-').any(|(at, _)| stems.contains(&s[..at]))
+                    })
+                };
+                if row.beside == Some(Beside::Merge) && (ours || named()) {
+                    merged.push(row.path.clone());
+                }
+            }
+            let mut rest: Vec<PathBuf> = rest.into_iter().collect();
+            rest.sort();
+            Of {
+                brackets,
+                rest,
+                merged,
+            }
+        })
+        .collect();
+    log::info!(
+        "{}: {} exposure brackets in {} groups of frames; {} heads read",
+        folder.display(),
+        found.iter().map(|o| o.brackets.len()).sum::<usize>(),
+        groups.len(),
+        wanted.len(),
+    );
+    Ok(found)
+}
+
+/// `found`, the brackets of `frames`, those that are pieces of one made
+/// one: an uneven bracket (exposures set by hand) may come out of [`group`] as an even one and a pair, or
+/// as two pairs. Two shot one right after the other are pieces of one when
+/// one of them has no exposure within the other's range. Of two brackets
+/// each has, whatever the light did between them.
+fn joined(found: Vec<Bracket>, frames: &[Frame]) -> Vec<Bracket> {
+    /// Rounded shutter speeds, in stops.
+    const NEAR: f64 = 0.1;
+    let stops = |b: &Bracket| -> Vec<f64> {
+        let of = b.frames.iter().filter_map(|&i| frames[i].stops());
+        of.collect()
+    };
+    let within = |a: &[f64], b: &[f64]| {
+        let low = b.iter().copied().fold(f64::INFINITY, f64::min) - NEAR;
+        let high = b.iter().copied().fold(f64::NEG_INFINITY, f64::max) + NEAR;
+        a.iter().any(|s| (low..=high).contains(s))
+    };
+    let mut out: Vec<Bracket> = Vec::new();
+    for b in found {
+        if let Some(a) = out.last_mut()
+            && a.frames.len() + b.frames.len() <= MOST
+            && let Some((&last, &first)) = a.frames.last().zip(b.frames.first())
+            && frames[last].camera == frames[first].camera
+            && follows(&frames[last], &frames[first])
+            && !(within(&stops(a), &stops(&b)) && within(&stops(&b), &stops(a)))
+        {
+            a.frames.extend(b.frames);
+            let exposures: Vec<Option<f64>> =
+                a.frames.iter().map(|&i| frames[i].exposure()).collect();
+            a.middle = a.frames[greycard_core::merge::middle(&exposures)];
+        } else {
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// The `brackets` found among the frames of `rows`, as their rows.
+fn shots(rows: &[Row], brackets: Vec<Bracket>) -> Vec<Shots> {
+    brackets
+        .into_iter()
+        .map(|b| Shots {
+            middle: b.frames.iter().position(|&i| i == b.middle).unwrap_or(0),
+            rows: b.frames.iter().map(|&i| rows[i].clone()).collect(),
+        })
+        .collect()
+}
+
+/// What the index lacks, read from the heads of rows `wanted` into them.
+fn take_heads(rows: &mut [Row], wanted: &[usize], beat: &(dyn Fn() + Sync), threads: usize) {
+    for (i, (probe, noted)) in read_heads(rows, wanted, beat, threads) {
         let f = &mut rows[i].frame;
         f.milliseconds = probe.milliseconds;
         f.serial = probe.body_serial;
@@ -600,24 +768,6 @@ pub fn brackets_in(
         f.bias = f.bias.or(probe.taking.bias);
         f.program = f.program.or(probe.taking.program);
     }
-    let brackets: Vec<Shots> = group(&frames(&rows))
-        .into_iter()
-        .map(|b| Shots {
-            middle: b.frames.iter().position(|&i| i == b.middle).unwrap_or(0),
-            rows: b.frames.iter().map(|&i| rows[i].clone()).collect(),
-        })
-        .collect();
-    let said = brackets
-        .iter()
-        .filter(|b| b.rows[0].frame.said.is_some())
-        .count();
-    log::info!(
-        "{}: {} exposure brackets in {} frames, {said} by the camera's word; {read} heads read",
-        folder.display(),
-        brackets.len(),
-        rows.len(),
-    );
-    Ok(Found { brackets, read })
 }
 
 /// EXIF `ExposureMode`'s number for a frame of an auto bracket.

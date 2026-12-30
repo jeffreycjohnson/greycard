@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 
 use super::*;
+use crate::panel::assets::land_next;
 use crate::panel::assets::show_looks;
-use crate::panel::assets::{land_next, looks_came};
 use crate::panel::look_remove::list_in;
 use crate::testing::LooksHere;
 use crate::testing::{LOOK_STORE as STORE, click, press, state_for, type_text, window};
@@ -21,7 +21,7 @@ fn a_rename_writes_no_newer_build_s_sidecar() {
     std::fs::create_dir_all(&dir).unwrap();
     let raw = dir.join("IMG_0001.CR3");
     let path = greycard_edit::Sidecar::path_for(&raw);
-    let newer = r#"{"floors": {"read": 10, "write": 46}, "current": {"version": 46, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 48}, "current": {"version": 48, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
     std::fs::write(&path, newer).unwrap();
     let frame = JobFrame {
         path: raw,
@@ -1534,6 +1534,7 @@ fn on_one(here: &LooksHere) -> (App, Rc<Shared>, Vec<PathBuf>, usize) {
     });
     drop(worker);
     let files = state.borrow().files.clone();
+    let asked = std::time::Instant::now();
     {
         let mut st = state.borrow_mut();
         st.window.write_sidecars = true;
@@ -1547,7 +1548,7 @@ fn on_one(here: &LooksHere) -> (App, Rc<Shared>, Vec<PathBuf>, usize) {
         }
         looks_wanted(&mut st, &app);
     }
-    here.come(&state, &app, 0);
+    here.come(&state, &app, asked);
     (app, state, files, greycard_edit_io::disk::touches_here())
 }
 
@@ -1610,8 +1611,7 @@ fn a_rename_waits_for_no_walk_and_touches_nothing_here() {
     );
     assert_eq!(greycard_edit_io::disk::touches_here(), touches);
     drop(stall);
-    here.walked(asked);
-    looks_came(&mut state.borrow_mut(), &app);
+    here.come(&state, &app, asked);
     assert_eq!(listed_names(&state), ["Film/Glow", "Film/Two"]);
 }
 
@@ -1624,7 +1624,7 @@ fn a_name_taken_a_moment_ago_is_refused_by_the_rename_itself() {
     let (app, state, files, touches) = on_one(&here);
     let theirs = here.dir().join("Film").join("glow.cube");
     std::fs::write(&theirs, "theirs").unwrap();
-    let was = state.borrow().develop.looks_kept.generation();
+    let asked = std::time::Instant::now();
     let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
     answer(&state, &app, "Glow");
     land_next(&state, &app);
@@ -1639,7 +1639,7 @@ fn a_name_taken_a_moment_ago_is_refused_by_the_rename_itself() {
     assert_eq!(looks_named(&files), ["Film/One", "Film/One"]);
     drop(stall);
     // The walk asked then has the sheet know it.
-    here.come(&state, &app, was);
+    here.come(&state, &app, asked);
     ask(&mut state.borrow_mut(), &app);
     app.set_look_rename_name("Glow".into());
     app.invoke_look_rename_edited();
@@ -1657,20 +1657,23 @@ fn an_open_sheet_takes_in_what_a_walk_finds() {
     app.set_look_rename_name("Glow".into());
     app.invoke_look_rename_edited();
     assert!(app.get_look_rename_ready());
+    // A walk finds the file made and not yet written, no look so far.
+    std::fs::write(here.dir().join("Film").join("Glow.cube"), "").unwrap();
+    here.walk_out();
     here.put("Film/Glow");
-    let was = state.borrow().develop.looks_kept.generation();
+    let asked = std::time::Instant::now();
     looks_wanted(&mut state.borrow_mut(), &app);
-    here.come(&state, &app, was);
+    here.come(&state, &app, asked);
     assert_eq!(app.get_look_rename_name(), "Glow", "as typed");
     assert_eq!(
         app.get_look_rename_refusal(),
         "There is a look called \"Glow\" already."
     );
     assert!(!app.get_look_rename_ready());
-    let was = state.borrow().develop.looks_kept.generation();
     rename_retry(here.dir(), here.0.join("away"));
+    let asked = std::time::Instant::now();
     looks_wanted(&mut state.borrow_mut(), &app);
-    here.come(&state, &app, was);
+    here.come(&state, &app, asked);
     assert!(!app.get_look_rename_open());
     assert_eq!(
         app.get_status(),

@@ -550,7 +550,9 @@ top, until you open it.
   after another at evenly stepped exposures. Frames the camera marks as
   bracketed are found by its mark; others only when nothing else
   explains the steps, so a bracket dialed by hand may be left out.
-  Frames already in a stack are left as they are. To merge a bracket, open the stack, select its frames, and choose **Merge to HDR**.
+  Frames already in a stack are left as they are. To merge the
+  brackets, select their stacks and choose **Merge to HDR**; for one
+  alone, open its stack and select its frames.
 - **Set as top of stack** on the frame menu, or **Shift+S** in the
   grid, puts a frame on top. **Shift+[** and **Shift+]** in the grid
   move the frame you are on up or down in its stack; moved to the first

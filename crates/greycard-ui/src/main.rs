@@ -841,6 +841,7 @@ impl State {
                 facets_wanted: Vec::new(),
                 awaiting_index: false,
                 last_folder: None,
+                restored: None,
                 select_at_start: None,
                 not_reopened: None,
                 overrides_at_start: None,

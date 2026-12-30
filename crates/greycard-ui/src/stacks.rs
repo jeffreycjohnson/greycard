@@ -161,7 +161,13 @@ impl Store {
         });
         if let Some(files) = &mut self.files {
             files.change(change);
-            self.drop_lost();
+            // On a thread the writer calls the window, which lets them go
+            // and shows the list again. Let go here, that call would find
+            // nothing, and a caller with no change of its own to show
+            // would leave them on screen.
+            if !files.threaded() {
+                self.drop_lost();
+            }
         }
     }
 
@@ -746,7 +752,7 @@ mod timing;
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use greycard_library::Rehash;
     use greycard_library::stacks::{file_of, read_stack};
@@ -1635,11 +1641,95 @@ mod tests {
         store.set_open(&id, true);
         store.wait();
         assert!(called.load(Ordering::SeqCst));
+        // Another change made before the window answers the call does not
+        // take the news from it: only the call has the list shown again.
+        let kept = store.make(vec![r("/s/c", None), r("/s/d", None)]);
         assert!(store.drop_lost());
-        assert!(store.list.is_empty() && !store.by_hint.contains_key("/s/a"));
+        assert!(store.list.iter().all(|s| s.id == kept));
+        assert!(!store.by_hint.contains_key("/s/a"));
         assert!(!file_of(&dir, &id).exists(), "not written back");
         assert!(!store.drop_lost());
         drop(store);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// While a loss is not taken the writer calls once a change at most,
+    /// and once it is, no more; a stack found gone twice before that is
+    /// let go once.
+    #[test]
+    fn the_writer_calls_only_until_a_loss_is_taken() {
+        let dir = crate::testing::scratch_dir("lost-calls");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let heard = calls.clone();
+        let mut store = Store::load(dir.to_path_buf()).threaded(move || {
+            heard.fetch_add(1, Ordering::SeqCst);
+        });
+        let gone = store.make(vec![r("/s/a", None), r("/s/b", None)]);
+        let kept = store.make(vec![r("/s/c", None), r("/s/d", None)]);
+        assert!(store.wait());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        std::fs::remove_file(file_of(&dir, &gone)).unwrap();
+        store.set_open(&gone, true);
+        store.set_open(&gone, false);
+        for i in 0..8 {
+            store.set_open(&kept, i % 2 == 0);
+        }
+        assert!(store.wait());
+        // Ten changes, and the wait's own question, which the writer may
+        // still be about to call after.
+        let held = calls.load(Ordering::SeqCst);
+        assert!((10..=11).contains(&held), "{held} calls");
+        assert!(store.drop_lost());
+        assert!(!store.drop_lost());
+        assert!(store.wait());
+        let taken = calls.load(Ordering::SeqCst);
+        assert!(taken <= 11, "{taken} calls");
+        for i in 0..8 {
+            store.set_open(&kept, i % 2 == 0);
+        }
+        assert!(store.wait());
+        assert_eq!(calls.load(Ordering::SeqCst), taken);
+        assert_eq!(store.list.len(), 1);
+        drop(store);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A loss the window never takes, its loop over, holds no quit: the
+    /// writer ends with the store, and on a disk that hangs is given up
+    /// as with none.
+    #[test]
+    fn a_loss_never_taken_does_not_hold_a_quit() {
+        let dir = crate::testing::scratch_dir("lost-quit");
+        for hung in [false, true] {
+            // Let go only when the writer's thread ends.
+            let alive = Arc::new(());
+            let held = alive.clone();
+            let mut store = Store::load(dir.to_path_buf()).threaded(move || {
+                let _ = &held;
+            });
+            let id = store.make(vec![r("/s/a", None), r("/s/b", None)]);
+            assert!(store.wait());
+            std::fs::remove_file(file_of(&dir, &id)).unwrap();
+            store.set_open(&id, true);
+            assert!(store.wait());
+            let go = hung.then(|| store.files.as_mut().unwrap().hang_by_test());
+            store.set_open(&id, false);
+            let limit = match hung {
+                true => std::time::Duration::from_millis(200),
+                false => files::STALL,
+            };
+            assert_eq!(store.files.as_ref().unwrap().wait(limit), !hung);
+            let asked = std::time::Instant::now();
+            drop(store);
+            assert!(asked.elapsed() < files::STALL);
+            drop(go);
+            let asked = std::time::Instant::now();
+            while Arc::strong_count(&alive) > 1 {
+                assert!(asked.elapsed().as_secs() < 60, "the writer goes on");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!file_of(&dir, &id).exists());
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 }

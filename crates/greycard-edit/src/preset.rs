@@ -252,7 +252,12 @@ impl Section {
             Section::Grading => onto.grading = from.grading,
             Section::Tint => onto.tint = from.tint,
             Section::Look => onto.look_lut = from.look_lut.clone(),
-            Section::Lens => onto.lens = from.lens.clone(),
+            // With the lens's squeeze, which the geometry holds since
+            // that is where it acts.
+            Section::Lens => {
+                onto.lens = from.lens.clone();
+                onto.geometry.desqueeze = from.geometry.desqueeze;
+            }
             Section::Vignette => onto.vignette = from.vignette,
             Section::Grain => onto.grain = from.grain,
             Section::Bloom => onto.effects.bloom = from.effects.bloom,
@@ -331,7 +336,7 @@ impl Section {
             Section::Grading => a.grading == b.grading,
             Section::Tint => a.tint == b.tint,
             Section::Look => a.look_lut == b.look_lut,
-            Section::Lens => a.lens == b.lens,
+            Section::Lens => a.lens == b.lens && a.geometry.desqueeze == b.geometry.desqueeze,
             Section::Vignette => a.vignette == b.vignette,
             Section::Grain => a.grain == b.grain,
             Section::Bloom => a.effects.bloom == b.effects.bloom,
@@ -413,6 +418,8 @@ pub enum Part {
     /// The distortion set by hand.
     LensDistortion,
     LensScale,
+    /// An anamorphic lens's squeeze undone (`Geometry::desqueeze`).
+    LensDesqueeze,
     /// The defringe, its switch and its windows.
     LensDefringe,
     DetailTexture,
@@ -488,6 +495,7 @@ impl Part {
         Part::LensManualChromaticAberration,
         Part::LensDistortion,
         Part::LensScale,
+        Part::LensDesqueeze,
         Part::LensDefringe,
         Part::DetailTexture,
         Part::DetailClarity,
@@ -528,6 +536,7 @@ impl Part {
             | LensManualChromaticAberration
             | LensDistortion
             | LensScale
+            | LensDesqueeze
             | LensDefringe => Section::Lens,
             DetailTexture | DetailClarity | DetailStructure | DetailDehaze => Section::Detail,
             VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness
@@ -581,6 +590,7 @@ impl Part {
             LensManualChromaticAberration => "lens.manual-chromatic-aberration",
             LensDistortion => "lens.distortion",
             LensScale => "lens.scale",
+            LensDesqueeze => "lens.desqueeze",
             LensDefringe => "lens.defringe",
             DetailTexture => "detail.texture",
             DetailClarity => "detail.clarity",
@@ -643,6 +653,7 @@ impl Part {
             LensManualChromaticAberration => "Manual aberration",
             LensDistortion => "Manual distortion",
             LensScale => "Scale",
+            LensDesqueeze => "Desqueeze",
             LensDefringe => "Defringe",
             DetailTexture => "Texture",
             DetailClarity => "Clarity",
@@ -758,6 +769,7 @@ impl Part {
                 o.lens.auto_scale = f.lens.auto_scale;
                 o.lens.scale = f.lens.scale;
             }
+            LensDesqueeze => o.geometry.desqueeze = f.geometry.desqueeze,
             LensDefringe => {
                 o.lens.defringe = f.lens.defringe;
                 o.lens.defringe_radius = f.lens.defringe_radius;
@@ -1042,6 +1054,12 @@ pub struct Preset {
     /// written.
     #[serde(skip)]
     pub crop_from: Option<(crate::geometry::Geometry, crate::geometry::Stood)>,
+    /// It is a frame's settings going to other frames
+    /// ([`Preset::between_frames`]), so its Lens takes a desqueeze off
+    /// where that frame has none. A preset's does not
+    /// ([`Preset::sets_desqueeze`]). Never written.
+    #[serde(skip)]
+    pub of_a_frame: bool,
 }
 
 impl Default for Preset {
@@ -1054,6 +1072,7 @@ impl Default for Preset {
             masks: Masks::Replace,
             edit: Edit::default(),
             crop_from: None,
+            of_a_frame: false,
         }
     }
 }
@@ -1111,6 +1130,7 @@ impl Preset {
             masks,
             edit: kept,
             crop_from: None,
+            of_a_frame: false,
         }
     }
 
@@ -1124,6 +1144,7 @@ impl Preset {
     /// made by [`Preset::from_choice`] and carries none.
     pub fn between_frames(edit: &Edit, choice: &Choice) -> Self {
         let mut p = Self::from_choice("", edit, choice);
+        p.of_a_frame = true;
         if p.sections.contains(&Section::Light) || p.parts.contains(&Part::LightExposure) {
             p.edit.light.baseline = edit.light.baseline;
         }
@@ -1146,26 +1167,65 @@ impl Preset {
         )
     }
 
+    /// Whether it sets a frame's desqueeze: that part of the Lens
+    /// section, or the section whole. A preset of the whole section that
+    /// has none says nothing of it, as one saved before there was a
+    /// desqueeze cannot, and leaves the frame its own; one that is to
+    /// take it off carries the part. Between frames the whole section is
+    /// the frame's, none and all.
+    fn sets_desqueeze(&self) -> bool {
+        self.parts.contains(&Part::LensDesqueeze)
+            || (self.sections.contains(&Section::Lens)
+                && (self.of_a_frame || self.edit.geometry.desqueeze != 1.0))
+    }
+
+    /// Whether what a frame of geometry `onto` gets of it depends on how
+    /// the frame stands ([`Preset::crop_onto`]): it carries a crop, or a
+    /// desqueeze that takes a crop held to a ratio off that ratio.
+    pub fn needs_stance(&self, onto: &crate::geometry::Geometry) -> bool {
+        self.sections.contains(&Section::Crop)
+            || (self.sets_desqueeze()
+                && self.edit.geometry.desqueeze != onto.desqueeze
+                && onto.crop.is_some()
+                && match onto.aspect {
+                    crate::geometry::Aspect::Ratio { .. } => true,
+                    // The picture's own shape is the same share of it
+                    // at any squeeze; stood the other way up it is not.
+                    crate::geometry::Aspect::Original => onto.portrait,
+                    crate::geometry::Aspect::Free => false,
+                })
+    }
+
     /// This preset as it reaches a frame whose geometry is `onto`,
     /// standing as `onto_at` says: where it carries the crop, the crop
     /// fitted there ([`crate::geometry::Geometry::crop_laid`]), so
     /// laying it is what that frame should get; without the crop where
     /// either frame's shape is not known, or the frame it came from is
-    /// not said ([`Preset::crop_from`]), the rest as it is. Itself where
-    /// it carries no crop.
+    /// not said ([`Preset::crop_from`]), the rest as it is. Where it
+    /// carries a desqueeze and no crop, a crop of the frame's own held to
+    /// a ratio goes along fitted to that ratio on the picture desqueezed,
+    /// or stays as it was where the shape is not known. Itself otherwise.
     pub fn crop_onto(
         &self,
         onto: &crate::geometry::Geometry,
         onto_at: crate::geometry::Stood,
     ) -> Preset {
         let mut out = self.clone();
-        if !self.sections.contains(&Section::Crop) {
+        if !self.needs_stance(onto) {
             return out;
         }
-        let laid = self
-            .crop_from
-            .as_ref()
-            .and_then(|(from, at)| from.crop_laid(*at, onto, onto_at));
+        // The frame as it will be under the crop.
+        let mut under = onto.clone();
+        if self.sets_desqueeze() {
+            under.desqueeze = self.edit.geometry.desqueeze;
+        }
+        let laid = if self.sections.contains(&Section::Crop) {
+            self.crop_from
+                .as_ref()
+                .and_then(|(from, at)| from.crop_laid(*at, &under, onto_at))
+        } else {
+            onto.crop_laid(onto_at, &under, onto_at)
+        };
         match laid {
             Some(g) => {
                 out.edit.geometry.crop = g.crop;
@@ -1174,6 +1234,9 @@ impl Preset {
                 out.edit.geometry.past_edge = g.past_edge;
                 out.edit.geometry.fill_edge = g.fill_edge;
                 out.edit.geometry.angle = g.angle;
+                if !out.sections.contains(&Section::Crop) {
+                    out.sections.push(Section::Crop);
+                }
             }
             None => out.sections.retain(|s| *s != Section::Crop),
         }
@@ -1221,7 +1284,11 @@ impl Preset {
                     }
                 }
             } else {
+                let own = onto.geometry.desqueeze;
                 s.copy(&self.edit, onto);
+                if *s == Section::Lens && !self.sets_desqueeze() {
+                    onto.geometry.desqueeze = own;
+                }
             }
         }
         for p in &self.parts {
@@ -1261,6 +1328,8 @@ impl Preset {
         self.sections.iter().all(|s| {
             if *s == Section::Adjustments && self.joins_masks() {
                 self.edit.adjustments.iter().all(|a| has_mask(edit, a))
+            } else if *s == Section::Lens && !self.sets_desqueeze() {
+                self.edit.lens == edit.lens
             } else {
                 s.same(&self.edit, edit)
             }
@@ -2943,6 +3012,7 @@ mod tests {
         from.lens.manual = -0.02;
         from.lens.scale = 1.1;
         from.lens.auto_scale = !from.lens.auto_scale;
+        from.geometry.desqueeze = 1.5;
         from.lens.defringe = !from.lens.defringe;
         from.vignette.amount = -0.7;
         from.vignette.midpoint = 0.3;
@@ -3807,6 +3877,114 @@ mod tests {
             let light = Preset::between_frames(&from, &Choice::whole(&[Section::Light]));
             assert_eq!(light.applied(&onto).geometry.fill_edge, !fill);
         }
+    }
+
+    /// A desqueeze goes with the lens, to another frame and through a
+    /// preset's file, and never with the crop.
+    #[test]
+    fn a_desqueeze_goes_with_the_lens() {
+        let mut from = Edit::default();
+        from.geometry.desqueeze = 1.33;
+        from.geometry.vertical = 5.0;
+        let onto = Edit::default();
+        let lens = Preset::between_frames(&from, &Choice::whole(&[Section::Lens]));
+        let out = lens.applied(&onto).geometry;
+        assert_eq!((out.desqueeze, out.vertical), (1.33, 0.0));
+        let file = Preset::from_choice("Scope", &from, &Choice::whole(&[Section::Lens])).to_json();
+        let read = Preset::from_json(&file).unwrap();
+        assert_eq!(read.applied(&onto).geometry.desqueeze, 1.33, "{file}");
+        let crop = Preset::between_frames(&from, &Choice::whole(&[Section::Crop]));
+        assert_eq!(crop.applied(&onto).geometry.desqueeze, 1.0);
+        // And taken off by one that has none.
+        let plain = Preset::between_frames(&onto, &Choice::whole(&[Section::Lens]));
+        assert_eq!(plain.applied(&from).geometry.desqueeze, 1.0);
+    }
+
+    /// A preset of the whole Lens with no desqueeze in it, as one saved
+    /// before there was one, leaves a frame's own, and counts as laid
+    /// there; one that carries the part takes it off.
+    #[test]
+    fn a_lens_preset_that_says_no_desqueeze_leaves_the_frames_own() {
+        let mut squeezed = Edit::default();
+        squeezed.geometry.desqueeze = 1.33;
+        let mut from = Edit::default();
+        from.lens.scale = 1.1;
+        let lens = Choice::whole(&[Section::Lens]);
+        let file = Preset::from_choice("Lens", &from, &lens).to_json();
+        assert!(!file.contains("desqueeze"), "{file}");
+        let read = Preset::from_json(&file).unwrap();
+        let out = read.applied(&squeezed);
+        assert_eq!((out.geometry.desqueeze, out.lens.scale), (1.33, 1.1));
+        assert!(read.is_applied(&out));
+        // Its own crop held to a ratio is not moved for it either.
+        let mut square = squeezed.geometry.clone();
+        square.crop = Some(crate::geometry::Crop::of([0.2, 0.0, 0.5, 1.0]));
+        square.aspect = crate::geometry::Aspect::Ratio { w: 1.0, h: 1.0 };
+        assert!(!read.needs_stance(&square));
+        let part = Choice {
+            parts: vec![Part::LensDesqueeze],
+            ..Choice::whole(&[])
+        };
+        let off = Preset::from_choice("Off", &from, &part).to_json();
+        let off = Preset::from_json(&off).unwrap();
+        assert_eq!(off.applied(&squeezed).geometry.desqueeze, 1.0);
+    }
+
+    /// A crop of the picture's own shape stood the other way up is
+    /// fitted again too, and one the way it stands keeps its place.
+    #[test]
+    fn a_desqueeze_carried_refits_an_original_crop_on_end() {
+        use crate::geometry::{Aspect, Stood};
+        let mut from = Edit::default();
+        from.geometry.desqueeze = 2.0;
+        let lens = Preset::between_frames(&from, &Choice::whole(&[Section::Lens]));
+        let at = Stood {
+            shape: Some(1.5),
+            facing: None,
+        };
+        let mut onto = cropped([0.3, 0.0, 4.0 / 9.0, 1.0], Aspect::Original);
+        onto.geometry.angle = 0.0;
+        onto.geometry.portrait = false;
+        assert!(!lens.needs_stance(&onto.geometry));
+        onto.geometry.portrait = true;
+        let out = lens.crop_onto(&onto.geometry, at).applied(&onto).geometry;
+        let c = out.crop.unwrap();
+        assert!((c.w * 3.0 / c.h - 1.0 / 3.0).abs() < 1e-3, "{c:?}");
+    }
+
+    /// A crop of the frame's own held to a ratio is that ratio still on
+    /// the picture desqueezed; a free one, and one on a frame of no
+    /// known shape, keep their place.
+    #[test]
+    fn a_desqueeze_carried_refits_a_crop_held_to_a_ratio() {
+        use crate::geometry::{Aspect, Stood};
+        let mut from = Edit::default();
+        from.geometry.desqueeze = 2.0;
+        let lens = Preset::between_frames(&from, &Choice::whole(&[Section::Lens]));
+        let at = Stood {
+            shape: Some(1.5),
+            facing: None,
+        };
+        let square = Aspect::Ratio { w: 1.0, h: 1.0 };
+        // Square on 3:2: a third of the width off.
+        let mut onto = cropped([0.2, 0.0, 2.0 / 3.0, 1.0], square);
+        onto.geometry.angle = 0.0;
+        assert!(lens.needs_stance(&onto.geometry));
+        let out = lens.crop_onto(&onto.geometry, at).applied(&onto).geometry;
+        let c = out.crop.unwrap();
+        assert_eq!((out.desqueeze, out.aspect), (2.0, square));
+        assert!((c.w * 3.0 - c.h).abs() < 1e-3, "{c:?}");
+        // The same frame again wants nothing more.
+        let mut again = onto.clone();
+        again.geometry = out;
+        assert!(!lens.needs_stance(&again.geometry));
+        // Its shape not known: the desqueeze, the crop as it was.
+        let blind = lens.crop_onto(&onto.geometry, Stood::default());
+        let out = blind.applied(&onto).geometry;
+        assert_eq!((out.desqueeze, out.crop), (2.0, onto.geometry.crop));
+        let mut free = onto.clone();
+        free.geometry.aspect = Aspect::Free;
+        assert!(!lens.needs_stance(&free.geometry));
     }
 
     #[test]

@@ -1813,6 +1813,7 @@ mod tests {
         let (state, _worker) = state_for(&app, crate::testing::folder(1));
         let touches = greycard_edit_io::disk::touches_here();
         let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+        let asked = std::time::Instant::now();
         {
             let mut st = state.borrow_mut();
             st.camera_match = recipes_sheet();
@@ -1824,7 +1825,7 @@ mod tests {
         assert_eq!(app.get_match_list_note(), "");
         assert!(!app.get_match_can_fit());
         drop(stall);
-        here.come(&state, &app, 0);
+        here.come(&state, &app, asked);
         assert_eq!(app.get_match_groups().row_count(), 3);
         assert!(app.get_match_can_fit());
 
@@ -1835,7 +1836,7 @@ mod tests {
         here.put("fitted/Mine");
         app.invoke_match_group_name_edited(0, "mine".into());
         assert_eq!(error(), "", "not known yet");
-        let was = state.borrow().develop.looks_kept.generation();
+        let asked = std::time::Instant::now();
         // A run's end asks for the walk.
         {
             let mut st = state.borrow_mut();
@@ -1850,7 +1851,7 @@ mod tests {
                 Message::Finished { end, complete },
             );
         }
-        here.come(&state, &app, was);
+        here.come(&state, &app, asked);
         assert_eq!(error(), "There is a look called \"mine\" already.");
         assert!(!app.get_match_can_fit());
         assert_eq!(greycard_edit_io::disk::touches_here(), touches);

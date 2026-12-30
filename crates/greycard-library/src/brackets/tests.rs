@@ -472,6 +472,51 @@ fn a_folders_brackets_by_the_word_in_its_files() {
     assert_eq!(names(&found), [["0", "1", "2"]]);
 }
 
+/// Groups of a folder's frames, a stack each: a bracket is of one group
+/// alone, and what is in none is named, a file the index does not hold
+/// too; each head is read once.
+#[test]
+fn a_groups_brackets_are_its_own() {
+    let dir = crate::index::tests::scratch("brackets-groups");
+    for (i, d) in (0..).zip([400, 1600, 100, 400, 1600, 100, 100, 100]) {
+        write(&dir, &format!("{i}.tif"), i, d, i < 6);
+    }
+    let mut lib = Library::open_in_memory().unwrap();
+    lib.index_tree(&dir, &mut |_| {}).unwrap();
+    let beats = AtomicUsize::new(0);
+    let beat = || {
+        beats.fetch_add(1, Ordering::Relaxed);
+    };
+    let group = |names: &[&str]| -> HashSet<PathBuf> {
+        names.iter().map(|n| dir.join(format!("{n}.tif"))).collect()
+    };
+    let stems = |paths: &[PathBuf]| -> Vec<String> {
+        let stem = |p: &PathBuf| p.file_stem().unwrap().to_string_lossy().into_owned();
+        paths.iter().map(stem).collect()
+    };
+    let groups = [
+        group(&["0", "1", "2"]),
+        group(&["3", "4", "5", "gone"]),
+        group(&["6", "7"]),
+        group(&["0", "1", "2", "3", "4", "5"]),
+    ];
+    let found = brackets_of(&lib, &dir, &groups, &beat, 2).unwrap();
+    let of: Vec<Vec<Vec<String>>> = found
+        .iter()
+        .map(|o| {
+            let paths = |b: &Shots| b.rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+            o.brackets.iter().map(|b| stems(&paths(b))).collect()
+        })
+        .collect();
+    assert_eq!(of[0], [["0", "1", "2"]]);
+    assert_eq!(of[1], [["3", "4", "5"]]);
+    assert!(of[2].is_empty());
+    assert_eq!(of[3], [["0", "1", "2"], ["3", "4", "5"]]);
+    let rest: Vec<Vec<String>> = found.iter().map(|o| stems(&o.rest)).collect();
+    assert_eq!(rest, [vec![], vec!["gone"], vec!["6", "7"], vec![]]);
+    assert_eq!(beats.load(Ordering::Relaxed), 6);
+}
+
 /// The fixture without the word, and with no program to go by, is none.
 #[test]
 fn a_folder_with_no_word_is_guessed_at_and_left() {
@@ -520,4 +565,41 @@ fn a_raws_other_files_are_not_there() {
         .collect();
     there.sort();
     assert_eq!(there, ["a.CR3", "d-1.dng"]);
+    // Of a stack of them all, the merge is told from the copies.
+    let all = ["a.CR3", "a.dng", "a-HDR.dng", "A.tif", "d-1.dng"];
+    let group = all.iter().map(|n| dir.join(n)).collect();
+    let of = brackets_of(&lib, &dir, &[group], &|| (), 2).unwrap();
+    assert_eq!(of[0].merged, [dir.join("a-HDR.dng")]);
+    assert_eq!(of[0].rest, [dir.join("a.CR3"), dir.join("d-1.dng")]);
+}
+
+/// An uneven bracket [`group`] has in pieces is one again; brackets shot
+/// back to back, the light moving between them or not, stay apart, and so
+/// do two that did not follow each other.
+#[test]
+fn pieces_of_one_bracket_are_joined_and_brackets_are_not() {
+    let sizes = |frames: &[Frame]| -> (usize, Vec<usize>) {
+        let found = group(frames);
+        let pieces = found.len();
+        let of = joined(found, frames);
+        (pieces, of.iter().map(|b| b.frames.len()).collect())
+    };
+    // Dialed by hand: two steps, a jump, two steps.
+    let mut dialed = said(200, &[0.0, 1.0, 3.0, 4.0]);
+    assert_eq!(sizes(&dialed), (2, vec![4]));
+    let whole = joined(group(&dialed), &dialed);
+    assert_eq!(whole[0].middle, 1, "the darker of the middle two");
+    // Small steps, and then a wide one either way.
+    let wide = said(200, &[0.0, -0.3, 0.3, -1.9, 1.9]);
+    assert_eq!(sizes(&wide), (2, vec![5]));
+    // Two brackets, in one light, and with a third of a stop between.
+    let same = said(200, &[0.0, -2.0, 2.0, 0.0, -2.0, 2.0]);
+    assert_eq!(sizes(&same), (2, vec![3, 3]));
+    let drift = said(200, &[0.0, -2.0, 2.0, 0.33, -1.67, 2.33]);
+    assert_eq!(sizes(&drift), (2, vec![3, 3]));
+    // A minute between the pieces.
+    dialed[2..]
+        .iter_mut()
+        .for_each(|f| f.taken = f.taken.map(|t| t + 60));
+    assert_eq!(sizes(&dialed), (2, vec![2, 2]));
 }

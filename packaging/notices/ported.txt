@@ -54,10 +54,10 @@ read from maker notes.
 
 From ExifTool (https://exiftool.org), under the same terms as Perl
 (GPL-1.0-or-later or the Artistic License), copyright Phil Harvey: the
-layouts of the makers' focus point, sensor area, and picture style
-tags (Canon.pm, FujiFilm.pm, MakerNotes.pm, Nikon.pm, Olympus.pm,
-Panasonic.pm, Pentax.pm, and Sony.pm). The reading code is greycard's
-own.
+layouts of the makers' focus point, sensor area, picture style, and
+white balance preset tags (Canon.pm, FujiFilm.pm, MakerNotes.pm,
+Nikon.pm, Olympus.pm, Panasonic.pm, Pentax.pm, and Sony.pm). The
+reading code is greycard's own.
 
 From libgphoto2 (https://github.com/gphoto/libgphoto2), LGPL version 2
 or later, copyright 2001-2005 Mariusz Woloszyn, 2003-2026 Marcus
@@ -230,9 +230,11 @@ rawler/src/dng/profile_render/gain_table_map.rs), and the ramp of a
 negative BaselineExposure in a profile's tone curve
 (rawler/src/dng/profile_render/tone_curve.rs); and the cipher of a
 Sony ARW's SR2 directory (rawler/src/decoders/arw.rs, after Dave
-Coffin's dcraw), copyright Pedro Côrte-Real and Daniel Vogelbacher.
-Its license's text is with the crates' notices: rawler is one of
-them.
+Coffin's dcraw), and where a Canon keeps its ColorData table and which
+versions share a layout (rawler/src/decoders/cr3.rs and
+rawler/src/decoders/cr2/colordata.rs), copyright Pedro Côrte-Real and
+Daniel Vogelbacher. Its license's text is with the crates' notices:
+rawler is one of them.
 
 From OpenColorIO (https://opencolorio.org), the shadows curve of its
 GradingToneTransform (src/OpenColorIO/ops/gradingtone), used by AgX's

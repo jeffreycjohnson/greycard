@@ -258,6 +258,17 @@ fn stacked(st: &State) -> HashSet<String> {
         .collect()
 }
 
+/// The index's file, for a thread with a connection of its own; none for
+/// a session with no index.
+pub(crate) fn index_file(st: &State) -> Option<PathBuf> {
+    st.views.index_path.clone().or_else(|| {
+        st.views
+            .index_reader
+            .as_ref()
+            .map(|l| l.path().to_path_buf())
+    })
+}
+
 /// Stack bursts, asked of the folders the list shows, or Stack brackets,
 /// asked of the frames selected, or with one or none of the folders the
 /// list shows.
@@ -266,13 +277,7 @@ fn ask(st: &mut State, app: &App, worker: &Worker, finds: Finds) {
         app.set_status(tr!("a stack is made in a folder's list, not in a collection's").into());
         return;
     }
-    let db = st.views.index_path.clone().or_else(|| {
-        st.views
-            .index_reader
-            .as_ref()
-            .map(|l| l.path().to_path_buf())
-    });
-    let Some(db) = db else {
+    let Some(db) = index_file(st) else {
         app.set_status(i18n::text(crate::library::READER_UNAVAILABLE).into());
         return;
     };

@@ -1,4 +1,4 @@
-# Fujifilm Dynamic Range, white balance shift, and Camera Match measurements
+# §1131. Fujifilm Dynamic Range, white balance shift, and Camera Match measurements (2026-12-29)
 
 Fujifilm `.RAF` files combine three independent camera mechanisms:
 as-shot white balance gains (`WB_GRBLevels`, which may or may not
@@ -10,7 +10,7 @@ and film simulation plus recipe tweaks (`Color`, `Color Chrome Effect`,
 This note records the three-layer architecture, the MakerNote lift
 mapping, and the real-camera measurements behind the user guide's
 Fujifilm section (`docs/guide/camera-match.md`), §823, §890, §901,
-§1063, §1085, and `docs/notes/external-jpeg-camera-match.md`.
+§1063, §1085, and §1112.
 
 ## Three separate layers
 
@@ -164,7 +164,7 @@ the shift and the body can be added to `FUJI_SHIFT_IN_RAW`.
 
 In **This folder** scope, Camera Match also pairs `.jpg`/`.jpeg`
 exports saved beside `.RAF` files (see
-`docs/notes/external-jpeg-camera-match.md` for full validation rules
+§1112 for full validation rules
 and the 9-pair X-H2 / X-Pro2 parity measurements):
 
 - **Target-side capture lift:** X RAW Studio can lower Dynamic Range
