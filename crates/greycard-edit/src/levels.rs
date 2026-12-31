@@ -96,7 +96,7 @@ pub const CONTACT_LEVEL: u32 = 46;
 
 /// The level of a lens corrected by its camera's tables: a named number,
 /// settled at landing.
-pub const CAMERA_TABLES_LEVEL: u32 = 48;
+pub const CAMERA_TABLES_LEVEL: u32 = 50;
 
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
@@ -390,8 +390,17 @@ pub const LEVELS: &[Level] = &[
         name: "geometry.desqueeze",
         holds: |e| e.geometry.desqueeze != 1.0,
     },
+    // 2026-12-30: the film's grain with its color at an amount of its
+    // own, the film on or off, and the two alike too: a build before it
+    // would drop the split on a write, and lays the color at the
+    // brightness's amount. 48 is promised (`PROMISED`, in the tests).
+    Level {
+        level: GRAIN_COLOR_LEVEL,
+        name: "film.grain_color_amount",
+        holds: |e| e.film.grain_color_amount.is_some(),
+    },
     // 2026-12-30: a lens corrected by the tables its camera wrote. A
-    // build at 47 corrects it by the database's profile and would drop
+    // build at 49 corrects it by the database's profile and would drop
     // the field. A new edit of a RAF holds it, whether its file has
     // tables or not; every other file, and an edit made before, holds
     // nothing.
@@ -399,15 +408,6 @@ pub const LEVELS: &[Level] = &[
         level: CAMERA_TABLES_LEVEL,
         name: "lens.camera_tables",
         holds: |e| e.lens.camera_tables,
-    },
-    // 2026-12-30: the film's grain with its color at an amount of its
-    // own, the film on or off, and the two alike too: a build before it
-    // would drop the split on a write, and lays the color at the
-    // brightness's amount.
-    Level {
-        level: GRAIN_COLOR_LEVEL,
-        name: "film.grain_color_amount",
-        holds: |e| e.film.grain_color_amount.is_some(),
     },
 ];
 
@@ -538,7 +538,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[43, 44];
+    const PROMISED: &[u32] = &[43, 44, 48];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and

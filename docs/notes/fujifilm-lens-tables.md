@@ -140,7 +140,7 @@ to the frame, as a DNG's lift does: a preset, a paste, or a sync leaves
 each frame's own, and it does not make a frame edited. A frame nobody
 developed takes the tables.
 
-**Cost.** The choice is write level 48. An older build opens a Fujifilm
+**Cost.** The choice is write level 50. An older build opens a Fujifilm
 frame edited here read-only; every other file is as it was. An edit
 made before it keeps its id and its kept pictures. A merge made in the
 editor takes the reference's edit, the choice with it. Nothing in a
