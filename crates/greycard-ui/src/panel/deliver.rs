@@ -924,7 +924,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.develop.lens_options = lens_options;
             st.develop.lens_options_held = None;
             // No database on the machine, and the frame wants one: the
-            // first time such a picture is up, the download is offered without being asked for.
+            // first time such a picture is up, the download is offered
+            // without being asked for.
             // Every model at once is offered first, once ever; the
             // lens offer then waits for a later picture.
             crate::panel::models::offer_once(&mut st, app);

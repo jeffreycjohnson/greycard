@@ -3993,11 +3993,6 @@ pub(super) mod tests {
         }
     }
 
-    /// A copy that stopped short leaves the last row inside the crop
-    /// zeros; dead rows below the crop may be zeros in a whole file,
-    /// and are not looked at, nor are columns beside the crop. Without
-    /// a crop, the frame's last row. Only a frame the up-front check
-    /// left to its rows, with a black above zero, is refused.
     /// The teleconverter's raw is the full frame (an X-T50's); the 1.25x
     /// modes and a full frame lens's crop keep the lensfun profile.
     #[test]
@@ -4009,6 +4004,11 @@ pub(super) mod tests {
         }
     }
 
+    /// A copy that stopped short leaves the last row inside the crop
+    /// zeros; dead rows below the crop may be zeros in a whole file,
+    /// and are not looked at, nor are columns beside the crop. Without
+    /// a crop, the frame's last row. Only a frame the up-front check
+    /// left to its rows, with a black above zero, is refused.
     #[test]
     fn a_raf_is_judged_by_its_last_cropped_row() {
         let frame = |crop, zero_rows: std::ops::Range<usize>, f32: bool| {
