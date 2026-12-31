@@ -11,6 +11,8 @@
 //! much further out red and blue landed than green, as a fraction, and
 //! the vignetting the light left, in percent.
 
+use std::ops::RangeInclusive;
+
 use crate::develop::lens::{
     ChromaticAberration, Distortion, LensCorrection, TABLE_POINTS, Table, Vignetting, table_at,
 };
@@ -24,6 +26,13 @@ const MAX_RADII: usize = 64;
 /// X-T50, 1.00 to 1.04 over five lenses, and not explained by anything
 /// in the file.
 const DISTORTION_CORNER: f32 = 1.02;
+
+/// What a lens can do at any radius, in the files' units: past these a
+/// tag is damaged. The distortion and the vignetting are percents, the
+/// aberration a fraction.
+const DISTORTION: RangeInclusive<f32> = -50.0..=50.0;
+const ABERRATION: RangeInclusive<f32> = -0.05..=0.05;
+const VIGNETTING: RangeInclusive<f32> = 1.0..=200.0;
 
 /// A file's own lens correction, for the frame it is in.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,9 +56,9 @@ impl LensTables {
     /// of them is not that, or says what no lens does, and when none of
     /// them does anything (a manual lens's).
     pub fn fujifilm(distortion: &[f32], aberration: &[f32], vignetting: &[f32]) -> Option<Self> {
-        let [distortion] = columns(distortion, 0.0, -50.0..=50.0)?;
-        let [red, blue] = columns(aberration, 0.0, -0.05..=0.05)?;
-        let [vignetting] = columns(vignetting, 100.0, 1.0..=200.0)?;
+        let [distortion] = columns(distortion, 0.0, DISTORTION)?;
+        let [red, blue] = columns(aberration, 0.0, ABERRATION)?;
+        let [vignetting] = columns(vignetting, 100.0, VIGNETTING)?;
         let still = |t: &Table, v: f32| t.iter().all(|x| *x == v);
         if [&distortion, &red, &blue].iter().all(|t| still(t, 0.0)) && still(&vignetting, 100.0) {
             return None;
@@ -70,6 +79,26 @@ impl LensTables {
             by_raw_radius: true,
             ..self
         }
+    }
+
+    /// The tables themselves where they are in the ranges
+    /// [`Self::fujifilm`] holds a RAF's to, for ones read back from a
+    /// merge's tag, which has their values at our radii and no radii of
+    /// its own. None otherwise, and when none of them does anything.
+    pub(crate) fn sane(self) -> Option<Self> {
+        let within = |t: &Table, range: RangeInclusive<f32>| {
+            let range = range.start() / 100.0..=range.end() / 100.0;
+            t.iter().all(|v| range.contains(v))
+        };
+        let still = self.distortion == [0.0; TABLE_POINTS]
+            && self.vignetting == [1.0; TABLE_POINTS]
+            && [self.red, self.blue].iter().all(|k| *k == [1.0, 0.0, 0.0]);
+        (!still
+            && within(&self.distortion, DISTORTION)
+            && within(&self.vignetting, VIGNETTING)
+            && aberration_is_sane(&self.red)
+            && aberration_is_sane(&self.blue))
+        .then_some(self)
     }
 
     /// Whether they straighten the picture: false for a lens that gives
@@ -152,7 +181,7 @@ impl LensTables {
 fn columns<const N: usize>(
     tag: &[f32],
     center: f32,
-    sane: std::ops::RangeInclusive<f32>,
+    sane: RangeInclusive<f32>,
 ) -> Option<[Table; N]> {
     let (scale, mut rest) = tag.split_first()?;
     let n = rest.len() / (N + 1);
@@ -220,6 +249,22 @@ fn aberration_fit(table: &Table) -> [f64; 3] {
     }
     let k: [f64; 3] = std::array::from_fn(|i| m[i][3] / m[i][i]);
     [1.0 + k[0], k[1], k[2]]
+}
+
+/// Whether an aberration's model may be the fit of a table in range. A
+/// fit passes its table's values between radii, so no one radius
+/// tells; by least squares it moves the light no further, over all the
+/// radii, than a table at the range's end does.
+fn aberration_is_sane([v, c, b]: &[f64; 3]) -> bool {
+    let radii = || (0..TABLE_POINTS).map(|i| i as f64 / (TABLE_POINTS - 1) as f64);
+    let moved: f64 = radii()
+        .map(|r| (r * (v - 1.0 + c * r + b * r * r)).powi(2))
+        .sum();
+    let most: f64 = radii()
+        .map(|r| (r * f64::from(*ABERRATION.end())).powi(2))
+        .sum();
+    // The fit's own rounding.
+    moved <= most * (1.0 + 1e-9)
 }
 
 #[cfg(test)]
@@ -395,6 +440,31 @@ mod tests {
         // A manual lens's tables do nothing, and are none.
         let none = (tag(&[0.0; 9]), tag(&[0.0; 18]), tag(&[100.0; 9]));
         assert_eq!(LensTables::fujifilm(&none.0, &none.1, &none.2), None);
+    }
+
+    /// Tables at the ends of a RAF's ranges are still sane once fit and
+    /// scaled, so a merge's tag reads back whatever a RAF gave.
+    #[test]
+    fn tables_a_raf_may_give_are_sane() {
+        for turn in 1..=10 {
+            // The sign turns every few radii, which a fit follows least.
+            let end = |i: usize| {
+                if (i / turn).is_multiple_of(2) {
+                    1.0
+                } else {
+                    -1.0
+                }
+            };
+            let distortion: Vec<f32> = (0..11).map(|i| 50.0 * end(i)).collect();
+            let aberration: Vec<f32> = (0..20).map(|i| 0.05 * end(i % 10)).collect();
+            let light: Vec<f32> = (0..11)
+                .map(|i| if end(i) > 0.0 { 200.0 } else { 1.0 })
+                .collect();
+            let t =
+                LensTables::fujifilm(&tag(0, &distortion), &tag(1, &aberration), &tag(0, &light))
+                    .expect("the tables");
+            assert_eq!(t.sane(), Some(t), "{turn}");
+        }
     }
 
     #[test]

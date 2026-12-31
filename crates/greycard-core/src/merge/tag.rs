@@ -309,13 +309,14 @@ fn tables_text(t: &LensTables) -> String {
     .join(" ")
 }
 
-/// [`tables_text`] read back; none for one that does not read whole.
+/// [`tables_text`] read back; none for one that does not read whole, or
+/// that no RAF's tables would give.
 fn parse_tables(text: &str) -> Option<LensTables> {
     let parts: Vec<&str> = text.split(' ').collect();
     let [radii, distortion, red, blue, vignetting] = parts[..] else {
         return None;
     };
-    Some(LensTables {
+    LensTables {
         by_raw_radius: match radii {
             "raw" => true,
             "framed" => false,
@@ -325,7 +326,8 @@ fn parse_tables(text: &str) -> Option<LensTables> {
         red: numbers(red, ',')?,
         blue: numbers(blue, ',')?,
         vignetting: numbers(vignetting, ',')?,
-    })
+    }
+    .sane()
 }
 
 /// A lens correction in one fact: its scales, then each model it has,
@@ -1129,6 +1131,45 @@ mod tests {
         let broken = text.replace("lens-tables=framed 0,", "lens-tables=framed ");
         assert_ne!(broken, text);
         assert_eq!(Tag::parse(broken.as_bytes()), Some(hdr()));
+    }
+
+    /// Tables no RAF would give are left, the rest of the tag kept: a
+    /// value out of range, a table of another length, the tables in
+    /// another order, and ones that do nothing.
+    #[test]
+    fn lens_tables_out_of_range_are_left() {
+        let table = |v: &str| vec![v; TABLE_POINTS].join(",");
+        let (d, ca, light) = (table("-0.05"), "1.0001,0,0", table("0.8"));
+        let read = |parts: [&str; 5]| {
+            let mut bytes = hdr().to_bytes();
+            bytes.extend(format!("lens-tables={}\n", parts.join(" ")).bytes());
+            let mut tag = Tag::parse(&bytes).expect("the tag");
+            let tables = tag.lens_tables.take();
+            assert_eq!(tag, hdr(), "{parts:?}");
+            tables
+        };
+        assert!(read(["framed", &d, ca, ca, &light]).is_some());
+        let with = |table: &str, last: &str| {
+            let (kept, _) = table.rsplit_once(',').unwrap();
+            format!("{kept},{last}")
+        };
+        for bad in ["-0.51", "0.51", "-1", "1e30", "NaN", "inf"] {
+            assert_eq!(read(["framed", &with(&d, bad), ca, ca, &light]), None);
+        }
+        for bad in ["0", "0.009", "-0.5", "2.1", "1e30", "NaN"] {
+            assert_eq!(read(["raw", &d, ca, ca, &with(&light, bad)]), None);
+        }
+        for bad in ["0,0,0", "1.1,0,0", "1,-0.3,0", "1,0,1e30", "1,0", "1,0,0,0"] {
+            assert_eq!(read(["framed", &d, bad, ca, &light]), None, "{bad}");
+            assert_eq!(read(["framed", &d, ca, bad, &light]), None, "{bad}");
+        }
+        let long = vec!["-0.05"; 100_000].join(",");
+        for bad in [with(&d, "-0.05,-0.05"), long] {
+            assert_eq!(read(["framed", &bad, ca, ca, &light]), None);
+        }
+        assert_eq!(read(["framed", &light, ca, ca, &d]), None);
+        let (zeros, ones) = (table("0"), table("1"));
+        assert_eq!(read(["framed", &zeros, "1,0,0", "1,0,0", &ones]), None);
     }
 
     /// A file written before the recipe was kept reads as it did, with
