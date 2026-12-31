@@ -252,7 +252,7 @@ pub enum Takes {
 
 impl Takes {
     /// The name of the network's input.
-    fn input(self) -> &'static str {
+    pub(crate) fn input(self) -> &'static str {
         match self {
             Takes::Bayer => "packed",
             Takes::XTrans => "mosaic",
@@ -339,7 +339,9 @@ impl Tiling {
     /// mirrored. At 1008, 7728 by 5152 is 48 tiles, the last row 112
     /// samples of picture; at 864 it is 54 with 13 percent less in them.
     /// The margin stays, so the answer does. Never a larger tile, which
-    /// the card may not have the memory for.
+    /// the card may not have the memory for, and the tile is left as it
+    /// is for less than a twentieth of the work: a card runs some sizes
+    /// quicker than others by more than that.
     fn fitted(self, takes: Takes, width: usize, height: usize) -> Self {
         let ((tile, margin), step) = match takes {
             Takes::Bayer => (self.even(), BAYER_STEP),
@@ -353,7 +355,11 @@ impl Tiling {
             .map_while(|n| tile.checked_sub(n * step))
             .take_while(|&t| t >= step.max(SMALLEST_TILE) && 2 * t >= tile)
             .fold(tile, |best, t| if work(t) < work(best) { t } else { best });
-        Self { tile: best, margin }
+        let worth = 20 * work(best) <= 19 * work(tile);
+        Self {
+            tile: if worth { best } else { tile },
+            margin,
+        }
     }
 
     /// The side of every tile this tiling cuts, as a network that
@@ -2753,7 +2759,11 @@ mod tests {
     fn tiles_are_fitted_to_the_frame() {
         let fit = |takes, w, h| Tiling::default().fitted(takes, w, h);
         assert_eq!(fit(Takes::XTrans, 7728, 5152).tile, 864);
-        assert_eq!(fit(Takes::Bayer, 6048, 4032).tile, 1008);
+        // As many tiles at 1008, and under 3 percent less in them.
+        assert_eq!(fit(Takes::Bayer, 6048, 4032).tile, 1024);
+        assert_eq!(fit(Takes::Bayer, 7008, 4672).tile, 1024);
+        // Seven by five tiles still, a fifth less in them.
+        assert_eq!(fit(Takes::Bayer, 6240, 4160).tile, 896);
         // Whole tiles already.
         assert_eq!(fit(Takes::XTrans, 4032, 3024).tile, 1008);
         for takes in [Takes::Bayer, Takes::XTrans] {

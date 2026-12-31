@@ -525,6 +525,21 @@ pub fn webgpu_adapter_kind() -> Option<AdapterKind> {
     }
 }
 
+/// Whether the WebGPU adapter is AMD's, on which the Bayer denoisers
+/// made over ([`crate::graph`]) were measured to be quicker. On an
+/// RTX 5070 Ti they were a third slower, and no other maker's was tried.
+/// The same guess at ONNX Runtime's adapter as [`webgpu_adapter_kind`].
+fn webgpu_is_amd() -> bool {
+    #[cfg(webgpu_ep)]
+    {
+        webgpu_adapter().is_some_and(|a| a.adapter.get_info().vendor == 0x1002)
+    }
+    #[cfg(not(webgpu_ep))]
+    {
+        false
+    }
+}
+
 /// Whether the WebGPU adapter shares the machine's memory: an
 /// integrated GPU or Apple silicon ([`webgpu_adapter_kind`]); `false`
 /// for a discrete or virtual card, `None` where the kind is not known.
@@ -2157,7 +2172,7 @@ fn try_open(
     let session = Gated::open(provider, || {
         // The denoisers, made over for this provider.
         let made_over = (provider == Provider::WebGpu)
-            .then(|| crate::graph::for_webgpu(path))
+            .then(|| crate::graph::for_webgpu(path, webgpu_is_amd))
             .flatten();
         made_over_or_file(path, made_over.as_deref(), |graph| {
             let build = || build_session(path, model, level, provider, fixed, &weights, graph);

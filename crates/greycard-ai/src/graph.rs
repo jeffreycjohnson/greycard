@@ -25,9 +25,13 @@
 //!   are kept: the provider has a shader for multiples of four, and
 //!   takes twice as long to make three without it.
 //!
-//! A graph that does not end as the denoisers' do is left alone.
+//! A graph that does not end as the denoisers' do is left alone, and so
+//! is a Bayer one on a card where this was not measured to be quicker
+//! ([`for_webgpu`]).
 
 use std::path::Path;
+
+use crate::denoise::Takes;
 
 /// The largest file read to see whether it is a denoiser: the shipped
 /// ones are under 10 MB, and the other models run to gigabytes.
@@ -52,6 +56,7 @@ mod field {
     pub const MODEL_GRAPH: u32 = 7;
     pub const GRAPH_NODE: u32 = 1;
     pub const GRAPH_INITIALIZER: u32 = 5;
+    pub const GRAPH_INPUT: u32 = 11;
     pub const GRAPH_OUTPUT: u32 = 12;
     pub const NODE_INPUT: u32 = 1;
     pub const NODE_OUTPUT: u32 = 2;
@@ -270,12 +275,27 @@ fn tensor(name: &str, dims: &[u64], kind: u64, raw: Vec<u8>) -> Message {
 }
 
 /// The denoiser at `path` made over for WebGPU, or `None` where the file
-/// is not one, to be opened as it is.
-pub(crate) fn for_webgpu(path: &Path) -> Option<Vec<u8>> {
+/// is not one, or is one for Bayer and `bayer` says the card runs those
+/// quicker as they are, to be opened as it is.
+pub(crate) fn for_webgpu(path: &Path, bayer: impl FnOnce() -> bool) -> Option<Vec<u8>> {
     if std::fs::metadata(path).ok()?.len() > LARGEST {
         return None;
     }
-    rewritten(&std::fs::read(path).ok()?)
+    let model = std::fs::read(path).ok()?;
+    let made_over = rewritten(&model)?;
+    (!takes_bayer(&model) || bayer()).then_some(made_over)
+}
+
+/// Whether `model` takes a Bayer mosaic, told by its input's name.
+fn takes_bayer(model: &[u8]) -> bool {
+    let inputs = || {
+        let model = Message::parse(model)?;
+        Message::parse(model.all(field::MODEL_GRAPH).next()?)?.messages(field::GRAPH_INPUT)
+    };
+    inputs().is_some_and(|i| {
+        i.iter()
+            .any(|i| i.text(field::VALUE_NAME) == Takes::Bayer.input())
+    })
 }
 
 /// `model`, an ONNX file's bytes, with the three changes made, or `None`
@@ -513,7 +533,7 @@ mod tests {
         let mut graph = Message::default().with(2, "small");
         graph.replace(field::GRAPH_NODE, &nodes);
         graph.replace(field::GRAPH_INITIALIZER, &tensors);
-        graph.replace(11, &[value("packed", 4)]);
+        graph.replace(field::GRAPH_INPUT, &[value("packed", 4)]);
         graph.replace(field::GRAPH_OUTPUT, &[value("rgb", 3)]);
         Message::default()
             .with_int(1, 8)
@@ -568,6 +588,26 @@ mod tests {
             .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
         assert!(before.iter().any(|v| v.abs() > 0.1));
         assert!(most < 1e-5, "{most}");
+    }
+
+    /// A Bayer denoiser is made over only where the card is one for it,
+    /// an X-Trans one wherever it is opened.
+    #[test]
+    fn a_bayer_graph_is_made_over_where_the_card_is_one_for_it() {
+        let dir = greycard_core::testing::Scratch::new("graph-for-webgpu");
+        let path = dir.join("denoiser.onnx");
+        let bayer = small();
+        std::fs::write(&path, &bayer).unwrap();
+        assert!(for_webgpu(&path, || true).is_some());
+        assert_eq!(for_webgpu(&path, || false), None);
+
+        let mut model = Message::parse(&bayer).unwrap();
+        let mut graph = Message::parse(model.all(field::MODEL_GRAPH).next().unwrap()).unwrap();
+        let mosaic = Message::default().with(field::VALUE_NAME, "mosaic");
+        graph.replace(field::GRAPH_INPUT, &[mosaic]);
+        model.replace(field::MODEL_GRAPH, &[graph]);
+        std::fs::write(&path, model.to_bytes()).unwrap();
+        assert!(for_webgpu(&path, || false).is_some());
     }
 
     /// A value of the end read elsewhere too is not taken out of it.
