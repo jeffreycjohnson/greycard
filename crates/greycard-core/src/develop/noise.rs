@@ -34,6 +34,7 @@
 
 use rayon::prelude::*;
 
+use super::clumps;
 use super::sites::{Phases, Tap, linear, of_color, planar_weights};
 use crate::error::{Error, Result};
 use crate::raw::CfaPattern;
@@ -90,9 +91,53 @@ pub struct NoiseEstimate {
     pub blocks: [usize; 3],
     /// Level bins with enough blocks to vote, per channel.
     pub bins: [usize; 3],
+    /// What each channel's variance in `model` was raised by over what
+    /// its photosites show against their neighbors, for noise that
+    /// comes in clumps ([`super::clumps`]). 1 on all but such frames.
+    pub raised: [f32; 3],
+    /// The share of `model`'s variance a photosite has: under 1 only
+    /// where it was raised.
+    pub share: [f32; 3],
+    /// `model` before the raise, where there was one.
+    before: Option<NoiseModel>,
 }
 
 impl NoiseEstimate {
+    /// A model with no raise, resting on `blocks` in `bins`.
+    pub fn of(model: NoiseModel, blocks: [usize; 3], bins: [usize; 3]) -> Self {
+        NoiseEstimate {
+            model,
+            blocks,
+            bins,
+            raised: [1.0; 3],
+            share: [1.0; 3],
+            before: None,
+        }
+    }
+
+    /// The model before any raise, as the photosites show it against
+    /// their neighbors: what the hot-pixel repair and the dual
+    /// demosaic's threshold go by, which read a site against them too.
+    pub fn measured(&self) -> NoiseModel {
+        self.before.unwrap_or(self.model)
+    }
+
+    /// This estimate with each channel's variance raised by `raised`
+    /// over what was measured, of which a photosite has `share`.
+    pub fn raised_by(self, raised: [f32; 3], share: [f32; 3]) -> Self {
+        let before = self.measured();
+        NoiseEstimate {
+            model: NoiseModel {
+                a: std::array::from_fn(|c| before.a[c] * raised[c]),
+                b: std::array::from_fn(|c| before.b[c] * raised[c]),
+            },
+            raised,
+            share,
+            before: Some(before),
+            ..self
+        }
+    }
+
     /// One model for all three channels: each channel's line weighted
     /// by the blocks it rests on. A monochrome plane measured as a
     /// mosaic measures one noise three times.
@@ -103,14 +148,14 @@ impl NoiseEstimate {
         }
         let mean =
             |v: [f32; 3]| (0..3).map(|c| v[c] * self.blocks[c] as f32).sum::<f32>() / total as f32;
-        NoiseEstimate {
-            model: NoiseModel {
+        NoiseEstimate::of(
+            NoiseModel {
                 a: [mean(self.model.a); 3],
                 b: [mean(self.model.b); 3],
             },
-            blocks: [total; 3],
-            bins: [self.bins.iter().copied().max().unwrap_or(0); 3],
-        }
+            [total; 3],
+            [self.bins.iter().copied().max().unwrap_or(0); 3],
+        )
     }
 }
 
@@ -118,13 +163,13 @@ const BLOCK: usize = 16;
 /// Per channel, per level bin: each block's (mean level, noise variance,
 /// samples).
 type Bins = [Vec<Vec<(f32, f32, usize)>>; 3];
-const BINS: usize = 32;
+pub(super) const BINS: usize = 32;
 /// Blocks a bin needs before its quietest quarter means anything.
 const MIN_BLOCKS_PER_BIN: usize = 8;
 /// Same-color samples a block needs to be counted.
 const MIN_SAMPLES: usize = 32;
 /// A sample at or above this is clipped; its block is left out.
-const CLIP: f32 = 0.98;
+pub(super) const CLIP: f32 = 0.98;
 /// The residual against four neighbors has 1 + 4/16 of the variance.
 const RESIDUAL_GAIN: f32 = 1.25;
 
@@ -136,14 +181,34 @@ pub fn measures(pattern: &CfaPattern) -> bool {
 /// Estimate the noise model of a Bayer or an X-Trans mosaic. `samples`
 /// are levels normalized to 0..1, before white balance. A frame with no
 /// unclipped blocks gives a silent model, not an error. A channel whose
-/// levels show no shot noise takes the others' ([`share_shot_noise`]).
+/// levels show no shot noise takes the others' ([`share_shot_noise`]),
+/// and a noisy Bayer frame has the variance of each color whose noise
+/// comes in clumps raised to what the clumps show ([`super::clumps`]).
 pub fn estimate_noise(
     samples: &[f32],
     width: usize,
     height: usize,
     pattern: &CfaPattern,
 ) -> Result<NoiseEstimate> {
-    fit_mosaic(samples, width, height, pattern).map(|(fit, levels)| share_shot_noise(fit, levels))
+    let (fit, levels) = fit_mosaic(samples, width, height, pattern)?;
+    let mut estimate = share_shot_noise(fit, levels);
+    if clumps::is_noisy(&estimate.model)
+        && let Some(found) = clumps::measure(samples, width, height, pattern)
+    {
+        let raised = found.raise(estimate.model.sigma(1, MID_GREY));
+        log::debug!("noise: clumps {found:.2?}, raised by {raised:.2?}");
+        if raised != [1.0; 3] {
+            estimate = estimate.raised_by(raised, found.share(raised));
+        }
+    }
+    Ok(estimate)
+}
+
+/// The noise of a monochrome sensor's plane, whose photosites are all
+/// one color: read as a mosaic, one model for its three channels.
+pub fn estimate_plane_noise(samples: &[f32], width: usize, height: usize) -> Result<NoiseEstimate> {
+    let (fit, levels) = fit_mosaic(samples, width, height, &CfaPattern::rggb())?;
+    Ok(share_shot_noise(fit, levels).pooled())
 }
 
 /// The least fraction of the sensor's slope a channel's may read
@@ -223,11 +288,7 @@ fn fit_mosaic(
         )));
     }
     if width < BLOCK + 4 || height < BLOCK + 4 {
-        let silent = NoiseEstimate {
-            model: NoiseModel::default(),
-            blocks: [0; 3],
-            bins: [0; 3],
-        };
+        let silent = NoiseEstimate::of(NoiseModel::default(), [0; 3], [0; 3]);
         return Ok((silent, [0.0; 3]));
     }
     let at = |i: usize| samples[i];
@@ -327,7 +388,7 @@ impl ShapeBins {
 
 /// The bin of the fit a block or a pixel of `level` falls in: evenly in
 /// the square root of the level.
-fn level_bin(level: f32) -> usize {
+pub(super) fn level_bin(level: f32) -> usize {
     ((level.max(0.0).sqrt() * BINS as f32) as usize).min(BINS - 1)
 }
 
@@ -1080,14 +1141,7 @@ fn fit_bins_at(rows: BlockRows, line: Line) -> (NoiseEstimate, [f32; 3]) {
         model.b[c] = b as f32;
     }
 
-    (
-        NoiseEstimate {
-            model,
-            blocks,
-            bins: bins_used,
-        },
-        levels,
-    )
+    (NoiseEstimate::of(model, blocks, bins_used), levels)
 }
 
 /// [`Quiet::Least`]'s line per axis: per bin the quietest few of all
@@ -1635,11 +1689,7 @@ pub(crate) mod tests {
     /// A fit of slopes `a` and read noises `b`, each channel resting
     /// on the same blocks over `bins` bins.
     fn fitted(a: [f32; 3], b: [f32; 3], bins: [usize; 3]) -> NoiseEstimate {
-        NoiseEstimate {
-            model: NoiseModel { a, b },
-            blocks: bins.map(|n| n * 100),
-            bins,
-        }
+        NoiseEstimate::of(NoiseModel { a, b }, bins.map(|n| n * 100), bins)
     }
 
     const LEVELS: [f32; 3] = [0.02, 0.02, 0.003];

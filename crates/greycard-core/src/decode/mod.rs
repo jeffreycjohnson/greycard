@@ -639,11 +639,13 @@ pub fn may_have_lens_tables(path: &Path) -> bool {
 /// file's lens profile vignetting stands down, 2026-12-17; and with the
 /// edit's Vignetting Off, both lists' gain maps left out, 2026-12-19,
 /// unreleased between the two, so one version.
-pub const DNG_DECODE: &str = "dng-decode-3";
+/// 4: a file's own hue map and look table applied with its own render,
+/// before the masks' tap, 2026-12-31.
+pub const DNG_DECODE: &str = "dng-decode-4";
 
 /// What [`DNG_DECODE`] was called at each earlier version, 1 first:
 /// the names of the fills kept under them, for their removal.
-pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1", "dng-decode-2"];
+pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1", "dng-decode-2", "dng-decode-3"];
 
 /// Whether the file at `path` is a Sony ARW, by its name alone: what
 /// the keys of the pictures kept of a frame take [`SONY_DECODE`] in by,

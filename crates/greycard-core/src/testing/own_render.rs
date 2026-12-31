@@ -20,6 +20,7 @@ use ::rawler::rawimage::{
 };
 use ::rawler::tags::DngTag;
 
+use crate::dcp::{Encoding, HueSatMap};
 use crate::gain_table::{GainTableMap, map_bytes};
 
 /// Where the map is kept.
@@ -144,6 +145,11 @@ pub struct Linear {
 /// at zero and white at 65535, written through rawler's writer with
 /// what `l` names: a Galaxy's Expert RAW file in small.
 pub fn linear_dng(l: Linear) -> Vec<u8> {
+    linear_dng_with(l, Vec::new())
+}
+
+/// [`linear_dng`] with `tags` on IFD 0 as well.
+pub fn linear_dng_with(l: Linear, tags: Vec<(DngTag, Value)>) -> Vec<u8> {
     let raw = linear_raw(l.level);
     let mut file = std::io::Cursor::new(Vec::new());
     let mut dng = DngWriter::new(&mut file, DNG_VERSION_V1_4).expect("a writer");
@@ -181,8 +187,66 @@ pub fn linear_dng(l: Linear) -> Vec<u8> {
             Value::Undefined(map2_bytes(&map)),
         );
     }
+    for (tag, value) in tags {
+        root.add_tag(tag, value);
+    }
     dng.close().expect("the DNG closed");
     file.into_inner()
+}
+
+/// The tags of a camera profile's own tables, as a Pixel's DNG has them
+/// on IFD 0: a hue map per illuminant, each with its illuminant's code
+/// (the first beside `ColorMatrix1`, the second with a `ColorMatrix2`
+/// like it), and a look table. Every table's encoding is written.
+pub fn table_tags(maps: &[(u16, HueSatMap)], look: Option<&HueSatMap>) -> Vec<(DngTag, Value)> {
+    use ::rawler::formats::tiff::SRational;
+    let dims = |m: &HueSatMap| {
+        Value::Long(vec![
+            m.hue_divisions as u32,
+            m.sat_divisions as u32,
+            m.val_divisions as u32,
+        ])
+    };
+    let data = |m: &HueSatMap| Value::Float(m.data.iter().flatten().copied().collect());
+    let encoding = |m: &HueSatMap| Value::Long(vec![u32::from(m.encoding == Encoding::Srgb)]);
+    let mut tags = Vec::new();
+    let numbered = [
+        (
+            DngTag::CalibrationIlluminant1,
+            DngTag::ColorMatrix1,
+            DngTag::ProfileHueSatMapData1,
+        ),
+        (
+            DngTag::CalibrationIlluminant2,
+            DngTag::ColorMatrix2,
+            DngTag::ProfileHueSatMapData2,
+        ),
+    ];
+    let matrix = crate::color::WORKING_SPACE
+        .from_xyz_matrix()
+        .expect("the working space has a matrix");
+    for ((code, map), (illuminant, color, table)) in maps.iter().zip(numbered) {
+        tags.push((illuminant, Value::Short(vec![*code])));
+        let rows = matrix.rows.iter().flatten();
+        tags.push((
+            color,
+            Value::SRational(
+                rows.map(|v| SRational::new((v * 10_000.0).round() as i32, 10_000))
+                    .collect(),
+            ),
+        ));
+        tags.push((table, data(map)));
+    }
+    if let Some((_, map)) = maps.first() {
+        tags.push((DngTag::ProfileHueSatMapDims, dims(map)));
+        tags.push((DngTag::ProfileHueSatMapEncoding, encoding(map)));
+    }
+    if let Some(look) = look {
+        tags.push((DngTag::ProfileLookTableDims, dims(look)));
+        tags.push((DngTag::ProfileLookTableData, data(look)));
+        tags.push((DngTag::ProfileLookTableEncoding, encoding(look)));
+    }
+    tags
 }
 
 /// A Galaxy's Expert RAW file's layout in small: the linear raw image

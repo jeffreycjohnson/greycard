@@ -250,8 +250,8 @@ Press Escape to put the **Neutral** dropper down.
 
 With **Film** on, **Auto** reads the picture from before the film, and
 so does **Neutral**: Film is off in the picture while the dropper is in
-hand, and comes back when you put it down. A mask's **Neutral** reads
-the picture with the film on it.
+hand, and comes back when you put it down. A mask's **Neutral** does
+the same.
 
 ## Camera profile
 
@@ -261,12 +261,13 @@ develop with.
 
 A DNG can carry more, and greycard applies some of it: the forward
 matrix made for the camera, and a phone's corrections for its lens's
-dark corners and distortion. Not yet applied: a phone's own color
-tables (a Pixel's look table), so the color is greycard's rather than the phone's. A phone's DNG
+dark corners and distortion. A phone's DNG
 that carries its own tone rendering (its local tone mapping and tone
 curve, at its own exposure; a default curve where it brings none, as a
 Galaxy's does) opens with it on, under the switch
-**Profile tone curve** below **Embedded**; off, or in an edit made
+**Profile tone curve** below **Embedded**. The phone's own color
+tables (a Pixel's color map and look table) go on with it, where the
+file has them. Off, or in an edit made
 before greycard read it, the frame develops as any raw.
 
 A DCP profile gives Adobe's rendering of your camera, or a profile
@@ -303,9 +304,10 @@ From a DCP file, greycard applies the profile's color: its matrices,
 its color map, and its look table, which is where Adobe's Camera
 Standard, Vivid, Portrait, and the other Camera profiles differ from
 each other. (**Embedded** uses the raw file's own matrices only: a
-DNG's color map and look table, when it carries them, are not
-applied.) By default it does not apply a profile's tone curve:
-brightness and contrast stay with **Light** and the display curve, so
+DNG's color map and look table, when it carries them, are applied
+only with a phone's own tone rendering, above.) By default it does
+not apply a profile's tone curve: brightness and contrast stay with
+**Light** and the display curve, so
 a Camera profile brings a picture closer to the camera's own in color,
 not in contrast.
 
@@ -1044,6 +1046,11 @@ Raw only. Develops the picture as a film would record it: a color or
 black and white negative printed on a paper, or a slide scanned as it
 is. The print takes the place of the display curve and the look.
 
+Exposure, a mask's Exposure, white balance, and Detail, and a vignette
+in the scene act on the light before the film records it, so a mask
+that darkens a pale sky or clears its haze brings its color back. A
+mask's **Output sharpen** acts on the print.
+
 It is made for an ordinary photograph. Only middle grey is matched to
 the picture without it; contrast, blacks, and color are the stock's and
 the paper's own. On a frame that **Negative** converts, the converted
@@ -1082,6 +1089,11 @@ Turn on the switch at the title, then choose:
 - **Grain** (0 to 200%, default 100%): how strong the grain is, twice as
   strong at 200%. It softens the finest detail a little as it comes in.
   Check it at 1:1.
+- **Split grain**: gives the grain's brightness and its color a slider
+  each, **Luma** and **Chroma**. The picture stays as it was until you
+  move one. Off again, **Luma**'s amount is the whole grain's and
+  **Chroma**'s is dropped. Black and white film or paper has no color in
+  its grain, so there the switch and **Chroma** are dimmed.
 
 At 0% each is off. Above it, each takes the place of the **HALATION** or
 **GRAIN** section on the Effects tab, which rests.

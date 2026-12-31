@@ -128,6 +128,12 @@ pub(crate) struct Develop {
     /// What a held slider has been drawn reduced by,
     /// and the develop in full it owes (`edit::full_owed`).
     pub(crate) held_reduced: HeldReduced,
+    /// The masks the film on show was printed without, or with the
+    /// raster before the one asked for (`FillReport::film_waits`).
+    pub(crate) film_waits: Vec<crate::ai::Key>,
+    /// One of them was answered: the film is to be printed again
+    /// (`edit::film_light_when_due`).
+    pub(crate) film_mask_landed: bool,
     /// The engine's device is not trusted with a held slider's
     /// reduced picture, so none is asked for (`startup::held_in_full_said`).
     pub(crate) held_in_full: bool,

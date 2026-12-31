@@ -458,6 +458,14 @@ pub fn scans(pack: &Pack, id: &str) -> bool {
     pack.profile(id).is_some_and(|p| p.is_slide())
 }
 
+/// Whether `film` on `paper` prints in one color: a black and white
+/// film, on any paper, or any film on black and white paper. Its grain
+/// has no color to set. A stock the pack lacks is of none.
+pub fn one_color(pack: &Pack, film: &str, paper: &str) -> bool {
+    let bw = |id: &str| pack.profile(id).is_some_and(|p| p.is_bw());
+    bw(film) || (!scans(pack, film) && bw(paper))
+}
+
 /// The papers (and print films) the pack offers, by name.
 pub fn papers(pack: &Pack) -> Vec<Stock> {
     let mut out: Vec<Stock> = pack
@@ -715,6 +723,12 @@ pub struct FilmStage {
     /// at 0 the pass is not run.
     pub halation: f32,
     pub grain: f32,
+    /// The grain's color where its share is another than its
+    /// brightness's, [`FilmStage::grain`] then that alone. None on a
+    /// print of one color, which has none.
+    pub grain_color: Option<f32>,
+    /// The print is of one color ([`one_color`]).
+    pub one_color: bool,
     /// The size the print is made at, laid back on the frame's after:
     /// a window's quick round's, about the size it is shown at ([`quick`]);
     /// none for the frame's own.
@@ -800,6 +814,7 @@ pub fn stage_with(
             None => return Err(unresolved("the pair's grey match")),
         },
     };
+    let one_color = one_color(pack, &film.negative, &film.paper);
     Ok(FilmStage {
         negative: film.negative.clone(),
         paper: film.paper.clone(),
@@ -814,6 +829,10 @@ pub fn stage_with(
         format: film.format,
         halation: film.halation_held(),
         grain: film.grain_held(),
+        grain_color: film
+            .grain_color_held()
+            .filter(|c| *c != film.grain_held() && !one_color),
+        one_color,
         size: None,
         reduced_by: 1,
     })
@@ -843,7 +862,7 @@ fn read_print(model: &Model, stage: &FilmStage) -> FilmPrint {
         let y = luma[0] * o[0] + luma[1] * o[1] + luma[2] * o[2];
         (y.max(1e-6) / MID_GREY).log2() as f32
     });
-    FilmPrint::of(stage.scene_stops, greys)
+    FilmPrint::of(stage.scene_stops, greys).in_one_color(stage.one_color)
 }
 
 /// The film with its passes for a frame `w` by `h` under `stage`.
@@ -860,7 +879,10 @@ fn film_for(pack: &Arc<Pack>, stage: &FilmStage, w: usize, h: usize) -> Result<F
     sp.halation = sp
         .halation
         .and_then(|h| at(stage.halation).map(|a| h.at(a)));
-    sp.grain = sp.grain.and_then(|g| at(stage.grain).map(|a| g.at(a)));
+    sp.grain = sp.grain.and_then(|g| match stage.grain_color {
+        None => at(stage.grain).map(|a| g.at(a)),
+        Some(color) => Some(g.split(f64::from(stage.grain), f64::from(color))),
+    });
     Film::with_model(model, profile, &p, &sp).map_err(|e| e.to_string())
 }
 

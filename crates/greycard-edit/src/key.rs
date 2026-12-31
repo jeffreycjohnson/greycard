@@ -115,20 +115,26 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// merge's exposed scale, by the engine's recipes (0x8019 and 0x801a),
 /// as at 8: the Detail section is past the masks' tap. 18: the Bayer
 /// CA fitted as a lens, the finish's guide at an edge, a mask's Refine
-/// edge under a Light section off, a Heal along the slope around it, and
-/// the lens's and the straighten's resample held to the pixels round
-/// it, by the engine's recipes (0x8025 and 0x8026; 0x801b to 0x8024 as
-/// each came), as at 7: the CA and the lens are before the masks' tap,
-/// and the finish is past it; and a picture file's grey profile, by
+/// edge under a Light section off, a Heal along the slope around it, the
+/// lens's and the straighten's resample held to the pixels round it,
+/// and noise in clumps read at the clumps' strength, by
+/// the engine's recipes (0x8027 and 0x8028; 0x801b to 0x8026 as each
+/// came), as at 7: the CA, the lens, and the denoise are before the masks'
+/// tap, and the finish is past it; and a picture file's grey profile, by
 /// `picture-decode-1`, and its profiled denoise, by `picture-decode-2`;
 /// and a Panasonic's as-shot blue taken from red, by the engine's
-/// recipes as they stood, none of them released.
+/// recipes as they stood; and a DNG's own hue map and look table, by
+/// `dng-decode-4`, none of them released.
 pub const PROCESS_KEYED: u32 = 18;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
 /// engine's recipes stay where they were for these, as its test knows.
-pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2"), (10, "dng-decode-3")];
+pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[
+    (4, "dng-decode-2"),
+    (10, "dng-decode-3"),
+    (18, "dng-decode-4"),
+];
 
 /// The processes re-keyed by [`greycard_core::decode::SONY_DECODE`],
 /// as [`PROCESS_BY_DNG_DECODE`] by the DNG decode's.
@@ -323,6 +329,17 @@ pub const LENS_BLUR: &str = "lens-blur-1";
 /// 4: Shadows and Whites over the print act where the scene has its
 /// shadows and its middle (`FilmPrint` in `finish.rs`), 2026-12-21.
 pub const FILM: &str = "film-4";
+/// The light a film takes from the masks and the vignette
+/// ([`crate::FilmLight`]), and what a mask over its print reads: raised
+/// for any change to either that moves a pixel. Taken in beside [`FILM`]
+/// only by an edit with such light, or with a mask that reads the
+/// picture, so no other film's key moves.
+///
+/// 1: a mask's Exposure, white balance, and Detail and a vignette in the
+/// scene go on before the film, where they went on its print; and a
+/// Luminance, Color, or refined mask reads the scene, where it read the
+/// print.
+pub const FILM_LIGHT: &str = "film-light-1";
 /// What an acting lens blur's key takes in, in order.
 pub const LENS_BLUR_STAGES: &[&str] = &[LENS_BLUR, DEPTH_VERSION];
 
@@ -634,6 +651,11 @@ impl Edit {
             hasher.update(b"film\0");
             hasher.update(&(FILM.len() as u64).to_le_bytes());
             hasher.update(FILM.as_bytes());
+        }
+        if self.film_reads_masks() {
+            hasher.update(b"film light\0");
+            hasher.update(&(FILM_LIGHT.len() as u64).to_le_bytes());
+            hasher.update(FILM_LIGHT.as_bytes());
         }
         for Read { name, contents } in read {
             hasher.update(&(name.len() as u64).to_le_bytes());

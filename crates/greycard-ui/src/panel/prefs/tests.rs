@@ -2257,15 +2257,15 @@ fn the_close_writes_once_a_set_aside_file_is_written_again() {
     Settings::change(|s| s.shared.xmp_sidecars = true);
     // A panel field other than shown, by hand, so only the write
     // above is this run's.
-    let shown = crate::panel::startup::remember(&app).display_monitor;
+    let shown = crate::panel::startup::remember(&app).monitor_pinned;
     let other = Settings {
-        display_monitor: format!("{shown}-other"),
+        monitor_pinned: format!("{shown}-other"),
         ..Settings::load()
     };
     std::fs::write(&file, serde_json::to_string(&other).unwrap()).unwrap();
     choices.write(&app, &state.borrow(), true);
     let kept = Settings::load();
-    assert_eq!(kept.display_monitor, shown);
+    assert_eq!(kept.monitor_pinned, shown);
     assert!(kept.shared.xmp_sidecars);
     crate::settings::use_file(None);
     crate::testing::remove_dir_retry(&dir);

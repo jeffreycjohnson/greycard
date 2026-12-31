@@ -572,6 +572,8 @@ mod tests {
             format: greycard_edit::FilmFormat::default(),
             halation: 1.0,
             grain: 1.0,
+            grain_color: None,
+            one_color: false,
             size: None,
             reduced_by: 1,
         };

@@ -861,6 +861,11 @@ pub struct DngTags {
     /// curve its maker renders it with. The embedded profile carries it
     /// (`color::Profile::from_frame`).
     pub tone_curve: Option<std::sync::Arc<crate::tone_curve::ToneCurve>>,
+    /// The hue map and the look table of the file's own profile (IFD
+    /// 0): its maker's color, which the file's own render applies
+    /// ([`RawFrame::own_render`]). None for a file with neither, or
+    /// whose tables will not read (said in the log).
+    pub tables: Option<std::sync::Arc<crate::dcp::DngTables>>,
 }
 
 /// What greycard's DNG writer puts first in the `Software` tag of every
@@ -1247,9 +1252,10 @@ impl RawFrame {
     /// Whether the file carries its own render beyond its colors: a
     /// `ProfileGainTableMap`, a phone's local tone mapping, read at the
     /// file's `BaselineExposure` and toned by [`RawFrame::own_curve`].
-    /// Its tone alone: a profile's `ProfileHueSatMap` and
-    /// `ProfileLookTable` (a Pixel's) are not read with it
-    /// (`color::Profile::from_frame`). Never one of ours (a merge, a
+    /// The profile's `ProfileHueSatMap` and `ProfileLookTable` (a
+    /// Pixel's) go on with it where the file has them
+    /// ([`DngTags::tables`]), and do not offer a render by themselves.
+    /// Never one of ours (a merge, a
     /// linear DNG of a develop), whose tags are not the maker's.
     pub fn own_render(&self) -> bool {
         offers_own_render(

@@ -308,7 +308,9 @@ as the release does ([§440](notes/440-the-mac-build-signed-and-notarized.md)).
 
 On Windows it writes `greycard-<version>-<arch>-windows.zip`, with
 `install.cmd` and `uninstall.cmd` in the staging directory beside
-`bin\`. With [Inno Setup 7](https://jrsoftware.org/isdl.php)
+`bin\`. The install lists what it put in its folder in
+`greycard-files.txt` there, and the uninstall takes those files and
+nothing else; the folder goes too once it is empty. With [Inno Setup 7](https://jrsoftware.org/isdl.php)
 installed, `scripts/windows-setup.ps1` then compiles
 `packaging/windows/greycard.iss` over that staging directory into
 `target/dist/greycard-<version>-<arch>-windows-setup.exe`, the
@@ -325,7 +327,9 @@ built (`scripts/signpath.sh` and the release workflow's Windows
 signing step).
 `scripts/windows-setup-check.ps1` installs the setup into your own
 profile, checks it, and uninstalls it, which is what the release runs
-on its runner.
+on its runner. `scripts/windows-zip-check.ps1 -Stage` with the staging
+directory does the same for the zip's `install.ps1`; run it only where
+greycard is not installed.
 
 On Linux, `scripts/appimage.sh` then turns that staging directory
 into `target/dist/greycard-<version>-linux-<arch>.AppImage`, which the

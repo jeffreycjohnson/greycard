@@ -331,6 +331,85 @@ fn an_older_sidecars_switches_print_as_they_did() {
     }
 }
 
+/// The grain's color at an amount of its own reaches the stage and the
+/// print, both ways past the brightness's and with either at none; at
+/// the brightness's own amount it is the stage, and so the print, that
+/// is not split; and a print of one color, a black and white film's or
+/// paper's, has none and says so to the finish.
+#[test]
+fn a_split_grain_reaches_the_print() {
+    let pack = Arc::new(greycard_film::testing::synthetic_pack_for_frames());
+    let img = frame(60, 40);
+    let print = |f: &greycard_edit::Film| {
+        let stage = stage_with(&pack, f, 0.0).unwrap();
+        match apply_with(&pack, img.clone(), &stage, &|| false).unwrap() {
+            Applied::Printed(out, _) => out.data,
+            Applied::GaveWay => panic!("nothing asked it to"),
+        }
+    };
+    let mut f = film(&pack);
+    f.base = Some(0.25);
+    let mut seen = Vec::new();
+    for (brightness, color) in [
+        (1.0, None),
+        (1.0, Some(0.0)),
+        (1.0, Some(2.0)),
+        (0.0, Some(1.0)),
+    ] {
+        f.set_grain(brightness);
+        f.set_grain_color(color);
+        let stage = stage_with(&pack, &f, 0.0).unwrap();
+        assert_eq!((stage.grain, stage.grain_color), (brightness, color));
+        let out = print(&f);
+        assert!(!seen.contains(&out), "{brightness} {color:?}");
+        seen.push(out);
+    }
+    for amount in [0.0, 0.5, 1.0, 1.5] {
+        f.set_grain(amount);
+        f.set_grain_color(None);
+        let one = stage_with(&pack, &f, 0.0).unwrap();
+        f.set_grain_color(Some(amount));
+        assert_eq!(stage_with(&pack, &f, 0.0).unwrap(), one, "{amount}");
+    }
+    assert!(!one_color(&pack, &f.negative, &f.paper));
+    // Black and white film on its own print, and color film on it.
+    let mut both = greycard_film::testing::synthetic_pack_for_frames();
+    let bw = greycard_film::testing::synthetic_pack_bw();
+    for id in ["test_bw", "test_bw_print"] {
+        both.profiles.insert(id.into(), bw.profiles[id].clone());
+    }
+    for (negative, paper, want) in [
+        ("test_bw", "test_bw_print", true),
+        ("test_film", "test_bw_print", true),
+        ("test_slide", "test_bw_print", false),
+        ("test_film", "test_paper", false),
+    ] {
+        assert_eq!(
+            one_color(&both, negative, paper),
+            want,
+            "{negative} {paper}"
+        );
+    }
+    let pack = Arc::new(bw);
+    let mut f = greycard_edit::Film {
+        enabled: true,
+        negative: "test_bw".into(),
+        paper: "test_bw_print".into(),
+        base: Some(0.0),
+        ..Default::default()
+    };
+    f.set_grain_color(Some(0.25));
+    let stage = stage_with(&pack, &f, 0.0).unwrap();
+    assert_eq!(
+        (stage.grain, stage.grain_color, stage.one_color),
+        (1.0, None, true)
+    );
+    assert_eq!(
+        print_with(&pack, &stage),
+        print_with(&pack, &stage).in_one_color(true)
+    );
+}
+
 /// How far the grain moves the mean luminance `f` prints a flat field
 /// at, in stops against the print with none: a row a tone, from
 /// [`TONES`], of 50, 100, 150, and 200. Each row begins with the

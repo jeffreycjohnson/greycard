@@ -78,7 +78,7 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
             &region,
             size,
             window,
-            Some("dng-decode-3")
+            Some("dng-decode-4")
         )
     );
     assert_eq!(
@@ -102,6 +102,15 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
                 size,
                 window,
                 Some("dng-decode-2")
+            ),
+            fill_slot_under(
+                root,
+                dng,
+                &patch,
+                &region,
+                size,
+                window,
+                Some("dng-decode-3")
             )
         ]
     );
@@ -110,7 +119,8 @@ fn a_fill_of_one_stroke_keeps_its_slot_and_print() {
         [
             None,
             Some("linearization-1".to_string()),
-            Some("dng-decode-2".to_string())
+            Some("dng-decode-2".to_string()),
+            Some("dng-decode-3".to_string())
         ]
     );
     // An ARW's, made on a base the Sony decode moves, likewise; before

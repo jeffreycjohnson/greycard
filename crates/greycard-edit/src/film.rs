@@ -57,6 +57,14 @@ pub struct Film {
     /// How much of the film's grain, likewise.
     #[serde(skip_serializing_if = "at_full")]
     pub grain_amount: f32,
+    /// How much of the color of the film's grain, where it is split from
+    /// its brightness, the switch and the amount above then the
+    /// brightness's; none, one amount for both. Read with
+    /// [`Film::grain_color_held`] and written with
+    /// [`Film::set_grain_color`]. Left out at none, so a file from
+    /// before it is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grain_color_amount: Option<f32>,
     /// A colored filter in front of the lens, none by default.
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub filter: LensFilter,
@@ -215,6 +223,15 @@ impl FilmFormat {
     }
 }
 
+/// Whether a film's grain has any of its brightness, and any of its
+/// color ([`Film::grain_laid`]). A print of one color shows the first
+/// alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GrainLaid {
+    pub brightness: bool,
+    pub color: bool,
+}
+
 impl Default for Film {
     fn default() -> Self {
         Self {
@@ -227,6 +244,7 @@ impl Default for Film {
             grain: true,
             halation_amount: FULL,
             grain_amount: FULL,
+            grain_color_amount: None,
             filter: LensFilter::None,
             format: FilmFormat::Mm35,
         }
@@ -269,9 +287,25 @@ impl Film {
         held(self.halation, self.halation_amount)
     }
 
-    /// The grain's amount as it acts, likewise.
+    /// The grain's amount as it acts, likewise: its brightness's alone
+    /// where the two are split.
     pub fn grain_held(&self) -> f32 {
         held(self.grain, self.grain_amount)
+    }
+
+    /// The amount of the grain's color as it acts, where it is split
+    /// from the brightness's. It has no switch: 0 is none of it.
+    pub fn grain_color_held(&self) -> Option<f32> {
+        self.grain_color_amount.map(|a| held(true, a))
+    }
+
+    /// What the film lays of its grain.
+    pub fn grain_laid(&self) -> GrainLaid {
+        let brightness = self.grain_held() > 0.0;
+        GrainLaid {
+            brightness,
+            color: self.grain_color_held().map_or(brightness, |c| c > 0.0),
+        }
     }
 
     /// Set the halation's amount, in the one form each has: 0 the
@@ -283,6 +317,12 @@ impl Film {
     /// Set the grain's amount, likewise.
     pub fn set_grain(&mut self, amount: f32) {
         (self.grain, self.grain_amount) = written(amount);
+    }
+
+    /// Set the amount of the grain's color, split from its brightness's,
+    /// or none for the one amount.
+    pub fn set_grain_color(&mut self, amount: Option<f32>) {
+        self.grain_color_amount = amount.map(|a| held(true, a));
     }
 
     /// The recorded base, when it is a number.
@@ -351,6 +391,52 @@ mod tests {
             set.set_halation(f.halation_held());
             set.set_grain(f.grain_held());
             assert_eq!(set, f, "one form for each amount");
+        }
+    }
+
+    /// The grain's color split off is a number of its own, 0 among
+    /// them, beside the brightness's in its own form; not split is
+    /// left out, and a file from before it reads so.
+    #[test]
+    fn the_grains_color_is_written_only_where_it_is_split() {
+        let old = r#"{"enabled":true,"negative":"a","paper":"b","base":null,"exposure":0.0,"halation":true,"grain":true,"filter":"none"}"#;
+        let f: Film = serde_json::from_str(old).unwrap();
+        assert_eq!(f.grain_color_held(), None);
+        for (amount, want) in [
+            (0.0, 0.0),
+            (0.004, 0.0),
+            (0.5, 0.5),
+            (1.0, 1.0),
+            (9.0, 2.0),
+            (f32::NAN, 1.0),
+        ] {
+            let mut set = f.clone();
+            set.set_grain_color(Some(amount));
+            assert_eq!(set.grain_color_held(), Some(want), "{amount}");
+            let json = serde_json::to_value(&set).unwrap();
+            assert_eq!(json["grain_color_amount"], want);
+            assert_eq!(serde_json::from_value::<Film>(json).unwrap(), set);
+            // The brightness's is as it was, and moves alone.
+            assert_eq!(set.grain_held(), 1.0);
+            set.set_grain(0.0);
+            assert_eq!(set.grain_color_held(), Some(want));
+            let laid = GrainLaid {
+                brightness: false,
+                color: want > 0.0,
+            };
+            assert_eq!(set.grain_laid(), laid, "{amount}");
+            set.set_grain(1.0);
+            set.set_grain_color(None);
+            assert_eq!(serde_json::to_string(&set).unwrap(), old);
+        }
+        let mut one = f;
+        for (amount, laid) in [(0.5, true), (0.0, false)] {
+            one.set_grain(amount);
+            let both = GrainLaid {
+                brightness: laid,
+                color: laid,
+            };
+            assert_eq!(one.grain_laid(), both);
         }
     }
 

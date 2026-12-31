@@ -475,8 +475,10 @@ fn a_stop_ends_a_removal_put_aside_or_not() {
 fn an_exports_removal_runs_through_the_windows_develops() {
     let of = Steps::Euler25.calls();
     let export = |what: &str, own: bool, disturbed: bool| {
-        // The window's fill to its fourth call, then the export's calls.
-        let bench = Bench::new(what, if own { &[4, 6] } else { &[4] });
+        // The window's fill to its fourth call, then the export's calls,
+        // the last among them.
+        let hold: &[usize] = if own { &[4, 6, of] } else { &[4, of] };
+        let bench = Bench::new(what, hold);
         let edit = removal(0.0, 5000.0);
         bench.open(if own { edit.clone() } else { Edit::default() }, 1);
         let out = bench.dir.join("out.png");
@@ -525,19 +527,30 @@ fn an_exports_removal_runs_through_the_windows_develops() {
         } else {
             0
         };
+        assert!(at < of);
+        bench.go.send(()).unwrap();
+        // Held in the export's last call: one removal so far, and the
+        // develop not begun. Read here, as once the export's develop is
+        // made its file is written off the worker, which may have begun
+        // the window's own removal before the file is there.
+        assert_eq!(bench.held(), of);
+        assert_eq!(bench.loads(Part::Encoder), 1, "{what}");
+        let early = bench.landed.try_iter().any(|l| l.generation == 3);
+        assert!(!early, "{what}: the develop landed amid the export's");
         bench.go.send(()).unwrap();
         if disturbed {
-            assert!(at < of);
             while bench.next().generation != generation {}
-            // The export was through before the develop was begun.
-            assert!(bench.calls() >= of, "{} calls", bench.calls());
         }
         let began = Instant::now();
         while !out.exists() {
             assert!(began.elapsed() < WAIT, "no file written");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(bench.loads(Part::Encoder), 1, "{what}");
+        // The window's develop has a removal of its own to make only
+        // where the export's was another frame's.
+        if own || !disturbed {
+            assert_eq!(bench.loads(Part::Encoder), 1, "{what}");
+        }
         assert!(bench.worker.stop_within(WAIT));
         let picture = image::open(&out).expect("the file").to_rgb16();
         bench.end();

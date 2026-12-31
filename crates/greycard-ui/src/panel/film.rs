@@ -1,7 +1,8 @@
 //! The FILM section: the film simulation's switch, its two stocks (the
 //! paper standing down for a slide, which is scanned), the filter in
 //! front of the lens, the film's format, its Exposure, and how much of
-//! its halation and its grain, between the panel and the edit
+//! its halation and its grain, the grain's luma and chroma apart where
+//! they are split, between the panel and the edit
 //! (`greycard_edit::Film`, the engine's `film`).
 //!
 //! The section's controls show only where the film data is on this
@@ -174,6 +175,8 @@ pub(crate) fn show(app: &App, film: &Film) {
     app.set_film_exposure(film.exposure);
     app.set_film_halation(film.halation_held());
     app.set_film_grain(film.grain_held());
+    app.set_film_grain_split(film.grain_color_held().is_some());
+    app.set_film_grain_chroma(film.grain_color_held().unwrap_or(film.grain_held()));
     app.set_film_filter(film.filter.name().into());
     app.set_film_format(film.format.name().into());
     show_stocks(app, film);
@@ -202,6 +205,7 @@ pub(crate) fn show_stocks(app: &App, film: &Film) {
     app.set_film_negative_name(film::name_of(&pack, &negative).into());
     let scanned = film::scans(&pack, &negative);
     app.set_film_scanned(scanned);
+    app.set_film_one_color(film::one_color(&pack, &negative, &paper));
     app.set_film_paper_name(film::name_of(&pack, &paper).into());
     let matched = film.base_held().is_some()
         || !matches!(film::base_known(&pack, &negative, &paper), Some(Err(_)));
@@ -267,6 +271,17 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
     let grain = read_at(app.get_film_grain(), base.grain_held(), 100.0);
     if grain != base.grain_held() {
         f.set_grain(grain);
+    }
+    let was = base.grain_color_held();
+    let color = app.get_film_grain_split().then(|| {
+        read_at(
+            app.get_film_grain_chroma(),
+            was.unwrap_or(base.grain_held()),
+            100.0,
+        )
+    });
+    if color != was {
+        f.set_grain_color(color);
     }
     if f == *base {
         return f;

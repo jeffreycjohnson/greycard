@@ -1931,9 +1931,9 @@ export component Viewport inherits Rectangle {
                     : @image-url("../icons/users-round.svg");
             }
             pin-ta := TouchArea {
-                // The chosen brush paints over its own pin: a press there
+                // The brush in hand paints over its own pin: a press there
                 // starts a stroke rather than choosing the brush again.
-                enabled: !(p.chosen && p.icon == PinIcon.brush);
+                enabled: !(p.chosen && p.icon == PinIcon.brush && root.placing == "Brush");
                 mouse-cursor: MouseCursor.pointer;
                 clicked => { root.shape-chosen(p.index); }
             }

@@ -600,7 +600,8 @@ pub fn to_text(item: &Item, home: &Path) -> String {
 pub enum Parsed {
     Item(Item),
     Gone(Gone),
-    /// A later build's shape, or a file never read ([`never_read`]): left alone.
+    /// A later build's shape, a smart collection on a facet this build
+    /// does not know, or a file never read ([`never_read`]): left alone.
     Later,
 }
 
@@ -676,6 +677,9 @@ pub fn parse_reading(
         }
         Some(Kind::Smart) => {
             let f: SmartFile = serde_json::from_slice(bytes).map_err(err)?;
+            if f.left_alone(up_to).is_some() {
+                return Ok(Parsed::Later);
+            }
             Item::Smart(Smart {
                 id,
                 name: f.name,
@@ -1611,6 +1615,27 @@ mod tests {
         };
         assert_eq!(back.root.as_deref(), Some(dir.as_path()));
         assert_eq!(back.filter, s.filter);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A copy of a smart collection on a facet this build does not know
+    /// is not taken, and not written over with what is held of its id.
+    #[test]
+    fn a_copy_on_an_unknown_facet_is_left_alone() {
+        let dir = scratch("unknown-facet");
+        let mut s = Smart::new("Mine", Saved::default(), Some(dir.clone()));
+        s.stamp(10, "laptop");
+        let name = file_name(&s.id, Kind::Smart);
+        let text = format!(
+            r#"{{"version": {}, "name": "Theirs", "filter": {{"facets": {{"later": ["yes"]}}}}, "root": "."}}"#,
+            collections::VERSION
+        );
+        std::fs::create_dir_all(sets_dir(&dir)).unwrap();
+        let file = sets_dir(&dir).join(&name);
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(parse(&dir, &name, text.as_bytes()).unwrap(), Parsed::Later);
+        assert_eq!(put(&dir, &Item::Smart(s)).unwrap(), Wrote::Later);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

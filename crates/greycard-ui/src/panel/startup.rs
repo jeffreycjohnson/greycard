@@ -648,13 +648,15 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             .filter(|m| m.profile.is_some())
             .map(|m| m.model.as_str().into())
             .collect();
-        let picked = known
-            .iter()
-            .find(|m| m.as_str() == remembered.display_monitor)
-            .or(known.first())
-            .cloned()
-            .unwrap_or_default();
-        app.set_display_monitor(picked);
+        // A pin is kept as it is while its monitor is away.
+        let pinned = remembered.monitor_pinned.as_str();
+        app.set_monitor_follows(pinned.is_empty());
+        let shown = if pinned.is_empty() {
+            display::shown_monitor(&monitors, None, "").map(|m| m.model.as_str())
+        } else {
+            Some(pinned)
+        };
+        app.set_display_monitor(shown.unwrap_or_default().into());
         app.set_monitors(ModelRc::new(VecModel::from(known)));
         monitors
     };
@@ -1480,6 +1482,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         if let Some(w) = &*w.borrow() {
                             crate::panel::viewport::tell_seen(st, &app, zoom, w);
                             crate::panel::edit::full_when_due(st, &app, w);
+                            crate::panel::edit::film_light_when_due(st, &app, w, &panel);
                         }
                     });
                     crate::panel::mask::tool_down(st, &app);
@@ -2555,9 +2558,9 @@ pub(crate) fn save_at_quit(
 }
 
 /// The monitor's profile as the panel has it, and where it is from,
-/// for the panel's note: the color manager's for the monitor named
-/// (the primary when none is, or the name is stale), a standard, or
-/// a file.
+/// for the panel's note: the color manager's for the window's monitor
+/// or the one pinned ([`display::shown_monitor`]), a standard, or a
+/// file.
 pub(crate) fn monitor_settings(
     app: &App,
     monitors: &[display::Monitor],
@@ -2566,15 +2569,15 @@ pub(crate) fn monitor_settings(
     let choice = app.get_display_profile();
     match choice.as_str() {
         SYSTEM => {
-            let wanted = app.get_display_monitor();
-            let mut known = monitors.iter().filter(|m| m.profile.is_some());
-            let picked = known
-                .clone()
-                .find(|m| m.model == wanted.as_str())
-                .or_else(|| known.next());
-            match picked {
-                Some(m) => (
-                    MonitorProfile::File(m.profile.clone().expect("filtered")),
+            let pinned = pinned_monitor(app);
+            let picked = display::shown_monitor(
+                monitors,
+                Some(pinned.as_str()).filter(|p| !p.is_empty()),
+                app.get_window_monitor().as_str(),
+            );
+            match picked.and_then(|m| Some((m, m.profile.clone()?))) {
+                Some((m, profile)) => (
+                    MonitorProfile::File(profile),
                     tr!("{}'s profile from {}", m.model, display::SYSTEM_SOURCE),
                 ),
                 None => (
@@ -2602,6 +2605,50 @@ pub(crate) fn monitor_settings(
             Some(standard) => (standard, name.to_string()),
             None => (MonitorProfile::Srgb, "sRGB".to_string()),
         },
+    }
+}
+
+/// The monitor "System" is held to, by model; empty while it follows
+/// the window.
+fn pinned_monitor(app: &App) -> String {
+    if app.get_monitor_follows() {
+        String::new()
+    } else {
+        app.get_display_monitor().to_string()
+    }
+}
+
+/// After the MONITOR section's choice or the window's monitor changed:
+/// the monitors read anew when the window is on one not listed (plugged
+/// in since the start), and, following the window, the row showing the
+/// monitor in use and the note naming it.
+pub(crate) fn follow_monitor(app: &App, monitors: &mut Vec<display::Monitor>) {
+    let window = app.get_window_monitor();
+    let listed = |m: &[display::Monitor]| m.iter().any(|m| m.id.as_deref() == Some(&*window));
+    if !window.is_empty() && !listed(monitors) {
+        match display::system_monitors() {
+            Ok(read) => {
+                let known: Vec<slint::SharedString> = read
+                    .iter()
+                    .filter(|m| m.profile.is_some())
+                    .map(|m| m.model.as_str().into())
+                    .collect();
+                app.set_monitors(ModelRc::new(VecModel::from(known)));
+                *monitors = read;
+            }
+            Err(e) => tracing::warn!("{}: {e:#}", display::SYSTEM_SOURCE),
+        }
+    }
+    if !app.get_monitor_follows() {
+        return;
+    }
+    let model = display::shown_monitor(monitors, None, &window)
+        .map(|m| m.model.clone())
+        .unwrap_or_default();
+    if app.get_display_monitor() != model.as_str() {
+        app.set_display_monitor(model.into());
+        let (monitor, from) = monitor_settings(app, monitors);
+        app.set_display_note(monitor_note(&monitor, &from).into());
     }
 }
 
@@ -2963,7 +3010,7 @@ fn merged(
         proof_intent: _,
         gamut_warning: _,
         display_profile: _,
-        display_monitor: _,
+        monitor_pinned: _,
         canvas_color: _,
         mat: _,
         zoom_fill: _,
@@ -3408,7 +3455,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         proof_intent: app.get_proof_intent().into(),
         gamut_warning: app.get_gamut_warning(),
         display_profile: display_key(app),
-        display_monitor: app.get_display_monitor().to_string(),
+        monitor_pinned: pinned_monitor(app),
         canvas_color: render::canvas_name(app.get_canvas_choice()).to_string(),
         // The state's, put in by `take_state_choices`.
         mat: false,

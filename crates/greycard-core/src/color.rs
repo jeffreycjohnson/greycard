@@ -177,12 +177,13 @@ pub struct Profile {
     /// of a stop brighter is saying something about Adobe's rendering,
     /// not about the sensor.
     pub baseline_exposure_offset: Option<f32>,
-    /// The hue/saturation/value map per illuminant, when a DCP brought
-    /// one.
+    /// The hue/saturation/value map per illuminant, when a DCP or the
+    /// file's own profile brought one.
     pub maps: Option<Arc<HueSatMaps>>,
-    /// The look table, when a DCP brought one: one table, whatever the
-    /// illuminant. Applied after the map unless the develop says not
-    /// to ([`crate::develop::DevelopSettings::profile_look`]).
+    /// The look table, when a DCP or the file's own profile brought
+    /// one: one table, whatever the illuminant. Applied after the map;
+    /// a DCP's unless the develop says not to
+    /// ([`crate::develop::DevelopSettings::profile_look`]).
     pub look: Option<Arc<LookTable>>,
     /// The tone curve, when a DCP brought one Adobe would render with.
     /// Applied by nothing here: a consumer may render with it in place
@@ -191,15 +192,19 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// The profile the file itself carries: its calibrations, no map,
-    /// and a DNG's `ProfileToneCurve` when it has one, which the file's
-    /// own render takes ([`RawFrame::own_render`]). Its
-    /// `ProfileHueSatMap` and `ProfileLookTable` are not read, so a
-    /// phone's own color (a Pixel's look table) is not applied.
+    /// The profile the file itself carries: its calibrations, and a
+    /// DNG's `ProfileHueSatMap`, `ProfileLookTable`, and
+    /// `ProfileToneCurve` where it has them. The three are the file's
+    /// own render's ([`RawFrame::own_render`]): a develop without it
+    /// takes the calibrations alone ([`profile_from_frame`]).
     pub fn from_frame(frame: &RawFrame) -> Result<Self> {
+        let camera = profile_from_frame(frame)?;
+        let tables = frame.dng.tables.as_deref();
         Ok(Profile {
+            maps: tables.and_then(|t| t.maps_for(&camera)).map(Arc::new),
+            look: tables.and_then(|t| t.look.clone()),
             tone_curve: frame.dng.tone_curve.clone(),
-            ..Self::embedded(profile_from_frame(frame)?)
+            ..Self::embedded(camera)
         })
     }
 

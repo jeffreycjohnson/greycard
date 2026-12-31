@@ -4810,7 +4810,7 @@ fn a_mask_failed_on_every_try_is_flagged_in_its_row_and_asked_again_from_it() {
         let shown = app.get_shape_failed().iter().collect::<Vec<_>>();
         assert_eq!(shown, vec![on], "the row as the state");
         assert_eq!(
-            crate::testing::count_id(&app, "AdjustmentsSection::retry-button"),
+            crate::testing::count_id(&app, "AdjustmentsList::retry-button"),
             usize::from(on),
             "the warning drawn as the row says"
         );
@@ -4833,7 +4833,7 @@ fn a_mask_failed_on_every_try_is_flagged_in_its_row_and_asked_again_from_it() {
     assert!(flagged(&state), "still, past the tries");
     // Pressed: asked again by the next draw, once, its tries still
     // spent.
-    crate::testing::click_id(&app, "AdjustmentsSection::retry-button");
+    crate::testing::click_id(&app, "AdjustmentsList::retry-button");
     {
         let st = state.borrow();
         assert!(!st.develop.asked.contains_key(&key), "to be asked again");
@@ -4844,6 +4844,10 @@ fn a_mask_failed_on_every_try_is_flagged_in_its_row_and_asked_again_from_it() {
         );
         assert!(!st.develop.retries.contains_key(&key), "the user's own ask");
     }
+    // The button went with the warning, and the window has its keys.
+    let shown = app.get_show_mask();
+    crate::testing::press(&app, "o");
+    assert_ne!(app.get_show_mask(), shown, "O still answers");
     assert!(
         app.get_shape_failed().iter().eq([false]),
         "the warning gone"
@@ -4964,7 +4968,7 @@ fn a_mask_asked_again_from_its_row_that_fails_is_flagged_at_once() {
         app.get_shape_failed().iter().collect::<Vec<_>>()
     };
     assert_eq!(rows(&state), vec![false, true], "only the failed row");
-    crate::testing::click_id(&app, "AdjustmentsSection::retry-button");
+    crate::testing::click_id(&app, "AdjustmentsList::retry-button");
     assert_eq!(rows(&state), vec![false, false], "the warning gone");
     {
         let mut st = state.borrow_mut();
@@ -5038,6 +5042,55 @@ fn a_shape_still_waiting_lands_after_the_one_above_is_taken_out() {
     assert!(!app.get_show_mask(), "turned off, it stays off");
 }
 
+/// A new shape that finds nothing under a brush leaves the brush
+/// chosen, and in hand as a click on its row would have it.
+#[test]
+fn an_empty_answer_under_a_brush_puts_the_brush_in_hand() {
+    use greycard_edit::brush::Raster;
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let generation = state.borrow().develop.generation;
+    deliver(&app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    app.invoke_place_pressed(300.0, 200.0, false);
+    app.invoke_place_dragged(340.0, 240.0);
+    app.invoke_place_released();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    assert_eq!((app.get_placing(), app.get_component()), ("".into(), 1));
+    let (id, file) = {
+        let st = state.borrow();
+        let id = st.develop.edit.adjustments[0].id;
+        (id, st.develop.learned_of.clone())
+    };
+    deliver(
+        &app,
+        Outcome::Mask {
+            key: (id, 1),
+            shape: Shape::Subject {},
+            file,
+            raster: Arc::new(Raster::from_data(1.5, 16, vec![0; 16 * 11])),
+            provider: Some("CPU"),
+            seconds: 0.1,
+            note: Some("no subject found".to_string()),
+            part: None,
+        },
+    );
+    assert_eq!(
+        state.borrow().develop.edit.adjustments[0]
+            .mask
+            .components
+            .len(),
+        1
+    );
+    assert_eq!(
+        (app.get_placing(), app.get_component()),
+        ("Brush".into(), 0)
+    );
+}
+
 /// A new shape that finds nothing goes without a change of view: the
 /// Original on show stays, and so does a shape found once, whatever a
 /// later answer finds.
@@ -5098,9 +5151,9 @@ fn an_empty_answer_takes_out_only_a_shape_not_yet_found() {
     assert_eq!(app.get_status(), "no subject found");
 
     app.invoke_new_mask();
-    app.invoke_delete_adjustment();
+    crate::testing::delete_mask(&app);
     app.invoke_target_changed(1);
-    app.invoke_delete_adjustment();
+    crate::testing::delete_mask(&app);
     app.invoke_new_mask();
     app.invoke_add_shape("Subject".into(), "Add".into());
     {

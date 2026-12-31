@@ -345,7 +345,7 @@ fn the_sheet_says_the_platforms_modifier() {
     let delete = "Delete the selected frames, after a confirmation";
     assert_eq!(find(false, delete).as_deref(), Some("Delete"));
     assert_eq!(find(true, delete).as_deref(), Some("Delete, ⌫"));
-    let shape = "On the Masks tab, remove the selected shape, or a mask with no shapes";
+    let shape = "On the Masks tab, remove the selected shape or mask";
     assert_eq!(find(false, shape).as_deref(), Some("Delete"));
     let pointer = "Add a frame to the selection, or remove it";
     assert_eq!(find(true, pointer).as_deref(), Some("Cmd+click"));
@@ -634,7 +634,7 @@ fn m_opens_the_masks_panel_and_shift_m_starts_a_radial() {
 /// With the brush in hand, Shift and a bracket take its feather a
 /// twentieth down or up and Ctrl and one its flow, held to the
 /// sliders' range; with no brush they do neither. O is the chosen
-/// mask's Show mask, as a click on it.
+/// mask's Show overlay, as a click on it.
 #[test]
 fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
     let (app, _state, _worker) = develop_window();
@@ -666,7 +666,7 @@ fn the_brush_keys_feather_and_flow_and_o_shows_the_mask() {
         ctrl("]");
     }
     assert_eq!(app.get_brush_flow(), 1.0, "held at the top");
-    // Show mask, on and off.
+    // Show overlay, on and off.
     let shown = app.get_show_mask();
     press(&app, "o");
     assert_eq!(app.get_show_mask(), !shown);
@@ -2292,7 +2292,8 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     shifted(&app, "M");
     press(&app, Key::Escape);
     assert_eq!(app.get_placing(), "");
-    click_on(&app, "AdjustmentsSection::name-field");
+    crate::testing::mask_menu_pick(&app, "Rename");
+    click_on(&app, "AdjustmentsList::name-field");
     over_the_picture(&app);
     type_text(&app, "5");
     assert!(app.get_adjustment_name().ends_with('5'));

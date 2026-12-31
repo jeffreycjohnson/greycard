@@ -1730,6 +1730,14 @@ fn run_develop(
             m.b[2],
             n.blocks
         );
+        if n.raised != [1.0; 3] {
+            tracing::info!(
+                "its noise comes in clumps: that level is raised, R {:.2} G {:.2} B {:.2} times the variance measured",
+                n.raised[0],
+                n.raised[1],
+                n.raised[2]
+            );
+        }
     }
     if let Some(h) = &developed.hot_pixels {
         tracing::info!(

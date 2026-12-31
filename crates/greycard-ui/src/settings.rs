@@ -122,10 +122,12 @@ pub struct Settings {
     pub gamut_warning: bool,
     /// The monitor's profile: "System" for the color manager's
     /// (colord, ColorSync, Windows), a standard's name, or a file's
-    /// path; and under "System", which of its monitors, by model, the
-    /// primary when empty.
+    /// path; and under "System", the monitor picked by hand, by model,
+    /// empty to follow the window's. Builds before this wrote
+    /// `display_monitor` whether or not one had been picked, so that
+    /// key is not read.
     pub display_profile: String,
-    pub display_monitor: String,
+    pub monitor_pinned: String,
     /// The viewport's surround, by the name `render::canvas_name`
     /// gives it: "Black", one of three greys, or "White".
     pub canvas_color: String,
@@ -1301,7 +1303,7 @@ impl Default for Settings {
             proof_intent: crate::display::ProofIntent::default().name().into(),
             gamut_warning: false,
             display_profile: "System".into(),
-            display_monitor: String::new(),
+            monitor_pinned: String::new(),
             canvas_color: crate::render::CANVAS_NAMES[0].into(),
             mat: false,
             zoom_fill: false,
@@ -2173,7 +2175,7 @@ mod tests {
             proof_intent: "Relative".into(),
             gamut_warning: true,
             display_profile: "Adobe RGB".into(),
-            display_monitor: "PA279CRV".into(),
+            monitor_pinned: "PA279CRV".into(),
             canvas_color: "Mid grey".into(),
             mat: true,
             zoom_fill: true,

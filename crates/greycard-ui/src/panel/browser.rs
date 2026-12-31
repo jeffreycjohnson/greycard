@@ -3187,6 +3187,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 live: _,
                 send_now: _,
                 held_reduced: _,
+                film_waits: _,
+                film_mask_landed: _,
                 held_in_full: _,
                 save_timer: _,
                 moving: _,

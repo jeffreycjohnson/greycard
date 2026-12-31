@@ -338,6 +338,7 @@ export component SettingsSheet inherits Rectangle {
     /// The monitor's profile: as the panel's MONITOR section has it.
     in-out property <string> display-profile;
     in-out property <string> display-monitor;
+    in-out property <bool> monitor-follows;
     in property <string> display-file;
     in property <[string]> monitors;
     callback display-changed();
@@ -932,7 +933,18 @@ export component SettingsSheet inherits Rectangle {
                                         name: monitor-words.text;
                                         options: root.monitors;
                                         current <=> root.display-monitor;
-                                        selected(m) => { root.display-changed(); }
+                                        selected(m) => {
+                                            root.monitor-follows = false;
+                                            root.display-changed();
+                                        }
+                                    }
+                                }
+                                if root.display-profile == "System" && root.monitors.length > 1: HorizontalLayout {
+                                    padding-left: root.label-w + Theme.space-2;
+                                    Toggle {
+                                        label: @tr("Follow the window");
+                                        checked <=> root.monitor-follows;
+                                        toggled => { root.display-changed(); }
                                     }
                                 }
                                 if root.display-profile == "File": HorizontalLayout {

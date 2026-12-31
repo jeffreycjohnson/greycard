@@ -54,6 +54,7 @@ pub mod missing;
 pub mod order;
 pub mod pairs;
 pub mod rawtherapee;
+mod readers;
 pub mod roots;
 pub mod score;
 pub mod stacks;
@@ -127,8 +128,13 @@ impl Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// The schema this build writes. A library at an older version is
-/// dropped and rebuilt on open: it is a cache, and a migration would
+/// The schema this build writes, raised by a step that changes a
+/// table, a column, or an index. A fix that only needs files read
+/// again (a maker's tags, a lens, a sidecar's words) takes no step: it
+/// raises a reader's version (`READER_VERSIONS`, `readers.rs`).
+///
+/// A library at an older version is dropped and rebuilt on open: it is
+/// a cache, and a migration would
 /// be more code than the rebuild costs. The exception is a step that
 /// only adds columns a pass can fill without rehashing anything:
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
@@ -223,6 +229,9 @@ macro_rules! taken_at {
     };
 }
 
+/// Before adding a step that changes no table, see `readers.rs`: the
+/// ones here that only have files read again are from before it.
+///
 /// The steps a library is brought up by in place rather than rebuilt:
 /// from the version on the left to the next, the statements on the
 /// right. Schema 3 added the maker's rendering tags, which the camera
@@ -903,7 +912,8 @@ fn first_step(tx: &rusqlite::Transaction<'_>, version: i32) -> rusqlite::Result<
 
 /// The index's own facts about itself, by name: `develop_keys`, what
 /// the rows' develop keys were made under
-/// ([`Library::settle_develop_keys`]). Part of [`SCHEMA`] and the step
+/// ([`Library::settle_develop_keys`]), and the version of each reader
+/// its rows were read by (`readers.rs`). Part of [`SCHEMA`] and the step
 /// from schema 8.
 const META_SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);";
@@ -2442,6 +2452,7 @@ impl Library {
             Judgement::Ours => {
                 if !read_only {
                     conn.pragma_update(None, "synchronous", "NORMAL")?;
+                    readers::settle(&mut conn, &path);
                 }
                 return Ok(Library {
                     conn,
@@ -2533,6 +2544,7 @@ impl Library {
             }
             tx.commit()?;
         }
+        readers::settle(&mut conn, &path);
         // Write-ahead logging is a property of the file and is set
         // once, here: a listing then reads while an index writes.
         // `synchronous=NORMAL` is safe under WAL: a crash loses the

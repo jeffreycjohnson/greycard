@@ -53,6 +53,16 @@ raws:
 - [ ] In Library's Loupe, Alt with the wheel and Alt with a mouse's
       side buttons step the frames, and on Windows the menu bar does
       not take the keys after Alt is let go (§1007).
+- [ ] On Windows, with the zip: run `install.cmd`, put a text file of
+      your own in `%LOCALAPPDATA%\Programs\greycard`, and run
+      `uninstall.cmd` with greycard open. It asks for greycard to be
+      closed, and nothing is taken, the Start menu entry included.
+      Close it and run it again: only your file is left. Without one,
+      the folder goes too.
+- [ ] On Windows, the path most users take first: run `install.cmd`
+      from 0.15.0's zip, put a text file of your own in the folder, and
+      run the new zip's `uninstall.cmd` (0.15.0's own removes the whole
+      folder). Only your file is left.
 
 ### 3. The log
 

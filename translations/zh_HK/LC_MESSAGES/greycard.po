@@ -663,8 +663,10 @@ msgstr "剪裁警告"
 
 #. Menu bar: View, toggle mask overlay
 #: crates/greycard-slint/ui/app.slint
-msgid "Show mask"
-msgstr "顯示遮罩"
+#, fuzzy
+#| msgid "Show L only"
+msgid "Show overlay"
+msgstr "僅顯示 L"
 
 #. Menu bar: View, the list of the work running
 #: crates/greycard-slint/ui/app.slint
@@ -1972,6 +1974,10 @@ msgstr "系統"
 msgid "Monitor"
 msgstr "顯示器"
 
+#: crates/greycard-slint/ui/panel/display.slint
+msgid "Follow the window"
+msgstr ""
+
 #. Monitor section: the canvas shade row
 #: crates/greycard-slint/ui/panel/display.slint
 msgid "Canvas"
@@ -2010,6 +2016,7 @@ msgstr "顯示曲線"
 msgid "Per channel"
 msgstr "依通道"
 
+#. Film: how much of the color of the film's grain
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Chroma"
 msgstr "色度"
@@ -2106,6 +2113,11 @@ msgstr "迭代次數"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Auto threshold"
 msgstr "自動臨界值"
+
+#. Sharpen: show where the sharpen lands
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Show mask"
+msgstr "顯示遮罩"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "OUTPUT SHARPEN"
@@ -2264,6 +2276,11 @@ msgstr "光暈"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Grain"
 msgstr "顆粒"
+
+#. Film: gives the grain's brightness and its color a slider each
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Split grain"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "DEMOSAIC"
@@ -2715,6 +2732,7 @@ msgstr "還原"
 msgid "Rename {}"
 msgstr "重新命名 {}"
 
+#. Masks list: a mask's menu
 #: crates/greycard-slint/ui/panel/history.slint
 msgid "Rename"
 msgstr "重新命名"
@@ -3051,12 +3069,95 @@ msgid "Renaming..."
 msgstr "正在重新命名..."
 
 #: crates/greycard-slint/ui/panel/mask.slint
-msgid "ADJUSTMENTS"
-msgstr "調整"
+msgid "Subject"
+msgstr "主體"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Sky"
+msgstr "天空"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Background"
+msgstr "背景"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Landscape"
+msgstr "風景"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Object"
+msgstr "物件"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "People"
+msgstr "人物"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Depth"
+msgstr "深度"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Brush"
+msgstr "筆刷"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Linear"
+msgstr "線性漸變"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Radial"
+msgstr "放射狀漸變"
+
+#. New mask: a mask over all of the picture
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Fill frame"
+msgstr "填滿畫面"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Quick Brush"
+msgstr "快速筆刷"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Paste mask"
+msgstr "貼上遮罩"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "MASK"
+msgid "MASKS"
+msgstr "遮罩"
+
+#. Masks list: a mask's menu, checked while it is inverted
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Invert"
+msgid "Invert mask"
+msgstr "反轉"
+
+#. Masks list: a mask's menu
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Duplicate mask"
+msgid "Duplicate and invert"
+msgstr "建立遮罩副本"
 
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Duplicate mask"
 msgstr "建立遮罩副本"
+
+#. Masks list: a mask's menu, its eye, as words
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "New mask"
+msgid "Hide mask"
+msgstr "新增遮罩"
+
+#. Masks list: a mask's menu
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Remove from stack"
+msgid "Remove mask"
+msgstr "從堆疊中移出"
 
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Copy mask"
@@ -3066,100 +3167,99 @@ msgstr "複製遮罩"
 msgid "Copy masks"
 msgstr "複製遮罩"
 
+#. Masks list: a mask's menu, for masks with no shape
 #: crates/greycard-slint/ui/panel/mask.slint
-msgid "Paste mask"
-msgstr "貼上遮罩"
+#, fuzzy
+#| msgid "Copy masks"
+msgid "Remove empty masks"
+msgstr "複製遮罩"
+
+#. Masks list: a mask's menu
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Remove all readouts"
+msgid "Remove all masks"
+msgstr "移除所有讀數"
+
+#. Masks list: a shape's menu, checked while it is inverted
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Invert"
+msgstr "反轉"
+
+#. Masks list: a shape's menu, its eye, as words
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Hide"
+msgstr ""
+
+#. Masks list: a shape's menu, its eye, as words
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Show mask"
+msgid "Show"
+msgstr "顯示遮罩"
 
 #. Masks list: a mask's row while a shape of it is found, to a screen reader
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "This mask is being made."
 msgstr "正在產生此遮罩。"
 
-#. Masks list: the button that adds a mask, after its plus
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Mask"
-msgstr "遮罩"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Quick Brush"
-msgstr "快速筆刷"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Exposure (-)"
-msgstr "曝光度 (-)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Exposure (+)"
-msgstr "曝光度 (+)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Highlights (-)"
-msgstr "高光 (-)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Highlights (+)"
-msgstr "高光 (+)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Midtones (-)"
-msgstr "中間調 (-)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Midtones (+)"
-msgstr "中間調 (+)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Shadows (-)"
-msgstr "陰影 (-)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Shadows (+)"
-msgstr "陰影 (+)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Saturation (-)"
-msgstr "飽和度 (-)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Saturation (+)"
-msgstr "飽和度 (+)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Clarity (-)"
-msgstr "清晰度 (-)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Clarity (+)"
-msgstr "清晰度 (+)"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "MASK"
-msgstr "遮罩"
-
 #. Spoken by a screen reader: the mask's name field
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Mask name"
 msgstr "遮罩名稱"
 
+#. Masks list: mask row context menu button
 #: crates/greycard-slint/ui/panel/mask.slint
-msgid "Invert"
-msgstr "反轉"
+#, fuzzy
+#| msgid "Name for {}"
+msgid "More for {}"
+msgstr "{} 的名稱"
 
+#. Masks list: More button tooltip
 #: crates/greycard-slint/ui/panel/mask.slint
-msgid "Refine edge"
-msgstr "調整邊緣"
+msgid "More"
+msgstr ""
+
+#. Masks list: an inverted shape's row, to a screen reader
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Invert"
+msgid "Inverted"
+msgstr "反轉"
 
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "This mask could not be made. Click to try again."
 msgstr "無法產生此遮罩。點擊可重試。"
 
+#. Masks list: a shape added to the mask
 #: crates/greycard-slint/ui/panel/mask.slint
-msgid "Invert this shape"
-msgstr "反轉此形狀"
+msgid "Add"
+msgstr "加入"
+
+#. Masks list: a shape taken from the mask
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Subtract"
+msgstr "減去"
+
+#. Shape mode: the shape cuts the mask down to where both are
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Intersect"
+msgstr "交集"
 
 #: crates/greycard-slint/ui/panel/mask.slint
-msgid "Remove this shape"
-msgstr "移除此形狀"
+msgid "MASK"
+msgstr "遮罩"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Refine edge"
+msgstr "調整邊緣"
+
+#. Spoken: inverts the chosen shape alone, by its kind ("Invert Linear mask")
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Invert"
+msgid "Invert {} mask"
+msgstr "反轉"
 
 #. Linear mask: how far the gradient is bent into an arc
 #: crates/greycard-slint/ui/panel/mask.slint
@@ -3214,156 +3314,10 @@ msgstr "色相過渡"
 msgid "Chroma fade"
 msgstr "色度過渡"
 
-#. Add a shape: a brush; once one exists its button says Paint
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Brush"
-msgstr "筆刷"
-
-#. Brush: what a stroke does
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Add"
-msgstr "加入"
-
 #. Brush: what a stroke does
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Erase"
 msgstr "擦除"
-
-#. Brush: what a stroke does
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Subtract"
-msgstr "減去"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Add a shape"
-msgstr "加入形狀"
-
-#. Spoken by a screen reader: the shape mode row
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Next shape mode"
-msgstr "下一種形狀模式"
-
-#. Shape mode: the shape cuts the mask down to where both are
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Intersect"
-msgstr "交集"
-
-#. Add a shape: the kinds
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Linear"
-msgstr "線性漸變"
-
-#. Add a shape: the kinds
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Radial"
-msgstr "放射狀漸變"
-
-#. Add a shape: a brush; once one exists its button says Paint
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Paint"
-msgstr "繪製"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Subject"
-msgstr "主體"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Background"
-msgstr "背景"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Sky"
-msgstr "天空"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Landscape"
-msgstr "風景"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Object"
-msgstr "物件"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "People"
-msgstr "人物"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Whole person"
-msgstr "整個人"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Face"
-msgstr "臉部"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Facial skin"
-msgstr "臉部皮膚"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Eyebrows"
-msgstr "眉毛"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Eyes"
-msgstr "眼睛"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Iris"
-msgstr "虹膜"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Lips"
-msgstr "嘴唇"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Teeth"
-msgstr "牙齒"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Body"
-msgstr "身體"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Skin"
-msgstr "皮膚"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Hair"
-msgstr "頭髮"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Hands"
-msgstr "手"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Clothing"
-msgstr "衣服"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgctxt "clothing"
-msgid "Top"
-msgstr "上衣"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Bottoms"
-msgstr "下身"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Shoes"
-msgstr "鞋子"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "All clothing"
-msgstr "所有衣服"
-
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Depth"
-msgstr "深度"
-
-#. Add a shape: a mask over all of the picture
-#: crates/greycard-slint/ui/panel/mask.slint
-msgid "Fill frame"
-msgstr "填滿畫面"
 
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit this camera's look"
@@ -3818,10 +3772,10 @@ msgstr "高光剪裁"
 msgid "Scope"
 msgstr "示波器"
 
-#. Scopes: the button that reads the selected area only
+#. Scopes: the button that reads the chosen mask only
 #: crates/greycard-slint/ui/panel/scopes.slint
-msgid "Selection"
-msgstr "選取範圍"
+msgid "Mask"
+msgstr "遮罩"
 
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -4568,6 +4522,130 @@ msgstr "儲存目前篩選條件..."
 #: crates/greycard-slint/ui/widgets/filter-presets.slint
 msgid "Saved filter"
 msgstr "已儲存的篩選條件"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Whole person"
+msgstr "整個人"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Face"
+msgstr "臉部"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Facial skin"
+msgstr "臉部皮膚"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Eyebrows"
+msgstr "眉毛"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Eyes"
+msgstr "眼睛"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Iris"
+msgstr "虹膜"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Lips"
+msgstr "嘴唇"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Teeth"
+msgstr "牙齒"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Body"
+msgstr "身體"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Skin"
+msgstr "皮膚"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Hair"
+msgstr "頭髮"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Hands"
+msgstr "手"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Clothing"
+msgstr "衣服"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgctxt "clothing"
+msgid "Top"
+msgstr "上衣"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Bottoms"
+msgstr "下身"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Shoes"
+msgstr "鞋子"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "All clothing"
+msgstr "所有衣服"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Exposure (-)"
+msgstr "曝光度 (-)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Exposure (+)"
+msgstr "曝光度 (+)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Highlights (-)"
+msgstr "高光 (-)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Highlights (+)"
+msgstr "高光 (+)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Midtones (-)"
+msgstr "中間調 (-)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Midtones (+)"
+msgstr "中間調 (+)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Shadows (-)"
+msgstr "陰影 (-)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Shadows (+)"
+msgstr "陰影 (+)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Saturation (-)"
+msgstr "飽和度 (-)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Saturation (+)"
+msgstr "飽和度 (+)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Clarity (-)"
+msgstr "清晰度 (-)"
+
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+msgid "Clarity (+)"
+msgstr "清晰度 (+)"
+
+#. Masks list: a mask's or a shape's menu, a shape kept only where the mask is
+#: crates/greycard-slint/ui/widgets/mask-menus.slint
+#, fuzzy
+#| msgid "Intersect"
+msgid "Intersect with"
+msgstr "交集"
 
 #: crates/greycard-slint/ui/widgets/rating-controls.slint
 msgid "Picked"
@@ -5674,7 +5752,17 @@ msgid "New mask with a Radial, placed by the next drag"
 msgstr "新增放射狀漸變遮罩，下一次拖動時放置"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "On the Masks tab, remove the selected shape, or a mask with no shapes"
+#, fuzzy
+#| msgid ""
+#| "On the Masks tab, remove the selected shape, or a mask with no shapes"
+msgid "On the Masks tab, remove the selected shape or mask"
+msgstr "在「遮罩」分頁中，移除所選形狀或沒有形狀的遮罩"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid ""
+#| "On the Masks tab, remove the selected shape, or a mask with no shapes"
+msgid "On the Masks tab, invert the selected shape or mask"
 msgstr "在「遮罩」分頁中，移除所選形狀或沒有形狀的遮罩"
 
 #: crates/greycard-ui/src/keys.rs
@@ -10982,6 +11070,14 @@ msgid "click a tone to add a point, drag up or down to move it; Esc to finish"
 msgstr "點擊某個色調加入點，上下拖動可移動它；按 Esc 結束"
 
 #: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click a color to center the mask's hue on it; Esc to finish"
+msgid ""
+"Film is off while picking; click a color to center the mask's hue on it; Esc "
+"to finish"
+msgstr "點擊某種顏色，使遮罩的色相以其為中心；按 Esc 結束"
+
+#: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a color to center the mask's hue on it; Esc to finish"
 msgstr "點擊某種顏色，使遮罩的色相以其為中心；按 Esc 結束"
 
@@ -11972,6 +12068,27 @@ msgstr "正在檢查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
+
+#~ msgid "Selection"
+#~ msgstr "選取範圍"
+
+#~ msgid "ADJUSTMENTS"
+#~ msgstr "調整"
+
+#~ msgid "Invert this shape"
+#~ msgstr "反轉此形狀"
+
+#~ msgid "Remove this shape"
+#~ msgstr "移除此形狀"
+
+#~ msgid "Add a shape"
+#~ msgstr "加入形狀"
+
+#~ msgid "Next shape mode"
+#~ msgstr "下一種形狀模式"
+
+#~ msgid "Paint"
+#~ msgstr "繪製"
 
 #~ msgid "Rename the version"
 #~ msgstr "重新命名版本"

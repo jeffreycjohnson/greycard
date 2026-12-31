@@ -344,6 +344,20 @@ impl DetailPlanes {
         self
     }
 
+    /// The five bands at a pixel, in the planes' order: texture,
+    /// clarity, haze, structure, and the sharpen's delta; zero for one
+    /// not held.
+    #[inline]
+    pub fn at(&self, x: usize, y: usize) -> [f32; 5] {
+        let i = y * self.width + x;
+        let [t, c, h, s] = match self.data.get(i * 4..i * 4 + 4) {
+            Some(px) => [px[0], px[1], px[2], px[3]].map(f16::to_f32),
+            None => [0.0; 4],
+        };
+        let delta = self.sharpen.as_ref().map_or(0.0, |d| d[i].to_f32());
+        [t, c, h, s, delta]
+    }
+
     /// Whether the four bands' lanes are held: some band was asked for.
     pub fn has_bands(&self) -> bool {
         !self.data.is_empty()

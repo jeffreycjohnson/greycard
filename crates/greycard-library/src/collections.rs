@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::carry::Lineage;
-use crate::filter::Saved;
+use crate::filter::{Facet, Saved};
 
 /// The folder the collections are kept in, beside the library.
 pub const DIR: &str = "collections";
@@ -39,9 +39,11 @@ pub const DIR: &str = "collections";
 /// What the files say their shape is: a later build that changes it
 /// bumps this, and this build leaves a file of a later one alone. 2 is
 /// a collection holding a version of a picture, 3 a smart collection
-/// holding out a chip; a file with neither is written at 1 as before,
-/// so an older build goes on reading every file it can read whole.
-pub const VERSION: u32 = 3;
+/// holding out a chip, 4 a smart collection with a chip of a facet the
+/// builds before it did not have; a file with none of them is written
+/// at 1 as before, so an older build goes on reading every file it can
+/// read whole.
+pub const VERSION: u32 = 4;
 
 /// The shape of a collection that holds a version of a picture.
 pub const PICTURE_VERSION: u32 = 2;
@@ -50,6 +52,14 @@ pub const PICTURE_VERSION: u32 = 2;
 /// build that knows no held-out chips would drop them and list what
 /// they hide.
 pub const HELD_OUT_VERSION: u32 = 3;
+
+/// The shape of a smart collection with a chip, on or held out, of a
+/// facet that builds reading only up to shape 3 do not have
+/// ([`Facet::in_first_shapes`]): they would drop the chip and list more
+/// than the filter asks for. A build that reads this shape leaves alone
+/// a file with a facet it does not know, so a facet added later is
+/// written at this shape too and needs no new one.
+pub const FACET_VERSION: u32 = 4;
 
 /// The shape a file without a version in it is written at.
 pub const PLAIN_VERSION: u32 = 1;
@@ -154,6 +164,19 @@ pub(crate) struct SmartFile {
     pub(crate) root: Option<String>,
     #[serde(default, skip_serializing_if = "Lineage::is_empty")]
     pub(crate) lineage: Lineage,
+}
+
+impl SmartFile {
+    /// Why a build that reads files up to shape `up_to` leaves this one
+    /// alone. None when it reads it whole.
+    pub(crate) fn left_alone(&self, up_to: u32) -> Option<String> {
+        if self.version > up_to {
+            return Some(format!("version {} is a later build's", self.version));
+        }
+        self.filter
+            .unknown_facet()
+            .map(|field| format!("its filter has {field:?}, which this build does not know"))
+    }
 }
 
 /// What an add did: frames added at the end, and members whose hint
@@ -452,16 +475,25 @@ impl Smart {
         }
     }
 
-    pub(crate) fn to_file(&self) -> SmartFile {
+    /// The shape its file is written at: the lowest that keeps a build
+    /// which would drop part of the filter from reading it.
+    fn file_version(&self) -> u32 {
         let f = &self.filter;
-        let held_out =
-            !(f.not_flags.is_empty() && f.not_labels.is_empty() && f.not_facets.is_empty());
+        let later_facet = f
+            .asked_facets()
+            .any(|field| !Facet::from_field(field).is_some_and(Facet::in_first_shapes));
+        if later_facet {
+            FACET_VERSION
+        } else if !(f.not_flags.is_empty() && f.not_labels.is_empty() && f.not_facets.is_empty()) {
+            HELD_OUT_VERSION
+        } else {
+            PLAIN_VERSION
+        }
+    }
+
+    pub(crate) fn to_file(&self) -> SmartFile {
         SmartFile {
-            version: if held_out {
-                HELD_OUT_VERSION
-            } else {
-                PLAIN_VERSION
-            },
+            version: self.file_version(),
             name: self.name.clone(),
             set: self.set.clone(),
             made: self.made,
@@ -532,8 +564,9 @@ pub struct Folder {
 }
 
 /// Every collection in `dir`, by a build that reads files up to shape
-/// `up_to` ([`VERSION`] for this one). A file that will not read, or
-/// one a later build wrote, is said and left where it is: nothing here
+/// `up_to` ([`VERSION`] for this one). A file that will not read, one a
+/// later build wrote, or a smart collection whose filter has a facet
+/// this build does not know is said and left where it is: nothing here
 /// writes to a file it did not read. A folder not there yet is none.
 pub fn read_folder(dir: &Path, up_to: u32) -> Folder {
     let mut folder = Folder::default();
@@ -556,7 +589,11 @@ pub fn read_folder(dir: &Path, up_to: u32) -> Folder {
                 .map_err(|e| e.to_string())
                 .and_then(|b| serde_json::from_slice::<SmartFile>(&b).map_err(|e| e.to_string()))
             {
-                Ok(f) if f.version <= up_to => {
+                Ok(f) => {
+                    if let Some(why) = f.left_alone(up_to) {
+                        log::warn!("collection {}: {why}; left alone", path.display());
+                        continue;
+                    }
                     if let Some(stamp) = stamp_of(&path) {
                         folder.stamps.insert(id.to_string(), stamp);
                     }
@@ -572,11 +609,6 @@ pub fn read_folder(dir: &Path, up_to: u32) -> Folder {
                     smart.seed();
                     folder.smart.push(smart)
                 }
-                Ok(f) => log::warn!(
-                    "collection {}: version {} is a later build's; left alone",
-                    path.display(),
-                    f.version
-                ),
                 Err(e) => log::warn!("collection {}: {e}; left alone", path.display()),
             }
         } else if let Some(id) = file.strip_suffix(PLAIN_END) {
@@ -869,6 +901,89 @@ mod tests {
         made.set_len(MOST_FILE + 1).unwrap();
         assert!(stamp_of(&large).is_none());
         assert!(large.exists() && file.symlink_metadata().is_ok());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A smart collection's shape goes by what its filter asks: the
+    /// facets 0.15.0 has at 1, a chip held out at 3, and any other facet
+    /// at 4, on or held out. This build reads every one it writes.
+    #[test]
+    fn a_smart_collections_shape_goes_by_its_filter() {
+        let on = |field: &str, values: &[&str]| {
+            let values = values.iter().map(|v| v.to_string()).collect();
+            [(field.to_string(), values)].into()
+        };
+        let shape = |filter: Saved| {
+            let file = Smart::new("S", filter, None).to_file();
+            assert_eq!(file.left_alone(VERSION), None);
+            file.version
+        };
+        // Written out, so a change to `in_first_shapes` fails here.
+        let in_0_15 = [
+            "camera", "lens", "kind", "style", "iso", "focal", "date", "keyword",
+        ];
+        for facet in Facet::ALL {
+            let first = in_0_15.contains(&facet.field());
+            let picked = Saved {
+                facets: on(facet.field(), &["yes"]),
+                ..Saved::default()
+            };
+            let held_out = Saved {
+                not_facets: on(facet.field(), &["yes"]),
+                ..Saved::default()
+            };
+            let name = facet.field();
+            assert_eq!(shape(picked), if first { 1 } else { 4 }, "{name}");
+            assert_eq!(shape(held_out), if first { 3 } else { 4 }, "{name}");
+        }
+        // Another name for a facet, or another case, is that facet.
+        for (field, version) in [("mm", 1), ("GPS", 4)] {
+            let filter = Saved {
+                facets: on(field, &["yes"]),
+                ..Saved::default()
+            };
+            assert_eq!(shape(filter), version, "{field}");
+        }
+        // A facet with nothing on asks nothing, so it raises nothing.
+        let nothing_on = Saved {
+            facets: on("gps", &[]),
+            ..Saved::default()
+        };
+        assert_eq!(shape(nothing_on), 1);
+        // Both at once take the higher.
+        let both = Saved {
+            facets: on("gps", &["yes"]),
+            not_facets: on("camera", &["R5"]),
+            ..Saved::default()
+        };
+        assert_eq!(shape(both), 4);
+    }
+
+    /// A smart collection whose filter has a facet this build does not
+    /// know is left alone at a shape it reads, whether the facet is on
+    /// or held out, and its file is not touched. One that names such a
+    /// facet with nothing on is read, since nothing asked is lost.
+    #[test]
+    fn a_smart_collection_on_an_unknown_facet_is_left_alone() {
+        let dir = crate::index::tests::scratch("collections-unknown-facet");
+        let text = |filter: &str| {
+            format!(r#"{{"version": {VERSION}, "name": "S", "filter": {{{filter}}}}}"#)
+        };
+        let files = [
+            ("a", text(r#""facets": {"later": ["yes"]}"#)),
+            ("b", text(r#""not_facets": {"later": ["yes"]}"#)),
+            ("c", text(r#""facets": {"later": []}"#)),
+        ];
+        for (id, text) in &files {
+            write_atomic(&file_of(&dir, id, true), text).unwrap();
+        }
+        let read = read_folder(&dir, VERSION);
+        let ids: Vec<_> = read.smart.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["c"]);
+        for (id, text) in &files {
+            let kept = std::fs::read_to_string(file_of(&dir, id, true)).unwrap();
+            assert_eq!(&kept, text);
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 }

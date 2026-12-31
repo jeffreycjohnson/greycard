@@ -394,6 +394,9 @@ pub(super) fn walk_for_export(
     models.run_unmade = true;
     models.patient = true;
     models.short = None;
+    // The window's pictures past the retouch, the device's too, may lack
+    // fills this walk makes.
+    kept.drop_unmade();
     let purpose = Purpose::Export(Box::new(settings.clone()));
     let facts = input.facts(turn);
     let mut steps = stages(edit, &purpose, &facts, lenses);

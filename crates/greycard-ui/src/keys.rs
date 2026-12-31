@@ -528,9 +528,12 @@ pub(crate) const TABLE: &[Group] = &[
             ),
             line(
                 &["Delete", "Backspace"],
-                marked::tr!(
-                    "On the Masks tab, remove the selected shape, or a mask with no shapes"
-                ),
+                marked::tr!("On the Masks tab, remove the selected shape or mask"),
+            ),
+            act(
+                "invert-mask",
+                &["Ctrl+I"],
+                marked::tr!("On the Masks tab, invert the selected shape or mask"),
             ),
             // The brush in hand's, as its sliders: the brackets size
             // Lightroom's brush, and Shift and one feather it. The
@@ -1598,6 +1601,7 @@ pub(crate) fn load(app: &App, saved: &BTreeMap<String, String>) {
     show(app, "");
     show_bindings(app);
     crate::sidebars::show(app);
+    crate::panel::mask::show_invert_key(app);
     app.set_keys_rev(app.get_keys_rev() + 1);
 }
 
@@ -1721,6 +1725,7 @@ fn changed(app: &App, state: &Rc<Shared>) {
     show(app, "");
     show_bindings(app);
     crate::sidebars::show(app);
+    crate::panel::mask::show_invert_key(app);
     app.set_keys_rev(app.get_keys_rev() + 1);
 }
 

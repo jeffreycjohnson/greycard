@@ -18,8 +18,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       Classic Neg set at DR100 refused at 0.0052 against the 0.005
       limit) when the current fit should fall by none; waits on more
       Classic Neg sets from testers (PR 715, 2026-12-18)
-- [ ] 'System' follows the monitor the window is on, for two monitors
-      with different profiles (issue 53, 2026-10-29)
 - [ ] Ricoh GR, the rest (§891): the monotones, Bleach Bypass, HDR
       Tone, and Cross Processing keep their settings in a layout we
       do not read; a Vivid and a Retro frame at the camera's
@@ -94,9 +92,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       barely changes and Acros + R does (GFX 50R), so a shifted one
       keeps its own group; the Ye and G filters and Monochrome are
       untested (PR 959)
-- [ ] The list of groups in Fit this camera's look takes the height the
-      window has spare, not 200 px, with the buttons always in view
-      (issue 1111)
 - [ ] Camera Landscape on a Canon 60D gives a blue fringe that no
       other profile does and Defringe does not change; measure on the
       reporter's raw (issue 1072, 2026-12-28)
@@ -210,23 +205,29 @@ Requests nobody has agreed to yet. A line here is not a promise.
       fork: either the warp is applied wrongly or the converter already
       straightened the samples (emails, 2026-12-27 and 2026-12-28);
       waits on the file
-- [ ] Denoise leaves color blotches on a Sony a1 II raw at ISO 51200:
-      its red and blue noise comes in clumps 4 to 16 px wide, not
-      independent grains, so the shared noise measure reads red and blue
-      too low and both denoisers leave the clumps. Raising red's and
-      blue's variance by 1.5 cut the 4 px color residue by 30 to 56%
-      (Learned) and 21 to 28% (Profiled) on the frame. To build: measure
-      the clumping and raise the red and blue level only on such frames,
-      with a process bump and a trial of its own for Profiled; whether
-      the camera or the decoder makes the clumps is not known (issue
-      1199, one frame)
 - [ ] A DNG's forward matrices left unused while its ProfileHueSatMap is
       not read, so an Adobe-converted DNG is not faded: the pair is
       meant for the tables after it, and we apply the matrices without
-      them (issue 1229, 2026-12-30; read from the code, no sample yet)
+      them (issue 1229, 2026-12-30; read from the code, no sample yet);
+      the way picked is to read the map for these DNGs too, after PR
+      1245, not to drop the matrices
 - [ ] The Panasonic FZ1000 II under its North American name,
       DC-FZ1000M2: a second name for DC-FZ10002 in rawler's camera list,
       sent upstream (issue 1244)
+- [ ] An iPhone's or iPad's Adobe lens profiles listed for a body
+      lensfun lacks, matched by the lens name, which starts with the
+      body's model, as the profile's own model says only "iPhone"
+      (discussion 1172)
+- [ ] An Adobe lens profile's AlternateLensNames read, and matched to
+      the lens name in the file (discussion 1172)
+- [ ] An Adobe lens profile applied by itself to a raw that lensfun does
+      not know and that carries no correction of its own (discussion
+      1172)
+- [ ] A DNG's DefaultScale read, so a frame desqueezed by another app
+      starts with its desqueeze (§1130; a tester's three S5 II X files
+      by email, 2026-12-30; being built)
+- [ ] A regular pattern in blue areas of an X-Trans raw under Black &
+      White's Red filter, with every demosaic but mimizan (issue 1258)
 
 ### Masks, fill, and models
 
@@ -333,8 +334,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The mask types as equal tiles, icon over label, in three groups
       (Draw, Detect, Range) with Fill frame below and a button for
       Quick Brush; hidden labels matter less, since after PR 1105 the
-      tiles show only on a photo with no masks; after PR 1105
-      (issue 1119, 2026-12-28)
+      tiles show only on a photo with no masks (issue 1119,
+      2026-12-28)
 - [ ] Facial skin, then Eyes and Eyebrows, looked for on each face up
       close as Iris and Lips are, so a group photo's faces leave out
       eyes, brows, and lips (issue 1143)
@@ -354,7 +355,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       then Facial skin ending at the jaw, and Beard, Body skin, and Hat
       as masks (issue 1240)
 - [ ] People's menu regrouped as Skin, Head, and Clothing, with clearer
-      names, after PR 1105 and Alan's look (issue 1240)
+      names, after Alan's look (issue 1240)
+- [ ] Object's pick in Retouch: click a thing, such as an overhead wire,
+      and Fill removes it; check first that Object finds a thin wire
+      (issue 1237, 2026-12-31)
 
 ### Develop tools and film
 
@@ -572,6 +576,13 @@ Requests nobody has agreed to yet. A line here is not a promise.
       Sensitivity slider choosing how many, then healed in one history
       step; the detection first, then the interface (issue 1178,
       2026-12-30; yzukerman builds it)
+- [ ] Ctrl+Z taking back a preset, paste, or sync on every frame it went
+      to, whole or not at all (issue 1251)
+- [ ] The Film stock and Paper menus stepped with the arrow keys or the
+      wheel without opening them, the panel's own scroll left alone
+      (issue 1260)
+- [ ] An Auto in PERSPECTIVE that corrects the uprights alone, with an
+      action of its own for a key (issue 535)
 
 ### Library, sidecars, culling, and search
 
@@ -815,9 +826,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       numbers and capitals ignored (§1154, issue 1110)
 - [ ] Thumbnails for video clips, made by greycard itself, after
       the plain tile (discussion 924, 2026-12-28)
-- [ ] The Import menu's To as one list, the roots and then Choose...,
-      and a chosen folder that is in no root said so, with an offer to
-      add it (issue 898)
+- [ ] In the Import menu's To (§1167), a chosen folder that is in no
+      root said so, with an offer to add it (issue 898)
 - [ ] A Rebuild index button, in the notice when the index will not open
       and in Settings > Library: keeps the waiting archive writes and
       the sidecars owed to moved frames, sets a damaged file aside as
@@ -828,6 +838,18 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A Shuffle entry in the Sort menu: a random order that holds
       through filters and restarts until Shuffle is picked again (issue
       1241)
+- [ ] A stack made from a collection's view when the selected frames are
+      in one folder; a stack across folders stays out (asked on Discord,
+      2026-12-30; being built)
+- [ ] darktable's color labels (darktable:colorlabels) read from an XMP
+      that has no xmp:Label, and kept in step when greycard writes one;
+      a frame with several colors there takes one (issues 1188 and 725)
+- [ ] The guide warns by Hidden folder that a sync program may pass over
+      folders whose names start with a dot, and names Beside the raw for
+      that case (issue 725)
+- [ ] Saving a smart collection checks the file it writes over, so one a
+      later build wrote, or one this build skipped, is not replaced (PR
+      1257)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -1102,9 +1124,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       from a thread of its own, and times the GPU's setup, the sharpen's
       and dehaze's first builds, and any save step over 100 ms on the
       window's thread (research, 2026-12-22)
-- [ ] The Windows uninstall deletes only the files greycard put there,
-      not the whole folder (decided-list digest, 2026-12-23; the owner's
-      yes is still owed)
 - [ ] A hidden flag that runs the local contrast at reduced sizes
       against the CPU, by kernel kind and submission split, and logs
       what differs, to name what an Adreno computes wrongly (issue 739)
@@ -1143,14 +1162,24 @@ Requests nobody has agreed to yet. A line here is not a promise.
       index work (issue 1197) carries owed sidecars over, with a real
       schema 18 test file and a changelog line (a contributor's ask;
       versioning measure, 2026-12-31)
-- [ ] A reader version per maker kept in the index's `meta`, in place of
-      a schema step each time a maker's files must be read again (12 of
-      December's 23 steps); an untried idea (versioning measure,
-      2026-12-31)
+- [ ] Reader versions in the index (§1162): not tried on a real
+      library, on real raws, on Windows or a Mac, or with two builds
+      open on one index at once; an older build already open can clear
+      the marks with its old reader (2026-12-30)
 - [ ] Edit format versions 1 to 3 never shipped: their upgrade code,
       about 280 lines, can go once the owner's sidecars are checked for
       them; the index history comment of 258 lines can shrink any time
       (versioning measure, 2026-12-31)
+- [ ] The line for a missing ONNX Runtime says greycard was moved away
+      from its own files and how to put it right, not the script for a
+      build from source (issue 1246)
+- [ ] Three batch tests in greycard-library fail on a slow Windows
+      machine at the default thread count, because a batch ends at its
+      one second (PR 1250); names asked for
+- [ ] Windows Smart App Control refuses onnxruntime.dll, which our build
+      links and nobody signs, so every AI feature is off: ask SignPath
+      to sign it and webgpu_dawn.dll, and offer Microsoft's CPU runtime
+      when ours will not load (issue 1264)
 
 ### The interface
 
@@ -1291,9 +1320,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Choose a color grading wheel without enlarging it or moving
       its point: the name chooses, the icon beside it enlarges
       (discussion 166)
-- [ ] A clearer name for the Lens section's From the file, which
-      reads as the raw's own corrections (issue 189). The owner's
-      wording
 - [ ] The actions searchable by name, to run one without hunting
       through the window, with or beside the Mac's menu bar (issue 647)
 - [ ] A text label under each icon on the left and right strips
@@ -1379,10 +1405,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Until the second window is decided, tethering and the Print
       module add nothing to the viewport's draw closure and read no
       zoom straight from the app (research, 2026-12-25)
-- [ ] 'System' following the window's monitor is apart from the
-      second window and small; on Wayland, check first that the
-      compositor does not convert our converted picture again
-      (issue 53; research, 2026-12-25)
 - [ ] Develop's right column back at its top when another photo opens,
       as an option, or each photo's own place in it kept (issue 987)
 - [ ] The rating keys (0 to 5) and the label keys (6 to 9) rebindable in
@@ -1434,6 +1456,18 @@ Requests nobody has agreed to yet. A line here is not a promise.
       decorations with the top bar, and maybe the menu, in the title
       bar, as on a Mac (discussion 818; the owner said yes there,
       2026-12-30)
+- [ ] The filmstrip placed at the side of the window as well as the
+      bottom, and tabs in the left panel as on the right (discussion
+      1128)
+- [ ] A recents button in the header of Library's left panel, opening
+      the recent folders, as in Alan's mockup (discussion 1238,
+      2026-12-31)
+- [ ] A double tap of a key as a shortcut of its own, as in darktable: a
+      tap takes the tool, a double tap its picker or its Auto; after the
+      shortcut schemes (discussion 1259, 2026-12-31)
+- [ ] Settings with one row layout on every page, label left and control
+      right, a title bar with a close button, and settings that do not
+      apply hidden, in four parts (issue 1261)
 
 ## Leftovers
 
@@ -1798,6 +1832,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       already opened are remade only when the edit changes
 - [ ] Colored rims around bright stars: Defringe takes only part of them
       (PR 1203)
+- [ ] Noise in clumps, left over (§1165): a pattern in one color alone
+      over most of a noisy frame still passes for clumps and loses
+      detail; heavily smoothed raws may fall under the level floor; the
+      learned denoisers leave a green cast in the shadows at the coarse
+      scale, which the raise about doubles; X-Trans and linear raws are
+      not measured; no real high-ISO raw but the reporter's was tried
 
 ### Masks, fill, and models
 
@@ -2079,6 +2119,17 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       still be killed when the row is pressed. Refuse it, or make it at
       512, where the system cannot give its peak even with all let go
       (issue 1237, §1041, §1111)
+- [ ] The Masks list after PR 1105 (§1159): a painted Quick Brush picked
+      up from its shape's row or pin turns the red overlay on, from its
+      menu it stays off; removing a shape selects the one above and
+      brings the brush up if that is a Brush; after undoing a shape's
+      removal a Brush row can be selected with the brush down; no test
+      steps frames with the brush in hand; keyboard focus in the list,
+      and the guide's "Show mask" wording
+- [ ] Adding a Color shape on a frame that refuses the change
+      (read-only, or waiting on its shape) still takes up the dropper,
+      with Film off and no shape; Esc gets out. Arm the dropper only if
+      the shape stayed (PR 1011's review, 2026-12-31)
 
 ### Develop tools and film
 
@@ -2753,6 +2804,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       old `versions` table without `edit_marks`, so row queries would
       fail; no released index reaches this path today, and it must be
       fixed before any floor is set (versioning measure, 2026-12-31)
+- [ ] A version's turn still owed when it is saved or swapped (the frame
+      could not be measured yet) is later made on the original alone,
+      and versions.turn reads 0 until the first index pass after the
+      migration; both need a sidecar format change (PR 1088's review,
+      2026-12-31)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -3739,3 +3795,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The output sharpen's GPU test fails on an M1 Pro at a zero amount
       ('no amount, no change'), seen twice by a contributor; run it on
       the owner's Mac (PR 679, 2026-12-30)
+- [ ] A Windows folder name with &, or a space with parentheses, breaks
+      the zip install's file associations: the cmd.exe calls lose their
+      quotes and register.cmd's own quoting fails, and the install still
+      says done (read from the code, 2026-12-31)
+- [ ] A test that races its worker: `a_drop_starts_no_queued_build` in
+      greycard-gpu's local_contrast failed once on Ubuntu CI on a pull
+      request that touches nothing there (PR 1170, 2026-12-31); not
+      reproduced

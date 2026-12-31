@@ -1968,6 +1968,13 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
             }
         );
     }
+    if let Some(tables) = &frame.dng.tables {
+        log::info!(
+            "the DNG's own profile: {} hue map(s), {} look table",
+            tables.maps.len(),
+            if tables.look.is_some() { "a" } else { "no" }
+        );
+    }
     if !forward.is_empty() || frame.dng.opcode_area.is_some() {
         log::info!(
             "DNG tags: forward matrices for illuminant(s) {:?}, {} gain map(s), {} sample map(s), {} bad-pixel list(s), {} warp(s)",
@@ -2240,6 +2247,10 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> Dn
             curve
         })
         .map(std::sync::Arc::new);
+    let tables = root
+        .as_deref()
+        .and_then(profile_tables)
+        .map(std::sync::Arc::new);
     DngTags {
         baseline_exposure,
         ours,
@@ -2250,7 +2261,84 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> Dn
         merged,
         gain_table,
         tone_curve,
+        tables,
     }
+}
+
+/// The hue maps and the look table of the file's own profile, on
+/// `root`, IFD 0. rawler has read each tag's values, and leaves out a
+/// tag whose bytes run past the file; the counts are checked here,
+/// against each other ([`crate::dcp::embedded_table`]). A look table
+/// that fails is left out alone. Two hue maps are one pair, blended by
+/// the light, so where either fails both are left out. Each is said in
+/// the log. `None` when nothing is left.
+fn profile_tables(root: &::rawler::formats::tiff::IFD) -> Option<crate::dcp::DngTables> {
+    use ::rawler::formats::tiff::Value;
+    use ::rawler::tags::DngTag;
+    let table = |data: DngTag, dims: DngTag, encoding: DngTag| {
+        let data = root.get_entry(data)?;
+        let read = || {
+            let Value::Float(values) = &data.value else {
+                return Err(crate::Error::Profile("its data is not floats".into()));
+            };
+            let dims = root.get_entry(dims).map_or(Vec::new(), |e| {
+                // One past three is enough to say there are too many.
+                (0..e.count().min(4) as usize)
+                    .filter_map(|i| e.value.get_u32(i).ok().flatten())
+                    .collect()
+            });
+            let encoding = root
+                .get_entry(encoding)
+                .and_then(|e| e.value.get_u32(0).ok().flatten());
+            crate::dcp::embedded_table(&dims, values, encoding)
+        };
+        Some(read())
+    };
+    let maps = [
+        (
+            DngTag::CalibrationIlluminant1,
+            DngTag::ProfileHueSatMapData1,
+        ),
+        (
+            DngTag::CalibrationIlluminant2,
+            DngTag::ProfileHueSatMapData2,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(illuminant, data)| {
+        let map = table(
+            data,
+            DngTag::ProfileHueSatMapDims,
+            DngTag::ProfileHueSatMapEncoding,
+        )?;
+        Some(map.map(|map| (calibration_illuminant(root, illuminant), map)))
+    })
+    .collect::<Result<Vec<_>>>()
+    .unwrap_or_else(|e| {
+        log::warn!("the DNG's ProfileHueSatMap left: {e}");
+        Vec::new()
+    });
+    let look = table(
+        DngTag::ProfileLookTableData,
+        DngTag::ProfileLookTableDims,
+        DngTag::ProfileLookTableEncoding,
+    )
+    .and_then(|look| {
+        look.inspect_err(|e| log::warn!("the DNG's ProfileLookTable left: {e}"))
+            .ok()
+    })
+    .map(std::sync::Arc::new);
+    (!maps.is_empty() || look.is_some()).then_some(crate::dcp::DngTables { maps, look })
+}
+
+/// The code of the calibration illuminant in `tag`, as rawler reads one:
+/// D65 when it is missing or unknown.
+fn calibration_illuminant(root: &::rawler::formats::tiff::IFD, tag: ::rawler::tags::DngTag) -> u16 {
+    use ::rawler::imgop::xyz::Illuminant;
+    root.get_entry_recursive(tag)
+        .and_then(|e| e.value.get_u16(0).ok().flatten())
+        .and_then(|c| Illuminant::try_from(c).ok())
+        .map_or(Illuminant::D65 as u16, |i| i as u16)
 }
 
 /// A DNG's `ForwardMatrix1` and `ForwardMatrix2`, each with the
@@ -2267,7 +2355,6 @@ fn forward_matrices(
     source: &RawSource,
 ) -> Vec<(u16, Vec<f32>)> {
     use ::rawler::decoders::WellKnownIFD;
-    use ::rawler::imgop::xyz::Illuminant;
     use ::rawler::tags::{DngTag, TiffCommonTag};
     let Some(root) = dng_ifd(decoder, source, WellKnownIFD::Root) else {
         return Vec::new();
@@ -2302,12 +2389,7 @@ fn forward_matrices(
         if m.iter().any(|v| !v.is_finite()) {
             return None;
         }
-        let code = root
-            .get_entry_recursive(illuminant)
-            .and_then(|e| e.value.get_u16(0).ok().flatten())
-            .and_then(|c| Illuminant::try_from(c).ok())
-            .map_or(Illuminant::D65 as u16, |i| i as u16);
-        Some((code, m))
+        Some((calibration_illuminant(&root, illuminant), m))
     })
     .collect()
 }
@@ -5002,6 +5084,165 @@ pub(super) mod tests {
             assert_eq!(crate::decode::own_render_path(&path), own, "{l:?}");
         }
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A small table that moves every color, its values its own.
+    fn stepped_table(hues: usize, sats: usize, vals: usize) -> crate::dcp::HueSatMap {
+        let mut map = crate::dcp::HueSatMap::identity(hues, sats, vals);
+        for (i, e) in map.data.iter_mut().enumerate() {
+            *e = [
+                (i % 7) as f32 - 3.0,
+                0.8 + (i % 5) as f32 * 0.05,
+                0.9 - (i % 3) as f32 * 0.1,
+            ];
+        }
+        map
+    }
+
+    /// The file's own hue maps and look table are read off IFD 0 with
+    /// their encodings, each map under its illuminant, and make the
+    /// file's own profile; a file with none has none.
+    #[test]
+    fn a_dngs_own_tables_are_read() {
+        use crate::testing::own_render::{Linear, linear_dng, linear_dng_with, table_tags};
+        let l = Linear {
+            level: 9000,
+            gain: Some(1.0),
+            curve: true,
+            baseline: None,
+        };
+        let (d65, a) = (stepped_table(4, 3, 1), stepped_table(4, 3, 1));
+        let mut look = stepped_table(5, 2, 3);
+        look.encoding = crate::dcp::Encoding::Srgb;
+        let bytes = linear_dng_with(l, table_tags(&[(21, d65), (17, a)], Some(&look)));
+        let frame = RawlerDecoder.decode_bytes(&bytes).unwrap();
+        let tables = frame.dng.tables.as_ref().expect("the tables");
+        let map = stepped_table(4, 3, 1);
+        assert_eq!(tables.maps, [(21, map.clone()), (17, map.clone())]);
+        assert_eq!(tables.look.as_deref(), Some(&look));
+        let profile = crate::color::Profile::from_frame(&frame).unwrap();
+        assert_eq!(profile.maps.as_ref().unwrap().primary, map);
+        assert_eq!(profile.maps.as_ref().unwrap().secondary, Some(map));
+        assert_eq!(profile.look.as_deref(), Some(&look));
+
+        let plain = RawlerDecoder.decode_bytes(&linear_dng(l)).unwrap();
+        assert!(plain.own_render() && plain.dng.tables.is_none());
+        // The tables alone offer no render of their own.
+        let alone = linear_dng_with(Linear { gain: None, ..l }, table_tags(&[], Some(&look)));
+        let alone = RawlerDecoder.decode_bytes(&alone).unwrap();
+        assert!(alone.dng.tables.is_some() && !alone.own_render());
+    }
+
+    /// A table whose counts do not agree with the bytes there, or whose
+    /// entries are not numbers a develop can use, is left out, the file
+    /// still read: a bad look table alone, a bad hue map with its pair.
+    #[test]
+    fn a_dngs_malformed_tables_are_left_out() {
+        use crate::testing::own_render::{Linear, linear_dng_with, table_tags};
+        use ::rawler::formats::tiff::Value;
+        use ::rawler::tags::DngTag;
+        let l = Linear {
+            level: 9000,
+            gain: Some(1.0),
+            curve: true,
+            baseline: None,
+        };
+        let map = stepped_table(4, 3, 1);
+        let look = stepped_table(5, 2, 3);
+        let good = || table_tags(&[(17, map.clone()), (21, map.clone())], Some(&look));
+        // How many maps are left, and whether the look table is.
+        let left = |bytes: &[u8]| {
+            let frame = RawlerDecoder.decode_bytes(bytes).unwrap();
+            assert!(frame.own_render());
+            let tables = frame.dng.tables.as_deref().cloned().unwrap_or_default();
+            (tables.maps.len(), tables.look.is_some())
+        };
+        let with = |tag: DngTag, value: Option<Value>| {
+            let mut tags = good();
+            tags.retain(|(t, _)| *t as u16 != tag as u16);
+            tags.extend(value.map(|v| (tag, v)));
+            left(&linear_dng_with(l, tags))
+        };
+        assert_eq!(left(&linear_dng_with(l, good())), (2, true));
+
+        let huge = 4_194_304;
+        let past = crate::dcp::MAX_DIVISIONS as u32 + 1;
+        let dims: [Option<Vec<u32>>; 9] = [
+            None,
+            Some(vec![4, 3]),
+            Some(vec![4, 3, 1, 1]),
+            Some(vec![0, 3, 1]),
+            Some(vec![12, 1, 1]),
+            Some(vec![4, 3, 2]),
+            Some(vec![4, 2, 1]),
+            Some(vec![huge, huge, huge]),
+            Some(vec![past, 2, 1]),
+        ];
+        for d in dims {
+            let v = d.clone().map(Value::Long);
+            assert_eq!(
+                with(DngTag::ProfileHueSatMapDims, v.clone()),
+                (0, true),
+                "{d:?}"
+            );
+            assert_eq!(with(DngTag::ProfileLookTableDims, v), (2, false), "{d:?}");
+        }
+        let floats =
+            |m: &crate::dcp::HueSatMap| -> Vec<f32> { m.data.iter().flatten().copied().collect() };
+        let spoiled = |m: &crate::dcp::HueSatMap, v: f32| {
+            let mut data = floats(m);
+            data[4] = v;
+            Value::Float(data)
+        };
+        let short = |m: &crate::dcp::HueSatMap, by: usize| {
+            let mut data = floats(m);
+            data.truncate(data.len() - by);
+            Value::Float(data)
+        };
+        let bad = |m: &crate::dcp::HueSatMap| {
+            [
+                spoiled(m, f32::NAN),
+                spoiled(m, f32::INFINITY),
+                spoiled(m, 1e30),
+                short(m, 1),
+                short(m, 3),
+                Value::Long(vec![1; m.data.len() * 3]),
+            ]
+        };
+        for v in bad(&map) {
+            assert_eq!(
+                with(DngTag::ProfileHueSatMapData1, Some(v.clone())),
+                (0, true)
+            );
+            assert_eq!(with(DngTag::ProfileHueSatMapData2, Some(v)), (0, true));
+        }
+        for v in bad(&look) {
+            assert_eq!(with(DngTag::ProfileLookTableData, Some(v)), (2, false));
+        }
+
+        // The look table's entry rewritten in the file's own bytes: an
+        // offset past the end, one that leaves the last value past it,
+        // and a count of more than the file holds.
+        let bytes = linear_dng_with(l, good());
+        let mut head = (DngTag::ProfileLookTableData as u16).to_le_bytes().to_vec();
+        head.extend(11u16.to_le_bytes());
+        head.extend((look.data.len() as u32 * 3).to_le_bytes());
+        let at = bytes
+            .windows(head.len())
+            .position(|w| w == head)
+            .expect("the look table's entry");
+        let len = bytes.len() as u32;
+        for (field, v) in [
+            (8, u32::MAX),
+            (8, u32::MAX - 64),
+            (8, len),
+            (8, len - 4),
+            (4, len),
+        ] {
+            let mut bytes = bytes.clone();
+            bytes[at + field..at + field + 4].copy_from_slice(&v.to_le_bytes());
+            assert_eq!(left(&bytes), (2, false), "field {field} at {v}");
+        }
     }
 
     /// A Galaxy's layout (the raw in IFD 0 with its `ProfileGainTableMap`

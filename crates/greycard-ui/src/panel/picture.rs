@@ -60,7 +60,9 @@ pub(crate) fn masks_shown(
         guide.picture.as_ref().filter(|_| own),
         aspect,
         light.exposure,
-        st.develop.drawn_kind.lifted(edit).baseline(&light) + light.exposure,
+        st.develop.drawn_kind.lifted(edit).baseline(&light)
+            + light.exposure
+            + st.develop.drawn_kind.region_stops(),
     );
     if crate::panel::mask::picture_wanted(st, edit) {
         let generation = st.develop.drawn_generation;

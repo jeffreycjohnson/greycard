@@ -994,6 +994,84 @@ pub(crate) fn choose_add(app: &App, section: &str, msgid: &str) {
     settle(app);
 }
 
+/// Navigate the open menu with Down Arrow and activate the entry matching
+/// `msgid` with Return, as [`choose_add`] does.
+pub(crate) fn pick_menu_entry(app: &App, msgid: &str) {
+    use slint::platform::Key;
+    settle(app);
+    let title = crate::i18n::text(msgid);
+    for _ in 0..downs_to(app, &title, "the menu up") {
+        press(app, Key::DownArrow);
+    }
+    press(app, Key::Return);
+    settle(app);
+}
+
+/// Create a mask with `kind` through the UI (empty-tab button or New mask
+/// menu).
+pub(crate) fn new_mask_with(app: &App, kind: &str) {
+    let button = format!(
+        "MaskEmptyPicker::{}-button",
+        kind.to_lowercase().replace(' ', "-")
+    );
+    if count_id(app, &button) > 0 {
+        click_id(app, &button);
+    } else {
+        let (at, size) = section_bounds(app, "AdjustmentsList", "Section::action-area");
+        click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        pick_menu_entry(app, kind);
+    }
+    settle(app);
+}
+
+/// Add a shape of `kind` to the selected mask from the Add menu under its
+/// shapes. Activates Add via its accessible action because many shapes can
+/// scroll the button out of view.
+pub(crate) fn add_shape_from_list(app: &App, kind: &str) {
+    settle(app);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(
+        app,
+        "AdjustmentsList::add-op-button",
+    )
+    .next()
+    .expect("Add under the chosen mask's shapes")
+    .invoke_accessible_default_action();
+    pick_menu_entry(app, kind);
+}
+
+/// Open the selected mask's menu via its ⋯ button and activate `msgid`.
+pub(crate) fn mask_menu_pick(app: &App, msgid: &str) {
+    settle(app);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, "AdjustmentsList::mask-more")
+        .next()
+        .expect("the chosen mask's ⋯")
+        .invoke_accessible_default_action();
+    pick_menu_entry(app, msgid);
+    // Allow the 1 ms timer that opens the inline Rename field to fire.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+    settle(app);
+}
+
+/// Remove the selected mask, as Delete does with no shape selected.
+pub(crate) fn delete_mask(app: &App) {
+    app.invoke_mask_action(crate::MaskAction::Delete, app.get_target() - 1);
+}
+
+/// Open shape `si`'s menu via its ⋯ button and activate `msgid`.
+pub(crate) fn shape_menu_pick(app: &App, si: usize, msgid: &str) {
+    settle(app);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, "AdjustmentsList::shape-more")
+        .nth(si)
+        .unwrap_or_else(|| panic!("shape {si}'s ⋯"))
+        .invoke_accessible_default_action();
+    pick_menu_entry(app, msgid);
+}
+
+/// A new mask with a Luminance shape in it: see [`new_mask_with`].
+pub(crate) fn new_mask(app: &App) {
+    new_mask_with(app, "Luminance");
+}
+
 /// How many entries of the menus up have a title starting `prefix`:
 /// a list's, whose names the test made.
 pub(crate) fn menu_entries_starting(app: &App, prefix: &str) -> usize {

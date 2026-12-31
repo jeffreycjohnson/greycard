@@ -641,9 +641,15 @@ fn the_reduced_develop_reads_the_depth_from_the_cache_alone() {
     else {
         panic!("cached");
     };
-    let with =
-        crate::reduced::develop_reading(path, &edit(true), 0, None, (None, Some(&depth)), &NoHold)
-            .unwrap();
+    let with = crate::reduced::develop_reading(
+        path,
+        &edit(true),
+        0,
+        None,
+        (None, Some(&depth), None),
+        &NoHold,
+    )
+    .unwrap();
     let plain = crate::reduced::develop(path, &edit(false), 0, None).unwrap();
     assert!(with.image.data == plain.image.data);
     crate::testing::remove_dir_retry(&dir);
@@ -919,7 +925,8 @@ fn the_reduced_develop_draws_the_lens_blur_only_with_the_map_cached() {
     let depth = crate::reduced::depth_ready(&mut ai, path, &on, 0);
     assert!(depth.without());
     let without =
-        crate::reduced::develop_reading(path, &on, 0, None, (None, depth.map()), &NoHold).unwrap();
+        crate::reduced::develop_reading(path, &on, 0, None, (None, depth.map(), None), &NoHold)
+            .unwrap();
     let plain = crate::reduced::develop(path, &edit(false), 0, None).unwrap();
     assert!(without.image.data == plain.image.data);
     ai.develop_depth(path, &on, 0).unwrap();
@@ -927,7 +934,8 @@ fn the_reduced_develop_draws_the_lens_blur_only_with_the_map_cached() {
         panic!("cached");
     };
     let with =
-        crate::reduced::develop_reading(path, &on, 0, None, (None, Some(&map)), &NoHold).unwrap();
+        crate::reduced::develop_reading(path, &on, 0, None, (None, Some(&map), None), &NoHold)
+            .unwrap();
     assert!(with.image.data != plain.image.data, "blurred");
     crate::testing::remove_dir_retry(&dir);
 }

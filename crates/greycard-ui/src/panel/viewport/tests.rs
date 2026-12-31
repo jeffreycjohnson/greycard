@@ -1373,11 +1373,11 @@ fn space_or_z_held_with_no_tool_zooms_once() {
     }
 }
 
-/// Deleting a shape puts a brush in hand down, as deleting a mask
-/// does: the shapes after it slide down one, and a stroke must not
-/// land in the one that slid into the brush's place.
+/// Deleting a shape above a brush in hand slides the shapes after it
+/// down one. The brush follows the row chosen, so a stroke lands in
+/// the chosen brush and not in the one that slid into its old place.
 #[test]
-fn deleting_a_shape_puts_the_brush_down() {
+fn deleting_a_shape_keeps_the_brush_with_the_chosen_row() {
     use crate::testing::drag;
     use greycard_edit::mask::Shape;
     let (app, state, _worker) = hover_frame(1.0);
@@ -1406,13 +1406,23 @@ fn deleting_a_shape_puts_the_brush_down() {
         app.invoke_stop_placing();
     }
     assert_eq!(strokes(), [None, Some(1), Some(1)]);
-    app.set_component(1);
-    app.invoke_add_shape("Brush".into(), "Add".into());
+    app.invoke_component_changed(1);
     assert_eq!(app.get_placing(), "Brush");
     app.invoke_delete_shape_at(0);
-    assert_eq!(app.get_placing(), "", "put down");
+    assert_eq!(
+        (app.get_placing(), app.get_component()),
+        ("Brush".into(), 0)
+    );
     drag(&app, &path);
-    assert_eq!(strokes(), [Some(1), Some(1)], "no stroke in the next shape");
+    assert_eq!(strokes(), [Some(2), Some(1)], "no stroke in the next shape");
+    // The last shape deleted leaves the row above it chosen: its brush.
+    app.invoke_delete_shape_at(1);
+    assert_eq!(
+        (app.get_placing(), app.get_component()),
+        ("Brush".into(), 0)
+    );
+    drag(&app, &path);
+    assert_eq!(strokes(), [Some(3)]);
 }
 
 /// Shift pressed or let go on the window's keys.
@@ -1550,8 +1560,7 @@ fn a_shift_click_with_a_brush_draws_straight_on_from_the_last_end() {
 
     // Put down and taken again: no end of this brush's own.
     app.invoke_stop_placing();
-    app.set_component(0);
-    app.invoke_add_shape("Brush".into(), "Add".into());
+    app.invoke_component_changed(0);
     assert_eq!(app.get_placing(), "Brush");
     let n = strokes().len();
     shift_click(400.0, 500.0);
@@ -1625,8 +1634,7 @@ fn a_shift_click_draws_on_from_no_stroke_a_redo_put_back() {
     state.borrow_mut().develop.zoom = 1.0;
     let strokes = || brush_strokes(&state);
     let take_brush = || {
-        app.set_component(0);
-        app.invoke_add_shape("Brush".into(), "Add".into());
+        app.invoke_component_changed(0);
         assert_eq!(app.get_placing(), "Brush");
     };
     app.set_panel_tab("Masks".into());
@@ -4597,7 +4605,7 @@ fn the_presets_menu_hands_the_keys_back() {
     assert_eq!(sliders(&app), (false, 5500.0, 0.003));
 }
 
-/// The masks panel's People and Landscape menus keep the keys as
+/// The masks list's Add menu, its People, and the Landscape menu keep the keys as
 /// Fit's does: the keys take the focus before either opens, and
 /// after a pick, or Escape, Space is not the button's again and an
 /// arrow steps the frame.
@@ -4618,8 +4626,11 @@ fn the_masks_menus_hand_the_keys_back() {
         });
         st.develop.target = Some(0);
     }
+    {
+        let st = state.borrow();
+        crate::panel::edit::show_edit(&st, &st.develop.edit, &app, Some(0));
+    }
     app.set_panel_tab("Masks".into());
-    app.set_target(1);
     let steps = Rc::new(Cell::new(0));
     let counted = steps.clone();
     app.on_step(move |by, _| counted.set(counted.get() + by));
@@ -4637,20 +4648,19 @@ fn the_masks_menus_hand_the_keys_back() {
         slint::platform::update_timers_and_animations();
         assert!(!app.get_menu_up(), "the menu is away");
     };
-    let at = |id: &str| {
-        let (p, size) = crate::testing::by_id(&app, id);
-        (p.x + size.width / 2.0, p.y + size.height / 2.0)
-    };
-    let people = at("AdjustmentsSection::parts-button");
-    let landscape = at("AdjustmentsSection::landscape-button");
     let people_up = || crate::testing::count_menu_entries(&app, "Whole person");
+    // People, from Add's menu under the mask's shapes.
+    let open_people = || {
+        crate::testing::click_id(&app, "AdjustmentsList::add-op-button");
+        assert!(app.get_menu_up(), "the menu took the keys' focus");
+        crate::testing::open_submenu(&app, &crate::i18n::text("People"));
+        crate::testing::settle(&app);
+    };
 
-    // People, from a click on its button: Whole person picked from
-    // the keys; then Space presses no People and Right steps.
-    click(&app, people.0, people.1);
+    // People: Whole person picked from the keys, then Space presses
+    // no People and Right steps.
+    open_people();
     assert_eq!(people_up(), 1, "the menu is up");
-    assert!(app.get_menu_up(), "the menu took the keys' focus");
-    crate::testing::press(&app, Key::DownArrow);
     crate::testing::press(&app, Key::Return);
     after_the_menu();
     assert_eq!(*parts.borrow(), ["Whole person"]);
@@ -4660,19 +4670,19 @@ fn the_masks_menus_hand_the_keys_back() {
     assert_eq!(steps.get(), 1, "Right is the window's");
 
     // People put away with Escape: the same.
-    click(&app, people.0, people.1);
-    assert!(app.get_menu_up(), "the menu took the keys' focus");
+    open_people();
     crate::testing::press(&app, Key::Escape);
     after_the_menu();
+    assert_eq!(app.get_panel_tab(), "Masks", "Esc only put the menu away");
     crate::testing::press(&app, " ");
     assert_eq!(people_up(), 0, "Space is not People's");
     crate::testing::press(&app, Key::RightArrow);
     assert_eq!(steps.get(), 2, "Right is the window's");
     assert_eq!(parts.borrow().len(), 1);
 
-    // Landscape: its button pressed, then the menu raised from
+    // Landscape: picked from Add's menu, then the menu raised from
     // Rust once the answer is in, as `landscape::found` does.
-    click(&app, landscape.0, landscape.1);
+    crate::testing::add_shape_from_list(&app, "Landscape");
     assert_eq!(finds.get(), 1);
     let offers = |words: &[&str]| {
         let words: Vec<slint::SharedString> = words.iter().map(|&w| w.into()).collect();
@@ -5168,8 +5178,8 @@ fn auto_white_balance_reads_the_scene_under_a_film() {
 
 /// The Neutral dropper with Film on reads the scene: Film is off in the
 /// picture while it is out, a click waits for that develop, and putting
-/// it down brings the film back. With Film off it asks for no develop,
-/// and neither does a mask's, whose white acts on the print.
+/// it down brings the film back. With Film off it asks for no develop.
+/// A mask's does the same: its white goes on before the film too.
 #[test]
 fn the_neutral_dropper_reads_the_scene_under_a_film() {
     use crate::panel::edit::edit_to_develop;
@@ -5244,10 +5254,280 @@ fn the_neutral_dropper_reads_the_scene_under_a_film() {
     let asked = generation();
     app.invoke_pick_started("White".into());
     assert_eq!(app.get_picking(), "White");
-    assert_eq!(generation(), asked);
-    assert!(film_shown(), "a mask's white acts on the print");
+    assert_eq!(generation(), asked + 1, "at once");
+    assert!(!film_shown(), "a mask's white goes on before the film");
+    assert!(!dropper_develop_current(&state.borrow(), "White"));
+    land();
+    assert_eq!(
+        app.get_status(),
+        "Film is off while picking; click something neutral; Esc to finish"
+    );
     assert!(dropper_develop_current(&state.borrow(), "White"));
-    assert_eq!(app.get_status(), "click something neutral; Esc to finish");
+    let asked = generation();
+    app.invoke_stop_placing();
+    assert!(film_shown());
+    settle();
+    assert!(generation() > asked, "the film's develop, off the mask's");
+}
+
+/// A Color mask's dropper with Film on reads the scene, as the mask
+/// does: Film is off in the picture while it is out, a click waits for
+/// that develop, and putting it down brings the film back. With Film off
+/// it asks for no develop.
+#[test]
+fn the_color_masks_dropper_reads_the_scene_under_a_film() {
+    use crate::panel::edit::edit_to_develop;
+    use crate::panel::startup::land_pending;
+    use crate::worker::{FillReport, LearnedReport};
+    let (app, state, _worker) = a_frame_with_a_mask();
+    let land = || {
+        crate::testing::land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+        land_pending(&mut state.borrow_mut(), &app);
+    };
+    let settle = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::DEBOUNCE_MS + 50,
+        ));
+        land();
+    };
+    let generation = || state.borrow().develop.generation;
+    let film_shown = || {
+        edit_to_develop(&app, &state.borrow().develop.edit)
+            .film
+            .enabled
+    };
+    if state.borrow().develop.target.is_none() {
+        app.invoke_target_changed(1);
+    }
+    settle();
+
+    // Film off: any develop of the frame will do.
+    let asked = generation();
+    app.invoke_pick_started("Range".into());
+    assert_eq!(app.get_picking(), "Range");
+    assert_eq!(generation(), asked);
+    assert!(dropper_develop_current(&state.borrow(), "Range"));
+    assert_eq!(
+        app.get_status(),
+        "click a color to center the mask's hue on it; Esc to finish"
+    );
+    app.invoke_stop_placing();
+
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    settle();
+    assert!(film_shown());
+    let asked = generation();
+    app.invoke_pick_started("Range".into());
+    assert_eq!(generation(), asked + 1, "at once");
+    assert!(!film_shown(), "the film is off while picking");
+    assert!(state.borrow().develop.edit.film.enabled, "not in the edit");
+    assert!(!dropper_develop_current(&state.borrow(), "Range"));
+    app.invoke_pick_pressed(30.0, 20.0);
+    assert_eq!(app.get_status(), "color range: wait for the develop");
+    land();
+    assert_eq!(
+        app.get_status(),
+        "Film is off while picking; click a color to center the mask's hue on it; Esc to finish"
+    );
+    assert!(dropper_develop_current(&state.borrow(), "Range"));
+
+    let asked = generation();
+    app.invoke_stop_placing();
+    assert!(film_shown());
+    settle();
+    assert!(generation() > asked, "the film's develop");
+}
+
+/// A Color mask with Film on, its shape just added and its dropper in
+/// hand, the develop with the film off landed.
+fn a_color_shape_under_a_film(app: &App, state: &Rc<Shared>) {
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    rested(app, state);
+    app.invoke_add_shape("Color".into(), "Add".into());
+    assert_eq!(app.get_picking(), "Range");
+    rested(app, state);
+    assert!(!film_sent(app, state), "the film is off while picking");
+}
+
+/// The debounce over, and what it sent landed.
+fn rested(app: &App, state: &Rc<Shared>) {
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::DEBOUNCE_MS + 50,
+    ));
+    crate::testing::land_develop(
+        app,
+        state,
+        crate::worker::LearnedReport::Off,
+        crate::worker::FillReport::default(),
+    );
+    crate::panel::startup::land_pending(&mut state.borrow_mut(), app);
+}
+
+/// Whether a develop sent now has the film on.
+fn film_sent(app: &App, state: &Rc<Shared>) -> bool {
+    crate::panel::edit::edit_to_develop(app, &state.borrow().develop.edit)
+        .film
+        .enabled
+}
+
+/// The Color mask's dropper goes down with what it was picking for, and
+/// the film comes back: the shape undone or deleted, another shape
+/// or the mask itself chosen, a shape added, or the mask deleted or copied.
+#[test]
+fn the_color_masks_dropper_goes_with_its_shape() {
+    type Route = (&'static str, fn(&App));
+    let routes: [Route; 9] = [
+        ("undone", |app| app.invoke_undo()),
+        ("the shape deleted", |app| app.invoke_delete_shape_at(1)),
+        ("another shape chosen", |app| {
+            app.invoke_component_changed(0)
+        }),
+        ("the mask itself chosen", |app| {
+            app.invoke_target_changed(app.get_target())
+        }),
+        ("a shape added", |app| {
+            app.invoke_add_shape("Luminance".into(), "Add".into())
+        }),
+        ("the mask deleted", crate::testing::delete_mask),
+        ("all masks deleted", |app| {
+            app.invoke_mask_action(crate::MaskAction::DeleteAll, 0)
+        }),
+        ("the mask duplicated", |app| app.invoke_mask_duplicated(0)),
+        ("the mask duplicated and inverted", |app| {
+            app.invoke_mask_action(crate::MaskAction::DuplicateInvert, 0)
+        }),
+    ];
+    for (what, go) in routes {
+        let (app, state, _worker) = a_frame_with_a_mask();
+        let saved = || {
+            let mut st = state.borrow_mut();
+            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            crate::panel::edit::save_edit(&mut st, edit);
+        };
+        app.invoke_add_shape("Luminance".into(), "Add".into());
+        app.set_film_enabled(true);
+        app.invoke_develop_changed();
+        saved();
+        a_color_shape_under_a_film(&app, &state);
+        saved();
+        let asked = state.borrow().develop.generation;
+        go(&app);
+        assert_eq!(app.get_picking(), "", "{what}");
+        assert!(film_sent(&app, &state), "{what}");
+        rested(&app, &state);
+        assert!(state.borrow().develop.generation > asked, "{what}");
+    }
+}
+
+/// A dropper whose button stays on the panel stays in hand: another mask
+/// deleted, the mask inverted, or its row clicked while Color is its only
+/// shape, whose settings that row shows.
+#[test]
+fn the_color_masks_dropper_stays_with_its_shape() {
+    type Route = (&'static str, fn(&App));
+    let routes: [Route; 3] = [
+        ("another mask deleted", |app| {
+            app.invoke_mask_action(crate::MaskAction::Delete, 0)
+        }),
+        ("the mask inverted", |app| {
+            app.invoke_mask_action(crate::MaskAction::Invert, 1)
+        }),
+        ("its own row clicked", |app| {
+            app.invoke_target_changed(app.get_target())
+        }),
+    ];
+    for (what, go) in routes {
+        let (app, state, _worker) = a_frame_with_a_mask();
+        app.invoke_add_shape("Luminance".into(), "Add".into());
+        app.invoke_new_mask();
+        a_color_shape_under_a_film(&app, &state);
+        go(&app);
+        assert_eq!(app.get_picking(), "Range", "{what}");
+        assert!(!film_sent(&app, &state), "{what}");
+    }
+}
+
+/// A Color pick under a film reads the scene's color, not the print's
+/// on screen when the dropper was taken up; and its word on a color
+/// nearly grey is still there once the film's develop lands. Skipped
+/// without a GPU to sample.
+#[test]
+fn a_color_pick_under_a_film_reads_the_scene() {
+    use crate::render::Renderer;
+    let Some((device, queue)) = greycard_viewport::testing::device("range_film") else {
+        return;
+    };
+    let (app, state, _worker) = hover_frame(1.0);
+    struct Unload(Rc<Shared>);
+    impl Drop for Unload {
+        fn drop(&mut self) {
+            if let Ok(mut st) = self.0.try_borrow_mut() {
+                st.develop.renderer = None;
+            }
+        }
+    }
+    let _unload = Unload(state.clone());
+    let (w, h) = (192usize, 128usize);
+    let show = |color: [f32; 3]| {
+        let mut renderer = Renderer::new(&device, &queue);
+        renderer.upload(&greycard_render::halves::Halves::from_image(
+            &greycard_core::image::WorkingImage {
+                width: w,
+                height: h,
+                data: color.repeat(w * h),
+            },
+            None,
+        ));
+        let mut st = state.borrow_mut();
+        st.develop.renderer = Some(renderer);
+        st.develop.shown_size = (w as u32, h as u32);
+        st.develop.source_size = (w as u32, h as u32);
+        st.develop.image_size = (w as u32, h as u32);
+        st.develop.center = (w as f32 / 2.0, h as f32 / 2.0);
+    };
+    // The landing's own picture is empty, so no renderer takes it up.
+    let lands = || {
+        state.borrow_mut().develop.renderer = None;
+        rested(&app, &state);
+    };
+    let hue = |color: [f32; 3]| finish::sample(color, None, 0.0).hue();
+    let (print, scene) = ([0.1f32, 0.2, 0.5], [0.5f32, 0.2, 0.1]);
+    crate::testing::click_panel_tab(&app, "Masks");
+    app.invoke_new_mask();
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    lands();
+    app.invoke_add_shape("Color".into(), "Add".into());
+    assert_eq!(app.get_picking(), "Range");
+    show(print);
+    let (mx, my) = view_middle(&app);
+    let before = app.get_range_hue();
+    app.invoke_pick_pressed(mx, my);
+    assert_eq!(app.get_status(), "color range: wait for the develop");
+    assert_eq!(app.get_range_hue(), before, "nothing read off the print");
+    lands();
+    show(scene);
+    app.invoke_pick_pressed(mx, my);
+    assert_eq!(app.get_picking(), "", "one pick");
+    let apart = (app.get_range_hue() - hue(scene)).abs();
+    assert!(apart < 1.0, "{} is not the scene's", app.get_range_hue());
+    assert!((hue(print) - hue(scene)).abs() > 30.0);
+    lands();
+
+    app.invoke_pick_started("Range".into());
+    lands();
+    show([0.3, 0.3, 0.3]);
+    let asked = state.borrow().develop.generation;
+    app.invoke_pick_pressed(mx, my);
+    assert_eq!(state.borrow().develop.generation, asked + 1, "at once");
+    assert!(film_sent(&app, &state));
+    let said = app.get_status();
+    assert!(said.contains("nearly grey"), "{said}");
+    lands();
+    assert_eq!(state.borrow().develop.generation, asked + 1, "one develop");
+    assert_eq!(app.get_status(), said, "the develop leaves the word");
 }
 
 /// Into Cull drawn developed with the Neutral dropper out: the frame
@@ -7867,7 +8147,6 @@ fn strokes(app: &App, state: &Rc<Shared>) -> usize {
 }
 
 const CURVE_PICK: &str = "CurvesSection::pick-button";
-const BRUSH: &str = "AdjustmentsSection::brush-button";
 
 /// Issue 363: the curve's dropper taken up, then the brush, and the
 /// brush painted nothing, the dropper still in hand and given the
@@ -7882,7 +8161,7 @@ fn the_brush_taken_after_the_curves_dropper_paints() {
     assert_eq!(app.get_picking(), "Curve");
     crate::testing::click_panel_tab(&app, "Masks");
     app.invoke_target_changed(1);
-    crate::testing::click_id(&app, BRUSH);
+    crate::testing::add_shape_from_list(&app, "Brush");
     assert_eq!(app.get_placing(), "Brush");
     assert_eq!(app.get_picking(), "", "the dropper still in hand");
     drag_on_picture(&app);
@@ -7892,7 +8171,7 @@ fn the_brush_taken_after_the_curves_dropper_paints() {
     let (app, state, _worker) = a_frame_with_a_mask();
     crate::testing::click_id(&app, CURVE_PICK);
     assert_eq!(app.get_picking(), "Curve");
-    crate::testing::click_id(&app, BRUSH);
+    crate::testing::add_shape_from_list(&app, "Brush");
     assert_eq!(app.get_placing(), "Brush");
     assert_eq!(app.get_picking(), "", "the dropper still in hand");
     drag_on_picture(&app);
@@ -7905,7 +8184,7 @@ fn the_brush_taken_after_the_curves_dropper_paints() {
 #[test]
 fn the_curves_dropper_taken_after_the_brush_puts_it_down() {
     let (app, state, _worker) = a_frame_with_a_mask();
-    crate::testing::click_id(&app, BRUSH);
+    crate::testing::add_shape_from_list(&app, "Brush");
     assert_eq!(app.get_placing(), "Brush");
     crate::testing::click_id(&app, CURVE_PICK);
     assert_eq!(app.get_picking(), "Curve");
@@ -7917,7 +8196,7 @@ fn the_curves_dropper_taken_after_the_brush_puts_it_down() {
         "the brush painted under the dropper"
     );
     assert_eq!(app.get_picking(), "Curve", "a curve pick leaves it in hand");
-    crate::testing::click_id(&app, BRUSH);
+    crate::testing::add_shape_from_list(&app, "Brush");
     assert_eq!(app.get_placing(), "Brush");
     assert_eq!(app.get_picking(), "", "the dropper still in hand");
     drag_on_picture(&app);
@@ -8064,12 +8343,12 @@ fn the_curves_dropper_is_one_button_on_either_tab() {
 /// How the sweep takes a tool up: as its button does, given the state.
 type Arm = fn(&App, &Rc<Shared>);
 
-/// The Sky's picks: a sky shape chosen, then the Sky again.
+/// The Sky's picks: a sky shape selected, then Pick in its settings.
 fn sky(a: &App, _: &Rc<Shared>) {
     if a.get_component_kind() != "Sky" {
         a.invoke_add_shape("Sky".into(), "Add".into());
     }
-    a.invoke_add_shape("Sky".into(), "Add".into());
+    a.global::<crate::MasksState>().invoke_pick_toggled();
 }
 
 /// A part from the People menu, and its people back: two on the
@@ -8106,7 +8385,7 @@ const TOOLS: [(&str, &str, bool, Arm); 21] = [
         a.invoke_pick_started("Defringe".into())
     }),
     ("Brush", "Masks", true, |a, _| {
-        crate::testing::click_id(a, BRUSH)
+        crate::testing::add_shape_from_list(a, "Brush")
     }),
     ("Curve", "Masks", true, |a, _| {
         crate::testing::click_id(a, CURVE_PICK)

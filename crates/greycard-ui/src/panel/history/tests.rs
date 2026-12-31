@@ -991,7 +991,7 @@ fn undo_takes_back_a_quick_brush_s_stroke_and_leaves_its_size() {
 fn a_deleted_quick_brush_comes_back_as_it_was_last_set() {
     let (app, state, _worker) = quick_brush_in_hand();
     app.set_brush_size(0.1);
-    app.invoke_delete_adjustment();
+    crate::testing::delete_mask(&app);
     save(&app, &state);
     assert!(state.borrow().sidecars[0].current().adjustments.is_empty());
     app.invoke_undo();
@@ -1007,7 +1007,7 @@ fn a_deleted_quick_brush_comes_back_as_it_was_last_set() {
     app.set_contrast(0.3);
     app.invoke_view_changed();
     app.set_brush_size(0.2);
-    app.invoke_delete_adjustment();
+    crate::testing::delete_mask(&app);
     save(&app, &state);
     app.invoke_undo();
     assert_eq!(quick_mask(&state), (1, 0.2));
@@ -1892,7 +1892,7 @@ fn an_undo_keeps_the_chosen_mask_and_not_its_place() {
     // The first deleted, the second chosen in its place.
     app.invoke_target_changed(1);
     assert_eq!(chosen(), first());
-    app.invoke_delete_adjustment();
+    crate::testing::delete_mask(&app);
     save(&app, &state);
     app.invoke_target_changed(1);
     assert_eq!(chosen(), second());
@@ -1938,7 +1938,9 @@ fn a_click_back_keeps_the_rows_above_it_through_what_follows() {
     app.invoke_new_mask();
     app.invoke_target_changed(1);
     save(&app, &state);
-    // Four global steps, each saved as the save timer saves it.
+    // Four global steps, each saved as the save timer saves it, on
+    // the Develop tab, where Global is chosen.
+    app.set_panel_tab("Develop".into());
     app.invoke_target_changed(0);
     for ev in [0.2, 0.4, 0.6, 0.8] {
         app.set_exposure(ev);
@@ -1948,6 +1950,7 @@ fn a_click_back_keeps_the_rows_above_it_through_what_follows() {
     let steps = vec![0.0, 0.0, 0.2, 0.4, 0.6, 0.8];
     assert_eq!(walk(&state), (steps.clone(), 5));
     // The mask chosen again, as it was when the rows were clicked.
+    app.set_panel_tab("Masks".into());
     app.invoke_target_changed(1);
 
     // Two back, and the panel reads as that state.

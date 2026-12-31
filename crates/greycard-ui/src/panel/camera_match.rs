@@ -2542,14 +2542,140 @@ mod tests {
         assert!(summary(&Survey::default()).is_empty());
     }
 
+    /// Twenty groups of a line each, as a library of several bodies
+    /// lists them.
+    fn twenty_groups() -> ModelRc<MatchGroup> {
+        let groups: Vec<MatchGroup> = (0..20)
+            .map(|i| MatchGroup {
+                name: format!("Body {i} Standard").into(),
+                text: format!("Body {i} Standard: 40 frames").into(),
+                checked: true,
+                can_name: false,
+                custom_name: "".into(),
+                name_error: "".into(),
+                editing_name: false,
+            })
+            .collect();
+        ModelRc::new(VecModel::from(groups))
+    }
+
+    /// The top and foot, in the window, of the sheet's element `id`;
+    /// none while it is scrolled out of sight.
+    fn span(app: &App, id: &str) -> Option<(f32, f32)> {
+        crate::testing::settle(app);
+        i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
+            .next()
+            .map(|e| crate::testing::bounds_of(&e))
+            .map(|(at, size)| (at.y, at.y + size.height))
+    }
+
+    /// The list's box and the sheet's buttons.
+    fn list_and_buttons(app: &App) -> ((f32, f32), (f32, f32)) {
+        (
+            span(app, "MatchSheet::groups-scroll").expect("the list"),
+            span(app, "MatchSheet::button-row").expect("the buttons"),
+        )
+    }
+
+    /// The list takes the height the window has to spare: in a tall
+    /// window twenty groups are all in it with nothing to scroll, and
+    /// in a shorter one it is shorter, with the buttons in the window
+    /// both times.
+    #[test]
+    fn the_group_list_grows_with_the_window() {
+        let app = crate::testing::window(0);
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.set_match_groups(twenty_groups());
+        app.set_match_open(true);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+        let (tall, buttons) = list_and_buttons(&app);
+        let last = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Text")
+            .find(|e| {
+                e.accessible_label()
+                    .is_some_and(|l| l.starts_with("Body 19 Standard: 40"))
+            })
+            .map(|e| crate::testing::bounds_of(&e))
+            .expect("the last group, in sight");
+        assert!(
+            last.0.y >= tall.0 && last.0.y + last.1.height <= tall.1 + 0.5,
+            "the last group at {last:?}, the list {tall:?}"
+        );
+        assert!(buttons.1 <= 1400.0, "the buttons {buttons:?}");
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 700.0));
+        let (short, buttons) = list_and_buttons(&app);
+        let (tall, short) = (tall.1 - tall.0, short.1 - short.0);
+        assert!(
+            short > 200.5 && short < tall,
+            "the list {short} high in a window of 700, {tall} in one of 1400"
+        );
+        assert!(buttons.1 <= 700.0, "the buttons {buttons:?}");
+    }
+
+    /// **Close** and **Fit** stay in the window under the sheet's body,
+    /// and the body's last line can be reached: in a small window, in
+    /// the smallest the app allows, and in a tall one, with notes above
+    /// the list that wrap, and both before a run and with a result line
+    /// a group under the list.
+    #[test]
+    fn the_buttons_stay_in_view_and_the_last_line_in_reach() {
+        use i_slint_backend_testing::ElementHandle;
+        let app = crate::testing::window(0);
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        app.set_match_groups(twenty_groups());
+        let long = "a note that runs on past the sheet's width and wraps to a second \
+                    line and a third, as the library's reason and the curve's do when \
+                    they have a path or a look's name in them, which can be long";
+        app.set_match_scope_note(long.into());
+        app.set_match_curve_note(long.into());
+        app.set_match_summary("The last line before a run".into());
+        app.set_match_open(true);
+        let least = app.get_least_height();
+        let results: Vec<slint::SharedString> = (0..20)
+            .map(|i| format!("Result {i}: fitted").into())
+            .collect();
+        // The words are data, given where the wheel is called, as the
+        // scan of the tests' lookups asks.
+        let before: &dyn Fn(&App) = &|app| {
+            crate::testing::wheel_brings_in(app, "The last line before a run", "MatchSheet::body")
+        };
+        let after: &dyn Fn(&App) =
+            &|app| crate::testing::wheel_brings_in(app, "Result 19: fitted", "MatchSheet::body");
+        for (results, last, wheel) in [
+            (Vec::new(), "The last line before a run", before),
+            (results, "Result 19: fitted", after),
+        ] {
+            app.set_match_results(ModelRc::new(VecModel::from(results)));
+            for high in [1400.0, 700.0, 400.0, least] {
+                app.window().set_size(slint::LogicalSize::new(900.0, high));
+                let buttons = span(&app, "MatchSheet::button-row").expect("the buttons");
+                assert!(
+                    buttons.0 >= 0.0 && buttons.1 <= high,
+                    "in a window {high} high, the buttons {buttons:?}"
+                );
+                let body = span(&app, "MatchSheet::body").expect("the sheet's body");
+                assert!(body.1 <= buttons.0 + 0.5, "the body {body:?}, {buttons:?}");
+                let whole = ElementHandle::find_by_element_type_name(&app, "Text")
+                    .find(|e| e.accessible_label().is_some_and(|l| l.starts_with(last)))
+                    .map(|e| crate::testing::bounds_of(&e))
+                    .is_some_and(|(at, size)| at.y >= body.0 && at.y + size.height <= body.1 + 0.5);
+                if !whole {
+                    wheel(&app);
+                }
+            }
+        }
+    }
+
     /// A group's line wraps to two or three, and the list scrolls in its
-    /// box: the wheel over it reaches the last group whole.
+    /// box: the wheel over it reaches the last group whole. In a window
+    /// with no height to spare, so the list is at its least.
     #[test]
     fn the_group_list_scrolls_to_its_last_wrapped_group() {
         let app = crate::testing::window(0);
         let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
         app.window()
-            .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+            .set_size(slint::LogicalSize::new(1500.0, 500.0));
         let groups: Vec<MatchGroup> = (0..10)
             .map(|i| MatchGroup {
                 name: format!("Body {i} Standard").into(),

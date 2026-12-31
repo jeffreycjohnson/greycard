@@ -390,7 +390,8 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | W | White balance from a neutral patch: the pipette |
 | M | Show or hide the Masks tab |
 | Shift+M | New mask with a Radial, placed by the next drag |
-| Delete | On the Masks tab, remove the selected shape, or a mask with no shapes; nothing with Global chosen |
+| Delete | On the Masks tab, remove the selected shape or mask |
+| Ctrl+I | On the Masks tab, invert the selected shape or mask |
 | [ ] | Brush size, smaller and bigger |
 | Shift+[ Shift+] | Brush feather, less and more |
 | Ctrl+[ Ctrl+] | Brush opacity, less and more |
