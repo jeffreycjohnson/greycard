@@ -6264,6 +6264,7 @@ pub(crate) mod tests {
         let still = LensCorrection {
             vignetting: Some(Vignetting {
                 k: [-0.45, 0.08, -0.05],
+                table: None,
             }),
             ..Default::default()
         };
@@ -9358,6 +9359,7 @@ pub(crate) mod tests {
             chromatic_aberration: None,
             vignetting: Some(Vignetting {
                 k: [-0.3100, -0.1997, 0.2306],
+                table: None,
             }),
             radius_scale: 1.0,
             vignetting_scale: 1.0,

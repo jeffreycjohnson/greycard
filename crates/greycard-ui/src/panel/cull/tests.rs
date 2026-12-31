@@ -13140,3 +13140,38 @@ fn a_film_switched_on_in_cull_picks_by_the_culled_frame() {
         assert_eq!(edit.film.format, want, "{frame}");
     }
 }
+
+/// "From the file" picked in culling, over a frame's lens picked by
+/// hand, turns its camera's lens tables on where the file can have
+/// them, as in the editor. A frame on its own lens already keeps the
+/// correction it was made on.
+#[test]
+fn the_files_own_lens_picked_in_culling_takes_the_cameras_tables() {
+    let app = window(1);
+    let by_hand = greycard_edit::LensChoice::Database("Sigma 30mm F1.4".into());
+    let from_file = greycard_edit::LensChoice::FromFile;
+    for (file, frames_own, takes) in [
+        ("/nowhere/a.raf", &by_hand, true),
+        ("/nowhere/a.raf", &from_file, false),
+        ("/nowhere/a.cr3", &by_hand, false),
+    ] {
+        let (state, _worker) = state_for(&app, vec![PathBuf::from(file)]);
+        let mut st = state.borrow_mut();
+        // An edit from before the tables were read.
+        let mut edit = Edit::default();
+        edit.light.exposure = 0.5;
+        edit.lens.chosen = frames_own.clone();
+        let mut sidecar = greycard_edit::Sidecar::default();
+        assert!(sidecar.record(edit));
+        st.sidecars[0] = sidecar;
+        st.current = Some(0);
+        // The panel holds another frame's edit, its lens by hand.
+        st.develop.edit.lens.chosen = by_hand.clone();
+        show_edit(&st, &st.develop.edit, &app, None);
+        app.set_lens_choice(from_file.key().into());
+        let with = control_over_frame(&mut st, &app).expect("the lens moved");
+        assert!(with.lens.chosen.is_from_file());
+        assert_eq!(with.lens.camera_tables, takes, "{file} {frames_own:?}");
+        assert_eq!(with.light.exposure, 0.5);
+    }
+}

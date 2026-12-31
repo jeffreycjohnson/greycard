@@ -138,6 +138,50 @@ fn dng_only(out: Option<&PathBuf>) -> Result<()> {
     Ok(())
 }
 
+/// What the frames are merged under: a new edit of the first, as the
+/// editor starts one with no setting changed.
+pub(crate) fn new_edit(frames: &[PathBuf]) -> greycard_edit::Edit {
+    frames.first().map_or_else(Default::default, |f| {
+        greycard_edit_io::on_disk::Fresh::default().start(f).clone()
+    })
+}
+
+/// The edit written for the merged file at `out` whose tag has its
+/// reference's own lens tables: the one the editor would start it at,
+/// with the tables on, as a merge made in the editor takes them from
+/// its reference's edit. A name does not say that a DNG has any, so
+/// without it the editor would start the file on the database's
+/// profile. A file with an edit already keeps it, and any other merge
+/// needs none. The merge is written by now, so a sidecar that cannot be
+/// is said and no more.
+pub(crate) fn start_with_tables(out: &std::path::Path) {
+    if !greycard_core::decode::may_have_lens_tables(out) {
+        return;
+    }
+    let fresh = greycard_engine::settings::Shared::load()
+        .fresh(greycard_edit::preset::Store::user().as_ref());
+    if let Err(e) = tables_on(out, &fresh) {
+        tracing::warn!("the merge is written, but not its edit: {e:#}");
+    }
+}
+
+/// [`start_with_tables`] of a file that has them, new edits starting as
+/// `fresh` says.
+fn tables_on(out: &std::path::Path, fresh: &greycard_edit_io::on_disk::Fresh) -> Result<()> {
+    let mut sidecar = crate::presets::sidecar_for(out, fresh)?;
+    if sidecar.line.recorded() || sidecar.writable().is_err() {
+        return Ok(());
+    }
+    let mut edit = sidecar.line.current().clone();
+    edit.lens.camera_tables = true;
+    let Some(line) = greycard_edit::Line::of_start(edit, sidecar.turn) else {
+        return Ok(());
+    };
+    sidecar.line = line;
+    crate::presets::write_back(&mut sidecar, out)?;
+    Ok(())
+}
+
 /// What a merge says as it goes, on the standard error.
 fn said(step: Step) {
     match step {
@@ -158,7 +202,7 @@ fn pano(args: PanoArgs) -> Result<u8> {
     };
     let report = greycard_engine::merge::pano::pano(
         &args.frames,
-        &greycard_edit::Edit::default(),
+        &new_edit(&args.frames),
         &options,
         &mut greycard_engine::walk::NoModels,
         &said,
@@ -181,9 +225,15 @@ fn again(args: AgainArgs) -> Result<u8> {
         &said,
     )?;
     Ok(match again {
-        merge::Again::Hdr(report) => said_hdr(&report),
+        merge::Again::Hdr(report) => {
+            start_with_tables(&report.out);
+            said_hdr(&report)
+        }
         merge::Again::Pano(report) => said_pano(&report),
-        merge::Again::Stack(report) => said_stack(&report),
+        merge::Again::Stack(report) => {
+            start_with_tables(&report.out);
+            said_stack(&report)
+        }
     })
 }
 
@@ -327,11 +377,12 @@ fn hdr(args: HdrArgs) -> Result<u8> {
     };
     let report = merge::hdr(
         &args.frames,
-        &greycard_edit::Edit::default(),
+        &new_edit(&args.frames),
         &options,
         &mut greycard_engine::walk::NoModels,
         &said,
     )?;
+    start_with_tables(&report.out);
     Ok(said_hdr(&report))
 }
 
@@ -416,6 +467,54 @@ fn peak_gb() -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A merge of frames with their camera's lens tables is given an
+    /// edit with them on, which the editor then opens it at; one with an
+    /// edit keeps it, and a merge with no tables is given none.
+    #[test]
+    fn a_merge_with_lens_tables_starts_with_them_on() {
+        use greycard_core::merge::testing::{write_dng, write_merged_with};
+        use greycard_edit::Sidecar;
+        use greycard_edit_io::on_disk::Fresh;
+        let dir = greycard_core::testing::Scratch::new("cli-merge-tables");
+        let frame = dir.path().join("IMG_0.dng");
+        write_dng(&frame, vec![1000; 64 * 48], 64, 48, (1, 100), "Bracket");
+        let tables = greycard_core::lens_tables::LensTables::fujifilm(
+            &[1.0, 0.5, 1.0, -1.0, -4.3],
+            &[1.0, 0.5, 1.0, 1e-4, 2e-4, 0.0, 0.0],
+            &[1.0, 0.5, 1.0, 90.0, 60.0],
+        );
+        assert!(tables.is_some());
+
+        let plain = dir.path().join("plain-HDR.dng");
+        write_merged_with(&frame, &plain, None);
+        start_with_tables(&plain);
+        assert!(Sidecar::find(&plain).is_none());
+
+        let out = dir.path().join("IMG_0-HDR.dng");
+        write_merged_with(&frame, &out, tables);
+        assert!(greycard_core::decode::may_have_lens_tables(&out));
+        // The lens section off, as the setting for new edits can say.
+        let fresh = Fresh::lens(false);
+        let before = crate::presets::sidecar_for(&out, &fresh).unwrap();
+        tables_on(&out, &fresh).unwrap();
+        let load = || Sidecar::load_as_file(&out).unwrap().unwrap();
+        let written = load();
+        let edit = written.line.current();
+        assert!(edit.lens.camera_tables && !edit.lens.enabled);
+        assert!(edit.develops_as(before.line.current()), "nothing else");
+        assert!(written.line.state(0).unwrap().lens.camera_tables);
+
+        // Made again over itself: an edit there is kept.
+        let mut own = load();
+        let mut edit = own.line.current().clone();
+        edit.lens.camera_tables = false;
+        edit.light.exposure = 1.0;
+        assert!(own.record(edit.clone()));
+        own.save(&out).unwrap();
+        tables_on(&out, &Fresh::default()).unwrap();
+        assert_eq!(*load().line.current(), edit);
+    }
 
     /// A merge whose frames went without the learned tier asked says
     /// why in one note, after its warnings; with nothing skipped, its

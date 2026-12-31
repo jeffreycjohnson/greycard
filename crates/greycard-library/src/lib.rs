@@ -1664,6 +1664,8 @@ impl Exif {
             // The index does not keep it: what the picker lists is the
             // same either way, and the develop reads it from the decode.
             merged: false,
+            // Nor these, for the same reason.
+            lens_tables: None,
         }
     }
 }

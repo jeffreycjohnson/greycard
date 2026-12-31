@@ -198,8 +198,11 @@ impl Database {
 /// Which lens a correction is wanted for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick<'a> {
-    /// What the file names, matched in the database.
+    /// The file's own tables, or what it names matched in the database.
     FromFile,
+    /// What the file names matched in the database, its own tables left
+    /// out.
+    Matched,
     /// A lens of the database's, by its name.
     Named(&'a str),
     /// An Adobe lens profile, by its path.
@@ -218,6 +221,10 @@ pub enum Pick<'a> {
 /// another body, for a body the database does not know, would be read
 /// at the wrong scale, and gives nothing, with a word in the log.
 ///
+/// Tables the camera wrote for its lens (`Shot::lens_tables`) come
+/// before the profile of the lens the file names, and want no database;
+/// a lens picked by hand is that lens's profile alone.
+///
 /// A picture another program merged from several frames
 /// (`Shot::merged`, a stitched panorama) is in no one frame's geometry:
 /// the lens its file names gives it nothing by itself, and a lens
@@ -230,13 +237,19 @@ pub fn picked_correction(
     orientation: Orientation,
 ) -> Option<LensCorrection> {
     let c = match pick {
-        Pick::FromFile if shot.merged => {
+        Pick::FromFile | Pick::Matched if shot.merged => {
             log::debug!("{make} {model}: a merged picture, no lens profile picked by itself");
             None
         }
-        Pick::FromFile => db?
-            .profile_for(make, model, shot, raw)
-            .map(|p| p.correction(width, height, shot, Wanted::ALL)),
+        Pick::FromFile | Pick::Matched => {
+            let profile = db
+                .and_then(|db| db.profile_for(make, model, shot, raw))
+                .map(|p| p.correction(width, height, shot, Wanted::ALL));
+            match shot.lens_tables.as_ref().filter(|_| pick == Pick::FromFile) {
+                Some(tables) => Some(tables.over(profile.unwrap_or_default(), width, height)),
+                None => profile,
+            }
+        }
         Pick::Named(name) => {
             let db = db?;
             let camera = db.camera(make, model);
@@ -495,12 +508,13 @@ fn vignetting_at(
     };
     let ka = at_focal(focals[lo])?;
     if lo == hi {
-        return Some(Vignetting { k: ka });
+        return Some(Vignetting { k: ka, table: None });
     }
     let kb = at_focal(focals[hi])?;
     let t = (focal - focals[lo]) / (focals[hi] - focals[lo]);
     Some(Vignetting {
         k: std::array::from_fn(|i| ka[i] + (kb[i] - ka[i]) * t),
+        table: None,
     })
 }
 
@@ -622,6 +636,34 @@ mod tests {
         assert!(found.chromatic_aberration.is_some());
         let by_hand = pick(&masked, Pick::Named(lens)).expect("the lens picked by hand");
         assert_eq!(by_hand, found);
+
+        // Tables of the camera's own come before the profile, part by
+        // part, and need no database; a lens picked by hand has none.
+        let column = |v: [f32; 2]| [1.0, 0.5, 1.0, v[0], v[1]];
+        let shot = Shot {
+            lens_tables: greycard_core::lens_tables::LensTables::fujifilm(
+                &column([0.0, 0.0]),
+                &[1.0, 0.5, 1.0, 1e-4, 2e-4, 0.0, 0.0],
+                &column([90.0, 60.0]),
+            ),
+            ..plain.clone()
+        };
+        let own = pick(&shot, Pick::FromFile).expect("the file's correction");
+        assert_eq!(own.distortion, found.distortion, "a table of zeros");
+        assert_ne!(own.chromatic_aberration, found.chromatic_aberration);
+        assert_ne!(own.vignetting, found.vignetting);
+        assert_eq!(pick(&shot, Pick::Named(lens)), Some(found));
+        assert_eq!(pick(&shot, Pick::Matched), Some(found), "as before them");
+        assert!(pick(&masked, Pick::Matched).is_none());
+        let alone = picked_correction(
+            None,
+            ("", "", &shot, true),
+            Pick::FromFile,
+            (6000, 4000),
+            Orientation::Normal,
+        )
+        .expect("no database wanted");
+        assert!(alone.distortion.is_none() && alone.vignetting.is_some());
     }
 
     #[test]

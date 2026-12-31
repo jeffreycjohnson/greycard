@@ -851,6 +851,7 @@ fn lens_drift(white: f32) {
             LensCorrection {
                 vignetting: Some(Vignetting {
                     k: [-0.4, 0.0, 0.0],
+                    table: None,
                 }),
                 ..Default::default()
             },
@@ -862,6 +863,7 @@ fn lens_drift(white: f32) {
                 distortion: Some(Distortion::Poly3 { k1: -0.08 }),
                 vignetting: Some(Vignetting {
                     k: [-0.6, 0.1, 0.0],
+                    table: None,
                 }),
                 ..Default::default()
             },

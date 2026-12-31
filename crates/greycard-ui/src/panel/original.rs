@@ -214,6 +214,7 @@ pub(crate) fn under_geometry(mut original: Edit, edit: &Edit) -> Edit {
     original.geometry.fill_edge = false;
     let (from, to) = (&edit.lens, &mut original.lens);
     to.chosen = from.chosen.clone();
+    to.camera_tables = from.camera_tables;
     to.auto_scale = from.auto_scale;
     if from.enabled {
         to.distortion = from.profile && from.distortion;

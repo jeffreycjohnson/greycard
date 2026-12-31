@@ -964,6 +964,15 @@ pub mod testing {
     /// at `frame`: a flat picture of its size, a stop of headroom, and
     /// our tag.
     pub fn write_merged(frame: &Path, out: &Path) {
+        write_merged_with(frame, out, None);
+    }
+
+    /// [`write_merged`] of a reference with lens tables of its own.
+    pub fn write_merged_with(
+        frame: &Path,
+        out: &Path,
+        lens_tables: Option<crate::lens_tables::LensTables>,
+    ) {
         let raw = crate::decode::decode_path(frame).unwrap();
         let (w, h) = (raw.width, raw.height);
         let image = crate::CameraImage::from_data(w, h, vec![0.25; w * h * 3]).unwrap();
@@ -974,6 +983,7 @@ pub mod testing {
             denoised: false,
             headroom_stops: 1.0,
             lens_corrected: false,
+            lens_tables,
             ..Default::default()
         };
         let file = std::io::BufWriter::new(std::fs::File::create(out).unwrap());

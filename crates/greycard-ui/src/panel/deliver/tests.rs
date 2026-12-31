@@ -3584,7 +3584,7 @@ fn opened_raw(generation: u64, model: &str, width: usize, as_shot: (f64, f64)) -
             )
             .expect("the frame's profile"),
         )),
-        lens: LensReport::Found {
+        lens: crate::worker::LensReport::Found {
             lens: format!("{model} lens"),
             camera: true,
             smaller_sensor: false,

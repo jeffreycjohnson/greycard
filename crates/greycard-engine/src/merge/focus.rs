@@ -618,6 +618,7 @@ pub fn frames(
         denoised,
         headroom_stops: headroom.log2(),
         lens_corrected: false,
+        lens_tables: frame.shot.lens_tables,
         heads,
         wholes,
         unread: None,

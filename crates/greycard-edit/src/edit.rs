@@ -481,8 +481,9 @@ impl Edit {
 
     /// Whether this is `other` but for the process each was made under
     /// ([`Edit::process`]), the lift its frame's capture gave it
-    /// ([`Edit::lift`]), and the file's own render as its frame starts
-    /// it, none or on ([`Edit::own_render`]): what a state develops, not
+    /// ([`Edit::lift`]), whether its camera's lens tables come first
+    /// ([`Lens::camera_tables`]), and the file's own render as its frame
+    /// starts it, none or on ([`Edit::own_render`]): what a state develops, not
     /// the rendering it was made for. The own render turned off is a
     /// develop. The rule for a default: a state an earlier process made
     /// at the defaults is still no develop.
@@ -491,6 +492,7 @@ impl Edit {
         if self.process == other.process
             && self.lift == other.lift
             && self.own_render == other.own_render
+            && self.lens.camera_tables == other.lens.camera_tables
         {
             return self == other;
         }
@@ -498,6 +500,7 @@ impl Edit {
         let mut same = self.clone();
         same.process = other.process;
         same.lift = other.lift;
+        same.lens.camera_tables = other.lens.camera_tables;
         if off(self) == off(other) {
             same.own_render = other.own_render;
         }

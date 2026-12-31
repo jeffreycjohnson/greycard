@@ -1568,6 +1568,8 @@ fn laid(
         denoised,
         headroom_stops: headroom.log2(),
         lens_corrected,
+        // In no one frame's geometry.
+        lens_tables: None,
         heads,
         wholes,
         unread: None,
@@ -2408,6 +2410,7 @@ mod tests {
         let correction = LensCorrection {
             vignetting: Some(greycard_core::develop::lens::Vignetting {
                 k: [-0.5, 0.0, 0.0],
+                table: None,
             }),
             ..Default::default()
         };
@@ -3653,6 +3656,7 @@ mod tests {
             let lens = LensCorrection {
                 vignetting: Some(greycard_core::develop::lens::Vignetting {
                     k: [-strength, 0.0, 0.0],
+                    table: None,
                 }),
                 ..Default::default()
             };

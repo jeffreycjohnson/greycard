@@ -109,7 +109,7 @@ pub(crate) fn stack_files(
         ..Default::default()
     };
     let quiet = |_: greycard_engine::merge::Step| {};
-    let edit = greycard_edit::Edit::default();
+    let edit = crate::merge::new_edit(files);
     let mut models = greycard_engine::walk::NoModels;
     let out_path = match format {
         StackFormat::Dng => {
@@ -129,6 +129,7 @@ pub(crate) fn stack_files(
             if let Some(dir) = dump_weights {
                 write_weights(r.stack.weights.as_deref(), &r.names, dir)?;
             }
+            crate::merge::start_with_tables(&r.out);
             r.out
         }
         StackFormat::Tiff => {

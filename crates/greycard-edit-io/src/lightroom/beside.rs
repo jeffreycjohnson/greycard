@@ -305,7 +305,7 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
             (None, None)
         }
     };
-    let (starting, camera) = on_disk::starting_of(probe.as_ref());
+    let (starting, camera) = on_disk::starting_of(raw, probe.as_ref());
     let offset = super::frame_offset(camera.as_deref(), on_disk::file_lift_of(probe.as_ref()));
     let imported = super::map(
         String::new(),

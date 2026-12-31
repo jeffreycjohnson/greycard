@@ -609,6 +609,21 @@ pub fn may_be_dng(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("dng") || e.eq_ignore_ascii_case("gpr"))
 }
 
+/// Whether the file at `path` is a Fujifilm RAF, by its name alone.
+pub fn may_be_raf(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("raf"))
+}
+
+/// Whether the file at `path` can hold its camera's own lens tables
+/// (`Shot::lens_tables`), with no decode: a RAF, by its name alone, or a
+/// merge of ours whose tag has its reference's.
+pub fn may_have_lens_tables(path: &Path) -> bool {
+    may_be_raf(path)
+        || may_be_dng(path)
+            && matches!(merge_tag_path(path), Ok(Some(tag)) if tag.lens_tables.is_some())
+}
+
 /// How a DNG's samples are read that no other file's are (its
 /// `LinearizationTable`, and the opcodes' repairs on a monochrome
 /// plane), for the keys of whatever is kept of a frame [`may_be_dng`]:

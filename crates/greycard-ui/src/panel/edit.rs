@@ -1658,6 +1658,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         enabled: app.get_lens_enabled(),
         profile: app.get_lens_profile_on(),
         chosen: greycard_edit::LensChoice::from_key(app.get_lens_choice().as_str()),
+        camera_tables: base.lens.camera_tables,
         distortion: app.get_lens_distortion(),
         chromatic_aberration: app.get_lens_ca(),
         vignetting: app.get_lens_vignetting(),
@@ -1982,7 +1983,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_lens_enabled(edit.lens.enabled);
     app.set_lens_profile_on(edit.lens.profile);
     crate::panel::assets::show_lens(
-        &st.develop.lens,
+        st.develop.lens.under(&edit.lens),
         &st.develop.lens_options,
         &edit.lens.chosen,
         app,
@@ -2422,7 +2423,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // again whether or not it changed it.
             let held = app.global::<crate::SliderHold>().get_held() && !st.develop.original.on;
             crate::panel::original::off(&mut st, &app, true);
-            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            let mut edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            st.develop
+                .lens
+                .picked(&st.develop.edit.lens, &mut edit.lens);
             let was = std::mem::replace(&mut st.develop.edit, edit);
             let shown = if only_the_white(&was, &st.develop.edit) {
                 Shown::Next
@@ -2436,7 +2440,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if st.develop.edit.lens.chosen != was.lens.chosen {
                 let d = &st.develop;
                 crate::panel::assets::show_lens(
-                    &d.lens,
+                    d.lens.under(&d.edit.lens),
                     &d.lens_options,
                     &d.edit.lens.chosen,
                     &app,

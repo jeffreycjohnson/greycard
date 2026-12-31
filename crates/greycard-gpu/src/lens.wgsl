@@ -13,7 +13,8 @@
 
 struct Params {
     // The picture's size, the first row of this band, and the
-    // distortion model: 0 none, 1 poly3, 2 poly5, 3 ptlens, 4 acm.
+    // distortion model: 0 none, 1 poly3, 2 poly5, 3 ptlens, 4 acm,
+    // 5 a table.
     size: vec2<u32>,
     y0: u32,
     distortion: u32,
@@ -22,13 +23,13 @@ struct Params {
     scale: f32,
     radius_scale: f32,
     vignetting_scale: f32,
-    // Whether there is a CA model, a vignetting model, and whether
-    // anything moves.
+    // Whether there is a CA model, a vignetting model (1 the
+    // polynomial, 2 a table), and whether anything moves.
     ca: u32,
     vignetting: u32,
     moves: u32,
     // The distortion's coefficients: k1, k2 for poly5; a, b, c for
-    // ptlens; acm's five k then its focal scale.
+    // ptlens; acm's five k then its focal scale; a table's reach.
     dist: vec4<f32>,
     dist2: vec4<f32>,
     // CA's [v, c, b] for red and blue.
@@ -36,6 +37,9 @@ struct Params {
     blue: vec4<f32>,
     // The vignetting's k1, k2, k3.
     vig: vec4<f32>,
+    // The tables' eleven points, four to a vector.
+    dist_table: array<vec4<f32>, 3>,
+    vig_table: array<vec4<f32>, 3>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -77,6 +81,35 @@ fn root(x: f32) -> f32 {
     return s + fma(-s, s, x) / (2.0 * s);
 }
 
+fn table_point(vig: bool, i: i32) -> f32 {
+    if vig {
+        return p.vig_table[i / 4][i % 4];
+    }
+    return p.dist_table[i / 4][i % 4];
+}
+
+// `table_at`: the vignetting's table or the distortion's.
+fn table_at(vig: bool, r: f32) -> f32 {
+    let t = r * 10.0;
+    if t >= 10.0 {
+        let last = table_point(vig, 10);
+        return last + (last - table_point(vig, 9)) * min(t - 10.0, 2.0);
+    }
+    let i = i32(t);
+    let b = table_point(vig, i);
+    let c = table_point(vig, i + 1);
+    var a = 2.0 * b - c;
+    if i > 0 {
+        a = table_point(vig, i - 1);
+    }
+    var d = 2.0 * c - b;
+    if i + 2 <= 10 {
+        d = table_point(vig, i + 2);
+    }
+    let w = weights(t - f32(i));
+    return a * w.x + b * w.y + c * w.z + d * w.w;
+}
+
 fn distorted(x: f32, y: f32) -> vec2<f32> {
     let r2 = x * x + y * y;
     switch p.distortion {
@@ -108,6 +141,10 @@ fn distorted(x: f32, y: f32) -> vec2<f32> {
             let xd = xf * radial + xf * tangent + k[4] * s2;
             let yd = yf * radial + yf * tangent + k[3] * s2;
             return vec2(div(xd, focal), div(yd, focal));
+        }
+        case 5u: {
+            let f = 1.0 + table_at(false, div(root(r2), p.dist.x));
+            return vec2(x * f, y * f);
         }
         default: {
             return vec2(x, y);
@@ -155,6 +192,9 @@ fn gain_at(x: f32, y: f32) -> f32 {
     let dy = y - h / 2.0;
     let r = div(root(dx * dx + dy * dy), root(w * w + h * h)) * 2.0 * p.vignetting_scale;
     let rc = min(r, 1.0);
+    if p.vignetting == 2u {
+        return div(1.0, max(table_at(true, rc), 0.01));
+    }
     let r2 = rc * rc;
     let falloff = 1.0 + p.vig.x * r2 + p.vig.y * r2 * r2 + p.vig.z * r2 * r2 * r2;
     return div(1.0, max(falloff, 0.01));

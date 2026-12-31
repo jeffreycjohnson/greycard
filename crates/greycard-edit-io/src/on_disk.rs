@@ -290,6 +290,17 @@ struct RawStart {
     /// The start's sidecar, known as a frame's start, the plain start
     /// under a default preset's in it ([`Start`]).
     sidecar: Sidecar,
+    /// The same for a RAF, whose lens is corrected by its camera's own
+    /// tables where it has them ([`greycard_edit::Lens::camera_tables`]).
+    raf: Sidecar,
+}
+
+/// `edit` with the lens tables its camera wrote before the database's
+/// profile.
+fn by_camera_tables(edit: &Edit) -> Edit {
+    let mut edit = edit.clone();
+    edit.lens.camera_tables = true;
+    edit
 }
 
 /// The sections a default preset does not lay: the masks and the crop
@@ -360,6 +371,10 @@ impl Fresh {
             raw: Arc::new(RawStart {
                 lens,
                 sidecar: remembered(start),
+                raf: remembered(&Start::over(
+                    by_camera_tables(start.plain()),
+                    by_camera_tables(start.start()),
+                )),
             }),
         }
     }
@@ -369,6 +384,8 @@ impl Fresh {
         static PICTURE: OnceLock<Sidecar> = OnceLock::new();
         if greycard_core::picture::is_picture_path(f) {
             PICTURE.get_or_init(|| remembered(&Edit::for_picture()))
+        } else if greycard_core::decode::may_be_raf(f) {
+            &self.raw.raf
         } else {
             &self.raw.sidecar
         }
@@ -801,10 +818,14 @@ thread_local! {
 }
 
 /// A raw's starting edit, its learned blend at its ISO, and the body
-/// that shot it as the library names one, from its probe (none for a
-/// file that would not probe): what an import lays a develop over.
-pub fn starting_of(probe: Option<&greycard_core::decode::Probe>) -> (Edit, Option<String>) {
-    let mut edit = Edit::default();
+/// that shot it as the library names one, from its path `f` and its
+/// probe (none for a file that would not probe): what an import lays a
+/// develop over.
+pub fn starting_of(
+    f: &Path,
+    probe: Option<&greycard_core::decode::Probe>,
+) -> (Edit, Option<String>) {
+    let mut edit = Fresh::default().start(f).clone();
     edit.noise.learned_strength = greycard_edit::Noise::blend_for_iso(probe.and_then(|p| p.iso));
     let edit = FrameStart {
         lift: greycard_edit::baseline::start_lift(
@@ -863,6 +884,60 @@ pub fn migrate_from_file(sidecar: &mut Sidecar, frame: &Path, shape: FrameShape)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A RAF nobody developed starts with its camera's lens tables, under
+    /// any settings, read from nothing or from a sidecar that only rates
+    /// it; one developed before the tables were read keeps the lens it
+    /// was made on through later steps, and a version from its Original
+    /// takes them up. No other file starts with them.
+    #[test]
+    fn a_new_edit_of_a_raf_takes_the_cameras_lens_tables() {
+        let dir = greycard_core::testing::Scratch::new("raf-lens-start");
+        let preset = Preset::from_edit("Lens", &Edit::default(), &[Section::Lens]);
+        for fresh in [
+            Fresh::default(),
+            Fresh::lens(false),
+            Fresh::with_preset(true, &preset),
+        ] {
+            assert!(fresh.start(Path::new("a.RAF")).lens.camera_tables);
+            for other in ["a.cr3", "a.dng", "a.jpg"] {
+                assert!(!fresh.start(Path::new(other)).lens.camera_tables);
+            }
+        }
+        assert!(starting_of(Path::new("a.raf"), None).0.lens.camera_tables);
+
+        let load = |f: &Path| {
+            load_sidecar_said(
+                f,
+                Some(Placement::Beside),
+                &Fresh::default(),
+                frame_shape,
+                Lift::Left,
+            )
+            .0
+        };
+        // Rated alone, and developed, as an earlier build wrote them.
+        let rated = dir.path().join("rated.raf");
+        let mut s = Sidecar::starting_at(&Edit::default());
+        s.meta.rating = 3;
+        s.save(&rated).unwrap();
+        assert!(load(&rated).line.current().lens.camera_tables);
+
+        let done = dir.path().join("done.raf");
+        let mut s = Sidecar::starting_at(&Edit::default());
+        let mut e = Edit::default();
+        e.light.exposure = 1.0;
+        s.record(e);
+        s.save(&done).unwrap();
+        let mut s = load(&done);
+        assert!(!s.line.current().lens.camera_tables);
+        assert!(s.start.lens.camera_tables, "a version from the Original");
+        let mut e = s.line.current().clone();
+        e.light.exposure = 0.5;
+        s.record(e);
+        s.save(&done).unwrap();
+        assert!(!load(&done).line.current().lens.camera_tables);
+    }
 
     /// A frame whose file offers its own render: every line nobody
     /// developed starts with it on, and the start too, with no lift and
@@ -927,7 +1002,7 @@ mod tests {
         assert_eq!(start.lift, Some(want));
         let probe = greycard_core::decode::probe_ends_path(&tagged).unwrap();
         assert_eq!(probe.makers_baseline, Some(1.0));
-        assert_eq!(starting_of(Some(&probe)).0.lift, Some(want));
+        assert_eq!(starting_of(&tagged, Some(&probe)).0.lift, Some(want));
         let frame = greycard_core::decode::decode_path(&tagged).unwrap();
         assert_eq!(FrameStart::of_frame(&frame), start);
         let s = fresh_sidecar_lifted(&tagged, &Fresh::default(), Lift::Read);
@@ -950,11 +1025,11 @@ mod tests {
             own_render,
             ..Default::default()
         };
-        let (phone, _) = starting_of(Some(&probe(true)));
+        let (phone, _) = starting_of(Path::new("a.dng"), Some(&probe(true)));
         assert!(phone.wants_own_render());
-        let (other, _) = starting_of(Some(&probe(false)));
+        let (other, _) = starting_of(Path::new("a.dng"), Some(&probe(false)));
         assert_eq!(other.own_render, None);
-        assert_eq!(starting_of(None).0.own_render, None);
+        assert_eq!(starting_of(Path::new("a.dng"), None).0.own_render, None);
     }
 
     /// With sidecars off nothing is read, and a picture still starts
