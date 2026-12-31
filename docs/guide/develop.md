@@ -645,7 +645,8 @@ lens**, narrows it further to the lenses whose name, maker, or another
 name for the lens holds every word typed, such as "24-70" or "sigma
 art". It lists the best matches as you type. The line under
 **Lens** names the profile found and its source, lensfun or an Adobe
-profile, or says why none was:
+profile, or the camera where a Fujifilm raw carries its own correction,
+or says why none was:
 
 - "no lens profiles on this machine": click **Get lens profiles**.
 - "the file names no lens": for example a manual or adapted lens. Pick
