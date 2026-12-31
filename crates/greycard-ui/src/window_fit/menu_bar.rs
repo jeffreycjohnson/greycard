@@ -257,6 +257,61 @@ mod tests {
         );
     }
 
+    /// View > Grid options sets what the grid's cells show, persists each
+    /// pick, and stays in sync with a change made elsewhere.
+    #[test]
+    fn the_view_menu_sets_the_grids_look() {
+        use crate::{GridLook, RatingsAndFlagsDisplay};
+        let app = window(2);
+        let (_state, _worker) = state_for(&app, Vec::new());
+        let kept = std::rc::Rc::new(std::cell::Cell::new(0));
+        app.global::<GridLook>().on_chosen({
+            let kept = kept.clone();
+            move || kept.set(kept.get() + 1)
+        });
+        app.set_menu_bar_drawn(true);
+        app.set_menu_bar_shown(true);
+        let options = || {
+            open_menu(&app, &crate::tr!("menu" => "View"));
+            click_text(&app, &crate::tr!("Grid options"));
+        };
+
+        options();
+        assert!(checked_in_menu(&app, &crate::tr!("File names")));
+        assert!(checked_in_menu(&app, &crate::tr!("Edit badges")));
+        assert!(!checked_in_menu(&app, &crate::tr!("Divider lines")));
+        click_text(&app, &crate::tr!("File names"));
+        after_pick();
+        assert!(!app.global::<GridLook>().get_names());
+        assert_eq!(kept.get(), 1, "kept as it was picked");
+        // The keys are the window's again after a pick from the submenu.
+        press(&app, Key::F7);
+        assert!(app.get_left_hidden(), "F7 reaches the window");
+        press(&app, Key::F7);
+
+        options();
+        assert!(!checked_in_menu(&app, &crate::tr!("File names")));
+        click_text(&app, &crate::tr!("Ratings and flags"));
+        assert!(checked_in_menu(&app, &crate::tr!("Below the frame")));
+        click_text(&app, &crate::tr!("On the frame"));
+        after_pick();
+        assert_eq!(
+            app.global::<GridLook>().get_ratings(),
+            RatingsAndFlagsDisplay::Photo
+        );
+        assert_eq!(kept.get(), 2);
+        // The filmstrip's look is its own.
+        assert!(app.global::<crate::StripLook>().get_names());
+
+        // A change made outside the menu bar (a cell's menu or Settings)
+        // moves the checkmarks.
+        app.global::<GridLook>().set_names(true);
+        app.global::<GridLook>().set_marks(false);
+        options();
+        assert!(checked_in_menu(&app, &crate::tr!("File names")));
+        assert!(!checked_in_menu(&app, &crate::tr!("Edit badges")));
+    }
+
     /// A clean Alt tap reveals a hidden drawn menu bar, a second tap or Esc
     /// hides it, and Alt chords, long holds, or mouse presses do not trigger it.
     #[test]

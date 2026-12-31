@@ -255,13 +255,15 @@ pub const VERSION: u32 = 10;
 /// lamp on a dark sky was ringed by black and colored dots, 2026-12-28;
 /// and a Panasonic raw that records as-shot blue exactly equal to green,
 /// as its black and white mode does, takes its as-shot white from red
-/// alone, where it was green, 2026-12-29.
+/// alone, where it was green, 2026-12-29; and the profiled denoise runs
+/// on a picture file, where it ran on raws alone, 2026-12-29.
 /// A picture whose aberration is not measured on a Bayer mosaic, and
 /// whose edit leaves Highlights, Midtones, Shadows, and Whites at zero,
 /// globally and in every mask, and has no refined mask under a Light
 /// section off with an Exposure set, and no Heal, and whose file has no
-/// grey profile and no such white, and whose lens correction moves no
-/// pixel, and with no straighten or perspective, renders as at 17.
+/// grey profile and no such white, and is no picture file under the
+/// profiled denoise, and whose lens correction moves no pixel, and with
+/// no straighten or perspective, renders as at 17.
 pub const PROCESS: u32 = 18;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a

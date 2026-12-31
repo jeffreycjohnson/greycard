@@ -505,6 +505,46 @@ msgstr ""
 msgid "Filter"
 msgstr ""
 
+#. Menu bar: View, what the grid's cells show
+#: crates/greycard-slint/ui/app.slint
+msgid "Grid options"
+msgstr ""
+
+#. A thumbnail menu: the line over each frame
+#: crates/greycard-slint/ui/app.slint
+msgid "File names"
+msgstr ""
+
+#. A thumbnail menu: where each frame shows its rating and flag
+#: crates/greycard-slint/ui/app.slint
+msgid "Ratings and flags"
+msgstr ""
+
+#. A thumbnail menu, Ratings and flags: in the line under each frame
+#: crates/greycard-slint/ui/app.slint
+msgid "Below the frame"
+msgstr ""
+
+#. A thumbnail menu, Ratings and flags: as a badge on the frame's corner
+#: crates/greycard-slint/ui/app.slint
+msgid "On the frame"
+msgstr ""
+
+#. A thumbnail menu, Ratings and flags: not shown
+#: crates/greycard-slint/ui/app.slint
+msgid "Hidden"
+msgstr ""
+
+#. A thumbnail menu: the badges on a frame's corner
+#: crates/greycard-slint/ui/app.slint
+msgid "Edit badges"
+msgstr ""
+
+#. A thumbnail menu: the 1 px lines between the grid's cells
+#: crates/greycard-slint/ui/app.slint
+msgid "Divider lines"
+msgstr ""
+
 #. Menu bar: View, right-sidebar tool panels
 #: crates/greycard-slint/ui/app.slint
 msgid "Tools"
@@ -572,41 +612,6 @@ msgstr ""
 #. The filmstrip's menu: frames side by side at their own shape
 #: crates/greycard-slint/ui/app.slint
 msgid "Edge-to-edge"
-msgstr ""
-
-#. The filmstrip's menu: the line over a tile's frame
-#: crates/greycard-slint/ui/app.slint
-msgid "File names"
-msgstr ""
-
-#. The filmstrip's menu: where each frame shows its rating and flag
-#: crates/greycard-slint/ui/app.slint
-msgid "Ratings and flags"
-msgstr ""
-
-#. The filmstrip's menu, Ratings and flags: in the line under a tile's frame
-#: crates/greycard-slint/ui/app.slint
-msgid "Below the frame"
-msgstr ""
-
-#. The filmstrip's menu, Ratings and flags: as a badge on the frame's corner
-#: crates/greycard-slint/ui/app.slint
-msgid "On the frame"
-msgstr ""
-
-#. The filmstrip's menu, Ratings and flags: not shown
-#: crates/greycard-slint/ui/app.slint
-msgid "Hidden"
-msgstr ""
-
-#. The filmstrip's menu: the badges on a frame's corner
-#: crates/greycard-slint/ui/app.slint
-msgid "Edit badges"
-msgstr ""
-
-#. The filmstrip's menu: the 1 px divider line between thumbnails
-#: crates/greycard-slint/ui/app.slint
-msgid "Divider lines"
 msgstr ""
 
 #. View menu
@@ -3841,6 +3846,10 @@ msgstr ""
 msgid "Press a key"
 msgstr ""
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Icons for edits, crops, denoising, and collections."
+msgstr ""
+
 #. Settings, Filmstrip: why a rating can't show below the frame
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Edge-to-edge has no space below the thumbnail."
@@ -4032,6 +4041,10 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Resize with the wheel"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Shows a divider between thumbnails."
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -4227,14 +4240,6 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Each tile adapts to its frame's aspect ratio."
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Shows a divider between thumbnails."
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "Icons for edits, crops, denoising, and collections."
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -6852,6 +6857,21 @@ msgid ""
 "meanwhile with a coarser one. {note}"
 msgstr ""
 
+#. Preset name: a slide film look with muted color
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Muted Slide"
+msgstr ""
+
+#. Preset name: black and white through a red filter
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Red-Filter Mono"
+msgstr ""
+
+#. Preset name: a warm color negative
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Warm Negative"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "No configuration folder to keep presets in."
 msgstr ""
@@ -8822,6 +8842,16 @@ msgstr[1] ""
 #. History: the raw handed to another app by Edit in
 #: crates/greycard-ui/src/panel/history.rs
 msgid "Sent to {app}"
+msgstr ""
+
+#. History: a preset laid over the frame on its own
+#: crates/greycard-ui/src/panel/history.rs
+msgid "Preset: {name}"
+msgstr ""
+
+#. History: a preset laid over a selected set of frames
+#: crates/greycard-ui/src/panel/history.rs
+msgid "Preset ×{frames}: {name}"
 msgstr ""
 
 #. History: the first step kept once earlier ones were dropped

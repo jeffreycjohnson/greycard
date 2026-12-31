@@ -372,6 +372,22 @@ impl Buffers {
         })
     }
 
+    /// [`Buffers::take`] for one use: a buffer of `len` bytes and no
+    /// more, not from the pool, and let go when it drops.
+    pub(crate) fn take_unpooled(&'static self, len: usize) -> std::io::Result<Taken> {
+        if len as u64 > MOST_HELD {
+            return Err(none_to_be_had(len));
+        }
+        let (_, bytes, aside) = self.admit(len as u64, false);
+        // Its place at the gate, given back if no buffer is had.
+        let mut place = Permit(Some(Lease::new(self, bytes, 0, aside)));
+        let vec = crate::fs::zeroed(len).map_err(|_| none_to_be_had(len))?;
+        Ok(Taken {
+            vec,
+            lease: place.0.take(),
+        })
+    }
+
     /// Leave for a file of `bytes` read whole, once the gate lets it in.
     pub(crate) fn permit(&'static self, bytes: u64) -> Permit {
         let (_, bytes, aside) = self.admit(bytes.min(MOST_HELD), false);
@@ -624,7 +640,7 @@ struct Lease {
     bytes: u64,
     holder: ThreadId,
     /// The buffer's full length, as allocated: every byte of it was
-    /// zeroed then.
+    /// zeroed then. 0 for one that is not pooled.
     cap: usize,
     written: Vec<Range<usize>>,
     /// Set aside from the budget's count ([`aside`], [`Filled::set_aside`]).
@@ -645,7 +661,7 @@ impl Lease {
 
     /// Given back, with the buffer when it was got back whole.
     fn finish(self, back: Option<Vec<u8>>) {
-        let back = back.map(|mut v| {
+        let back = back.filter(|_| self.cap != 0).map(|mut v| {
             for r in &self.written {
                 v[r.clone()].fill(0);
             }
@@ -752,7 +768,8 @@ impl Drop for Taken {
 }
 
 /// A [`Taken`] buffer written and shared with the decoder: back to the
-/// pool when it drops, if the decoder holds none of it by then.
+/// pool when it drops, if it is pooled and the decoder holds none of it
+/// by then.
 pub(crate) struct Filled {
     vec: Option<Arc<Vec<u8>>>,
     lease: Option<Lease>,

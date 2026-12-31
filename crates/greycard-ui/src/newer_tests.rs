@@ -6,16 +6,20 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use greycard_edit::{Edit, Placement, Preset, Section, meta};
 
 use crate::testing::{remove_scratch, state_for, window};
 use crate::{App, Shared};
 
-/// A sidecar a build at schema 48 wrote: floors read 10, write 48, a
-/// state at 48 with a field this build does not know, a rating, the
-/// reject flag, and a turn.
-const NEWER: &str = r#"{"floors": {"read": 10, "write": 48}, "current": {"version": 48, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#;
+/// A sidecar a build one level past this one's wrote: floors read 10,
+/// write that level, a state at it with a field this build does not
+/// know, a rating, the reject flag, and a turn.
+static NEWER: LazyLock<String> = LazyLock::new(|| {
+    r#"{"floors": {"read": 10, "write": NEWER}, "current": {"version": NEWER, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 3, "flag": "reject"}, "turn": 1}"#
+        .replace("NEWER", &(greycard_edit::Floors::KNOWN + 1).to_string())
+});
 
 const WORDS: &str = "Read-only: made with a newer greycard";
 
@@ -45,7 +49,7 @@ fn newer(
         s.record(e);
         s.save_unchecked(f, Placement::Beside).unwrap();
     }
-    std::fs::write(greycard_edit::Sidecar::path_for(&files[0]), NEWER).unwrap();
+    std::fs::write(greycard_edit::Sidecar::path_for(&files[0]), &*NEWER).unwrap();
     let app = window(count);
     let (state, worker) = state_for(&app, files.clone());
     {
@@ -65,7 +69,7 @@ fn newer(
 /// The newer build's file, as it left it, and no XMP beside the frame.
 fn untouched(files: &[PathBuf]) {
     let gcd = greycard_edit::Sidecar::path_for(&files[0]);
-    assert_eq!(std::fs::read_to_string(gcd).unwrap(), NEWER);
+    assert_eq!(std::fs::read_to_string(gcd).unwrap(), *NEWER);
     assert!(
         greycard_edit_io::xmp::paths_of(&files[0]).is_empty(),
         "no XMP"

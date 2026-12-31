@@ -84,15 +84,29 @@ impl<R: Read + Seek> Sparse<R> {
 
     /// [`Sparse::new`] with its buffer from `buffers`.
     pub(crate) fn new_in(file: R, len: u64, buffers: &'static Buffers) -> std::io::Result<Self> {
+        Self::with_buffer(file, len, |size| buffers.take(size))
+    }
+
+    /// [`Sparse::new`] with a buffer let go after, not pooled.
+    pub(crate) fn unpooled(file: R, len: u64) -> std::io::Result<Self> {
+        Self::with_buffer(file, len, |size| {
+            super::buffers::global().take_unpooled(size)
+        })
+    }
+
+    fn with_buffer(
+        file: R,
+        len: u64,
+        take: impl FnOnce(usize) -> std::io::Result<Taken>,
+    ) -> std::io::Result<Self> {
         let too_long = |_| std::io::Error::from(std::io::ErrorKind::OutOfMemory);
         let size = usize::try_from(len).map_err(too_long)?;
         let blocks = usize::try_from(len.div_ceil(BLOCK)).map_err(too_long)?;
         Ok(Sparse {
             file,
             len,
-            // From the pool, all zeros: pages never read are never
-            // written.
-            buf: buffers.take(size)?,
+            // All zeros: pages never read are never written.
+            buf: take(size)?,
             have: crate::fs::zeroed(blocks)?,
             pos: 0,
             read: 0,
@@ -466,12 +480,13 @@ impl Walked {
 /// decoder reads none of them for its preview, its thumbnail, or its
 /// metadata, only for its raw image or its own writer. A value of any
 /// other tag the walk leaves out makes the walk incomplete.
-const UNREAD_BULK: [u16; 18] = [
+const UNREAD_BULK: [u16; 19] = [
     0x02bc, // XMP
     0x83bb, // IPTC
     0x8649, // ImageResources (Photoshop)
     0x8773, // ICC profile
     0x927c, // MakerNote
+    0x935c, // ImageSourceData (Photoshop's layers)
     0xc634, // DNGPrivateData
     0xc68c, // OriginalRawFileData
     0xc68f, // AsShotICCProfile

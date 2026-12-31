@@ -2363,6 +2363,49 @@ fn the_name_line_reads_a_file_only_when_the_index_has_no_row() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// `{folder}` is the frame's folder under its library root, found by the
+/// canonical path the list's read gave, in the line and in the set alike,
+/// and the folder's own name under no root.
+#[test]
+fn a_folder_in_the_name_is_the_place_under_the_library_root() {
+    let files: Vec<PathBuf> = ["/link/A.CR3", "/photos/B.CR3", "/else/day/C.CR3"]
+        .map(PathBuf::from)
+        .to_vec();
+    let dir = crate::testing::scratch_dir("export-name-folder");
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.library.roots = greycard_library::Roots::from_list(vec!["/photos".into()]);
+        st.views
+            .library
+            .canonical
+            .insert("/link".into(), "/photos/2026/Budapest".into());
+        st.work.export_last_folder = Some(dir.join("out"));
+        app.set_export_place(crate::sheet::IN_FOLDER.into());
+    }
+    let pattern = "{folder}/{name}";
+    let line = name_example(
+        &state.borrow(),
+        pattern,
+        "",
+        sheet::IN_FOLDER,
+        "JPEG",
+        "All",
+    );
+    assert_eq!(line.replace('\\', "/"), "2026/Budapest/A.jpg");
+    let frames: SetFrames = files
+        .into_iter()
+        .map(|file| (file, Edit::default(), 0, false, None))
+        .collect();
+    assert_eq!(
+        set_stems(&state.borrow(), &frames, pattern),
+        ["2026/Budapest/A", "B", "day/C"]
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// A frame whose file is gone still names itself by the index row's
 /// capture day when the pattern asks for milliseconds: only the
 /// milliseconds are unknown, written as zero.

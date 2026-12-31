@@ -646,7 +646,7 @@ pub(crate) fn learned_unavailable(off_card: bool) -> String {
 /// [`learned_unavailable`] for the raw open now, shown: at its open, and
 /// again when the card's record may have changed (the models probe has
 /// read it, or a develop's run put the denoiser off the card). Not on a
-/// picture, which says "raw only" of the whole section.
+/// picture, whose tiers rest as "raw only" whatever the card.
 pub(crate) fn show_learned_unavailable(app: &App) {
     if !app.get_raw_input() {
         return;
@@ -867,7 +867,6 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 SourceKind::Raw => {
                     app.set_raw_input(true);
                     app.set_source_note("".into());
-                    app.set_noise_unavailable("".into());
                     show_learned_unavailable(app);
                     // Another frame: its own develop says whether its
                     // learned denoiser ran.
@@ -887,8 +886,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 }
                 SourceKind::Picture { space, bits } => {
                     app.set_raw_input(false);
-                    app.set_noise_unavailable(tr!("raw only").into());
-                    app.set_learned_unavailable("".into());
+                    // The profiled denoise runs on a picture; the learned
+                    // one wants a mosaic.
+                    app.set_learned_unavailable(tr!("learned: raw only").into());
                     app.set_learned_retry(false);
                     app.set_learned_missed("".into());
                     app.set_source_note(
@@ -2829,15 +2829,17 @@ fn shot_of(
 
 /// What the Name `pattern` needs of each of `sources`, in order: its
 /// shot when the pattern [`export_name::wants_shot`], its capture
-/// time's shift when it [`export_name::wants_date`], and its title when
-/// it [`export_name::wants_title`]. Nothing is looked up for a pattern
-/// without a date token, `{camera}`, or `{title}`.
+/// time's shift when it [`export_name::wants_date`], its title when
+/// it [`export_name::wants_title`], and its folder when it
+/// [`export_name::wants_folder`]. Nothing is looked up for a pattern
+/// without a date token, `{camera}`, `{title}`, or `{folder}`.
 fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name::Frame> {
     let (shots, date) = (
         export_name::wants_shot(pattern),
         export_name::wants_date(pattern),
     );
     let titles = export_name::wants_title(pattern);
+    let folders = export_name::wants_folder(pattern);
     let files: HashMap<&Path, usize> = if shots {
         st.files
             .iter()
@@ -2862,9 +2864,30 @@ fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name:
             } else {
                 String::new()
             };
-            (source.to_path_buf(), shot, shift, title)
+            let folder = if folders {
+                shown_folder(st, source)
+            } else {
+                String::new()
+            };
+            export_name::Frame {
+                source: source.to_path_buf(),
+                shot,
+                shift,
+                title,
+                folder,
+            }
         })
         .collect()
+}
+
+/// What `{folder}` is for `source` ([`export_name::folder_of`]): its
+/// folder as the read that listed it made it canonical, or as it is
+/// when none has, since the disk is not asked on the window's thread.
+fn shown_folder(st: &State, source: &Path) -> String {
+    let library = &st.views.library;
+    let dir = source.parent().unwrap_or(Path::new(""));
+    let dir = library.canonical.get(dir).map_or(dir, PathBuf::as_path);
+    export_name::folder_of(&library.roots, dir)
 }
 
 /// The stem each frame of a set is written under, from the sheet's
@@ -3200,19 +3223,11 @@ pub(crate) fn name_example(
     let Some(source) = st.path_at(c) else {
         return String::new();
     };
-    let (_, shot, shift, title) = name_frames(st, &[source.as_path()], pattern).remove(0);
+    let frame = name_frames(st, &[source.as_path()], pattern).remove(0);
     // A pattern that names no file: the frame's own name.
-    let stems: Vec<String> = export_name::stem(
-        pattern,
-        source,
-        shot.as_ref(),
-        shift,
-        &title,
-        1,
-        chosen.len().max(1),
-    )
-    .into_iter()
-    .collect();
+    let stems: Vec<String> = export_name::stem(pattern, &frame, 1, chosen.len().max(1))
+        .into_iter()
+        .collect();
     let sheet = Sheet {
         format: format.into(),
         metadata: metadata.into(),

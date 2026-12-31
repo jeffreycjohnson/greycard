@@ -665,6 +665,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_strip_centered(remembered.strip_centered);
     app.set_filter_bar(remembered.filter_bar);
     crate::panel::strip_look::show(&app, remembered.strip_look);
+    crate::panel::grid_look::show(&app, remembered.grid_look);
     crate::panel::filter_columns::show_tabs(&app, &remembered);
     app.set_actual_pixels(remembered.actual_pixels);
     app.set_keep_zoom(remembered.keep_zoom);
@@ -688,7 +689,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // file and the arithmetic in `grid` read the same numbers.
     app.set_grid_gap(grid::GAP);
     app.set_grid_pad(grid::PAD);
-    app.set_grid_label(grid::LABEL);
+    app.set_grid_label_full(grid::LABEL);
     app.set_meta_stars(meta::STARS as i32);
     app.set_grid_cell(grid::clamp_cell(
         cli.grid_cell.unwrap_or(remembered.grid_cell),
@@ -2979,6 +2980,7 @@ fn merged(
         strip_photo: _,
         mask_rows: _,
         strip_look,
+        grid_look,
         filter: _,
         sync_shift: _,
     } = kept;
@@ -2994,6 +2996,7 @@ fn merged(
     settings.keep_zoom = keep_zoom;
     settings.grid_wheel = grid_wheel;
     settings.strip_look = strip_look;
+    settings.grid_look = grid_look;
     settings.info_expanded = info_expanded;
     settings.metadata_fields = metadata_fields;
     settings.folder_tree_subfolders = folder_tree_subfolders;
@@ -3460,6 +3463,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         mask_rows: crate::panel::sizes::mask_rows(app),
         // Written as a choice is made. The caller keeps the file's.
         strip_look: Default::default(),
+        grid_look: Default::default(),
         // Kept apart, both: culling's switch as it is flipped, and the
         // lens and model offers' answers as they are given. The caller
         // fills them in from disk.

@@ -78,7 +78,7 @@ mod window_fit;
 // binary; named here as they were when they were the binary's own.
 pub(crate) use greycard_ui::{
     archive, carried, collections, cull, delete, display, edit_in, export_menu, export_name,
-    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log,
+    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log, look,
     move_frames, naming, outline, placeholder, preset_fit, regroup, scrolling, selection, sort,
     strip, tags, tool_results, wheel, zoom,
 };
@@ -1339,6 +1339,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::menu::install(app, &state, &worker);
     panel::strip_bar::install(app, &state, &worker);
     panel::strip_look::install(app, &state);
+    panel::grid_look::install(app, &state);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     toast::install(app, &state.borrow().window.toasts);

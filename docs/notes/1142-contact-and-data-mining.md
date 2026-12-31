@@ -1,4 +1,4 @@
-# The creator's phone and address, and data mining
+# §1142. The creator's phone and address, and data mining (2026-12-30)
 
 An export left out the creator's phone and postal address and
 `plus:DataMining`, which an XMP beside the frame can carry (issue 1182).

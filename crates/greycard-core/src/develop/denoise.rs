@@ -556,6 +556,49 @@ pub fn denoise_picture(
     Ok(stats)
 }
 
+/// Denoise a rendered picture (a JPEG, a TIFF) in place: interleaved
+/// linear RGB through [`denoise_profiled`], its noise measured on the
+/// picture itself ([`super::noise::rendered_noise`]). A picture with no
+/// noise to measure is left as it is. What lies below zero, a color
+/// outside the working space, is held out and put back
+/// ([`take_below_zero`]).
+pub fn denoise_rendered(
+    rgb: &mut [f32],
+    width: usize,
+    height: usize,
+    options: &DenoiseOptions,
+) -> Result<DenoiseStats> {
+    if rgb.len() != width * height * 3 {
+        return Err(Error::Unsupported(
+            "denoise: RGB buffer size mismatch".into(),
+        ));
+    }
+    let (model, kept) = super::noise::rendered_noise(rgb, width, height);
+    let below = take_below_zero(rgb);
+    let options = options.with_kept([kept; 3]);
+    let stats = denoise_profiled(rgb, width, height, &model, &options);
+    put_below_zero(rgb, &below);
+    stats
+}
+
+/// The samples of `rgb` below zero, by place, each left at zero. A
+/// raw's camera RGB has none, but a rendered picture's color outside
+/// the working space does, and [`Vst`] does not come back from far
+/// below zero: such a sample would come out bright.
+pub fn take_below_zero(rgb: &mut [f32]) -> Vec<(usize, f32)> {
+    rgb.par_iter_mut()
+        .enumerate()
+        .filter_map(|(i, v)| (*v < 0.0).then(|| (i, std::mem::take(v))))
+        .collect()
+}
+
+/// What [`take_below_zero`] took, added back.
+pub fn put_below_zero(rgb: &mut [f32], below: &[(usize, f32)]) {
+    for &(i, v) in below {
+        rgb[i] += v;
+    }
+}
+
 /// The à trous chain over `C` stabilized planes (luma and the two
 /// chromas of a color picture, or a monochrome one's single plane):
 /// each scale's detail soft-thresholded by BayesShrink at `gain` a
@@ -2320,6 +2363,67 @@ mod tests {
             let mean = rgb.iter().map(|&v| v as f64).sum::<f64>() / rgb.len() as f64;
             assert!((mean - golden_mean).abs() < 1e-7, "{method:?} mean {mean}");
         }
+    }
+
+    /// A rendered picture brings no model: its noise, shared by the
+    /// channels, gamma-coded, and rounded to 8 bits as a JPEG's is, is
+    /// measured on it and mostly goes; a color below zero stays below
+    /// zero, and a clean picture is left to the bit.
+    #[test]
+    fn a_rendered_picture_is_denoised_by_its_own_noise() {
+        let (w, h) = (256, 256);
+        let clean: Vec<f32> = (0..w * h)
+            .flat_map(|i| [0.05 + 0.5 * (i % w) as f32 / w as f32; 3])
+            .collect();
+        let mut g = Gauss(11);
+        let mut noisy: Vec<f32> = clean
+            .chunks(3)
+            .flat_map(|px| {
+                let shared = 0.03 * g.next();
+                let v = px[0].powf(1.0 / 2.2) + shared;
+                [((v * 255.0).round() / 255.0).max(0.0).powf(2.2); 3]
+            })
+            .collect();
+        // A patch of blue out of the working space.
+        for y in 100..108 {
+            for x in 100..108 {
+                noisy[(y * w + x) * 3] = -0.05;
+            }
+        }
+        let options = DenoiseOptions {
+            strength: Strength::Fixed(1.0),
+            ..Default::default()
+        };
+        let mut out = noisy.clone();
+        denoise_rendered(&mut out, w, h, &options).unwrap();
+        let (before, after) = (
+            mse(&noisy, &clean, w, h, 120, 250),
+            mse(&out, &clean, w, h, 120, 250),
+        );
+        assert!(after < before / 4.0, "{before:e} to {after:e}");
+        // The level holds, shadows too: the inverse corrects for the
+        // noise a channel has, not for all the luma's.
+        let shift = |x0: usize, x1: usize| {
+            let (mut d, mut n) = (0.0f64, 0.0f64);
+            for y in 120..250 {
+                for x in x0..x1 {
+                    let i = (y * w + x) * 3;
+                    d += f64::from(out[i] - noisy[i]);
+                    n += f64::from(noisy[i]);
+                }
+            }
+            d / n
+        };
+        for (x0, x1) in [(8, 40), (120, 160), (210, 248)] {
+            let s = shift(x0, x1);
+            assert!(s.abs() < 4e-3, "{x0}..{x1}: {s}");
+        }
+        let blue = out[(104 * w + 104) * 3];
+        assert!((-0.06..0.0).contains(&blue), "{blue}");
+
+        let mut same = clean.clone();
+        denoise_rendered(&mut same, w, h, &options).unwrap();
+        assert_eq!(same, clean);
     }
 
     #[test]

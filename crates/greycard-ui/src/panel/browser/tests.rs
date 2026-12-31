@@ -753,14 +753,22 @@ fn a_batch_left_over_a_turn_is_taken_on_the_next() {
 /// The grid of the tests' window, six 176 cells across, over
 /// `count` frames, every row square.
 fn sheet(count: i32) -> grid::Layout {
-    grid::Layout::square(176.0, 6, count, &[])
+    grid::Layout::square(176.0, 6, count, &[], grid::LABEL)
 }
 
 /// The top of the grid row frame `frame` is on, from the sheet's
 /// top, as the window lays the rows out now in `cols` columns.
 fn row_top(app: &App, cols: i32, frame: i32) -> f32 {
     let count = app.get_thumbs().row_count() as i32;
-    let layout = cells::layout(app, app.get_tile_cell(), cols, count, &[], grid_shape(app));
+    let layout = cells::layout(
+        app,
+        app.get_tile_cell(),
+        cols,
+        count,
+        &[],
+        app.get_grid_label(),
+        grid_shape(app),
+    );
     grid::PAD + layout.place(frame).expect("a frame").y
 }
 
@@ -828,7 +836,16 @@ fn the_grids_rows_stay_square_as_the_shapes_come_in() {
     app.set_selected(0);
     press(&app, "g");
     assert_eq!(grid::columns(app.get_grid_w(), 176.0), 6);
-    let place = |i: i32| app.invoke_grid_place(i, 176.0, 6, ModelRc::default(), grid_shape(&app));
+    let place = |i: i32| {
+        app.invoke_grid_place(
+            i,
+            176.0,
+            6,
+            ModelRc::default(),
+            grid::LABEL,
+            grid_shape(&app),
+        )
+    };
     let before: Vec<_> = (0..120).map(|i| (place(i).y, place(i).pic)).collect();
     // Scrolled to the eleventh row, landscapes and a portrait come in,
     // above the screen and on it.
@@ -2413,6 +2430,7 @@ fn cells_from_reports(app: &App) -> Reports {
             cols,
             count,
             &[],
+            app.get_grid_label(),
             grid_shape(&app),
         );
         let (at, wanted) = layout.window(scroll, height, top);

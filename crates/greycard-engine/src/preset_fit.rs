@@ -269,8 +269,9 @@ mod tests {
         let raw = dir.join("IMG_0001.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 48}, "current": {"version": 48, "light": {"exposure": 0.5}}}"#;
-        std::fs::write(&path, newer).unwrap();
+        let newer = r#"{"floors": {"read": 10, "write": NEWER}, "current": {"version": NEWER, "light": {"exposure": 0.5}}}"#
+            .replace("NEWER", &(greycard_edit::Floors::KNOWN + 1).to_string());
+        std::fs::write(&path, &newer).unwrap();
         let mut sidecar = Sidecar::load_as_file(&raw).unwrap().unwrap();
         let mut edit = greycard_edit::Edit::default();
         edit.grain.amount = 0.4;

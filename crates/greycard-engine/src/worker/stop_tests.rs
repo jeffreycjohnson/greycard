@@ -812,3 +812,72 @@ fn a_superseded_develop_on_the_device_stops_before_its_run() {
     let fresh = through_on(&input, &clear(0.6), &mut None, &mut fresh_gpu);
     assert_eq!(after.data, fresh.data);
 }
+
+/// On the device: a develop that gives way at the sharpen has kept its
+/// picture before it, and not the masks' bands still being made beside
+/// the walk. The newer develop, of another sharpen alone, has them all
+/// the same, and so has the one after it: from a picture kept in memory,
+/// and with the Detail section on from one kept on the device.
+#[test]
+fn a_develop_stopped_at_the_sharpen_leaves_the_newer_its_masks_bands() {
+    use greycard_edit::mask::{Component, Mask, Shape};
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        super::tests::skipped("the bands after a give-way");
+        return;
+    };
+    // Each iteration a submission of its own, so that a stop inside the
+    // device's run is asked about whatever the device's pace.
+    ctx.set_sharpen_batching(greycard_gpu::Batching::Every(1));
+    let masked = |temperature: f64, iterations: u32, clarity: f32| {
+        let mut edit = sharpened(&white(temperature), iterations);
+        edit.detail.enabled = clarity != 0.0;
+        edit.detail.clarity = clarity;
+        let mut texture = greycard_edit::Adjustment {
+            id: 1,
+            mask: Mask {
+                components: vec![Component {
+                    shape: Shape::Linear {
+                        from: [0.0, 2.0],
+                        to: [0.0, 3.0],
+                        curvature: 0.0,
+                    },
+                    ..Component::default()
+                }],
+                ..Mask::default()
+            },
+            ..Default::default()
+        };
+        texture.look.detail.texture = -1.0;
+        edit.adjustments.push(texture);
+        edit
+    };
+    let bands = |held: &Option<FrameKept>| {
+        let planes = held.as_ref().unwrap().planes.clone();
+        planes.map(|p| p.data.clone())
+    };
+    let input = Input::Raw(Arc::new(aberrated_frame(160, 120)));
+    let mut gpu = Some(ctx);
+    for clarity in [0.0, 0.3] {
+        let masked = |temperature, iterations| masked(temperature, iterations, clarity);
+        let queue = Mutex::new(Queue::default());
+        let mut held = None;
+        through_on(&input, &masked(4000.0, 10), &mut held, &mut gpu);
+        // The white moved, and the sharpen before that develop is done.
+        let newer = develop(&masked(6500.0, 12), 3);
+        queue.lock().unwrap().newer_at_by_test = Some(("sharpen", newer));
+        let round = first_round_on(&input, &masked(6500.0, 10), &mut held, &queue, &mut gpu);
+        assert!(round.gave_way);
+        assert_eq!(queue.lock().unwrap().gave_way_by_test, ["sharpen"]);
+        let kept = &held.as_ref().unwrap().kept;
+        assert_eq!(kept.on_device(Keep::PreSharpen), clarity != 0.0);
+        let mut fresh = None;
+        through_on(&input, &masked(6500.0, 12), &mut fresh, &mut gpu);
+        let fresh = bands(&fresh).expect("the bands");
+        for iterations in [12, 14] {
+            through_on(&input, &masked(6500.0, iterations), &mut held, &mut gpu);
+            let at = format!("clarity {clarity}, {iterations} iterations");
+            let after = bands(&held).unwrap_or_else(|| panic!("no bands at {at}"));
+            assert!(after == fresh, "the bands differ at {at}");
+        }
+    }
+}

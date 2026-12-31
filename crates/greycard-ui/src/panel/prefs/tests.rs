@@ -1237,8 +1237,14 @@ fn the_move_on_switch_in_view_is_the_settings_one() {
     crate::testing::settle(&app);
     assert_eq!(on(&app, SHEET), Some(true), "the sheet shows VIEW's flip");
 
-    // Flipped in the sheet: VIEW shows it.
-    crate::testing::click_switch_by_id(&app, SHEET);
+    // Flipped in the sheet: VIEW shows it. The sheet's switch is clicked
+    // where it is: `click_switch_by_id` scrolls the panel toward its
+    // element, which would take VIEW out of the panel's view.
+    let sheet = ElementHandle::find_by_element_id(&app, SHEET)
+        .next()
+        .expect("the sheet's switch");
+    let (at, size) = crate::testing::toggle_parts(&sheet).switch;
+    crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     assert!(!state.borrow().culling.cull_move_on);
     app.set_settings_open(false);
     crate::testing::settle(&app);

@@ -57,7 +57,7 @@ pub(crate) fn show_history(st: &State, app: &App) {
         .into_iter()
         .map(|row| match row {
             Row::State(i) => HistoryRow {
-                name: state_name(sidecar, i).into(),
+                name: shown_history_label(&state_name(sidecar, i)).into(),
                 exported: false,
                 time: Default::default(),
                 undone: i > position,
@@ -93,6 +93,32 @@ pub(crate) fn show_history(st: &State, app: &App) {
     app.set_snapshot_names(names(
         sidecar.snapshots.iter().map(|s| s.name.clone()).collect(),
     ));
+}
+
+/// A history label with a preset's name in the window's language.
+/// The sidecar keeps the English label it recorded, so a language
+/// change reads old steps in the new language too.
+fn shown_history_label(label: &str) -> String {
+    if let Some(name) = label.strip_prefix("Preset: ") {
+        return tr!(
+            // History: a preset laid over the frame on its own
+            "Preset: {name}",
+            name = crate::panel::assets::preset_shown(name)
+        );
+    }
+    if let Some(rest) = label.strip_prefix("Preset ×")
+        && let Some((frames, name)) = rest.split_once(": ")
+        && !frames.is_empty()
+        && frames.bytes().all(|b| b.is_ascii_digit())
+    {
+        return tr!(
+            // History: a preset laid over a selected set of frames
+            "Preset ×{frames}: {name}",
+            frames = frames,
+            name = crate::panel::assets::preset_shown(name)
+        );
+    }
+    label.to_string()
 }
 
 /// What the history's row for the state at `i` says: the words the

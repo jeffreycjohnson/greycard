@@ -501,6 +501,26 @@ fn a_galaxys_layout_opens_at_the_files_exposure() {
     assert!(off.abs() < 0.1, "{off:+.3} stops off the file's exposure");
 }
 
+/// A Galaxy's gain maps are applied exactly once: at half the level
+/// with a gain of 2, the file is as bright as at the whole level with a
+/// gain of one. With a gain of one at half the level it is well darker,
+/// so the first check can fail.
+#[test]
+fn a_galaxys_gain_maps_are_applied_once() {
+    use greycard_core::testing::own_render::galaxy_dng_with_gain_map;
+    let mean = |level: u16, last: f32| {
+        let galaxy = galaxy_dng_with_gain_map(level, 1.0, 3.0, last);
+        let new = new_edit(&galaxy);
+        assert_eq!(new.own_render, Some(true));
+        mean_of(&galaxy, &new)
+    };
+    let (whole, lifted, half) = (mean(1474, 1.0), mean(737, 2.0), mean(737, 1.0));
+    let (off, darker) = ((lifted / whole).log2(), (half / whole).log2());
+    println!("whole {whole:.5}, lifted {lifted:.5} ({off:+.5}), half {half:.5} ({darker:+.3})");
+    assert!(off.abs() < 0.001, "{off:+.5} stops off the whole level");
+    assert!(darker < -1.0, "only {darker:+.3} stops with no gain");
+}
+
 /// A file with a map and a curve, and one with neither, start as they
 /// did: the first with its own render on its own curve (a map of gain
 /// one, so the curve at the file's mid grey), the second with none and

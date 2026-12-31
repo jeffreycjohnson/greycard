@@ -120,8 +120,9 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// it, by the engine's recipes (0x8025 and 0x8026; 0x801b to 0x8024 as
 /// each came), as at 7: the CA and the lens are before the masks' tap,
 /// and the finish is past it; and a picture file's grey profile, by
-/// `picture-decode-1`; and a Panasonic's as-shot blue taken from red, by
-/// the engine's recipes as they stood, none of them released.
+/// `picture-decode-1`, and its profiled denoise, by `picture-decode-2`;
+/// and a Panasonic's as-shot blue taken from red, by the engine's
+/// recipes as they stood, none of them released.
 pub const PROCESS_KEYED: u32 = 18;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]

@@ -164,8 +164,9 @@ left.
 ### What a thumbnail shows
 
 A thumbnail is the same in the grid and the filmstrip, three lines
-deep. The filmstrip can hide its two lines of text, or drop the tiles
-for the frames alone (see
+deep. The grid can hide its two lines of text (see
+[The grid's display options](#the-grids-display-options)). The
+filmstrip can hide its own, or drop the tiles for the frames alone (see
 [The filmstrip's layout](#the-filmstrips-layout)).
 
 - **Above the picture,** the file's name without its extension, cut
@@ -193,6 +194,38 @@ click on another frame sets that frame alone without selecting it.
 A frame with a color label has its whole cell tinted toward that
 color, or once selected, a ring of that color round its picture. A
 rejected frame's picture is dimmed.
+
+### The grid's display options
+
+**Right-click** a frame in the grid and open **Grid options** to choose
+what each thumbnail displays. **View › Grid options** in the menu bar
+and [Settings › Library](settings.md#file-names-ratings-and-flags-edit-badges-divider-lines)
+offer the same options.
+
+- **File names** shows or hides the line above each picture. Hiding it
+  makes every row shorter, so more rows fit in the window.
+- **Ratings and flags** chooses where stars and flags appear: **Below
+  the frame**, **On the frame**, or **Hidden**. Choosing On the frame
+  or Hidden removes the line below each picture and makes every row
+  shorter.
+- **Edit badges** shows or hides the status icons in each thumbnail's
+  top-right corner (edits, crops, denoising, and collections).
+- **Divider lines** draws a thin 1 px line between neighboring
+  thumbnails, so each one sits in its own box. It is off by default.
+  With the lines on, the highlight under the pointer, a selected
+  photo's grey ground, and a color label's tint fill the box with
+  square corners.
+
+When placed on the frame, ratings and flags appear in the bottom-left
+corner as a compact count and star (**4★**) for display only. Use
+keyboard shortcuts, the right-click menu, or the filmstrip bar controls
+to change ratings and flags (including while hidden). Whenever there is
+no line below the picture, a stack's button moves to the bottom-right
+corner of the thumbnail so stacks remain clickable.
+
+When a line is shown or hidden, the grid keeps the selected frame where
+it was on screen. The options belong to the grid alone. The filmstrip
+keeps its own, and the lightbox does not change.
 
 ### Status icons on thumbnails
 
@@ -598,7 +631,8 @@ as "Sort: Capture time, oldest first". The menu offers:
 - **Capture time**, from each frame's own date in its EXIF, moved by
   its [shift](culling.md#shift-capture-time) when a camera's clock was
   off;
-- **Name**, the file's name;
+- **Name**, the file's name, capitals and small letters alike and a
+  number in it read as a number, so `5112-2` comes before `5112-10`;
 - **Rating**;
 - **Date edited**, when the frame's edit was last saved;
 - **Focus**, how sharp the sharpest part of the frame's embedded

@@ -187,7 +187,9 @@ fn coarse_rows(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c = q.ints.x + at.x;
     let fw = i32(q.size.z);
     var acc = 0.0;
-    for (var p = (c - 1) * d; p < (c + 2) * d; p++) {
+    let lo = (c - 1) * d;
+    let hi = (c + 2) * d;
+    for (var p = lo; p < hi; p++) {
         acc += tent(p, c, d) * ld(a0, mirror(p, fw), at.y);
     }
     put0(at, acc * (1.0 / f32(d)));
@@ -204,7 +206,9 @@ fn coarse_cols(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c = q.ints.y + at.y;
     let fh = i32(q.size.w);
     var acc = 0.0;
-    for (var p = (c - 1) * d; p < (c + 2) * d; p++) {
+    let lo = (c - 1) * d;
+    let hi = (c + 2) * d;
+    for (var p = lo; p < hi; p++) {
         acc += tent(p, c, d) * ld(a0, at.x, mirror(p, fh));
     }
     put0(at, acc * (1.0 / f32(d)));

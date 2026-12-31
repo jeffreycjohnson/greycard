@@ -1824,19 +1824,23 @@ pub(crate) fn tile_size(app: &App) {
 /// `grid`: where each frame sits, how far the sheet scrolls, and the
 /// scroll that shows a frame.
 ///
-/// The headings come with each call, as the window has them, so a
-/// binding that asks follows them when they change.
+/// The headings and the room a cell's lines take come with each call,
+/// as the window has them, so a binding that asks follows them when
+/// they change.
 pub(crate) fn grid_layout(app: &App) {
     fn heads(m: &ModelRc<i32>) -> Vec<i32> {
         m.iter().collect()
     }
+    let look = app.global::<crate::GridLook>();
+    look.set_name_line(grid::NAME_LINE);
+    look.set_rating_line(grid::RATING_LINE);
     let weak = app.as_weak();
-    app.on_grid_place(move |i, cell, cols, h, shape| {
+    app.on_grid_place(move |i, cell, cols, h, label, shape| {
         let Some(app) = weak.upgrade() else {
             return GridPlace::default();
         };
         let count = app.get_thumbs().row_count() as i32;
-        let layout = cells::layout(&app, cell, cols, count, &heads(&h), shape);
+        let layout = cells::layout(&app, cell, cols, count, &heads(&h), label, shape);
         let Some(p) = layout.place(i) else {
             return GridPlace {
                 pic: cell,
@@ -1854,22 +1858,22 @@ pub(crate) fn grid_layout(app: &App) {
         }
     });
     let weak = app.as_weak();
-    app.on_grid_row_at(move |y, cell, cols, count, h, shape| {
+    app.on_grid_row_at(move |y, cell, cols, count, h, label, shape| {
         weak.upgrade().map_or(-1, |app| {
-            cells::layout(&app, cell, cols, count, &heads(&h), shape).start_at(y)
+            cells::layout(&app, cell, cols, count, &heads(&h), label, shape).start_at(y)
         })
     });
     let weak = app.as_weak();
-    app.on_grid_max_scroll(move |height, cell, cols, count, top, h, shape| {
+    app.on_grid_max_scroll(move |height, cell, cols, count, top, h, label, shape| {
         weak.upgrade().map_or(0.0, |app| {
-            cells::layout(&app, cell, cols, count, &heads(&h), shape).max_scroll(height, top)
+            cells::layout(&app, cell, cols, count, &heads(&h), label, shape).max_scroll(height, top)
         })
     });
     let weak = app.as_weak();
     app.on_grid_reveal_to(
-        move |offset, height, cell, cols, count, selected, top, h, shape| {
+        move |offset, height, cell, cols, count, selected, top, h, label, shape| {
             weak.upgrade().map_or(0.0, |app| {
-                cells::layout(&app, cell, cols, count, &heads(&h), shape)
+                cells::layout(&app, cell, cols, count, &heads(&h), label, shape)
                     .reveal(offset, height, selected, top)
             })
         },
@@ -2023,36 +2027,11 @@ fn note_shape(app: &App, row: usize, aspect: f32) {
 
 /// The shapes noted since the last layout laid out: the strip's cells
 /// move, and its scroll with them so what is on screen stays
-/// ([`strip::held`]). The grid's rows move, and
-/// the sheet's scroll moves with them so what was on screen stays. A
-/// sheet scrolled to its end stays at its end, as near it as shows the
-/// selected frame whole when that was whole on screen; short of the
-/// end, the selected frame on screen is the row held in place and is
-/// shown whole again if its row grew; else the first row on screen is
-/// held. A selected frame the wheel has cut at an edge is left cut:
-/// bringing it back whole would undo the scroll, a notch at a time, as
-/// long as pictures kept coming.
+/// ([`strip::held`]). The grid's rows move, and the sheet is held as
+/// [`GridHold::hold`] has it.
 pub(crate) fn reshape(app: &App) {
-    let seen = STATE.with(|s| {
-        let state = s.borrow().clone()?;
-        let st = state.try_borrow().ok()?;
-        Some((st.views.grid_shown, grid_breaks(&st, app)))
-    });
-    let (shown, heads) = seen.unwrap_or((None, Vec::new()));
-    let cell = app.get_tile_cell();
-    let cols = grid::columns(app.get_grid_w(), cell);
-    let count = app.get_thumbs().row_count() as i32;
-    let height = app.get_grid_h();
-    let top = grid::tiles_top(app.get_grid_tiles().row_count() as i32, cell, cols);
-    let selected = app.get_selected();
-    let on_screen = shown.is_some_and(|(f, l)| (f..=l).contains(&selected));
-    let anchor = if on_screen {
-        Some(selected)
-    } else {
-        shown.map(|(first, _)| first)
-    };
-    let laid = |shape: i32| cells::layout(app, cell, cols, count, &heads, shape);
-    let before = laid(grid_shape(app));
+    let grid = GridHold::read(app);
+    let before = grid.laid(app, app.get_grid_label());
     let strip_before = cells::strip_layout(app);
     if !cells::take_aspects(app) {
         return;
@@ -2061,31 +2040,119 @@ pub(crate) fn reshape(app: &App) {
     if !app.get_grid_open() || app.get_lightbox() {
         return;
     }
-    let after = laid(grid_shape(app));
-    let scroll = app.get_grid_scroll();
-    let at_end = scroll > 0.0 && scroll >= before.max_scroll(height, top) - 0.5;
-    // Whole on screen before the rows moved: the reveal, which brings
-    // it back whole, is for that frame alone.
-    let whole = on_screen && before.reveal(scroll, height, selected, top) == scroll;
-    let to = if at_end && whole {
-        after.reveal(after.max_scroll(height, top), height, selected, top)
-    } else if at_end {
-        after.max_scroll(height, top)
-    } else {
-        let y = |l: &grid::Layout| anchor.and_then(|a| l.place(a)).map(|p| p.y);
-        let moved = match (y(&before), y(&after)) {
-            (Some(was), Some(now)) if scroll > 0.0 => scroll + now - was,
-            _ => scroll,
-        };
-        if whole {
-            after.reveal(moved, height, selected, top)
-        } else {
-            moved
+    grid.hold(app, &before, &grid.laid(app, app.get_grid_label()));
+}
+
+/// Hold the grid's scroll after a line is shown or hidden, moving from the
+/// previous label height `was` to the current one. Does nothing outside the
+/// grid or in the lightbox.
+pub(crate) fn relabel(app: &App, was: f32) {
+    if !app.get_grid_open() || app.get_lightbox() {
+        return;
+    }
+    let grid = GridHold::read(app);
+    grid.hold(
+        app,
+        &grid.laid(app, was),
+        &grid.laid(app, app.get_grid_label()),
+    );
+}
+
+/// The grid as it stands before its rows move, for holding the sheet
+/// through the move.
+struct GridHold {
+    heads: Vec<i32>,
+    cell: f32,
+    cols: i32,
+    count: i32,
+    height: f32,
+    top: f32,
+    selected: i32,
+    /// Whether the selected frame's row was on screen.
+    on_screen: bool,
+    /// The frame whose row is held in place: the selected frame when
+    /// it is on screen, else the first frame on screen.
+    anchor: Option<i32>,
+}
+
+impl GridHold {
+    fn read(app: &App) -> Self {
+        let seen = STATE.with(|s| {
+            let state = s.borrow().clone()?;
+            let st = state.try_borrow().ok()?;
+            Some((st.views.grid_shown, grid_breaks(&st, app)))
+        });
+        let (shown, heads) = seen.unwrap_or((None, Vec::new()));
+        let cell = app.get_tile_cell();
+        let cols = grid::columns(app.get_grid_w(), cell);
+        let selected = app.get_selected();
+        let on_screen = shown.is_some_and(|(f, l)| (f..=l).contains(&selected));
+        GridHold {
+            heads,
+            cell,
+            cols,
+            count: app.get_thumbs().row_count() as i32,
+            height: app.get_grid_h(),
+            top: grid::tiles_top(app.get_grid_tiles().row_count() as i32, cell, cols),
+            selected,
+            on_screen,
+            anchor: if on_screen {
+                Some(selected)
+            } else {
+                shown.map(|(first, _)| first)
+            },
         }
-    };
-    // The window's scroll, held to the new range, and what the grid
-    // shows said again: shorter rows bring more of them on screen.
-    app.invoke_scroll_by(to - scroll);
+    }
+
+    /// The rows laid out with `label` around each cell's picture.
+    fn laid(&self, app: &App, label: f32) -> Rc<grid::Layout> {
+        cells::layout(
+            app,
+            self.cell,
+            self.cols,
+            self.count,
+            &self.heads,
+            label,
+            grid_shape(app),
+        )
+    }
+
+    /// The rows moved from `before` to `after`: the sheet's scroll moves
+    /// with them so what was on screen stays. A sheet scrolled to its
+    /// end stays at its end, as near it as shows the selected frame
+    /// whole when that was whole on screen; short of the end, the
+    /// selected frame on screen is the row held in place and is shown
+    /// whole again if its row grew; else the first row on screen is
+    /// held. A selected frame the wheel has cut at an edge is left cut:
+    /// bringing it back whole would undo the scroll, a notch at a time,
+    /// as long as pictures kept coming.
+    fn hold(&self, app: &App, before: &grid::Layout, after: &grid::Layout) {
+        let (height, top, selected) = (self.height, self.top, self.selected);
+        let scroll = app.get_grid_scroll();
+        let at_end = scroll > 0.0 && scroll >= before.max_scroll(height, top) - 0.5;
+        // Whole on screen before the rows moved: the reveal, which brings
+        // it back whole, is for that frame alone.
+        let whole = self.on_screen && before.reveal(scroll, height, selected, top) == scroll;
+        let to = if at_end && whole {
+            after.reveal(after.max_scroll(height, top), height, selected, top)
+        } else if at_end {
+            after.max_scroll(height, top)
+        } else {
+            let y = |l: &grid::Layout| self.anchor.and_then(|a| l.place(a)).map(|p| p.y);
+            let moved = match (y(before), y(after)) {
+                (Some(was), Some(now)) if scroll > 0.0 => scroll + now - was,
+                _ => scroll,
+            };
+            if whole {
+                after.reveal(moved, height, selected, top)
+            } else {
+                moved
+            }
+        };
+        // The window's scroll, held to the new range, and what the grid
+        // shows said again: shorter rows bring more of them on screen.
+        app.invoke_scroll_by(to - scroll);
+    }
 }
 
 /// Whether the strip and the grid each show browser row `row` whole, at
@@ -2102,7 +2169,8 @@ fn views_show(st: &State, app: &App, row: i32) -> (bool, bool) {
         let cols = grid::columns(app.get_grid_w(), cell);
         let count = app.get_thumbs().row_count() as i32;
         let heads = grid_breaks(st, app);
-        let laid = cells::layout(app, cell, cols, count, &heads, grid_shape(app));
+        let label = app.get_grid_label();
+        let laid = cells::layout(app, cell, cols, count, &heads, label, grid_shape(app));
         // The lightbox has no folder tiles over its own.
         let top = if app.get_lightbox() {
             0.0
@@ -4526,7 +4594,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let mut st = state.borrow_mut();
             let count = st.views.shown.len() as i32;
             let heads = grid_breaks(&st, &app);
-            let layout = cells::layout(&app, cell, columns, count, &heads, grid_shape(&app));
+            let label = app.get_grid_label();
+            let layout = cells::layout(&app, cell, columns, count, &heads, label, grid_shape(&app));
             // The grid's cells follow, and the pictures with them.
             let (at, wanted) = layout.window(scroll, height, top);
             if cells::show(&app, cells::View::Grid, at, wanted) {

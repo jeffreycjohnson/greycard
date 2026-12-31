@@ -11406,7 +11406,7 @@ pub(crate) mod tests {
             lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
             lib.conn
                 .execute_batch(
-                    "UPDATE files SET make = 'Panasonic', lens = NULL, focus = 0.5 WHERE name = 'a.tif';
+                    "UPDATE files SET make = 'Panasonic', lens = NULL WHERE name = 'a.tif';
                      UPDATE files SET make = 'OLYMPUS IMAGING CORP.', lens = '' WHERE name = 'b.tif';
                      UPDATE files SET make = 'OM Digital Solutions', lens = NULL WHERE name = 'c.tif';
                      UPDATE files SET make = 'Panasonic', lens = 'LUMIX G 20/F1.7' WHERE name = 'd.tif';
@@ -11438,6 +11438,10 @@ pub(crate) mod tests {
                 ("e.tif", None)
             ]
         );
+        // Set here: a later step clears a TIFF's score.
+        lib.conn
+            .execute("UPDATE files SET focus = 0.5 WHERE name = 'a.tif'", [])
+            .unwrap();
         let hash_a: String = lib
             .conn
             .query_row("SELECT hash FROM files WHERE name = 'a.tif'", [], |r| {
@@ -11721,6 +11725,61 @@ pub(crate) mod tests {
                 ("c.CR3".to_string(), Some(0.5), true),
             ]
         );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 44 library forgets the focus scores and looks of the
+    /// pictures that may decode to linear floats, which were taken for
+    /// sRGB's values, and keeps every other file's.
+    #[test]
+    fn a_schema_44_library_scores_its_float_pictures_again() {
+        let dir = scratch("migrate-44-picture-color");
+        let db = dir.join("library.sqlite");
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let again = ["a.TIF", "b.tiff", "c.jxl", "d.HEIC", "e.heif", "f.hif"];
+        let kept = ["g.jpg", "h.JPEG", "i.png", "j.dng", "k.CR3"];
+        {
+            let mut lib = Library::open(&db).unwrap();
+            for name in again.iter().chain(&kept) {
+                // Rows alone: a HEIF is listed only where one is read.
+                lib.conn
+                    .execute(
+                        "INSERT INTO files (path, folder, folder_text, name, size, mtime, hash) \
+                         VALUES (?1, x'2f', '/', ?1, 1, 1, ?1)",
+                        [name],
+                    )
+                    .unwrap();
+            }
+            lib.conn_mut()
+                .execute_batch(&format!(
+                    "UPDATE files SET focus = 0.5;
+                     INSERT INTO looks (file, mtime, signature, focus)
+                         SELECT id, mtime, x'00', 0.5 FROM files;
+                     PRAGMA user_version = {};",
+                    crate::PICTURE_COLOR_FROM
+                ))
+                .unwrap();
+        }
+        let lib = Library::open(&db).unwrap();
+        let rows: Vec<(String, Option<f64>, bool)> = lib
+            .conn
+            .prepare(
+                "SELECT name, focus, EXISTS (SELECT 1 FROM looks WHERE looks.file = files.id)
+                 FROM files ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let want: Vec<(String, Option<f64>, bool)> = again
+            .iter()
+            .map(|n| (n.to_string(), None, false))
+            .chain(kept.iter().map(|n| (n.to_string(), Some(0.5), true)))
+            .collect();
+        assert_eq!(rows, want);
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }
@@ -14126,7 +14185,7 @@ pub(crate) mod tests {
     /// and the times; ignored, since it is a measurement and not a
     /// check. `cargo test -p greycard-library -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "a measurement, run by hand"]
     fn a_thousand_frames_for_the_numbers() {
         let dir = scratch("thousand");
         let frames = [R5, R6, A7];
@@ -14175,6 +14234,7 @@ pub(crate) mod tests {
             picks.len(),
             counted.as_secs_f64() * 1000.0,
         );
+        drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -18422,7 +18482,7 @@ pub(crate) mod tests {
     }
 
     /// A copy whose reading falls back to the whole file (a raw whose
-    /// pieces will not read, a TIFF, which is always read whole) reads
+    /// pieces will not read, a TIFF whose directory will not) reads
     /// it a quarter megabyte at a time under a beat, so a job indexing
     /// a copy it landed on a slow share says it is moving; the plain
     /// index_file is as it was.
@@ -18430,7 +18490,7 @@ pub(crate) mod tests {
     fn a_whole_read_under_a_beat_beats_as_it_reads() {
         let dir = scratch("beating-index");
         let n = 3 << 20;
-        let mut tiff = b"II*\0".to_vec();
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
         tiff.resize(n, 0x5a);
         for (name, bytes) in [("IMG_0001.CR3", vec![0x5a; n]), ("scan.tif", tiff)] {
             let junk = dir.join(name);

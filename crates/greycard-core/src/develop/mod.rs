@@ -893,21 +893,21 @@ fn prepare_inner(
                 highlights::inpaint_opposed(samples, width, height, pattern, clips)?;
             // Nothing clipped, so nothing for the segments either: the
             // samples stand as they are.
-            let Cow::Owned(reconstructed) = reconstructed else {
+            let Cow::Owned(mut reconstructed) = reconstructed else {
                 let segments = settings.highlights == HighlightMode::Segments;
                 return Ok((None, s, segments.then(Default::default)));
             };
             if settings.highlights == HighlightMode::Segments {
-                let (refined, segments) = segments::inpaint_segments(
+                let segments = segments::inpaint_segments(
                     samples,
-                    &reconstructed,
+                    &mut reconstructed,
                     width,
                     height,
                     pattern,
                     clips,
                     &settings.segments,
                 )?;
-                Ok((Some(refined), s, Some(segments)))
+                Ok((Some(reconstructed), s, Some(segments)))
             } else {
                 Ok((Some(reconstructed), s, None))
             }

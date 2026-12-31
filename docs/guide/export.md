@@ -240,6 +240,7 @@ pattern, text with these tokens in it:
 | `{date:%Y%m%d-%H%M%S}` | the time it was taken too, by `%H`, `%M`, and `%S`: `20261031-143005`, so frames from several cameras sort by time; midnight when only the day is known |
 | `{camera}` | the camera's make and model, as the import shows it, or "Unknown camera" |
 | `{title}` | the frame's **Title** from METADATA, or the original file name for a frame without one |
+| `{folder}` | the frame's folder under its [library root](library.md#roots-your-library), such as `Travel/2024/Corsica`; nothing for a frame in the root itself, and a `-`, `_`, space, `.`, or `/` beside it goes too |
 
 So `Trip {date} {seq}` names a set of twelve `Trip 2026-10-31 01.jpg`
 to `Trip 2026-10-31 12.jpg`. The day is the capture time with any
@@ -273,10 +274,21 @@ A `/` in the pattern makes a folder under the destination:
 `{yyyy}/{mm}/{date}-{name}` writes `2026/10/2026-10-31-IMG_0001.jpg`,
 and `{date:%Y}/{camera}/{name}` writes
 `2026/Canon EOS R5/IMG_0001.jpg`. The line under the field shows the
-path. The folders are made as the files are written. Only a `/` you
-type makes one: a `/` inside
+path. The folders are made as the files are written. Except for
+`{folder}`, only a `/` you type makes one: a `/` inside
 what a token becomes, as in `{date:%Y/%m}`, is written `_`. A pattern
 cannot lead out of the destination.
+
+`{folder}/{name}` makes your library's folders again in the **Output
+folder**. With `~/Pictures` a library root,
+`~/Pictures/Travel/2024/Corsica/IMG_0001.ARW` exported to
+`/mnt/backup/Photos` is
+`/mnt/backup/Photos/Travel/2024/Corsica/IMG_0001.jpg`. Keep the `/` after
+it: in the file's own name the levels are joined with `_`, so
+`{folder}-{name}` writes `Travel_2024_Corsica-IMG_0001.jpg`. A frame that
+is under no library root has the name of the folder it is in. Frames of
+two roots go into one tree, so folders of the same path in both are one
+folder there.
 
 Two frames of one name, such as a raw and its camera JPEG, or two the
 pattern names alike, are told apart with `-1` on the second

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use greycard_edit::Sidecar;
 use slint::ComponentHandle;
 
+use crate::panel::assets::preset_shown;
 use crate::worker::Worker;
 use crate::{App, Shared, State, chooser, grid, settings, tr};
 
@@ -459,7 +460,7 @@ fn default_preset_keys(st: &State) -> Vec<(String, String)> {
     let mut keys: Vec<(String, String)> = std::iter::once(none)
         .chain(st.develop.presets.iter().filter_map(|e| {
             let key = store?.key_of(&e.path)?;
-            Some((key, e.preset.name.clone()))
+            Some((key, preset_shown(&e.preset.name)))
         }))
         .collect();
     let chosen = &st.window.default_preset;

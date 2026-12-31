@@ -530,7 +530,11 @@ mod tests {
         let raw = d.join("IMG_0001.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = greycard_edit::Sidecar::path_for(&raw);
-        std::fs::write(&path, NEWER).unwrap();
+        // Past this build's write floor.
+        let next = greycard_edit::Floors::KNOWN + 1;
+        let newer = r#"{"floors": {"read": 10, "write": NEWER}, "current": {"version": NEWER, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#
+            .replace("NEWER", &next.to_string());
+        std::fs::write(&path, &newer).unwrap();
         let e = super::presets(
             std::slice::from_ref(&raw),
             &[],
@@ -542,18 +546,14 @@ mod tests {
         assert_eq!(
             e.to_string(),
             format!(
-                "{}: read-only: made with a newer greycard (it asks for schema 48 to write \
+                "{}: read-only: made with a newer greycard (it asks for schema {next} to write \
                  it), so Fine Grain was not applied",
                 raw.display()
             )
         );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), NEWER);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         greycard_core::testing::remove_dir_retry(&d);
     }
-
-    /// A sidecar a build at schema 48 wrote, past this build's write
-    /// floor.
-    const NEWER: &str = r#"{"floors": {"read": 10, "write": 48}, "current": {"version": 48, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
 
     /// `--import` refuses a name the store has and says how to
     /// replace it, tries every file whatever is refused, and fails at

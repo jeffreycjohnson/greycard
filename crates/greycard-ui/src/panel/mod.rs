@@ -31,6 +31,7 @@ pub(crate) mod filter_columns;
 pub(crate) mod filter_presets;
 pub(crate) mod geotag;
 pub(crate) mod go_to_folder;
+pub(crate) mod grid_look;
 pub(crate) mod handed;
 pub(crate) mod history;
 pub(crate) mod import;

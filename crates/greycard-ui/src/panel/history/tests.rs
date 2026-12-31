@@ -37,6 +37,44 @@ fn edit_and_marks(st: &State, i: usize) -> (usize, u8, greycard_edit::meta::Flag
     (s.position(), s.meta.rating, s.meta.flag)
 }
 
+/// A history row that records a shipped preset reads the preset's
+/// name in the window's language; every other label stays as it
+/// was recorded.
+#[test]
+fn a_preset_history_row_shows_the_preset_in_the_window_language() {
+    struct Hold;
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            crate::i18n::select_on_this_thread(None);
+        }
+    }
+    let _hold = Hold;
+    assert_eq!(
+        shown_history_label("Preset: Muted Slide"),
+        "Preset: Muted Slide"
+    );
+    crate::i18n::select_on_this_thread(Some("zh_TW"));
+    assert_eq!(
+        shown_history_label("Preset: Muted Slide"),
+        "預設集：柔和正片"
+    );
+    assert_eq!(
+        shown_history_label("Preset ×3: Warm Negative"),
+        "預設集 ×3：暖調負片"
+    );
+    assert_eq!(shown_history_label("Exposure +0.50"), "Exposure +0.50");
+    crate::i18n::select_on_this_thread(Some("zh_CN"));
+    assert_eq!(
+        shown_history_label("Preset: Red-Filter Mono"),
+        "预设：红滤镜黑白"
+    );
+    crate::i18n::select_on_this_thread(Some("zh_HK"));
+    assert_eq!(
+        shown_history_label("Preset: Warm Negative"),
+        "預設：暖調負片"
+    );
+}
+
 /// Issue 115: a frame rejected in Develop under a filter that
 /// hides the rejects is gone from the strip, and Ctrl+Z takes the
 /// reject back, brings the frame back, and goes to it, without
@@ -2942,6 +2980,20 @@ fn each_setting_moved_within_the_rest_is_a_step_of_its_own() {
     rest();
     let now = looks(&state);
     assert_eq!(now[now.len() - 2..], [(0.6, 0.4), (0.6, 0.1)], "{now:?}");
+
+    // Nor after a second move and undo, which leave the line as the
+    // first undo did: as many states, the same one current.
+    for ev in [0.7, 0.8] {
+        app.set_exposure(ev);
+        app.invoke_view_changed();
+        quick();
+        app.invoke_undo();
+    }
+    app.set_shadows(0.2);
+    app.invoke_view_changed();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now[now.len() - 2..], [(0.6, 0.1), (0.6, 0.2)], "{now:?}");
 }
 
 /// Something that lands under the panel after the change that asked for

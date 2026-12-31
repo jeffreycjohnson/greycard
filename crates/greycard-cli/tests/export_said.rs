@@ -286,10 +286,16 @@ fn exiv2_reads_the_frames_words_stars_and_label_in_every_format() {
             (&px, CI_REGION, credit.contact_region.clone()),
             (&px, CI_POSTCODE, credit.contact_postcode.clone()),
             (&px, CI_COUNTRY, credit.contact_country.clone()),
-            (&px, "Xmp.plus.DataMining", credit.data_mining.clone()),
         ] {
             assert_eq!(value(printed, key), want, "{name}: {key}");
         }
+        // An exiv2 that knows the PLUS vocabulary (0.28.9 does) prints
+        // the statement's word, an older one its address.
+        let mining = value(&px, "Xmp.plus.DataMining");
+        assert!(
+            mining == credit.data_mining || mining == "Prohibited",
+            "{name}: Xmp.plus.DataMining: {mining}"
+        );
         // greycard's own reading of the packet takes back what the
         // sidecar holds.
         let xml = packet(&std::fs::read(&out).unwrap()).expect("a packet");

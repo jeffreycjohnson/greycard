@@ -274,6 +274,13 @@ pub struct Settings {
         skip_serializing_if = "StripLook::is_default"
     )]
     pub strip_look: StripLook,
+    /// Grid thumbnail display preferences. Written on change and omitted
+    /// when equal to the default.
+    #[serde(
+        deserialize_with = "grid_look_leniently",
+        skip_serializing_if = "GridLook::is_default"
+    )]
+    pub grid_look: GridLook,
     /// Whether a rating, flag or label key in culling moves the
     /// selection on to the next frame. Off by default: the key and
     /// the arrow are two presses until a culler asks for one.
@@ -825,7 +832,7 @@ where
 pub(crate) struct StripLook {
     pub(crate) layout: crate::strip::Tiling,
     pub(crate) names: bool,
-    pub(crate) ratings: crate::strip::Ratings,
+    pub(crate) ratings: crate::look::RatingsAndFlagsDisplay,
     pub(crate) marks: bool,
     pub(crate) dividers: bool,
 }
@@ -835,7 +842,7 @@ impl Default for StripLook {
         StripLook {
             layout: crate::strip::Tiling::default(),
             names: true,
-            ratings: crate::strip::Ratings::Below,
+            ratings: crate::look::RatingsAndFlagsDisplay::Below,
             marks: true,
             dividers: true,
         }
@@ -848,6 +855,77 @@ impl StripLook {
     }
 }
 
+/// Persisted grid thumbnail display options. Defaults to every element shown,
+/// ratings below the frame, and no divider lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct GridLook {
+    pub(crate) names: bool,
+    pub(crate) ratings: crate::look::RatingsAndFlagsDisplay,
+    pub(crate) marks: bool,
+    pub(crate) dividers: bool,
+}
+
+impl Default for GridLook {
+    fn default() -> Self {
+        GridLook {
+            names: true,
+            ratings: crate::look::RatingsAndFlagsDisplay::Below,
+            marks: true,
+            dividers: false,
+        }
+    }
+}
+
+impl GridLook {
+    fn is_default(&self) -> bool {
+        *self == GridLook::default()
+    }
+}
+
+/// A look's setting as it was written under `name`, read field by field so
+/// one bad value costs that field alone: a wrongly typed switch or an unknown
+/// choice falls back to its default with a warning.
+struct LookFields<'a> {
+    name: &'a str,
+    map: serde_json::Map<String, serde_json::Value>,
+}
+
+impl<'a> LookFields<'a> {
+    /// `None`, with a warning, for a value that is not an object.
+    fn read<'de, D>(d: D, name: &'a str) -> Result<Option<Self>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let serde_json::Value::Object(map) = serde_json::Value::deserialize(d)? else {
+            tracing::warn!("settings: {name} is not an object, using default");
+            return Ok(None);
+        };
+        Ok(Some(LookFields { name, map }))
+    }
+
+    fn switch(&self, key: &str, default: bool) -> bool {
+        match self.map.get(key) {
+            Some(serde_json::Value::Bool(b)) => *b,
+            None => default,
+            Some(other) => {
+                tracing::warn!("settings: {}.{key}: {other} is not a switch", self.name);
+                default
+            }
+        }
+    }
+
+    /// A choice written by its name, `what` saying what it is a choice of.
+    fn choice<T>(&self, key: &str, what: &str, named: impl Fn(&str) -> Option<T>, default: T) -> T {
+        match self.map.get(key) {
+            None => default,
+            Some(value) => value.as_str().and_then(named).unwrap_or_else(|| {
+                tracing::warn!("settings: {}.{key}: {value} is no {what}", self.name);
+                default
+            }),
+        }
+    }
+}
+
 /// Lenient deserializer for `strip_look`: unknown layout/ratings values or
 /// wrongly typed switches fall back field-by-field to defaults, and any
 /// non-object value falls back to `StripLook::default()`.
@@ -856,44 +934,47 @@ where
     D: serde::Deserializer<'de>,
 {
     let default = StripLook::default();
-    let serde_json::Value::Object(map) = serde_json::Value::deserialize(d)? else {
-        tracing::warn!("settings: strip_look is not an object, using default");
+    let Some(fields) = LookFields::read(d, "strip_look")? else {
         return Ok(default);
     };
-    let switch = |key: &str, default: bool| match map.get(key) {
-        Some(serde_json::Value::Bool(b)) => *b,
-        None => default,
-        Some(other) => {
-            tracing::warn!("settings: strip_look.{key}: {other} is not a switch");
-            default
-        }
-    };
-    let layout = match map.get("layout") {
-        None => default.layout,
-        Some(value) => value
-            .as_str()
-            .and_then(crate::strip::Tiling::named)
-            .unwrap_or_else(|| {
-                tracing::warn!("settings: strip_look.layout: {value} is no layout");
-                default.layout
-            }),
-    };
-    let ratings = match map.get("ratings") {
-        None => default.ratings,
-        Some(value) => value
-            .as_str()
-            .and_then(crate::strip::Ratings::named)
-            .unwrap_or_else(|| {
-                tracing::warn!("settings: strip_look.ratings: {value} is no place");
-                default.ratings
-            }),
-    };
     Ok(StripLook {
-        layout,
-        names: switch("names", default.names),
-        ratings,
-        marks: switch("marks", default.marks),
-        dividers: switch("dividers", default.dividers),
+        layout: fields.choice(
+            "layout",
+            "layout",
+            crate::strip::Tiling::named,
+            default.layout,
+        ),
+        names: fields.switch("names", default.names),
+        ratings: fields.choice(
+            "ratings",
+            "place",
+            crate::look::RatingsAndFlagsDisplay::named,
+            default.ratings,
+        ),
+        marks: fields.switch("marks", default.marks),
+        dividers: fields.switch("dividers", default.dividers),
+    })
+}
+
+/// Lenient deserializer for `grid_look`, as [`strip_look_leniently`] is.
+fn grid_look_leniently<'de, D>(d: D) -> Result<GridLook, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let default = GridLook::default();
+    let Some(fields) = LookFields::read(d, "grid_look")? else {
+        return Ok(default);
+    };
+    Ok(GridLook {
+        names: fields.switch("names", default.names),
+        ratings: fields.choice(
+            "ratings",
+            "place",
+            crate::look::RatingsAndFlagsDisplay::named,
+            default.ratings,
+        ),
+        marks: fields.switch("marks", default.marks),
+        dividers: fields.switch("dividers", default.dividers),
     })
 }
 
@@ -1253,6 +1334,7 @@ impl Default for Settings {
             strip_photo: None,
             mask_rows: None,
             strip_look: StripLook::default(),
+            grid_look: GridLook::default(),
             cull_move_on: false,
             rating_key_clears: false,
             loupe_cull: false,
@@ -2126,9 +2208,15 @@ mod tests {
             strip_look: StripLook {
                 layout: crate::strip::Tiling::Fitted,
                 names: false,
-                ratings: crate::strip::Ratings::Hidden,
+                ratings: crate::look::RatingsAndFlagsDisplay::Hidden,
                 marks: false,
                 dividers: false,
+            },
+            grid_look: GridLook {
+                names: false,
+                ratings: crate::look::RatingsAndFlagsDisplay::Photo,
+                marks: false,
+                dividers: true,
             },
             cull_move_on: true,
             rating_key_clears: true,
@@ -2793,30 +2881,30 @@ mod tests {
         for (text, ratings) in [
             (
                 r#"{"strip_look": {"ratings": "photo"}}"#,
-                crate::strip::Ratings::Photo,
+                crate::look::RatingsAndFlagsDisplay::Photo,
             ),
             (
                 r#"{"strip_look": {"ratings": "hidden"}}"#,
-                crate::strip::Ratings::Hidden,
+                crate::look::RatingsAndFlagsDisplay::Hidden,
             ),
             (
                 r#"{"strip_look": {"ratings": true}}"#,
-                crate::strip::Ratings::Below,
+                crate::look::RatingsAndFlagsDisplay::Below,
             ),
             (
                 r#"{"strip_look": {"ratings": "above"}}"#,
-                crate::strip::Ratings::Below,
+                crate::look::RatingsAndFlagsDisplay::Below,
             ),
             (
                 r#"{"strip_look": {"ratings": 2}}"#,
-                crate::strip::Ratings::Below,
+                crate::look::RatingsAndFlagsDisplay::Below,
             ),
         ] {
             let read: Settings = serde_json::from_str(text).expect(text);
             assert_eq!(read.strip_look.ratings, ratings, "{text}");
         }
         let hidden = StripLook {
-            ratings: crate::strip::Ratings::Hidden,
+            ratings: crate::look::RatingsAndFlagsDisplay::Hidden,
             ..StripLook::default()
         };
         let written = serde_json::to_string(&Settings {
@@ -2835,6 +2923,53 @@ mod tests {
             let read: Settings = serde_json::from_str(text).expect(text);
             assert_eq!(read.ui_scale, 150, "{text}");
             assert_eq!(read.strip_look, StripLook::default(), "{text}");
+        }
+    }
+
+    /// The grid's look: not written at its default, read back as written,
+    /// and a value of the wrong kind reads as its default and costs the
+    /// file nothing.
+    #[test]
+    fn the_grids_look_is_read_leniently() {
+        let read: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(read.grid_look, GridLook::default());
+        let written = serde_json::to_string(&read).unwrap();
+        assert!(!written.contains("grid_look"), "{written}");
+        let chosen = GridLook {
+            names: false,
+            ratings: crate::look::RatingsAndFlagsDisplay::Photo,
+            marks: false,
+            dividers: true,
+        };
+        let written = serde_json::to_string(&Settings {
+            grid_look: chosen,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert!(written.contains(r#""ratings":"photo""#), "{written}");
+        let again: Settings = serde_json::from_str(&written).unwrap();
+        assert_eq!(again.grid_look, chosen);
+        // The filmstrip's look is another setting.
+        assert_eq!(again.strip_look, StripLook::default());
+        let read: Settings = serde_json::from_str(
+            r#"{"ui_scale": 150, "grid_look": {"names": 0, "ratings": "above", "marks": false}}"#,
+        )
+        .unwrap();
+        assert_eq!(read.ui_scale, 150);
+        assert_eq!(
+            read.grid_look,
+            GridLook {
+                marks: false,
+                ..GridLook::default()
+            }
+        );
+        for text in [
+            r#"{"ui_scale": 150, "grid_look": "hidden"}"#,
+            r#"{"ui_scale": 150, "grid_look": null}"#,
+        ] {
+            let read: Settings = serde_json::from_str(text).expect(text);
+            assert_eq!(read.ui_scale, 150, "{text}");
+            assert_eq!(read.grid_look, GridLook::default(), "{text}");
         }
     }
 

@@ -237,6 +237,17 @@ impl Collection {
         self.refs.iter().any(|r| r.pair() == pair)
     }
 
+    /// How many of the frames `pairs` are in it, a frame named twice in
+    /// the file counted once. One look through the collection, not a
+    /// scan of it for each frame asked about.
+    pub fn count_of(&self, pairs: &HashSet<Pair<'_>>) -> usize {
+        self.refs
+            .iter()
+            .filter_map(|r| pairs.get(&r.pair()))
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
     /// Frames added, each by its hash, the path it is at and its
     /// version: a frame not in the collection goes at the end, in the
     /// order given; one that is moves its hint to this path, and keeps
@@ -307,7 +318,7 @@ impl Collection {
     /// The references of these frames taken out; how many frames were,
     /// a frame named twice in the file counted once.
     pub fn remove(&mut self, pairs: &HashSet<Pair<'_>>) -> usize {
-        let n = pairs.iter().filter(|&&p| self.has(p)).count();
+        let n = self.count_of(pairs);
         self.refs.retain(|r| !pairs.contains(&r.pair()));
         n
     }
@@ -753,6 +764,58 @@ mod tests {
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(5), "{took:?}");
         assert_eq!(c.refs.len(), 50_000);
+    }
+
+    /// Frames are counted and taken out as a scan of the collection for
+    /// each would: one named twice in the file counted once and both its
+    /// places gone, one not in it not counted, and two versions of one
+    /// picture told apart.
+    #[test]
+    fn frames_taken_out_are_counted_once_each() {
+        let mut c = Collection::new("Set/Picks");
+        c.refs = [
+            ("a", None),
+            ("b", None),
+            ("a", None),
+            ("a", Some("v")),
+            ("c", None),
+        ]
+        .map(|(hash, version)| Reference {
+            hash: hash.into(),
+            hint: format!("/p/{hash}.CR3"),
+            version: version.map(str::to_string),
+        })
+        .to_vec();
+        let out: HashSet<Pair<'_>> = [("a", None), ("c", None), ("c", Some("v")), ("z", None)]
+            .into_iter()
+            .collect();
+        assert_eq!(c.count_of(&out), out.iter().filter(|&&p| c.has(p)).count());
+        assert_eq!(c.count_of(&HashSet::new()), 0);
+        assert_eq!(c.remove(&out), 2);
+        let left: Vec<Pair<'_>> = c.refs.iter().map(Reference::pair).collect();
+        assert_eq!(left, [("b", None), ("a", Some("v"))]);
+        assert_eq!(c.count_of(&out), 0);
+    }
+
+    /// Taking a large selection out of a large collection looks through
+    /// it a fixed number of times, not once for each frame.
+    #[test]
+    fn many_frames_taken_out_cost_no_scan_each() {
+        let mut c = Collection::new("Set/Large");
+        c.refs = (0..60_000)
+            .map(|n| Reference {
+                hash: format!("{n:064}"),
+                hint: format!("p/{n}.CR3"),
+                version: None,
+            })
+            .collect();
+        let hashes: Vec<String> = (0..60_000).map(|n| format!("{n:064}")).collect();
+        let out: HashSet<Pair<'_>> = hashes.iter().map(|h| (h.as_str(), None)).collect();
+        let started = std::time::Instant::now();
+        assert_eq!(c.remove(&out), 60_000);
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+        assert!(c.refs.is_empty());
     }
 
     /// A write a full disk cuts short leaves the file that was there: a

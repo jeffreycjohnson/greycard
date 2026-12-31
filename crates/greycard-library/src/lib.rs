@@ -134,7 +134,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = FUJI_DR_RECIPES_FROM + 1;
+pub const SCHEMA_VERSION: i32 = PICTURE_COLOR_FROM + 1;
 
 /// The version the step that reads keywords again for their paths
 /// steps from: the one number to change when the step is renumbered.
@@ -173,8 +173,13 @@ pub(crate) const FUJI_WB_SHIFT_FROM: i32 = 42;
 
 /// The version the step that reads unfixed Fujifilm `.raf` rows again
 /// for lifted DR200/DR400 recipes steps from: the one number to change
-/// when the step is renumbered, [`SCHEMA_VERSION`] following it.
+/// when the step is renumbered.
 pub(crate) const FUJI_DR_RECIPES_FROM: i32 = 43;
+
+/// The version the step that scores pictures again by their color steps
+/// from: the one number to change when the step is renumbered,
+/// [`SCHEMA_VERSION`] following it.
+pub(crate) const PICTURE_COLOR_FROM: i32 = 44;
 
 /// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
 /// only where they named keywords: a packet that holds paths and no
@@ -431,6 +436,12 @@ macro_rules! taken_at {
 /// so every unfixed `.raf` row (`style_fixed = 0`) has `style_read`
 /// zeroed and the next pass over its folder re-reads its maker note
 /// ([`FUJI_DR_RECIPES_FROM`]).
+///
+/// Schema 45 adds nothing: a picture file's focus score and look are
+/// made from its color, by its profile, where its samples were taken
+/// for sRGB's before. The scores and looks of the formats that may
+/// decode to linear floats (TIFF, JPEG XL, and HEIF) go, and are made
+/// again ([`PICTURE_COLOR_FROM`]).
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -679,6 +690,21 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (
         FUJI_DR_RECIPES_FROM,
         "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf' AND style_fixed = 0;",
+    ),
+    // A picture's focus score and look made again where its samples may
+    // be linear floats, which were read as sRGB's values. A JPEG's or a
+    // PNG's never are: only one under a profile that is not sRGB's
+    // scores otherwise now, and theirs stay until the file changes.
+    (
+        PICTURE_COLOR_FROM,
+        "DELETE FROM looks WHERE file IN
+             (SELECT id FROM files WHERE lower(name) LIKE '%.tif' OR lower(name) LIKE '%.tiff'
+                 OR lower(name) LIKE '%.jxl' OR lower(name) LIKE '%.heic'
+                 OR lower(name) LIKE '%.heif' OR lower(name) LIKE '%.hif');
+         UPDATE files SET focus = NULL
+             WHERE lower(name) LIKE '%.tif' OR lower(name) LIKE '%.tiff'
+                 OR lower(name) LIKE '%.jxl' OR lower(name) LIKE '%.heic'
+                 OR lower(name) LIKE '%.heif' OR lower(name) LIKE '%.hif';",
     ),
 ];
 
@@ -2223,6 +2249,9 @@ impl Library {
     /// Per-connection settings, none of them a write to the file.
     fn settle_connection(conn: &Connection) -> Result<()> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // The order of names, for [`Order::sql`]: the one function
+        // [`Order::compare`] calls.
+        conn.create_collation(order::NAME_COLLATION, order::compare_names)?;
         conn.create_scalar_function(
             "ulower",
             1,

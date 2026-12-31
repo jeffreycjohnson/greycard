@@ -1279,7 +1279,8 @@ mod tests {
             crate::grid::tiles_top(app.get_grid_tiles().row_count() as i32, cell, cols)
         };
         let count = app.get_thumbs().row_count() as i32;
-        let grid = crate::grid::Layout::square(cell, cols, count, &[]).shows(
+        let label = app.get_grid_label();
+        let grid = crate::grid::Layout::square(cell, cols, count, &[], label).shows(
             app.get_grid_scroll(),
             app.get_grid_h(),
             at,

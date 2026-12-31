@@ -23,6 +23,7 @@ pub mod i18n;
 pub mod import;
 pub mod instance;
 pub mod log;
+pub mod look;
 pub mod mounts;
 pub mod move_frames;
 pub mod outline;

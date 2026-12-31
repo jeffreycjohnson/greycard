@@ -2463,6 +2463,59 @@ mod tests {
         );
     }
 
+    /// Room past the pairs is counted in frames without them: with the
+    /// three pairs gone, a frame lets go of its bare bytes alone, so a
+    /// byte more than one of those takes the two oldest frames.
+    #[test]
+    fn a_shortfall_past_the_pairs_counts_the_frames_bare() {
+        let sample = paired(0.5);
+        let pair = sample.kept.pair_bytes();
+        let bare = sample.bytes() - pair;
+        let open = 100_000;
+        let (held, _) = COST.charged(open, Gpu::Unified, Uses::NONE);
+        let mut shelf = Shelf::on(
+            Budget::Bytes(G),
+            Machine {
+                allowance: held + 3 * (bare + pair),
+            },
+        );
+        shelf.size_for(open, Gpu::Unified, Uses::NONE);
+        shelf.budget = Budget::Bytes(G);
+        for name in ["a", "b", "c"] {
+            shelf.put(file(name), paired(0.5), false);
+        }
+        assert_eq!((shelf.len(), shelf.pairs()), (3, 3));
+        assert_eq!(
+            shelf.room_to_make(&file("n"), (3 * pair + bare + 1, 0), &[]),
+            Ok(2)
+        );
+        assert_eq!((shelf.len(), shelf.pairs()), (1, 0));
+        assert_eq!(shelf.held[0].file.path, file("c").path, "the newest stays");
+        assert_eq!(shelf.bytes(), counted(&shelf));
+    }
+
+    /// A frame with a pair that goes before a kept one makes only its
+    /// bare bytes of room: a budget one byte short of the new frame and
+    /// the kept one still pushes the kept one out.
+    #[test]
+    fn a_pair_pushed_out_makes_no_room_for_a_kept_frame() {
+        let sample = paired(0.5);
+        let bare = sample.bytes() - sample.kept.pair_bytes();
+        let mut shelf = Shelf::new(Budget::Bytes(G));
+        for name in ["a", "b"] {
+            shelf.put(file(name), paired(0.5), false);
+        }
+        assert!(has_pair(&shelf, "a"));
+        let keep = vec![file("b").path];
+        shelf.budget = Budget::Bytes(2 * bare);
+        assert_eq!(shelf.pushes_out_before(&file("n"), bare, &keep), None);
+        shelf.budget = Budget::Bytes(2 * bare - 1);
+        assert_eq!(
+            shelf.pushes_out_before(&file("n"), bare, &keep),
+            Some(file("b").path)
+        );
+    }
+
     /// Under any budget, after each put and fit, the shelf holds the
     /// very frames it would hold with no pair at all, the newest with
     /// its pair wherever that and every base fit.

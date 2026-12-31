@@ -14,6 +14,7 @@
 //! its own, so the editor's export and this one are one picture on one
 //! machine. Without one, every stage runs on the CPU.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -609,20 +610,39 @@ pub fn plan(
         // no window here, so a shot is read from each file.
         let shots = export_name::wants_shot(&sheet.name);
         let titles = export_name::wants_title(&sheet.name);
-        let shifted: Vec<_> = frames
+        let roots = export_name::wants_folder(&sheet.name)
+            .then(|| library_roots(index.as_deref()))
+            .transpose()?;
+        // The disk asked once a folder, not a frame.
+        let mut folders: HashMap<&Path, String> = HashMap::new();
+        let named: Vec<_> = frames
             .iter()
             .zip(&sidecars)
-            .map(|(f, sidecar)| {
-                let shot = shots.then(|| export_name::read_shot(&f.source));
-                let title = if titles {
+            .map(|(f, sidecar)| export_name::Frame {
+                source: f.source.clone(),
+                shot: shots.then(|| export_name::read_shot(&f.source)),
+                shift: f.time_shift,
+                title: if titles {
                     sidecar.meta.title.clone()
                 } else {
                     String::new()
-                };
-                (f.source.clone(), shot, f.time_shift, title)
+                },
+                folder: roots.as_ref().map_or_else(String::new, |roots| {
+                    let dir = f
+                        .source
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                        .unwrap_or(Path::new("."));
+                    folders
+                        .entry(dir)
+                        .or_insert_with(|| {
+                            export_name::folder_of(roots, &greycard_library::key_folder(dir))
+                        })
+                        .clone()
+                }),
             })
             .collect();
-        let (stems, problem) = export_name::stems(&sheet.name, &shifted);
+        let (stems, problem) = export_name::stems(&sheet.name, &named);
         if let Some(problem) = problem {
             tracing::warn!("{problem}");
         }
@@ -683,6 +703,24 @@ pub fn plan(
         filtered,
         fresh,
     })
+}
+
+/// The library's roots, which an export's `{folder}` is read under: none
+/// with no library. A roots file that is there and will not read stops
+/// the run, which would otherwise make another tree than the window's.
+fn library_roots(index: Option<&Path>) -> Result<greycard_library::Roots> {
+    let Some(index) = index else {
+        return Ok(greycard_library::Roots::default());
+    };
+    let path = greycard_library::Roots::path_beside(index);
+    greycard_library::Roots::look(&path)
+        .with_context(|| format!("the library's roots, for {{folder}}: {}", path.display()))?
+        .with_context(|| {
+            format!(
+                "{}: not a roots file, and {{folder}} needs it",
+                path.display()
+            )
+        })
 }
 
 /// Why a frame's sidecar was not read, none when it was or there is
@@ -1757,6 +1795,58 @@ mod tests {
         assert_eq!(named(&req), at(["Dawn.jpg", "b.jpg", "Dusk.jpg"]));
         req.no_sidecars = true;
         assert_eq!(named(&req), at(["a.jpg", "b.jpg", "c.jpg"]));
+    }
+
+    /// `{folder}` is read under the library's roots, by the folder's
+    /// canonical path however the frame was named, and by the folder's
+    /// own name with no library. A roots file that will not read stops
+    /// the run.
+    #[test]
+    fn a_folder_in_the_name_is_the_frame_s_place_under_its_root() {
+        let scratch = Scratch::new("folder");
+        let shoot = scratch.0.join("photos/2026/Budapest");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let deep = names(&shoot, 1).remove(0);
+        let top = names(&scratch.0.join("photos"), 1).remove(0);
+        let out = scratch.0.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let index = scratch.0.join("library.sqlite");
+        let file = greycard_library::Roots::path_beside(&index);
+        let mut roots = greycard_library::Roots::default();
+        roots.add(&scratch.0.join("photos")).unwrap();
+        roots.save(&file).unwrap();
+
+        let mut remembered = Shared::default();
+        remembered.export.name = "{folder}/{name}".into();
+        // The scratch's own path has a `..` in it, so neither frame is
+        // named by the path the root is kept under.
+        let req = to(&[&deep, &top], &out);
+        let outs = |index: Option<PathBuf>| -> Vec<PathBuf> {
+            let planned = plan(&req, &remembered, None, index).unwrap();
+            planned.frames.into_iter().map(|f| f.out).collect()
+        };
+        let mut got = outs(Some(index.clone()));
+        got.sort();
+        assert_eq!(
+            got,
+            ["2026/Budapest/IMG_0000.jpg", "IMG_0000.jpg"].map(|n| out.join(n))
+        );
+        let mut got = outs(None);
+        got.sort();
+        assert_eq!(
+            got,
+            ["Budapest/IMG_0000.jpg", "photos/IMG_0000.jpg"].map(|n| out.join(n))
+        );
+
+        std::fs::write(&file, "not a roots file").unwrap();
+        let said = plan(&req, &remembered, None, Some(index.clone()))
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(said.contains("{folder}"), "{said}");
+        assert!(file.is_file(), "left where it is");
+        remembered.export.name = "{name}".into();
+        assert!(plan(&req, &remembered, None, Some(index)).is_ok());
     }
 
     /// Under the sidecar's own edit the export is noted in the

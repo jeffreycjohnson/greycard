@@ -194,7 +194,7 @@ thread_local! {
 
 /// Run `f` with every whole-file read the decoder makes on this thread
 /// read a quarter megabyte at a time, `beat` called after each: a raw's
-/// fallback when its pieces will not do, a TIFF's probe and stance, a
+/// fallback when its pieces will not do, a TIFF's the same, a
 /// picture's EXIF grown past its head. A job over a slow share is told
 /// by it from one that stopped answering. Set for `f` alone, and put
 /// back as it was after, a panic too. Only this thread's reads beat: a
@@ -259,6 +259,26 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
         }
         None => std::fs::read(path),
     }
+}
+
+/// The TIFF at `path` in a buffer of its length, zeros but for its
+/// directories and their values ([`sparse::fetch_tiff`]): what its EXIF
+/// and its size are read from, some KB of a file that may be a GB of
+/// pixels and layers. None for a file that is no classic TIFF, or whose
+/// walk left out something a reader may want: it is read whole. The
+/// buffer is not pooled: a decode may follow, and would hold it too.
+pub(crate) fn tiff_pieces(path: &Path) -> std::io::Result<Option<buffers::Filled>> {
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut sparse = sparse::Sparse::unpooled(file, len)?;
+    let known =
+        matches!(sparse.piece(0, 4), Ok(b"II*\0" | b"MM\0*")) && sparse::fetch_tiff(&mut sparse)?;
+    // The walk goes on past a directory that will not read: a share gone
+    // is not a TIFF that says nothing.
+    if let Some(e) = sparse.take_failed() {
+        return Err(e);
+    }
+    Ok(known.then(|| sparse.into_parts().0))
 }
 
 /// A test's slow disk: the whole reads of files under a folder, by

@@ -797,7 +797,6 @@ pub(crate) struct View {
     pub(crate) brush: bool,
 }
 
-#[cfg(test)]
 const LOUPE: View = View {
     loupe: true,
     brush: false,
@@ -1608,7 +1607,7 @@ pub(crate) fn load(app: &App, saved: &BTreeMap<String, String>) {
 /// function keys (`F1`–`F24`) are returned. Other bare single keys stay in
 /// the window key handler. Returns empty when `live` is false (e.g., while a
 /// text field or shortcut recorder has focus), when the action is unbound,
-/// when another action has been rebound onto the same chord, or when Windows'
+/// when the window would read the chord as something else, or when Windows'
 /// menu would refuse it on the active keyboard layout ([`layout`]).
 pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
     menu_keys_on(default, live, cfg!(target_os = "macos"))
@@ -1636,15 +1635,14 @@ fn menu_keys_but(
         return slint::Keys::default();
     }
     let now = with_map(|m| {
-        let Some(a) = actions().iter().find(|a| a.default == default) else {
-            return Some(default.to_string());
-        };
-        let chord = m.chord_of(a).to_string();
-        let taken = !m.moved.contains_key(a.id)
-            && actions()
-                .iter()
-                .any(|b| b.id != a.id && m.moved.contains_key(b.id) && m.holds(b, &chord));
-        (!taken).then_some(chord)
+        let chord = actions()
+            .iter()
+            .find(|a| a.default == default)
+            .map_or(default, |a| m.chord_of(a));
+        // The menu hears a chord before the window does, so an item
+        // gives up one the window would read as another's.
+        let read = m.resolve(chord, mac, LOUPE);
+        (read.is_empty() || read == default).then(|| chord.to_string())
     });
     now.filter(|c| !(mac && (NOT_MAC.contains(&c.as_str()) || is_menu_bare_key(c))))
         .and_then(|c| menu_chord_keys(&c))

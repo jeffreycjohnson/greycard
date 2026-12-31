@@ -198,6 +198,25 @@ mod tests {
         );
     }
 
+    /// The size line names an enlarged export in the window's
+    /// language.
+    #[test]
+    fn an_enlarged_export_reads_in_the_window_language() {
+        struct Hold;
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                crate::i18n::select_on_this_thread(None);
+            }
+        }
+        let _hold = Hold;
+        crate::i18n::select_on_this_thread(Some("zh_TW"));
+        let large = Sheet {
+            enlarge: "2x".into(),
+            ..full()
+        };
+        assert_eq!(line(&large), "JPEG，品質 92 · 放大 2x");
+    }
+
     #[test]
     fn preset_line_includes_space_watermark_and_border() {
         let archive = Sheet {

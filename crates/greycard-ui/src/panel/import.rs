@@ -17,6 +17,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use crate::files::tilde;
 use crate::import::{self, Choice, Job, Kinds, Options, Report, Scan};
 use crate::naming::Fields;
+use crate::panel::assets::preset_shown;
 use crate::panel::browser::open_folder;
 use crate::worker::Worker;
 use crate::{App, MatchGroup, STATE, Shared, State, WORKER, chooser, settings, tr};
@@ -408,7 +409,7 @@ pub(crate) fn chose(st: &mut State, app: &App) {
         let weak = app.as_weak();
         std::thread::spawn(move || {
             let fields = Fields {
-                folder: import::folder_under(&source, &file),
+                folder: crate::naming::folder_under(&source, &file),
                 ..import::fields_of(&file, 1)
             };
             let _ = weak.upgrade_in_event_loop(move |app| {
@@ -697,7 +698,7 @@ fn read_source(st: &mut State, app: &App, source: PathBuf) {
             let first = taken.items.first().map(|item| {
                 let read = import::read_frame(&item.file);
                 let fields = Fields {
-                    folder: import::folder_under(&source, &item.file),
+                    folder: crate::naming::folder_under(&source, &item.file),
                     ..read.0.clone()
                 };
                 (item.file.clone(), fields, read)
@@ -885,16 +886,23 @@ pub(crate) fn ask(st: &mut State, app: &App) {
                 .into()
         });
     }
-    let names = st
+    let names: Vec<slint::SharedString> = st
         .develop
         .presets
         .iter()
-        .map(|e| slint::SharedString::from(e.preset.name.as_str()));
-    let keys: Vec<slint::SharedString> = std::iter::once(slint::SharedString::new())
-        .chain(names.clone())
+        .map(|e| slint::SharedString::from(e.preset.name.as_str()))
         .collect();
-    let labels: Vec<slint::SharedString> =
-        std::iter::once(no_preset().into()).chain(names).collect();
+    let keys: Vec<slint::SharedString> = std::iter::once(slint::SharedString::new())
+        .chain(names.iter().cloned())
+        .collect();
+    let labels: Vec<slint::SharedString> = std::iter::once(no_preset().into())
+        .chain(
+            st.develop
+                .presets
+                .iter()
+                .map(|e| slint::SharedString::from(preset_shown(&e.preset.name))),
+        )
+        .collect();
     let index = keys
         .iter()
         .position(|k| *k == app.get_import_preset())

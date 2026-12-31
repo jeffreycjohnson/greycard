@@ -793,6 +793,10 @@ pub(crate) fn record_panel(st: &mut State, app: &App) -> bool {
     {
         brush = line.keep_brush_settings(&edit);
         recorded = line.record(edit);
+        // On record, so the next change owes nothing for it: after a
+        // second move and undo the line stands where it did, and the
+        // move undone would read as the panel's own still.
+        st.develop.moving = None;
     }
     // A step owed recorded first is news too.
     let news = recorded || spot(st, c) != at;

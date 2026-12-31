@@ -193,6 +193,13 @@ pub fn linear_dng(l: Linear) -> Vec<u8> {
 /// maker's; and a JPEG preview of the
 /// same size, YCbCr, `NewSubFileType` 1, as its SubIFD.
 pub fn galaxy_dng(level: u16, gain: f32, baseline: f32) -> Vec<u8> {
+    galaxy_dng_with_gain_map(level, gain, baseline, 1.0)
+}
+
+/// [`galaxy_dng`] with the last of its `GainMap`s, the one over all
+/// three planes, of gain `last`: the frame is `last` times as bright
+/// once the maps are applied.
+pub fn galaxy_dng_with_gain_map(level: u16, gain: f32, baseline: f32, last: f32) -> Vec<u8> {
     let raw = linear_raw(level);
     let (w, h) = (raw.width as u32, raw.height as u32);
     let mut file = std::io::Cursor::new(Vec::new());
@@ -231,10 +238,10 @@ pub fn galaxy_dng(level: u16, gain: f32, baseline: f32) -> Vec<u8> {
         DngTag::ProfileGainTableMap,
         Value::Undefined(map_bytes(&map, false)),
     );
-    let lists: Vec<(u32, u32)> = vec![(0, 1), (1, 1), (2, 1), (0, 3)];
+    let lists: Vec<(u32, u32, f32)> = vec![(0, 1, 1.0), (1, 1, 1.0), (2, 1, 1.0), (0, 3, last)];
     let mut list = (lists.len() as u32).to_be_bytes().to_vec();
-    for (plane, planes) in lists {
-        let params = gain_map_bytes(w, h, plane, planes);
+    for (plane, planes, gain) in lists {
+        let params = gain_map_bytes(w, h, plane, planes, gain);
         list.extend(9u32.to_be_bytes());
         list.extend([1, 3, 0, 0]);
         list.extend(0u32.to_be_bytes());
@@ -252,9 +259,9 @@ pub fn galaxy_dng(level: u16, gain: f32, baseline: f32) -> Vec<u8> {
 }
 
 /// A `GainMap` opcode's parameters (DNG 1.7, opcode 9) over a whole
-/// `w` by `h` image: two by two points of gain one, on `planes` planes
-/// from `plane`.
-fn gain_map_bytes(w: u32, h: u32, plane: u32, planes: u32) -> Vec<u8> {
+/// `w` by `h` image: two by two points of gain `gain`, on `planes`
+/// planes from `plane`.
+fn gain_map_bytes(w: u32, h: u32, plane: u32, planes: u32, gain: f32) -> Vec<u8> {
     let mut out = Vec::new();
     for v in [0, 0, h, w, plane, planes, 1, 1, 2, 2] {
         out.extend(v.to_be_bytes());
@@ -264,7 +271,7 @@ fn gain_map_bytes(w: u32, h: u32, plane: u32, planes: u32) -> Vec<u8> {
     }
     out.extend(1u32.to_be_bytes());
     for _ in 0..4 {
-        out.extend(1.0f32.to_be_bytes());
+        out.extend(gain.to_be_bytes());
     }
     out
 }

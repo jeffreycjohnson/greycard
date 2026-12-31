@@ -349,21 +349,18 @@ fn run_one(
         match cli.highlights {
             HighlightMode::InpaintOpposed | HighlightMode::Segments => {
                 let clips = TEST_GAINS.map(|g| g * CLIP_MAGIC);
-                let opposed = inpaint_opposed(&cfa, w, h, pattern, clips)?.0;
-                let rebuilt = if cli.highlights == HighlightMode::Segments {
+                let mut rebuilt = inpaint_opposed(&cfa, w, h, pattern, clips)?.0.into_owned();
+                if cli.highlights == HighlightMode::Segments {
                     inpaint_segments(
                         &cfa,
-                        &opposed,
+                        &mut rebuilt,
                         w,
                         h,
                         pattern,
                         clips,
                         &SegmentOptions::default(),
-                    )?
-                    .0
-                } else {
-                    opposed.into_owned()
-                };
+                    )?;
+                }
                 cfa = rebuilt;
                 ceiling = TEST_GAINS.iter().copied().fold(1.0, f32::max);
             }

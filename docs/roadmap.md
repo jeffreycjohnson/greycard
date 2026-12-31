@@ -603,10 +603,6 @@ What we mean to build, in no order within a theme.
       elsewhere, and the queued frames marked in the strip and the
       grid; the Folder row, the list, removal, Export the queue, and
       Clear landed (§409, §416, §430)
-- [ ] Check that Immich reads greycard's XMPs from an external library:
-      which fields land (keywords above all) and whether it writes back
-      into the sidecar; an Immich in a container over a copied shoot
-      (§195)
 - [ ] Edit in with a set of frames, for an outside focus stacker
       (Helicon Focus, Shine Stacker), and its result back beside them
       as a merge's DNG is; also for a panorama tool or a keywording
@@ -1322,7 +1318,8 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 - [ ] A post-export command in an export preset, run with the exported
       paths, so `immich upload` (or any other tool, a Flickr uploader
       among them: issue 265) takes the developed picture; the destination folder for a watched library is the
-      pool's naming-and-destination item. Waits on the XMP check (§195)
+      pool's naming-and-destination item. The XMP check (§195) is done
+      (discussion 292); the command is being built there, in steps
 - [ ] Edit in, the rest of it (§499, §577): the edited TIFF's watch
       kept while the file is listed rather than an hour; a DNG any app
       writes within the hour is taken, Lightroom's Enhance among them;
@@ -1331,7 +1328,10 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       the Mac launch on the machine first: nobody has run PR 322 there
       (issue 208)
 - [ ] A paragraph in `where-greycard-fits.md` on greycard as the raw
-      developer for an Immich library. Waits on the XMP check (§195)
+      developer for an Immich library, from the XMP check's results in
+      discussion 292: Immich finds the sidecars itself, nests keywords
+      split at `/`, and leaves greycard's fields alone when it writes
+      back; a tag added in Immich stays in Immich (§973)
 
 ### Speed and memory
 

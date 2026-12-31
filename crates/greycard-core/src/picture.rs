@@ -161,15 +161,18 @@ pub fn heif_readable() -> bool {
 /// they were, as with [`crate::decode::DNG_DECODE`]. Every picture file,
 /// though only one with a grey profile reads otherwise: the profile is
 /// in the file, not its name.
+/// Raised too when a stage that ran on raws alone comes to run on
+/// these, which moves the same files.
 /// 1: a grey profile's curve read, 2026-12-28; and a Panasonic's or an
 /// Olympus's lens read from its maker note, which an edit that corrects
 /// by the lens now matches, 2026-12-29, unreleased between the two, so
-/// one version.
-pub const PICTURE_DECODE: &str = "picture-decode-1";
+/// one version. 2: the profiled denoise runs on a picture file,
+/// 2026-12-29.
+pub const PICTURE_DECODE: &str = "picture-decode-2";
 
 /// What [`PICTURE_DECODE`] was called at each earlier version, 1 first:
 /// the names of the fills kept under them, for their removal.
-pub const EARLIER_PICTURE_DECODES: &[&str] = &[];
+pub const EARLIER_PICTURE_DECODES: &[&str] = &["picture-decode-1"];
 
 /// Whether a path's extension is one of a picture's, a HEIF's only
 /// where one is read ([`heif_readable`]).
@@ -342,11 +345,15 @@ type Stance = (Orientation, Option<(u32, u32)>);
 /// A picture's orientation tag and its size before that tag turns it,
 /// both read the way [`decode_picture`] reads them and without
 /// decoding a pixel. A JPEG's or a PNG's are read from its head alone
-/// ([`head_stance`]), as [`probe_path`] reads its EXIF; a TIFF's
-/// directories may be anywhere in it, and it is read whole.
+/// ([`head_stance`]), as [`probe_path`] reads its EXIF; a TIFF's from
+/// its directories, wherever in it they are
+/// ([`crate::decode::tiff_pieces`]).
 pub fn stance_path(path: &Path) -> Result<Stance> {
     if let Some(stance) = head_stance(path)? {
         return Ok(stance);
+    }
+    if let Some(pieces) = crate::decode::tiff_pieces(path)? {
+        return stance_of(&pieces);
     }
     stance_of(&crate::decode::read_file(path)?)
 }
@@ -571,8 +578,8 @@ fn jpeg_head(buf: &[u8]) -> Head {
 /// block still probes. A PNG that put its `eXIf` after the picture
 /// data (the standard allows it; nothing writes it so) is not read
 /// past the first `IDAT`, and probes as a file that says nothing. A
-/// TIFF's directories can be anywhere in the file, so a TIFF is
-/// read whole.
+/// TIFF's directories can be anywhere in the file, and are read where
+/// they are ([`crate::decode::tiff_pieces`]).
 pub fn probe_path(path: &Path) -> Result<Probe> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
@@ -582,6 +589,9 @@ pub fn probe_path(path: &Path) -> Result<Probe> {
         .read_to_end(&mut bytes)?;
     let tiff: Option<Vec<u8>> = match Container::sniff(&bytes) {
         Some(Container::Tiff) => {
+            if let Some(pieces) = crate::decode::tiff_pieces(path)? {
+                return Ok(probe_of(&pieces));
+            }
             crate::decode::read_rest(&mut file, &mut bytes)?;
             Some(bytes)
         }
@@ -612,11 +622,14 @@ pub fn probe_path(path: &Path) -> Result<Probe> {
             )));
         }
     };
-    Ok(tiff
-        .as_deref()
-        .and_then(read_tags)
+    Ok(tiff.as_deref().map(probe_of).unwrap_or_default())
+}
+
+/// What the EXIF in a TIFF structure says, nothing where it has none.
+fn probe_of(tiff: &[u8]) -> Probe {
+    read_tags(tiff)
         .map(|t| Probe::from_metadata(&t.metadata))
-        .unwrap_or_default())
+        .unwrap_or_default()
 }
 
 /// How much of a picture [`probe_path`] reads first.
@@ -1348,6 +1361,22 @@ impl PictureDecoder<'_> {
     pub fn beside_rgb8(&self) -> Result<()> {
         let (w, h) = self.dimensions();
         self.beside(u64::from(w) * u64::from(h) * 3)
+    }
+
+    /// [`Self::beside`] what [`ToSrgb::rgb8`] makes of the picture: its
+    /// 8-bit RGB and, for samples not sRGB's, a copy in RGB at their own
+    /// depth, but for RGB floats, which are read where they are.
+    pub fn beside_srgb8(&self, to_srgb: &ToSrgb) -> Result<()> {
+        use image::ColorType::{Rgb32F, Rgba32F};
+        let (w, h) = self.dimensions();
+        let color = self.color_type();
+        let copy = match color {
+            Rgb32F => 0,
+            Rgba32F => 12,
+            _ if to_srgb.is_srgb() => 0,
+            _ => 3 * u64::from(color.bytes_per_pixel() / color.channel_count().max(1)),
+        };
+        self.beside(u64::from(w) * u64::from(h) * (copy + 3))
     }
 
     fn asked(&self, count: u64) -> Asked {
@@ -3766,6 +3795,74 @@ mod tests {
             focal_length_35mm: None,
         })
         .unwrap()
+    }
+
+    /// A TIFF as Photoshop saves one: its pixels, a block of layers,
+    /// and its directory after them.
+    fn layered_tiff(orientation: u16) -> Vec<u8> {
+        use tiff::encoder::{TiffEncoder, colortype::RGB8};
+        use tiff::tags::Tag;
+        let mut file = Cursor::new(Vec::new());
+        let mut tiff = TiffEncoder::new(&mut file).unwrap();
+        let mut image = tiff.new_image::<RGB8>(640, 480).unwrap();
+        let directory = image.encoder();
+        directory.write_tag(Tag::Make, "Canon").unwrap();
+        directory.write_tag(Tag::Orientation, orientation).unwrap();
+        directory
+            .write_tag(Tag::Unknown(0x935c), &vec![0x5a; 1 << 20][..])
+            .unwrap();
+        image.write_data(&vec![0x5a; 640 * 480 * 3]).unwrap();
+        file.into_inner()
+    }
+
+    /// A TIFF's probe and stance are the whole file's, every way up,
+    /// with neither its pixels nor its layers read.
+    #[test]
+    fn a_tiff_is_probed_from_its_directories() {
+        let path = scratch("layers.tif");
+        for orientation in 1..=8 {
+            let bytes = layered_tiff(orientation);
+            std::fs::write(&path, &bytes).unwrap();
+            // A beat is a stretch of a whole file's read.
+            let beats = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = beats.clone();
+            let (probe, stance) = crate::decode::beating_reads(
+                std::sync::Arc::new(move || {
+                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }),
+                || (probe_path(&path).unwrap(), stance_path(&path).unwrap()),
+            );
+            assert_eq!(beats.load(std::sync::atomic::Ordering::Relaxed), 0);
+            assert_eq!(probe, probe_of(&bytes));
+            assert_eq!(probe.make, "Canon");
+            assert_eq!(stance, stance_of(&bytes).unwrap());
+            assert_eq!(
+                stance,
+                (
+                    Orientation::from_exif(orientation).unwrap(),
+                    Some((640, 480))
+                )
+            );
+        }
+        crate::testing::remove_dir_retry(path.parent().unwrap());
+    }
+
+    /// A TIFF cut short says what its bytes held whole say.
+    #[test]
+    fn a_cut_tiff_is_probed_as_its_whole_bytes_are() {
+        let path = scratch("cut.tif");
+        let bytes = layered_tiff(6);
+        for cut in [0, 1, 20, 100, 200, 1 << 20] {
+            let bytes = &bytes[..bytes.len() - cut];
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(probe_path(&path).unwrap(), probe_of(bytes), "{cut}");
+            assert_eq!(
+                stance_path(&path).map_err(|e| e.to_string()),
+                stance_of(bytes).map_err(|e| e.to_string()),
+                "{cut}"
+            );
+        }
+        crate::testing::remove_dir_retry(path.parent().unwrap());
     }
 
     pub(super) fn scratch(name: &str) -> std::path::PathBuf {
