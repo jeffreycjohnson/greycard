@@ -1138,7 +1138,7 @@ mod tests {
     /// another order, and ones that do nothing.
     #[test]
     fn lens_tables_out_of_range_are_left() {
-        let table = |v: &str| vec![v; TABLE_POINTS].join(",");
+        let table = |v: &str| [v; TABLE_POINTS].join(",");
         let (d, ca, light) = (table("-0.05"), "1.0001,0,0", table("0.8"));
         let read = |parts: [&str; 5]| {
             let mut bytes = hdr().to_bytes();
