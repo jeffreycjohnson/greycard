@@ -1185,3 +1185,6 @@ in its section; the roadmap and the changelog only point at it.
 - [§1171. Smart collections on columns an older build lacks](notes/1171-smart-collections-on-later-columns.md) (2026-12-31)
 - [§1172. A runtime that will not load](notes/1172-a-runtime-that-will-not-load.md) (2026-12-31)
 - [§1173. A library of presets](notes/1173-a-library-of-presets.md) (2026-12-31)
+- [§1174. Lossless JPEG XL by the encoder's fast entry](notes/1174-lossless-jpeg-xl-by-the-fast-encoder.md) (2027-01-01)
+- [§1175. Rating and label keys that can be changed](notes/1175-rebindable-rating-and-label-keys.md) (2026-12-29)
+- [§1176. A converted negative's tone range](notes/1176-a-converted-negatives-tone-range.md) (2026-12-30)

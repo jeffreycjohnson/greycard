@@ -26,7 +26,7 @@ grid, the Loupe, and Develop alike.
 | U | Unflag |
 | 6, 7, 8, 9 | Red, yellow, green or blue label; press again to clear it |
 
-Pick, reject, and unflag can be given other keys in **Settings > Keys**.
+Each of these can be given another key in **Settings > Keys**.
 
 Purple has no key; set it from the frame menu.
 

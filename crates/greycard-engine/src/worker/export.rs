@@ -203,7 +203,8 @@ const ENLARGED: u64 = 36;
 /// compressed or not, and a JPEG half as large at the most, each twice
 /// over when its XMP packet is put in, which copies the file. A JPEG XL
 /// is its encoder's own working, measured over 24, 45, and 102 MP with
-/// jixel 0.5.17: 12.1 times the pixels at most when lossless. When lossy,
+/// jixel 0.5.17: 12.1 times the pixels at most when lossless, and 5.2 in
+/// a space the fast function takes, over 24 and 45 MP alone. When lossy,
 /// 4.2 in a space it can name and 6.3 under a profile, and 14.6 in a grey
 /// space, whose one channel it codes as three.
 pub(super) fn encoded_reckoning(settings: &greycard_render::export::Settings, pixels: u64) -> u64 {
@@ -215,7 +216,10 @@ pub(super) fn encoded_reckoning(settings: &greycard_render::export::Settings, pi
     };
     match settings.format {
         Format::Tiff | Format::Tiff8 | Format::WebP => pixels,
-        Format::JpegXl if settings.quality >= jxl::LOSSLESS_QUALITY => pixels.saturating_mul(13),
+        Format::JpegXl if settings.quality >= jxl::LOSSLESS_QUALITY => {
+            let fast = jxl::is_fast_lossless(&settings.space);
+            pixels.saturating_mul(if fast { 6 } else { 13 })
+        }
         Format::JpegXl if settings.space.is_grey() => pixels.saturating_mul(15),
         Format::JpegXl if jxl::is_named(&settings.space) => pixels.saturating_mul(5),
         Format::JpegXl => pixels.saturating_mul(7),
@@ -674,7 +678,7 @@ mod tests {
     /// written at.
     #[test]
     fn a_frame_on_the_writer_holds_its_pixels_and_its_encoded_file() {
-        use greycard_render::export::{Format, Metadata, Pixels, Rendered, Settings};
+        use greycard_render::export::{Format, Metadata, Pixels, Rendered, Settings, Space};
         let unwritten = |format, metadata, pixels| Unwritten {
             rendered: Rendered {
                 width: 100,
@@ -726,7 +730,8 @@ mod tests {
             unwritten(Format::WebP, Metadata::All, eight()).held(),
             2 * 15_000
         );
-        // A JPEG XL by its encoder's working, far more when lossless.
+        // A JPEG XL by its encoder's working, more when lossless, and
+        // far more in a space the encoder has no name for.
         let mut jxl = unwritten(
             Format::JpegXl,
             Metadata::All,
@@ -734,6 +739,8 @@ mod tests {
         );
         assert_eq!(jxl.held(), 6 * 30_000);
         jxl.written.settings.quality = 100;
+        assert_eq!(jxl.held(), 7 * 30_000);
+        jxl.written.settings.space = Space::AdobeRgb.into();
         assert_eq!(jxl.held(), 14 * 30_000);
     }
 

@@ -6244,27 +6244,67 @@ msgstr "Softproef (in het raster een stapel: zie hieronder)"
 msgid "Rating and sorting"
 msgstr "Waarderen en sorteren"
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
-msgstr "1 tot 5, 0"
+#, fuzzy
+#| msgid "No stars"
+msgid "1 star"
+msgstr "Geen sterren"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
-msgstr "Een waardering geven of wissen"
+#, fuzzy
+#| msgid "No stars"
+msgid "2 stars"
+msgstr "Geen sterren"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "3 stars"
+msgstr "Geen sterren"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "4 stars"
+msgstr "Geen sterren"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "5 stars"
+msgstr "Geen sterren"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr "Markeren, afwijzen, vlag verwijderen"
 
-#. Keys sheet: the key column for the label keys
+# draft
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
-msgstr "6 tot 9"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Red label (again to clear)"
+msgstr "Rood, geel, groen of blauw label (nogmaals om te wissen)"
 
 # draft
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr "Rood, geel, groen of blauw label (nogmaals om te wissen)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Green label (again to clear)"
+msgstr "Rood, geel, groen of blauw label (nogmaals om te wissen)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Blue label (again to clear)"
 msgstr "Rood, geel, groen of blauw label (nogmaals om te wissen)"
 
 #: crates/greycard-ui/src/keys.rs
@@ -13728,6 +13768,15 @@ msgstr "Controleren..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "de releasepagina is geopend in de browser: {url}"
+
+#~ msgid "1 to 5, 0"
+#~ msgstr "1 tot 5, 0"
+
+#~ msgid "Set a rating, or clear it"
+#~ msgstr "Een waardering geven of wissen"
+
+#~ msgid "6 to 9"
+#~ msgstr "6 tot 9"
 
 #~ msgid "Selection"
 #~ msgstr "Selectie"

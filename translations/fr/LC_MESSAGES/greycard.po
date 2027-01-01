@@ -6244,27 +6244,67 @@ msgstr "Épreuvage écran (dans la grille, une pile : voir ci-dessous)"
 msgid "Rating and sorting"
 msgstr "Notes et tri"
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
-msgstr "1 à 5, 0"
+#, fuzzy
+#| msgid "No stars"
+msgid "1 star"
+msgstr "Aucune étoile"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
-msgstr "Attribuer une note ou l'effacer"
+#, fuzzy
+#| msgid "No stars"
+msgid "2 stars"
+msgstr "Aucune étoile"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "3 stars"
+msgstr "Aucune étoile"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "4 stars"
+msgstr "Aucune étoile"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "5 stars"
+msgstr "Aucune étoile"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr "Retenir, rejeter, retirer le marqueur"
 
-#. Keys sheet: the key column for the label keys
+# draft
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
-msgstr "6 à 9"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Red label (again to clear)"
+msgstr "Étiquette rouge, jaune, verte ou bleue (rappuyer pour l'effacer)"
 
 # draft
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr "Étiquette rouge, jaune, verte ou bleue (rappuyer pour l'effacer)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Green label (again to clear)"
+msgstr "Étiquette rouge, jaune, verte ou bleue (rappuyer pour l'effacer)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Blue label (again to clear)"
 msgstr "Étiquette rouge, jaune, verte ou bleue (rappuyer pour l'effacer)"
 
 #: crates/greycard-ui/src/keys.rs
@@ -13822,6 +13862,15 @@ msgstr "Vérification..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "la page de la version s'est ouverte dans le navigateur : {url}"
+
+#~ msgid "1 to 5, 0"
+#~ msgstr "1 à 5, 0"
+
+#~ msgid "Set a rating, or clear it"
+#~ msgstr "Attribuer une note ou l'effacer"
+
+#~ msgid "6 to 9"
+#~ msgstr "6 à 9"
 
 #~ msgid "Selection"
 #~ msgstr "Sélection"

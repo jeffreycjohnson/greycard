@@ -135,6 +135,28 @@ fn quality_100_is_the_render_to_the_bit() {
     }
 }
 
+/// A lossless file says it is level 10, with metadata and without: its
+/// 16 bits are past level 5, which a file that says nothing is read as.
+/// The boxes are the ones `with_lossless` writes.
+#[test]
+fn a_lossless_file_says_its_level() {
+    let r = picture(301, 259, 3);
+    for metadata in [Metadata::None, Metadata::All] {
+        let s = Settings {
+            metadata,
+            ..settings(Space::Srgb, 100)
+        };
+        let bytes = encode(&r, &s, Some(&camera()), &Origin::default()).unwrap();
+        assert_eq!(bytes[..12], *b"\0\0\0\x0CJXL \r\n\x87\n");
+        assert_eq!(bytes[12..32], *b"\0\0\0\x14ftypjxl \0\0\0\0jxl ");
+        assert_eq!(bytes[32..41], *b"\0\0\0\x09jxll\x0A");
+        assert_eq!(bytes[45..49], *b"jxlc");
+        let size = u32::from_be_bytes(bytes[41..45].try_into().unwrap()) as usize;
+        let alone = metadata == Metadata::None;
+        assert_eq!(41 + size == bytes.len(), alone);
+    }
+}
+
 /// Under 100 the file is about as near the render as our JPEG of the same
 /// Quality, noise in every channel and all, in every space, and smaller
 /// than the lossless one.
@@ -181,8 +203,8 @@ fn a_lossy_file_is_near_the_render() {
     }
 }
 
-/// A black and white picture, which the encoder writes as grey at 100,
-/// opens as the same picture under a space with a name.
+/// A black and white picture opens as the same picture under a space with
+/// a name.
 #[test]
 fn a_black_and_white_picture_keeps_its_color() {
     let (w, h) = (90, 60);
@@ -202,7 +224,7 @@ fn a_black_and_white_picture_keeps_its_color() {
             decode_picture(&encode(&r, &s, None, &Origin::default()).unwrap()).unwrap()
         };
         let (jxl, tiff) = (read(Format::JpegXl), read(Format::Tiff));
-        assert_eq!(jxl.space, "sRGB", "{}", space.name());
+        assert_eq!(jxl.space, tiff.space, "{}", space.name());
         for (a, b) in jxl.image.data.iter().zip(&tiff.image.data) {
             assert!((a - b).abs() < 1e-3, "{}: {a} for {b}", space.name());
         }

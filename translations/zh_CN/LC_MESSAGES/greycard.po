@@ -5646,26 +5646,63 @@ msgstr "软打样（在网格中为堆叠：见下文）"
 msgid "Rating and sorting"
 msgstr "星级与排序"
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
-msgstr "1 到 5、0"
+#, fuzzy
+#| msgid "No stars"
+msgid "1 star"
+msgstr "无星级"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
-msgstr "设置星级，或清除星级"
+#, fuzzy
+#| msgid "No stars"
+msgid "2 stars"
+msgstr "无星级"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "3 stars"
+msgstr "无星级"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "4 stars"
+msgstr "无星级"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "5 stars"
+msgstr "无星级"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr "留用、排除、取消旗标"
 
-#. Keys sheet: the key column for the label keys
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
-msgstr "6 到 9"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Red label (again to clear)"
+msgstr "红色、黄色、绿色或蓝色色标（再按一次清除）"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr "红色、黄色、绿色或蓝色色标（再按一次清除）"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Green label (again to clear)"
+msgstr "红色、黄色、绿色或蓝色色标（再按一次清除）"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Blue label (again to clear)"
 msgstr "红色、黄色、绿色或蓝色色标（再按一次清除）"
 
 #: crates/greycard-ui/src/keys.rs
@@ -12072,6 +12109,15 @@ msgstr "正在检查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在浏览器中打开发布页面：{url}"
+
+#~ msgid "1 to 5, 0"
+#~ msgstr "1 到 5、0"
+
+#~ msgid "Set a rating, or clear it"
+#~ msgstr "设置星级，或清除星级"
+
+#~ msgid "6 to 9"
+#~ msgstr "6 到 9"
 
 #~ msgid "Selection"
 #~ msgstr "选区"

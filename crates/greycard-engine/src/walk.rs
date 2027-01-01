@@ -199,6 +199,11 @@ pub struct Meta {
     /// after it, so Highlights and Whites read the frame as it was
     /// (notes §719 §1a). None where no fill changed what it reads.
     pub range_shift: Option<[f32; 2]>,
+    /// Where a converted negative's frame is the picture, which is
+    /// where the guide's tap reads the frame's range. None where all of
+    /// it is, and for a photograph, whose range is the whole frame's
+    /// whatever the crop (notes §250).
+    pub picture_cells: Option<Arc<negative::PictureCells>>,
     /// A picture whose file had 8 bits a sample: its values are on the
     /// 8-bit grid already, and an 8-bit export of it is rounded, never
     /// dithered (`export::Settings::dither`).
@@ -253,6 +258,7 @@ impl Meta {
             picture: None,
             monochrome: false,
             range_shift: None,
+            picture_cells: None,
             eight_bit: false,
             own_curve: None,
             stepped_down: false,
@@ -2629,6 +2635,7 @@ fn start(
                 picture: None,
                 monochrome: frame.layout == SensorLayout::Monochrome,
                 range_shift: None,
+                picture_cells: None,
                 eight_bit: false,
                 own_curve: frame.own_curve().or_else(|| frame.own_tone_curve()),
                 stepped_down: false,
@@ -2650,6 +2657,7 @@ fn start(
                 picture: Some((meta.own_white(), meta.own_white())),
                 monochrome: false,
                 range_shift: None,
+                picture_cells: None,
                 eight_bit: meta.bits == 8,
                 own_curve: None,
                 stepped_down: false,
@@ -2781,6 +2789,10 @@ fn attempt(
                     Tap::Guide => {
                         let started = Instant::now();
                         let mut guide = guide_plane(image);
+                        if let Some(cells) = &st.meta.picture_cells {
+                            guide.range = guide
+                                .range_within(image.width, image.height, |u, v| cells.holds(u, v));
+                        }
                         // The range from before the highlight fill.
                         if let Some(d) = st.meta.range_shift {
                             guide.range = [guide.range[0] + d[0], guide.range[1] + d[1]];
@@ -4019,6 +4031,8 @@ fn cpu_op(
         }
         Stage::Negative(options) => {
             let mut image = owned(working(&mut st.buf));
+            // Read on the scan, where the holder is told by its density.
+            st.meta.picture_cells = negative::picture_cells(&image, options.measure).map(Arc::new);
             let stats = negative::negative(&mut image, options);
             log_negative(&stats, image.width, image.height);
             walked.negative = Some(stats);
@@ -8699,6 +8713,84 @@ pub(crate) mod tests {
                 white,
             }),
         }
+    }
+
+    /// The tone sliders' range on a converted negative is the
+    /// picture's own: not the holder's, which converts to light far
+    /// over white and took Midtones and Highlights off the picture,
+    /// with auto points and manual, uncropped and cropped. A
+    /// photograph keeps the whole frame's range, cropped or not (§250).
+    #[test]
+    fn a_converted_negatives_range_leaves_the_holder_out() {
+        // Black and white film: no neutral axis to find, which is slow.
+        const BASE: [f32; 3] = [0.8; 3];
+        let (w, h) = (450, 300);
+        // Blocks of a neutral scene over seven stops, in a holder
+        // `border` of each side wide.
+        let scan = |border: f32| {
+            let (bx, by) = ((w as f32 * border) as usize, (h as f32 * border) as usize);
+            let mut image = WorkingImage::new(w, h);
+            for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let (x, y) = (i % w, i / w);
+                let holder = x < bx || x >= w - bx || y < by || y >= h - by;
+                let stops = 7.0 * ((x / 30 * 7 + y / 30 * 5) % 16) as f32 / 15.0;
+                let density = negative::DENSITY_PER_STOP * stops;
+                for (v, base) in px.iter_mut().zip(BASE) {
+                    *v = if holder {
+                        0.0004
+                    } else {
+                        base * 10f32.powf(-density)
+                    };
+                }
+            }
+            let Input::Picture { meta, .. } = grey_picture(greycard_core::illuminant::D65) else {
+                unreachable!()
+            };
+            Input::Picture {
+                image: Arc::new(image),
+                meta,
+            }
+        };
+        let range = |input: &Input, edit: &Edit| {
+            walk_cpu(edit, &Purpose::Reduced, input, 0, &mut Kept::new())
+                .taps
+                .guide
+                .expect("a guide")
+                .range
+        };
+        let cropped = |mut edit: Edit| {
+            edit.geometry.crop = Some(greycard_edit::geometry::Crop {
+                x: 0.07,
+                y: 0.07,
+                w: 0.86,
+                h: 0.86,
+            });
+            edit
+        };
+        let mut auto = Edit::for_picture();
+        auto.negative =
+            greycard_edit::Negative::on(greycard_edit::NegativeKind::BlackWhiteNegative);
+        auto.negative.base = BASE;
+        auto.negative.base_source = greycard_edit::BaseSource::Sampled;
+        let mut manual = auto.clone();
+        manual.negative.auto_black_white = false;
+        manual.negative.white = [1.26; 3];
+        let (bare, held) = (scan(0.0), scan(0.05));
+        for (name, edit) in [("auto", auto), ("manual", manual)] {
+            let want = range(&bare, &edit);
+            for (how, edit) in [("whole", edit.clone()), ("cropped", cropped(edit))] {
+                let got = range(&held, &edit);
+                for i in 0..2 {
+                    assert!(
+                        (got[i] - want[i]).abs() < 0.5,
+                        "{name}, {how}: {got:?} against {want:?}"
+                    );
+                }
+            }
+        }
+        let photo = Edit::for_picture();
+        let whole = range(&held, &photo);
+        assert_eq!(range(&held, &cropped(photo)), whole);
     }
 
     /// A picture's white balance on the CPU, the reference: an offset of

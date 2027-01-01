@@ -1079,6 +1079,229 @@ fn shift_with_a_flags_key_flags_the_frame() {
     );
 }
 
+/// The ratings and the labels are a key each, the digits by default;
+/// one moved frees its digit and has no Shift form, in every view, and
+/// both sheets show the key in force.
+#[test]
+fn each_rating_and_label_has_a_key_of_its_own() {
+    let digits = [
+        ("rating-0", "0"),
+        ("rating-1", "1"),
+        ("rating-2", "2"),
+        ("rating-3", "3"),
+        ("rating-4", "4"),
+        ("rating-5", "5"),
+        ("label-red", "6"),
+        ("label-yellow", "7"),
+        ("label-green", "8"),
+        ("label-blue", "9"),
+    ];
+    let mut map = Keymap::default();
+    for (id, digit) in digits {
+        assert_eq!(map.chord_of_id(id), digit);
+        assert_eq!(map.resolve(digit, false, GRID), digit);
+    }
+    assert!(map.set("rating-3", "K"));
+    assert!(map.set("label-red", "0"));
+    assert!(map.set("rating-0", "6"));
+    for view in [LOUPE, GRID, IN_HAND] {
+        assert_eq!(map.resolve("K", false, view), "3");
+        assert_eq!(map.resolve("Shift+K", false, view), "");
+        assert_eq!(map.resolve("3", false, view), "");
+        assert_eq!(map.resolve("0", false, view), "6");
+        assert_eq!(map.resolve("6", false, view), "0");
+        assert_eq!(map.resolve("4", false, view), "4");
+    }
+    assert!(
+        map.conflicts(false).is_empty(),
+        "{:?}",
+        map.conflicts(false)
+    );
+    let sheet = rows_in(&map, "", false);
+    let rows = binding_rows(&map, false);
+    for (id, does, key) in [
+        ("rating-3", "3 stars", "K"),
+        ("rating-0", "No stars", "6"),
+        ("label-red", "Red label (again to clear)", "0"),
+        ("label-blue", "Blue label (again to clear)", "9"),
+    ] {
+        let does = crate::i18n::text(does);
+        let row = sheet.iter().find(|r| r.does == does.as_str()).unwrap();
+        assert_eq!(row.keys, key, "{id} on the keys sheet");
+        let row = rows.iter().find(|r| r.id == id).unwrap();
+        assert_eq!((row.keys.as_str(), row.warn), (key, false), "{id}");
+    }
+}
+
+/// An action already on a digit in settings.json keeps it, as when the
+/// digits were fixed, and both rows warn; the other digits are as
+/// shipped.
+#[test]
+fn an_action_already_on_a_digit_keeps_it() {
+    let map = Keymap::from_saved(&BTreeMap::from([
+        ("crop".to_string(), "1".to_string()),
+        ("proof".to_string(), "6".to_string()),
+    ]));
+    for view in [LOUPE, GRID] {
+        assert_eq!(map.resolve("1", false, view), "C");
+        assert_eq!(map.resolve("6", false, view), "S");
+        assert_eq!(map.resolve("2", false, view), "2");
+        assert_eq!(map.resolve("7", false, view), "7");
+    }
+    let rows = binding_rows(&map, false);
+    let warned: Vec<_> = rows
+        .iter()
+        .filter(|r| r.warn)
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(warned.len(), 4, "{warned:?}");
+    for id in ["crop", "rating-1", "proof", "label-red"] {
+        assert!(warned.contains(&id), "{id}");
+    }
+    let also = &rows.iter().find(|r| r.id == "crop").unwrap().also;
+    assert_eq!(also, "Also: 1 star");
+}
+
+/// Through the window: a rating or a label on another key sends its
+/// digit in the Loupe, the grid, the lightbox, and Compare. A French
+/// board's bare number row can be bound, its digits with Shift still
+/// the others.
+#[test]
+fn a_rebound_rating_key_rates_in_every_view() {
+    let app = window(11);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let seen = sent.clone();
+    app.on_meta_key(move |key| {
+        seen.borrow_mut().push(key.to_string());
+        true
+    });
+    bind_only(&[("rating-3", "K"), ("rating-1", "&"), ("label-red", "J")]);
+    press(&app, "k");
+    shifted(&app, "K");
+    press(&app, "3");
+    press(&app, "&");
+    shifted(&app, "2");
+    press(&app, "g");
+    press(&app, "k");
+    press(&app, "l");
+    assert!(app.get_lightbox());
+    press(&app, "j");
+    press(&app, Key::Escape);
+    app.set_grid_open(false);
+    app.set_culling(true);
+    app.set_compare(2);
+    press(&app, "k");
+    assert_eq!(*sent.borrow(), ["3", "1", "2", "3", "6", "3"]);
+    bind_only(&[]);
+}
+
+/// The menu bar's Rating and Label items ask for their keys' chords,
+/// and show one with a modifier.
+#[test]
+fn the_menu_shows_a_ratings_chord() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    bind_only(&[("rating-3", "Ctrl+K"), ("label-red", "Alt+J")]);
+    assert_eq!(menu_keys("3", true), keys(&["Control", "K"]));
+    assert_eq!(menu_keys("6", true), keys(&["Alt", "J"]));
+    // The digits left, and the labels with no key, show none.
+    for none in ["0", "4", "9", ""] {
+        assert_eq!(menu_keys(none, true), slint::Keys::default(), "{none}");
+    }
+    bind_only(&[]);
+    for asked in [
+        r#"root.menu-key("0""#,
+        r#"root.menu-key(root.rating-key-clears ? "" : "" + n"#,
+        r#"root.menu-key(n >= 1 && n <= 4 ? "" + (n + 5) : """#,
+    ] {
+        assert!(greycard_slint::APP_SLINT.contains(asked), "{asked}");
+    }
+}
+
+/// A label's chord held labels once: the menu, which hears it before
+/// the window, would else turn the label on and off with each repeat.
+#[test]
+fn a_held_label_chord_labels_once() {
+    let (app, state, _worker) = develop_window();
+    let label = || state.borrow().sidecars[0].meta.label;
+    load(
+        &app,
+        &BTreeMap::from([("label-red".to_string(), "Ctrl+K".to_string())]),
+    );
+    slint::platform::update_timers_and_animations();
+    let ctrl = SharedString::from(Key::Control);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
+    menu_repeat::key_pressed(false);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: "k".into() });
+    assert_eq!(label(), greycard_edit::meta::Label::Red);
+    for n in 0..3 {
+        menu_repeat::key_pressed(true);
+        repeated(&app, "k");
+        assert_eq!(label(), greycard_edit::meta::Label::Red, "repeat {n}");
+    }
+    menu_repeat::key_released(false);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: "k".into() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: ctrl });
+    bind_only(&[]);
+}
+
+/// A rating's chord with a modifier, which the menu hears first: held,
+/// it rates one frame with Move on, and with the setting that lets a
+/// rating key clear, the second press clears.
+#[test]
+fn a_ratings_chord_does_what_its_digit_does() {
+    let (app, state, _worker) = develop_window();
+    let ratings = || -> Vec<u8> {
+        let st = state.borrow();
+        st.sidecars.iter().map(|s| s.meta.rating).collect()
+    };
+    load(
+        &app,
+        &BTreeMap::from([("rating-3".to_string(), "Ctrl+K".to_string())]),
+    );
+    slint::platform::update_timers_and_animations();
+    let ctrl = SharedString::from(Key::Control);
+    let press_held = |repeats: usize| {
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
+        menu_repeat::key_pressed(false);
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: "k".into() });
+        for _ in 0..repeats {
+            menu_repeat::key_pressed(true);
+            repeated(&app, "k");
+        }
+        menu_repeat::key_released(false);
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: "k".into() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: ctrl.clone() });
+    };
+    // Where Move on moves on.
+    app.set_grid_open(true);
+    slint::platform::update_timers_and_animations();
+    app.set_cull_move_on(true);
+    app.invoke_cull_move_on_changed();
+    press_held(3);
+    assert_eq!(ratings(), [3, 0, 0], "held: one frame");
+    app.set_cull_move_on(false);
+    app.invoke_cull_move_on_changed();
+    app.invoke_select(0);
+    press_held(0);
+    assert_eq!(ratings(), [3, 0, 0], "off: it stays");
+    app.set_rating_key_clears(true);
+    app.invoke_rating_key_clears_changed();
+    slint::platform::update_timers_and_animations();
+    press_held(3);
+    assert_eq!(ratings(), [0, 0, 0], "on: it clears, once");
+    press_held(0);
+    assert_eq!(ratings(), [3, 0, 0], "and sets again");
+    bind_only(&[]);
+}
+
 /// No key for an action: its rows say None, nothing conflicts
 /// over it, and two of them share nothing.
 #[test]
@@ -1442,16 +1665,20 @@ fn a_shared_chord_is_reported() {
     assert_eq!(also("undo"), "Also: Crop, and Done");
     assert_eq!(also("library"), "");
     // On a fixed key the action has it, and says so.
-    assert!(map.set("crop", "1"));
-    assert_eq!(map.resolve("1", false, LOUPE), "C");
+    assert!(map.set("crop", "F6"));
+    assert_eq!(map.resolve("F6", false, LOUPE), "C");
     let found = map.conflicts(false);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].1, vec!["Set a rating, or clear it"]);
+    assert_eq!(found[0].0.id, "crop");
+    assert_eq!(
+        found[0].1,
+        vec!["The filmstrip, the left panel, or the develop panel alone"]
+    );
     // Reset to defaults: no conflict, every press as shipped.
     map.reset();
     assert!(map.conflicts(false).is_empty());
     assert_eq!(map.resolve("R", false, LOUPE), "C");
-    assert_eq!(map.resolve("1", false, LOUPE), "1");
+    assert_eq!(map.resolve("F6", false, LOUPE), "F6");
 }
 
 /// Redo's row and its line on the keys sheet, by its words.

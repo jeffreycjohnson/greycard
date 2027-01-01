@@ -266,13 +266,15 @@ keep the arrows unless you put something else on them. Pick (P),
 reject (X), and unflag (U) each have a key, and their Shift forms
 follow in every view, so Pick moved to L takes Shift+L too; an action
 you had already put on one of those letters keeps it, and the flag
-then works with Shift until you give it another key. With a brush or a repair in hand the brackets size it
+then works with Shift until you give it another key. Each rating (0 to
+5) and each of the four labels (6 to 9) has a key too, with no Shift
+form. With a brush or a repair in hand the brackets size it
 wherever the turn is bound. Redo has two keys, Ctrl+Shift+Z and
 Ctrl+Y; moved, it has only its new key, which may be one of the two,
 and both come back when it is set to Ctrl+Shift+Z again or on
 **Reset to defaults**. The
-other lines with more than one key (the up and down arrows, the
-ratings and labels, + −, F6 to F8, and the filter's),
+other lines with more than one key (the up and down arrows, + −, F6 to
+F8, and the filter's),
 **Enter**, **Tab**, and **F11** cannot be moved, but an action can
 take one; **Delete** or **Backspace** alone, while a key listens,
 means None; a focused slider keeps its own keys. **Esc** cannot be
@@ -358,12 +360,13 @@ with a drag moves the picture; a tap of **Space** still zooms.
 
 | Key | Does |
 |---|---|
-| 1 to 5, 0 | Set a rating, or clear it |
+| 1 to 5 | 1 to 5 stars, a key each |
+| 0 | No stars |
 | P | Pick |
 | X | Reject |
 | U | Unflag |
 | Shift+P, Shift+X, Shift+U | Pick, reject, unflag |
-| 6 to 9 | Red, yellow, green or blue label (again to clear) |
+| 6, 7, 8, 9 | Red, yellow, green, or blue label (again to clear) |
 | [ ] | Turn the frame a quarter left or right; not part of the edit |
 | B | Add the selected frames to a collection, or take them out |
 | Ctrl+G | Stack the selected frames |

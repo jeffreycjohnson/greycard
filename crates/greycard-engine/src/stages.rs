@@ -889,8 +889,9 @@ impl Stage {
             // Measured points are read off a grid laid from the
             // picture's corner, and the holder's lines are peeled side
             // by side in order, so a turned picture can measure other
-            // points; manual points are the same pixel for pixel.
-            Stage::Negative(o) => !o.auto_black_white,
+            // points; and with manual points too, the cells the frame's
+            // range is read on are their turn's own.
+            Stage::Negative(_) => false,
             Stage::Prepare(_)
             | Stage::Ca(_)
             | Stage::CaFit(_)
@@ -3058,18 +3059,17 @@ mod tests {
             }
         }
         let stage = Stage::Negative(NegativeOptions::default());
-        assert!(stage.commutes_with_turn(), "manual points");
+        assert!(!stage.commutes_with_turn());
         assert!(!stage.device() && !stage.in_memory_on_device());
         assert_eq!(stage.name(), "negative");
     }
 
     /// Measured points are read off a grid laid from the picture's
     /// corner, so a converted picture at one turn is not the turned
-    /// picture at another, and is never reused across a turn; manual
-    /// points are. The edit's own stage says which: Auto, as the
-    /// section turns on, does not commute.
+    /// picture at another, and is never reused across a turn; nor with
+    /// manual points, whose picture cells are laid on the same grid.
     #[test]
-    fn a_negative_measuring_its_points_does_not_commute_with_a_turn() {
+    fn a_negative_does_not_commute_with_a_turn() {
         let measured = Stage::Negative(NegativeOptions {
             auto_black_white: true,
             ..NegativeOptions::default()
@@ -3079,7 +3079,7 @@ mod tests {
             auto_black_white: false,
             ..NegativeOptions::default()
         });
-        assert!(manual.commutes_with_turn());
+        assert!(!manual.commutes_with_turn());
         let edit = Edit {
             negative: greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative),
             ..Default::default()

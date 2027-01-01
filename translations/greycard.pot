@@ -5665,26 +5665,45 @@ msgstr ""
 msgid "Rating and sorting"
 msgstr ""
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
+msgid "1 star"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
+msgid "2 stars"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "3 stars"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "4 stars"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "5 stars"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr ""
 
-#. Keys sheet: the key column for the label keys
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
+msgid "Red label (again to clear)"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Green label (again to clear)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Blue label (again to clear)"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs

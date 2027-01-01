@@ -1045,6 +1045,23 @@ impl Guide {
         }
     }
 
+    /// The range of the texels whose centers `within` admits, given in
+    /// fractions of a `w` by `h` picture; the whole plane's when it
+    /// admits none. For a converted negative, whose frame is not all
+    /// picture.
+    pub fn range_within(&self, w: usize, h: usize, within: impl Fn(f32, f32) -> bool) -> [f32; 2] {
+        let center = |i: usize, n: usize| (i as f32 + 0.5) * self.scale as f32 / n as f32;
+        let held: Vec<f32> = (0..self.data.len())
+            .filter(|i| within(center(i % self.width, w), center(i / self.width, h)))
+            .map(|i| self.data[i])
+            .collect();
+        if held.is_empty() {
+            self.range
+        } else {
+            plane_range(&held)
+        }
+    }
+
     /// The guide at a continuous source position, for a pixel whose own
     /// log luminance over mid grey is `own` ([`guide_luminance`]).
     ///
