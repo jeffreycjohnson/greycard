@@ -76,6 +76,10 @@ design note behind it.
 - COLOR GRADING has a Harmony menu that links the three wheels' hues by a rule, such as Complementary or Triad. Thanks to @haecksenwerk (PR 842, [§1086](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1086-color-harmony.md))!
 - Drag a region on the parametric curve's graph to move it; a dot marks each curve with edits, and Red, Green, and Blue are tinted. Thanks to @alanqchen (PR 1058, [§1097](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1097-working-the-parametric-curve-on-its-graph.md))!
 - Denoise now clears the color blotches some cameras leave at very high ISO, where the noise comes in clumps (issue 1199, [§1165](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1165-noise-in-clumps.md)).
+- With Film on, a mask's Light sliders and Detail act before the film, so a darkened sky keeps its color. Thanks to @iblazhko (PR 1011, [§1170](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1170-light-goes-on-before-the-tonemapper.md))!
+- Denoise's learned tiers run about a third quicker on Fujifilm X-Trans raws on a graphics card. Thanks to @jeffreycjohnson (PR 1205, [§1169](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1169-the-denoisers-graph-on-webgpu.md))!
+- On Windows, the check for free graphics memory before a model runs now counts the models' own memory. Thanks to @jeffreycjohnson (PR 1204, [§1168](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1168-the-cards-free-memory-from-dxgi-on-windows.md))!
+- In Film, **Split grain** gives the grain's brightness and its color a slider each; left off, grain looks as before ([§1166](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1166-film-grain-split.md)).
 
 ### Library
 
@@ -94,6 +98,7 @@ design note behind it.
 - Settings can forget missing frames: it says how many and since when, and keeps those on offline drives. Thanks to @Bokehlicious (PR 888, [§1067](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1067-forget-missing-frames-from-settings.md))!
 - A right-click on a folder in FOLDERS offers New folder..., which makes a folder inside it. Thanks to @chaminaud (PR 931, [§1077](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1077-a-folder-made-from-the-tree.md))!
 - A frame keeps its creator, copyright, usage terms, and contact from its XMP, and writes them into its exports. Thanks to @Bokehlicious (PR 1066, [§1096](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1096-creator-and-rights.md))!
+- Import's **To** is one list: the library's roots, then **Choose...** for any other folder. Thanks to @iblazhko (PR 1212, [§1167](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1167-import-to-lists-the-roots.md))!
 
 ### Export
 

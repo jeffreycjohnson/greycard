@@ -1760,6 +1760,8 @@ export component App inherits Window {
     property <bool> tip-up;
     /// Its foot with no room under `tip-y`; negative for none.
     property <length> tip-over: -1px;
+    /// It names a control on the sheet that is up.
+    property <bool> tip-on-sheet;
     changed left-hidden => { root.tip-text = ""; root.check-left-panel = !root.left-hidden; }
     changed right-hidden => {
         root.tip-text = "";
@@ -1799,6 +1801,7 @@ export component App inherits Window {
         root.tip-at(Tips.text, Tips.x, Tips.y);
         root.tip-up = Tips.up;
         root.tip-over = Tips.over;
+        root.tip-on-sheet = Tips.on-sheet;
     }
     changed panel-scroll => { root.tip-text = ""; }
     // A scroll or a re-flow moves cells without destroying the one
@@ -1817,6 +1820,7 @@ export component App inherits Window {
         root.tip-y = y;
         root.tip-up = false;
         root.tip-over = -1px;
+        root.tip-on-sheet = false;
     }
     /// The root sheet: a root's name, from its row's menu. The path
     /// is the root's, and the folder's own name is what an empty name
@@ -2308,7 +2312,12 @@ export component App inherits Window {
     in property <bool> film-scanned: false;
     in-out property <float> film-exposure: 0;
     in-out property <float> film-halation: 1;
+    // The film's grain, its luma's alone where it is split from the
+    // chroma's, and nothing of the second on a print of one color.
     in-out property <float> film-grain: 1;
+    in-out property <bool> film-grain-split: false;
+    in-out property <float> film-grain-chroma: 1;
+    in property <bool> film-one-color: false;
     in-out property <string> film-filter: "none";
     in-out property <string> film-format: "35mm";
     in-out property <bool> output-sharpen-enabled: true;
@@ -4070,7 +4079,20 @@ export component App inherits Window {
     // card and reads the source on threads of their own.
     in-out property <bool> import-open: false;
     in property <string> import-source: "";
-    in property <string> import-destination: "";
+    /// The folders To lists: each as named, the path it stands for
+    /// (none for Choose..., the last), and the place of the one chosen.
+    in property <[string]> import-to-names: [];
+    in property <[string]> import-to-paths: [];
+    /// Each one's picture, a root's or a folder's, none for Choose...;
+    /// and the two, for Rust to make the list of.
+    in property <[image]> import-to-icons: [];
+    out property <image> import-root-icon: @image-url("icons/library.svg");
+    out property <image> import-folder-icon: @image-url("icons/folder.svg");
+    in-out property <int> import-to-index: -1;
+    /// The whole path of the one chosen, from ~ where it can be: its
+    /// hover text.
+    in property <string> import-to-tip: "";
+    callback import-to-picked(string);
     in property <string> import-backup: "";
     in-out property <string> import-subfolder: "{date}";
     in-out property <string> import-name: "{name}";
@@ -4983,6 +5005,8 @@ export component App inherits Window {
         if (root.rt-open || !root.sheet-open()) { keys.focus(); }
     }
     changed import-open => {
+        // A control that goes with the sheet hears no pointer leave.
+        root.tip-text = "";
         if (!root.import-open) { root.import-sheet-closed(); }
         if (root.import-open || !root.sheet-open()) { keys.focus(); }
     }
@@ -8724,6 +8748,9 @@ export component App inherits Window {
                                     film-exposure <=> root.film-exposure;
                                     film-halation <=> root.film-halation;
                                     film-grain <=> root.film-grain;
+                                    film-grain-split <=> root.film-grain-split;
+                                    film-grain-chroma <=> root.film-grain-chroma;
+                                    film-one-color: root.film-one-color;
                                     film-filter <=> root.film-filter;
                                     film-format <=> root.film-format;
                                     develop-changed => { root.develop-changed(); }
@@ -8789,7 +8816,9 @@ export component App inherits Window {
                                     // Its fold is a mask's Grain's too.
                                     opened-alone => { root.alone-with-masks(); }
                                     // The film's own grain stands in for it.
-                                    superseded: root.film-acting && round(root.film-grain * 100) > 0;
+                                    superseded: root.film-acting && (round(root.film-grain * 100) > 0
+                                        || (root.film-grain-split && !root.film-one-color
+                                            && round(root.film-grain-chroma * 100) > 0));
                                     grain-enabled <=> root.grain-enabled;
                                     collapsed-grain <=> root.collapsed-grain;
                                     grain-amount <=> root.grain-amount;
@@ -10694,7 +10723,12 @@ export component App inherits Window {
     if root.import-open: ImportSheet {
         import-open <=> root.import-open;
         import-source: root.import-source;
-        import-destination: root.import-destination;
+        import-to-names: root.import-to-names;
+        import-to-paths: root.import-to-paths;
+        import-to-icons: root.import-to-icons;
+        import-to-index <=> root.import-to-index;
+        import-to-tip: root.import-to-tip;
+        import-to-picked(path) => { root.import-to-picked(path); }
         import-backup: root.import-backup;
         import-subfolder <=> root.import-subfolder;
         import-name <=> root.import-name;
@@ -11102,8 +11136,8 @@ export component App inherits Window {
     // The hover text, over everything and kept inside the window (a
     // name in the strip, at the window's foot, has it over the name
     // rather than under); not over a sheet, which a key can open while
-    // the pointer rests on a name.
-    if root.tip-text != "" && !root.sheet-open(): tip-box := Rectangle {
+    // the pointer rests on a name, unless it is of a control on it.
+    if root.tip-text != "" && root.tip-on-sheet == root.sheet-open(): tip-box := Rectangle {
         property <length> lowest: root.height - self.height - Theme.space-1;
         // An icon's at the window's foot goes over the icon: pushed up
         // no further than it must, it would lie under the pointer.

@@ -932,6 +932,7 @@ fn film_tree(f: &crate::Film) -> Value {
             grain,
             halation_amount,
             grain_amount,
+            grain_color_amount,
             filter => en_of(lens_filter_enum),
             format => en_of(film_format_enum),
         }
@@ -1311,6 +1312,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         grain: false,
         halation_amount: 0.5,
         grain_amount: 1.5,
+        grain_color_amount: Some(0.25),
         filter: crate::LensFilter::Red,
         format: crate::FilmFormat::SixSeven,
     };

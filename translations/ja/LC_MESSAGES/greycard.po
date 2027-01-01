@@ -2159,6 +2159,7 @@ msgstr "トーンマッピング"
 msgid "Per channel"
 msgstr "チャンネル別"
 
+#. Film: how much of the color of the film's grain
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Chroma"
 msgstr "クロマ"
@@ -2435,6 +2436,11 @@ msgstr "ハレーション"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Grain"
 msgstr "粒子"
+
+#. Film: gives the grain's brightness and its color a slider each
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Split grain"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "DEMOSAIC"
@@ -12198,6 +12204,14 @@ msgstr "ニュートラルな部分をクリック。Escで終了"
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a tone to add a point, drag up or down to move it; Esc to finish"
 msgstr "トーンをクリックでポイントを追加、上下にドラッグで移動。Escで終了"
+
+#: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click a color to center the mask's hue on it; Esc to finish"
+msgid ""
+"Film is off while picking; click a color to center the mask's hue on it; Esc "
+"to finish"
+msgstr "色をクリックすると、マスクの色相をその色の中心に合わせます。Escで終了"
 
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a color to center the mask's hue on it; Esc to finish"

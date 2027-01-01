@@ -2180,6 +2180,7 @@ msgstr "Weergavecurve"
 msgid "Per channel"
 msgstr "Per kanaal"
 
+#. Film: how much of the color of the film's grain
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Chroma"
 msgstr "Chroma"
@@ -2456,6 +2457,11 @@ msgstr "Halation"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Grain"
 msgstr "Korrel"
+
+#. Film: gives the grain's brightness and its color a slider each
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Split grain"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "DEMOSAIC"
@@ -12578,6 +12584,16 @@ msgid "click a tone to add a point, drag up or down to move it; Esc to finish"
 msgstr ""
 "klik op een toon om een punt toe te voegen, sleep omhoog of omlaag om het te "
 "verplaatsen; Esc om te stoppen"
+
+#: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click a color to center the mask's hue on it; Esc to finish"
+msgid ""
+"Film is off while picking; click a color to center the mask's hue on it; Esc "
+"to finish"
+msgstr ""
+"klik op een kleur om de kleurtoon van het masker erop te centreren; Esc om "
+"te stoppen"
 
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a color to center the mask's hue on it; Esc to finish"

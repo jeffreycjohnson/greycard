@@ -206,6 +206,24 @@ impl Facet {
         })
     }
 
+    /// Whether the facet was there before
+    /// [`FACET_VERSION`](crate::collections::FACET_VERSION). One added
+    /// since is not named here, so a smart collection asking for it is
+    /// written at that shape.
+    pub(crate) fn in_first_shapes(self) -> bool {
+        matches!(
+            self,
+            Facet::Camera
+                | Facet::Lens
+                | Facet::Kind
+                | Facet::Style
+                | Facet::Iso
+                | Facet::Focal
+                | Facet::Date
+                | Facet::Keyword
+        )
+    }
+
     /// What a file's value is grouped and matched by. The keyword's
     /// is over the keyword table, aliased `k`; the kind's is
     /// [`kind_of`] on the name, which the library registers with
@@ -524,6 +542,27 @@ pub struct Saved {
     pub not_labels: Vec<Label>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub not_facets: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Saved {
+    /// The fields of the facets with a chip on or held out, as the file
+    /// names them. A facet with an empty list asks nothing and is not
+    /// among them.
+    pub(crate) fn asked_facets(&self) -> impl Iterator<Item = &str> {
+        self.facets
+            .iter()
+            .chain(&self.not_facets)
+            .filter(|(_, values)| !values.is_empty())
+            .map(|(field, _)| field.as_str())
+    }
+
+    /// A facet the filter asks for that this build does not have, by its
+    /// field: a later build's, and without it the filter lists more than
+    /// was asked.
+    pub(crate) fn unknown_facet(&self) -> Option<&str> {
+        self.asked_facets()
+            .find(|field| Facet::from_field(field).is_none())
+    }
 }
 
 /// The tokens of a filter: split on whitespace outside double

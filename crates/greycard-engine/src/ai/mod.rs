@@ -261,6 +261,10 @@ pub struct Ai {
     /// was made from. A develop whose retouch or base changes either
     /// print asks for it again ([`Ai::to_ask_again`]).
     given: HashMap<Key, Given>,
+    /// The raster itself, and the turn it is at: what the panel draws
+    /// that component with until another is given, and so what a film's
+    /// light is read through meanwhile ([`Ai::film_raster`]).
+    given_rasters: HashMap<Key, (u8, Shape, Arc<Raster>)>,
     /// The components whose second run on the retouched picture failed
     /// and were given the base's raster: tried again when a model
     /// arrives ([`Ai::retry_fallbacks`]), since the failure may be one.
@@ -626,6 +630,7 @@ impl Ai {
             },
             retouched: HashMap::new(),
             given: HashMap::new(),
+            given_rasters: HashMap::new(),
             fell_back: std::collections::HashSet::new(),
             salt: None,
             depth: None,
@@ -817,6 +822,7 @@ impl Ai {
         self.cache.clear();
         self.retouched.clear();
         self.given.clear();
+        self.given_rasters.clear();
         self.fell_back.clear();
         self.depth = None;
         self.depth_answer = None;

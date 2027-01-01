@@ -2180,6 +2180,7 @@ msgstr "Mapowanie tonów"
 msgid "Per channel"
 msgstr "Na kanał"
 
+#. Film: how much of the color of the film's grain
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Chroma"
 msgstr "Kolor"
@@ -2456,6 +2457,11 @@ msgstr "Halacja"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Grain"
 msgstr "Ziarno"
+
+#. Film: gives the grain's brightness and its color a slider each
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Split grain"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "DEMOSAIC"
@@ -12805,6 +12811,14 @@ msgid "click a tone to add a point, drag up or down to move it; Esc to finish"
 msgstr ""
 "kliknij ton, aby dodać punkt, przeciągnij w górę lub w dół, aby go "
 "przesunąć; Esc kończy"
+
+#: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click a color to center the mask's hue on it; Esc to finish"
+msgid ""
+"Film is off while picking; click a color to center the mask's hue on it; Esc "
+"to finish"
+msgstr "kliknij kolor, aby wyśrodkować na nim barwę maski; Esc kończy"
 
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a color to center the mask's hue on it; Esc to finish"

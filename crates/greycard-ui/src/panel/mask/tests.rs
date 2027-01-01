@@ -1103,6 +1103,14 @@ fn a_masks_detail_is_its_own_and_a_look_control() {
         -0.55
     );
     assert_eq!(edit().adjustments[0].look.detail.texture, -0.8);
+    // Over a film's print the haze is the film's, asked for with its
+    // next print and not here.
+    let drawn = state.borrow().develop.drawn_kind;
+    state.borrow_mut().develop.drawn_kind = crate::finish::Source::Film(Default::default());
+    app.set_local_dehaze(0.2);
+    app.invoke_view_changed();
+    assert!(!state.borrow().develop.planes_asked.haze);
+    state.borrow_mut().develop.drawn_kind = drawn;
     // Dehaze asks for the haze, which is not there.
     app.set_local_dehaze(0.3);
     app.invoke_view_changed();

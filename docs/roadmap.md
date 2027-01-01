@@ -334,7 +334,7 @@ What we mean to build, in no order within a theme.
       the film's black, since the paper's limits are the film's property;
       Curves stay on the print. The cost is that every one of the six then
       waits on the film's print, so it comes with whatever makes that
-      print quicker. After PR 1011, which is its first part.
+      print quicker. PR 1011, its first part, is in (§1170).
 - [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
       who saw light and dark dots, not crystals, at a high Amount and
       Size). Measured against flat-field scans of four stocks: ours
@@ -627,8 +627,6 @@ What we mean to build, in no order within a theme.
       timing. One tester's: on a Zen 3's graphics a LaMa fill takes
       5.0 s on WebGPU after 5.6 s to open the model, against 1.0 to
       1.5 s and 0.4 s on its eight cores (pixls 61420, 2026-12-07)
-- [ ] On Windows the models' memory guard reads Vulkan's budget while
-      the models run on D3D12 (§431); read DXGI's (issue 195)
 - [ ] After a fill about 2.5 GB more stays on the card and 0.5 GB in
       RAM at 102 MP, likely the retouched picture as a second
       full-size copy with its upload; hold one where possible

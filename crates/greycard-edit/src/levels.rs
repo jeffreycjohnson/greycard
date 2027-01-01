@@ -81,6 +81,10 @@ pub const FILM_FORMAT_LEVEL: u32 = 45;
 /// landing.
 pub const DESQUEEZE_LEVEL: u32 = 47;
 
+/// The level of a film's grain with its color split from its brightness:
+/// a named number, settled at landing.
+pub const GRAIN_COLOR_LEVEL: u32 = 49;
+
 /// The file level of a frame's creator and rights ([`FILE_LEVELS`]): a
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
@@ -382,6 +386,15 @@ pub const LEVELS: &[Level] = &[
         name: "geometry.desqueeze",
         holds: |e| e.geometry.desqueeze != 1.0,
     },
+    // 2026-12-30: the film's grain with its color at an amount of its
+    // own, the film on or off, and the two alike too: a build before it
+    // would drop the split on a write, and lays the color at the
+    // brightness's amount. 48 is promised (`PROMISED`, in the tests).
+    Level {
+        level: GRAIN_COLOR_LEVEL,
+        name: "film.grain_color_amount",
+        holds: |e| e.film.grain_color_amount.is_some(),
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -511,7 +524,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[43, 44];
+    const PROMISED: &[u32] = &[43, 44, 48];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and
@@ -719,6 +732,23 @@ mod tests {
                     assert_eq!(write_floor([&edit]), want, "{amount} at {level}");
                 }
             }
+        }
+    }
+
+    /// The grain's color split off holds its level at any amount, the
+    /// film on or off, and none once it is not split.
+    #[test]
+    fn a_split_grain_holds_its_level() {
+        for enabled in [true, false] {
+            let mut edit = Edit::default();
+            edit.film.enabled = enabled;
+            edit.film.negative = "kodak_portra_400".into();
+            for amount in [0.0, 0.5, 1.0, 2.0] {
+                edit.film.set_grain_color(Some(amount));
+                assert_eq!(write_floor([&edit]), GRAIN_COLOR_LEVEL, "{amount}");
+            }
+            edit.film.set_grain_color(None);
+            assert_eq!(write_floor([&edit]), 21);
         }
     }
 

@@ -16629,6 +16629,42 @@ pub(crate) mod tests {
         );
     }
 
+    /// A version's key takes the same decodes in over its own edit's key,
+    /// not the frame's: the DNG's for a DNG, the Sony's for an ARW, and
+    /// none for a RAF.
+    #[test]
+    fn a_versions_key_takes_the_dng_and_sony_decodes_in() {
+        let _held = lens_name_held();
+        let mut sidecar = greycard_edit::Sidecar::default();
+        let mut e = sidecar.current().clone();
+        e.light.exposure = 0.5;
+        sidecar.record(e.clone());
+        let id = sidecar.new_version(None, None).unwrap();
+        // The frame's edit moves on, so its key is not the version's.
+        e.light.exposure = 0.9;
+        sidecar.record(e);
+        let json = serde_json::to_vec(&sidecar).unwrap();
+        let own = greycard_edit_io::key::develop_key(
+            sidecar.line(Some(&id)).unwrap().current(),
+            crate::lens_database().as_deref(),
+        );
+        let key = |raw: &str| {
+            let s = summary_from_json(&json, Path::new("x.gcd"), Some(Path::new(raw)));
+            assert_eq!(s.versions.len(), 1);
+            assert_ne!(s.versions[0].develop_key, s.develop_key);
+            s.versions[0].develop_key
+        };
+        assert_eq!(
+            key("x.DNG"),
+            Some(greycard_edit::key::dng_decode_key(own, true))
+        );
+        assert_eq!(
+            key("x.ARW"),
+            Some(greycard_edit::key::sony_decode_key(own, true))
+        );
+        assert_eq!(key("x.RAF"), Some(own));
+    }
+
     /// A sidecar whose edit this build cannot read still gives up its
     /// stars, counts as edited, and shows its picture by the frame's
     /// own turn alone.

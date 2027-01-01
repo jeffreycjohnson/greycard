@@ -366,7 +366,22 @@ fn film(x: &crate::Film, y: &crate::Film) -> String {
             ),
             (
                 x.grain_held() != y.grain_held(),
-                format!("Film grain {:.0}%", y.grain_held() * 100.0),
+                format!(
+                    "Film {} {:.0}%",
+                    if y.grain_color_amount.is_some() {
+                        "luma grain"
+                    } else {
+                        "grain"
+                    },
+                    y.grain_held() * 100.0
+                ),
+            ),
+            (
+                x.grain_color_held() != y.grain_color_held(),
+                match (x.grain_color_held(), y.grain_color_held()) {
+                    (Some(_), Some(c)) => format!("Film chroma grain {:.0}%", c * 100.0),
+                    (_, to) => switched("Film split grain", to.is_some()),
+                },
             ),
             (
                 x.filter != y.filter,
@@ -1683,6 +1698,16 @@ mod tests {
         let mut grain = on.clone();
         grain.film.set_grain(0.25);
         assert_eq!(describe(&on, &grain, &[]), "Film grain 25%");
+        let mut split = on.clone();
+        split.film.set_grain_color(Some(1.0));
+        assert_eq!(describe(&on, &split, &[]), "Film split grain on");
+        assert_eq!(describe(&split, &on, &[]), "Film split grain off");
+        let mut color = split.clone();
+        color.film.set_grain_color(Some(0.25));
+        assert_eq!(describe(&split, &color, &[]), "Film chroma grain 25%");
+        let mut luma = split.clone();
+        luma.film.set_grain(0.25);
+        assert_eq!(describe(&split, &luma, &[]), "Film luma grain 25%");
         let mut filter = on.clone();
         filter.film.filter = LensFilter::Red;
         assert_eq!(describe(&on, &filter, &[]), "Film filter red");

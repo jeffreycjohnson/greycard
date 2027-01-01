@@ -250,8 +250,8 @@ Press Escape to put the **Neutral** dropper down.
 
 With **Film** on, **Auto** reads the picture from before the film, and
 so does **Neutral**: Film is off in the picture while the dropper is in
-hand, and comes back when you put it down. A mask's **Neutral** reads
-the picture with the film on it.
+hand, and comes back when you put it down. A mask's **Neutral** does
+the same.
 
 ## Camera profile
 
@@ -1046,6 +1046,11 @@ Raw only. Develops the picture as a film would record it: a color or
 black and white negative printed on a paper, or a slide scanned as it
 is. The print takes the place of the display curve and the look.
 
+Exposure, a mask's Exposure, white balance, and Detail, and a vignette
+in the scene act on the light before the film records it, so a mask
+that darkens a pale sky or clears its haze brings its color back. A
+mask's **Output sharpen** acts on the print.
+
 It is made for an ordinary photograph. Only middle grey is matched to
 the picture without it; contrast, blacks, and color are the stock's and
 the paper's own. On a frame that **Negative** converts, the converted
@@ -1084,6 +1089,11 @@ Turn on the switch at the title, then choose:
 - **Grain** (0 to 200%, default 100%): how strong the grain is, twice as
   strong at 200%. It softens the finest detail a little as it comes in.
   Check it at 1:1.
+- **Split grain**: gives the grain's brightness and its color a slider
+  each, **Luma** and **Chroma**. The picture stays as it was until you
+  move one. Off again, **Luma**'s amount is the whole grain's and
+  **Chroma**'s is dropped. Black and white film or paper has no color in
+  its grain, so there the switch and **Chroma** are dimmed.
 
 At 0% each is off. Above it, each takes the place of the **HALATION** or
 **GRAIN** section on the Effects tab, which rests.

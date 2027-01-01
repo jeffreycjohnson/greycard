@@ -12,6 +12,9 @@ export global Tips {
     /// Where the tip's bottom edge goes instead when it has no room
     /// under `y`; negative for a tip with no such place.
     out property <length> over: -1px;
+    /// The words are of a control on a sheet, and are drawn over it;
+    /// any others are not drawn while a sheet is up.
+    out property <bool> on-sheet;
     /// How far under the pointer's tip its arrow hangs, about, on the
     /// three systems at their usual size. Set by the window, by its UI
     /// scale, which the pointer does not follow.
@@ -24,6 +27,7 @@ export global Tips {
         self.y = at-y;
         self.up = false;
         self.over = -1px;
+        self.on-sheet = false;
         self.serial += 1;
     }
     /// Same as `show`, but with the tip's bottom edge at `over` when it
@@ -35,7 +39,13 @@ export global Tips {
         self.y = at-y;
         self.up = false;
         self.over = over;
+        self.on-sheet = false;
         self.serial += 1;
+    }
+    /// Same as `show-or-over`, for a control on a sheet.
+    public function show-on-sheet(words: string, at-x: length, at-y: length, over: length) {
+        self.show-or-over(words, at-x, at-y, over);
+        self.on-sheet = true;
     }
     /// Same as `show`, anchoring the tip's bottom edge at `at-y`.
     public function show-above(words: string, at-x: length, at-y: length) {
@@ -44,6 +54,7 @@ export global Tips {
         self.y = at-y;
         self.up = true;
         self.over = -1px;
+        self.on-sheet = false;
         self.serial += 1;
     }
     public function hide() {

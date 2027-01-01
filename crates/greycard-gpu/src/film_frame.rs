@@ -31,6 +31,7 @@ use std::sync::OnceLock;
 
 use greycard_core::image::WorkingImage;
 use greycard_film::Film;
+use greycard_film::frame::GrainColor;
 use greycard_film::grain::{Rng, stream};
 use greycard_film::spatial::{Blur, Mixture};
 
@@ -363,6 +364,8 @@ struct Grain {
     last: Kernel,
     /// The grained density's share of the film's.
     share: f32,
+    /// The grain's color at a strength of its own.
+    color: Option<GrainColor>,
 }
 
 struct Glare {
@@ -581,6 +584,7 @@ impl Context {
                     density_min: g.density_min.map(|v| v as f32),
                     last: Kernel::of(&g.last, &mut data),
                     share: g.share,
+                    color: g.color,
                 })
             }
         };
@@ -1468,15 +1472,7 @@ impl Run<'_> {
         }
         match acc {
             Some(a) => Ok(a),
-            None => {
-                let dst = self.frame()?;
-                let binds = Binds {
-                    o: [Some(&dst), None, None],
-                    ..Default::default()
-                };
-                self.go(K::Fill, self.size(), 1.0, Q::default(), binds)?;
-                Ok(dst)
-            }
+            None => self.nothing(),
         }
     }
 
@@ -1631,83 +1627,216 @@ impl Run<'_> {
         self.grain(density)
     }
 
-    /// The grain on the density, per dye: each sublayer's grains drawn
-    /// and their clouds blurred, summed, times the micro-structure where
-    /// it acts, less the fog, and the last blur, then blended with the
-    /// density before it where its share is under one
+    /// The grain on the density, per dye: drawn ([`Run::draw`]), then
+    /// blended with the density before it where its share is under one;
+    /// or, its color at a strength of its own, the two strengths' apart
     /// (`frame::grainy`).
     fn grain(&mut self, density: [Plane; 3]) -> Result<[Plane; 3]> {
         let passes = self.passes.expect("passes");
         let Some(g) = &passes.grain else {
             return Ok(density);
         };
+        if let Some(color) = &g.color {
+            return self.grain_split(g, color, density);
+        }
         let mut out = Vec::with_capacity(3);
         for (c, d) in density.into_iter().enumerate() {
-            let mut sum: Option<Plane> = None;
-            for sl in 0..3 {
-                let layer = g.layers[sl][c];
-                let q = Q {
-                    offs: [g.axis[c], g.points[c], g.sub[sl][c], layer.key],
-                    f: layer.q,
-                    g: [g.sign, layer.swing, 0.0, 0.0],
-                    ..Q::default()
-                };
-                let grains = self.one(K::Particles, &d, None, q, 40.0)?;
-                let next = self.frame()?;
-                self.blur(&grains, g.clouds[sl][c], None, sum.as_ref(), &next)?;
-                self.give(grains);
-                if let Some(old) = sum.replace(next) {
-                    self.give(old);
-                }
-            }
             // The density before the grain, kept only for a blend.
-            let before = if g.share < 1.0 {
-                Some(d)
-            } else {
+            if g.share < 1.0 {
+                let last = self.draw(g, c, None, &d)?;
+                out.push(self.blend(&d, &last, g.share)?);
                 self.give(d);
-                None
-            };
-            let sum = sum.expect("three sublayers");
-            let mut q = Q {
-                f: [g.density_min[c], 0.0, 0.0, 0.0],
-                ..Q::default()
-            };
-            let fogless = match &g.micro {
-                Some((keys, mu, sigma, blur)) => {
-                    let lq = Q {
-                        offs: [0, 0, 0, keys[c]],
-                        f: [*mu, *sigma, 1.0, 0.0],
-                        ..Q::default()
-                    };
-                    let field = self.field(lq)?;
-                    let field_b = self.blurred(&field, *blur)?;
-                    self.give(field);
-                    q.band[1] = WITH_B;
-                    let f = self.one(K::GrainSum, &sum, Some(&field_b), q, 1.0)?;
-                    self.give(field_b);
-                    f
-                }
-                None => self.one(K::GrainSum, &sum, None, q, 1.0)?,
-            };
-            self.give(sum);
-            let last = self.blurred(&fogless, g.last)?;
-            self.give(fogless);
-            // The scatter's kernel: `(1 - s) a + s b`, as here.
-            out.push(match before {
-                Some(d) => {
-                    let q = Q {
-                        f: [g.share, 0.0, 0.0, 0.0],
-                        ..Q::default()
-                    };
-                    let mixed = self.one(K::ScatterMix, &d, Some(&last), q, 1.0)?;
-                    self.give(d);
-                    self.give(last);
-                    mixed
-                }
-                None => last,
-            });
+                self.give(last);
+            } else {
+                out.push(self.draw_over(g, c, None, d)?);
+            }
         }
         Ok(out.try_into().ok().expect("three planes"))
+    }
+
+    /// The density grained at the color's strength, and what the one
+    /// grained at the brightness's has over it in brightness laid on as
+    /// a neutral. Dye by dye, that brightness gathered as each is made,
+    /// so no more planes are held than [`PLANES`].
+    fn grain_split(
+        &mut self,
+        g: &Grain,
+        color: &GrainColor,
+        density: [Plane; 3],
+    ) -> Result<[Plane; 3]> {
+        let mut over: Option<Plane> = None;
+        let mut colored = Vec::with_capacity(3);
+        for (c, d) in density.into_iter().enumerate() {
+            let own = g.layers[0][c].swing;
+            let swing = color.swing as f32;
+            // One draw serves both where they swing alike.
+            let one = if own == swing && g.share > 0.0 && color.share > 0.0 {
+                Some(self.draw(g, c, None, &d)?)
+            } else {
+                None
+            };
+            let bright = self.grained(g, c, g.share, own, one.as_ref(), &d)?;
+            let kept = self.grained(g, c, color.share, swing, one.as_ref(), &d)?;
+            if let Some(one) = one {
+                self.give(one);
+            }
+            // At a share of none each is the density itself.
+            let more = self.plus(
+                bright.as_ref().unwrap_or(&d),
+                kept.as_ref().unwrap_or(&d),
+                -1.0,
+            )?;
+            if let Some(bright) = bright {
+                self.give(bright);
+            }
+            colored.push(match kept {
+                Some(k) => {
+                    self.give(d);
+                    k
+                }
+                None => d,
+            });
+            let sum = match over.take() {
+                Some(o) => o,
+                None => self.nothing()?,
+            };
+            over = Some(self.plus(&sum, &more, color.weights[c])?);
+            self.give(sum);
+            self.give(more);
+        }
+        let over = over.expect("three dyes");
+        let mut out = Vec::with_capacity(3);
+        for (p, n) in colored.into_iter().zip(color.neutral) {
+            out.push(self.plus(&p, &over, n)?);
+            self.give(p);
+        }
+        self.give(over);
+        Ok(out.try_into().ok().expect("three planes"))
+    }
+
+    /// Dye `c`'s density `d` grained at a strength, from the draw `one`
+    /// where it is made already; none at a share of none, `d` as it is.
+    fn grained(
+        &mut self,
+        g: &Grain,
+        c: usize,
+        share: f32,
+        swing: f32,
+        one: Option<&Plane>,
+        d: &Plane,
+    ) -> Result<Option<Plane>> {
+        if share == 0.0 {
+            return Ok(None);
+        }
+        if let Some(one) = one {
+            return Ok(Some(self.blend(d, one, share)?));
+        }
+        let drawn = self.draw(g, c, Some(swing), d)?;
+        if share == 1.0 {
+            return Ok(Some(drawn));
+        }
+        let mixed = self.blend(d, &drawn, share)?;
+        self.give(drawn);
+        Ok(Some(mixed))
+    }
+
+    /// A plane of zeros.
+    fn nothing(&mut self) -> Result<Plane> {
+        let dst = self.frame()?;
+        let binds = Binds {
+            o: [Some(&dst), None, None],
+            ..Default::default()
+        };
+        self.go(K::Fill, self.size(), 1.0, Q::default(), binds)?;
+        Ok(dst)
+    }
+
+    /// `share` of the grained density and the rest the density before
+    /// it: the scatter's kernel, `(1 - s) a + s b`.
+    fn blend(&mut self, before: &Plane, grained: &Plane, share: f32) -> Result<Plane> {
+        let q = Q {
+            f: [share, 0.0, 0.0, 0.0],
+            ..Q::default()
+        };
+        self.one(K::ScatterMix, before, Some(grained), q, 1.0)
+    }
+
+    /// `a + by b`: the bounces' kernel, not renormalized.
+    fn plus(&mut self, a: &Plane, b: &Plane, by: f32) -> Result<Plane> {
+        let q = Q {
+            f: [by, 0.0, 0.0, 0.0],
+            ..Q::default()
+        };
+        self.one(K::HaloMix, a, Some(b), q, 1.0)
+    }
+
+    /// Dye `c`'s density with its grain drawn, each draw at `swing` or
+    /// the layers' own: each sublayer's grains and their clouds
+    /// blurred, summed, times the micro-structure where it acts, less
+    /// the fog, and the last blur (`frame::draw`).
+    fn draw(&mut self, g: &Grain, c: usize, swing: Option<f32>, d: &Plane) -> Result<Plane> {
+        let sum = self.crystals(g, c, swing, d)?;
+        self.fogless(g, c, sum)
+    }
+
+    /// [`Run::draw`] of a density nothing reads after: it goes back as
+    /// soon as the crystals are drawn.
+    fn draw_over(&mut self, g: &Grain, c: usize, swing: Option<f32>, d: Plane) -> Result<Plane> {
+        let sum = self.crystals(g, c, swing, &d)?;
+        self.give(d);
+        self.fogless(g, c, sum)
+    }
+
+    /// The three sublayers' grains, their clouds blurred, summed.
+    fn crystals(&mut self, g: &Grain, c: usize, swing: Option<f32>, d: &Plane) -> Result<Plane> {
+        let mut sum: Option<Plane> = None;
+        for sl in 0..3 {
+            let layer = g.layers[sl][c];
+            let q = Q {
+                offs: [g.axis[c], g.points[c], g.sub[sl][c], layer.key],
+                f: layer.q,
+                g: [g.sign, swing.unwrap_or(layer.swing), 0.0, 0.0],
+                ..Q::default()
+            };
+            let grains = self.one(K::Particles, d, None, q, 40.0)?;
+            let next = self.frame()?;
+            self.blur(&grains, g.clouds[sl][c], None, sum.as_ref(), &next)?;
+            self.give(grains);
+            if let Some(old) = sum.replace(next) {
+                self.give(old);
+            }
+        }
+        Ok(sum.expect("three sublayers"))
+    }
+
+    /// The sum of the sublayers times the micro-structure, less the fog,
+    /// under the last blur.
+    fn fogless(&mut self, g: &Grain, c: usize, sum: Plane) -> Result<Plane> {
+        let mut q = Q {
+            f: [g.density_min[c], 0.0, 0.0, 0.0],
+            ..Q::default()
+        };
+        let fogless = match &g.micro {
+            Some((keys, mu, sigma, blur)) => {
+                let lq = Q {
+                    offs: [0, 0, 0, keys[c]],
+                    f: [*mu, *sigma, 1.0, 0.0],
+                    ..Q::default()
+                };
+                let field = self.field(lq)?;
+                let field_b = self.blurred(&field, *blur)?;
+                self.give(field);
+                q.band[1] = WITH_B;
+                let f = self.one(K::GrainSum, &sum, Some(&field_b), q, 1.0)?;
+                self.give(field_b);
+                f
+            }
+            None => self.one(K::GrainSum, &sum, None, q, 1.0)?,
+        };
+        self.give(sum);
+        let last = self.blurred(&fogless, g.last)?;
+        self.give(fogless);
+        Ok(last)
     }
 
     /// A field of lognormals.

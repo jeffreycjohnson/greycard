@@ -17,8 +17,8 @@ use greycard_edit::mask::Sample;
 use greycard_edit::mixer::{BANDS, MEAN_RADIUS, confidence};
 use greycard_edit::output_sharpen::{RADIUS_MAX, RADIUS_MIN, SHARE_MAX, SHARE_MIN, THRESHOLD_MAX};
 use greycard_edit::{
-    BlackWhite, Color, DisplayCurve, Edit, Grain, Light, Look, Mask, Mixer, OutputSharpen, Tint,
-    WhiteShift,
+    BlackWhite, Color, DisplayCurve, Edit, Grain, GrainLaid, Light, Look, Mask, Mixer,
+    OutputSharpen, Tint, WhiteShift,
 };
 use rayon::prelude::*;
 
@@ -125,6 +125,8 @@ pub struct FilmPrint {
     /// Where the print has a grey [`FilmPrint::GREYS`] stops over mid
     /// grey at the film's exposure, in stops over mid grey.
     greys: [i16; FilmPrint::GREYS.len()],
+    /// The print is of one color: black and white film, or paper.
+    one_color: bool,
 }
 
 impl Default for FilmPrint {
@@ -150,7 +152,13 @@ impl FilmPrint {
         FilmPrint {
             stops: whole(stops),
             greys: greys.map(whole),
+            one_color: false,
         }
+    }
+
+    /// This print, of one color or not.
+    pub fn in_one_color(self, one_color: bool) -> Self {
+        FilmPrint { one_color, ..self }
     }
 
     /// Whether this is `other` to within `stops` everywhere.
@@ -1500,6 +1508,54 @@ pub fn finish_pixel_with(
     finish_pixel_output(c, global, grain, to_out)
 }
 
+/// What the finish reads of the global look alone, the same at every
+/// pixel of a frame: worked out once for it.
+#[derive(Debug, Clone, Copy)]
+struct Placed {
+    /// The stops the picture is put at before any mask or vignette, and
+    /// the gain of them.
+    exposure: f32,
+    gain: f32,
+    /// The display white where the frame's baseline puts the clip, or
+    /// where the profile's curve reaches one when it renders.
+    white: White,
+    /// Where the highlights ramp sits, what a merge keeps over it, and
+    /// where the white point pivots.
+    span: [f32; 2],
+    kept: Option<Kept>,
+    pivot: f32,
+}
+
+impl Placed {
+    /// For `global` on a frame whose guide plane has `range`
+    /// ([`Guide::range`]), if it has a plane.
+    fn of(global: &Baked, range: Option<[f32; 2]>) -> Self {
+        let exposure = global.source.baseline(&global.light) + global.light.exposure;
+        let white = White::of(global.source, &global.light).under(global.profile_curve());
+        // The frame's range is placed by the picture's own exposure and
+        // contrast, not a pixel's, so a mask that brightens a region
+        // moves it up the highlights ramp.
+        let range = range.unwrap_or(FRAME_TYPICAL);
+        let contrast = global.light.tone.contrast;
+        let read_at = exposure + global.source.region_stops();
+        let span = highlights_span(range, read_at, contrast);
+        Placed {
+            exposure,
+            gain: 2f32.powf(exposure),
+            white,
+            span,
+            kept: Kept::of(
+                range,
+                read_at,
+                contrast,
+                global.source.headroom(),
+                white.stops,
+            ),
+            pivot: global.source.whites_pivot(span, contrast),
+        }
+    }
+}
+
 /// The first part of [`finish_pixel_with`]: everything up to the look
 /// table, the picture display-referred in the linear working space,
 /// where the output sharpen reads and writes it
@@ -1516,6 +1572,34 @@ pub fn finish_pixel_display(
     detail: Option<([f32; 5], &DetailMeta)>,
     look: Option<&lut::Look>,
 ) -> [f32; 3] {
+    let placed = Placed::of(global, guide.map(|(_, range)| range));
+    let guide = guide.map(|(g, _)| g);
+    finish_pixel_placed(
+        px, global, &placed, locals, stops, reference, guide, detail, look,
+    )
+}
+
+/// [`finish_pixel_display`] with the frame's own values worked out
+/// already.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn finish_pixel_placed(
+    px: [f32; 3],
+    global: &Baked,
+    placed: &Placed,
+    locals: &[(&Baked, f32)],
+    stops: f32,
+    reference: Option<Reference>,
+    guide: Option<f32>,
+    detail: Option<([f32; 5], &DetailMeta)>,
+    look: Option<&lut::Look>,
+) -> [f32; 3] {
+    // What stands for light goes on before the tonemapper: here for the
+    // display curves below, and before the film for a film, which is a
+    // tonemapper already behind a print (`film_light::expose`), so a
+    // print takes neither the masks' Detail, which is measured on the
+    // scene, nor their white, nor any exposure.
+    let spent = global.source.is_film();
     // The masks' Detail first, from the develop's bands at this pixel,
     // on the developed picture in the develop's white, as the develop
     // puts the global's on: the dehaze's airlight and its bound are of
@@ -1523,7 +1607,7 @@ pub fn finish_pixel_display(
     // Let in as the shader's texture holds it (`Halves::from_image`):
     // finite and in the half float's range, a NaN at zero.
     let mut px = px.map(greycard_core::image::admit);
-    if let Some((bands, meta)) = detail
+    if let Some((bands, meta)) = detail.filter(|_| !spent)
         && let Some(k) = crate::detail::amounts(locals)
     {
         px = crate::detail::apply(px, bands, k, meta);
@@ -1532,17 +1616,15 @@ pub fn finish_pixel_display(
     // everything else: the look after it reads the picture at the
     // white the masks ask for. The masks' weights were read before it
     // (`finish_with`), so a range mask never moves under its own white.
-    let (px, reference) = match white_at(locals) {
+    let (px, reference) = match white_at(locals).filter(|_| !spent) {
         Some(m) => rebalanced(px, reference, &m),
         None => (px, reference),
     };
     // The vignette in the exposure, or on the picture as shown below.
     let scene_stops = if global.vignette_shown { 0.0 } else { stops };
-    let mut exposure = global.source.baseline(&global.light) + global.light.exposure + scene_stops;
-    // The display white where the frame's baseline puts the clip, or
-    // where the profile's curve reaches one when it renders.
+    let mut exposure = placed.exposure + scene_stops;
     let profile = global.profile_curve();
-    let white = White::of(global.source, &global.light).under(profile);
+    let white = placed.white;
     let mut t = global.light.tone;
     let mut mixer = global.mixer.effective();
     let mut color = global.color.effective();
@@ -1578,7 +1660,15 @@ pub fn finish_pixel_display(
     }
     let tint = Tint::from_vector(tint);
     t.contrast = t.contrast.max(MIN_CONTRAST);
-    let gain = 2f32.powf(exposure);
+    // A mask's exposure or the vignette's makes a gain of the pixel's own;
+    // a print takes none, whatever they sum to.
+    let gain = if spent {
+        1.0
+    } else if exposure == placed.exposure {
+        placed.gain
+    } else {
+        2f32.powf(exposure)
+    };
     let mut c = px.map(|v| v * gain);
     // The black and white is the picture's, not a local's: a mask
     // carries a look, and half a mono picture is not one.
@@ -1591,26 +1681,13 @@ pub fn finish_pixel_display(
     }
     // The guide is the scene's, before any exposure: the exposure at
     // this pixel is a shift of it in stops and the contrast a scale,
-    // which is what the power about mid grey is in stops. The frame's
-    // range is placed by the picture's own exposure and contrast, not
-    // this pixel's, so a mask that brightens a region moves it up the
-    // highlights ramp.
-    // A film took the scene's exposure, so the finish puts none on, but
-    // the plane is the scene's: its regions are read at the film's.
+    // which is what the power about mid grey is in stops.
+    // A film took the scene's exposure and the masks' and the vignette's,
+    // so the finish puts none on, but the plane is the scene's from
+    // before them all: its regions are read at the sum of them.
     let region_stops = global.source.region_stops();
-    let g = guide.map(|(g, _)| t.contrast * (g + exposure + region_stops));
-    let range = guide.map_or(FRAME_TYPICAL, |(_, range)| range);
-    let picture_exposure =
-        global.source.baseline(&global.light) + global.light.exposure + region_stops;
-    let span = highlights_span(range, picture_exposure, global.light.tone.contrast);
-    let kept = Kept::of(
-        range,
-        picture_exposure,
-        global.light.tone.contrast,
-        global.source.headroom(),
-        white.stops,
-    );
-    let pivot = global.source.whites_pivot(span, global.light.tone.contrast);
+    let g = guide.map(|g| t.contrast * (g + exposure + region_stops));
+    let (span, kept, pivot) = (placed.span, placed.kept, placed.pivot);
     let shaped = shape_pivoted(c, &t, g, span, pivot, kept, white.stops, true);
     c = match profile {
         Some(p) => p.apply(shaped),
@@ -1680,6 +1757,20 @@ pub fn finish_pixel_output(
     grain: Option<[f32; 3]>,
     to_out: &[[f32; 3]; 3],
 ) -> [f32; 3] {
+    let op = crate::gamut::op_for(to_out, gamut_params(global.source));
+    finish_pixel_through(c, global, op.as_ref(), grain, to_out)
+}
+
+/// [`finish_pixel_output`] with the output's gamut op ([`crate::gamut`])
+/// made already.
+#[inline]
+fn finish_pixel_through(
+    c: [f32; 3],
+    global: &Baked,
+    op: Option<&crate::gamut::Op>,
+    grain: Option<[f32; 3]>,
+    to_out: &[[f32; 3]; 3],
+) -> [f32; 3] {
     let mut s = [
         to_out[0][0] * c[0] + to_out[0][1] * c[1] + to_out[0][2] * c[2],
         to_out[1][0] * c[0] + to_out[1][1] * c[1] + to_out[1][2] * c[2],
@@ -1695,7 +1786,7 @@ pub fn finish_pixel_output(
     // gamut op ([`crate::gamut`]).
     if global.agx_railed() {
         s = crate::agx::output_rail(s, rail_weights(to_out));
-    } else if let Some(op) = crate::gamut::op_for(to_out, gamut_params(global.source)) {
+    } else if let Some(op) = op {
         s = op.apply(c);
     }
     let e = s.map(|v| encode(v.clamp(0.0, 1.0)));
@@ -2765,7 +2856,19 @@ fn shape_pivoted(
     white_stops: f32,
     roll: bool,
 ) -> [f32; 3] {
-    let c = c.map(|v| MID_GREY * (v.max(0.0) / MID_GREY).powf(t.contrast));
+    // A contrast of one is the power that gives each channel back.
+    let c = if t.contrast == 1.0 {
+        c.map(|v| MID_GREY * (v.max(0.0) / MID_GREY))
+    } else {
+        c.map(|v| MID_GREY * (v.max(0.0) / MID_GREY).powf(t.contrast))
+    };
+    // With no shift set the region's gain is one, but for what is not
+    // finite, which goes the long way.
+    let still = t.shadows == 0.0 && t.midtones == 0.0 && t.highlights == 0.0;
+    let mut read = c.iter().chain(&span).chain(&guide);
+    if still && read.all(|v| v.is_finite()) {
+        return ends(c, t, pivot, white_stops, roll);
+    }
     let g = guide.unwrap_or_else(|| {
         let y = LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2];
         (y.max(1e-6) / MID_GREY).log2()
@@ -2791,7 +2894,20 @@ fn shape_pivoted(
     };
     let shifted = read + highlights * highlights_weight(read, ramp_span);
     let gain = 2f32.powf(shifted - g);
-    let pointed = white_point(c.map(|v| v * gain), t.whites, pivot, white_stops);
+    ends(c.map(|v| v * gain), t, pivot, white_stops, roll)
+}
+
+/// The white point, its roll, and the black point: what [`shape`] does
+/// after the regions.
+#[inline]
+fn ends(
+    c: [f32; 3],
+    t: &greycard_edit::Tone,
+    pivot: f32,
+    white_stops: f32,
+    roll: bool,
+) -> [f32; 3] {
+    let pointed = white_point(c, t.whites, pivot, white_stops);
     let rolled = if roll {
         whites_roll(pointed, t.whites, white_stops)
     } else {
@@ -3067,13 +3183,15 @@ pub fn masks_act_on_grain(picture: f32, locals: &[Local]) -> bool {
 /// `Edit::film`'s Grain), which stands in for ours (§878); else the
 /// edit's. A mask's Grain is its own and stays.
 pub fn picture_grain(edit: &Edit, source: Source) -> Grain {
-    film_grain(edit.grain, source, edit.film.grain_held() > 0.0)
+    film_grain(edit.grain, source, edit.film.grain_laid())
 }
 
-/// [`picture_grain`] of `grain`, `film_grain` whether the film lays any
-/// of its own.
-pub fn film_grain(grain: Grain, source: Source, film_grain: bool) -> Grain {
-    if source.is_film() && film_grain {
+/// [`picture_grain`] of `grain`, `laid` what the film lays of its own:
+/// the color of it nothing to a print of one color.
+pub fn film_grain(grain: Grain, source: Source, laid: GrainLaid) -> Grain {
+    if let Source::Film(print) = source
+        && (laid.brightness || laid.color && !print.one_color)
+    {
         Grain {
             enabled: false,
             ..grain
@@ -3246,6 +3364,17 @@ pub fn finish_encoded<T: Copy + Default + Send, const N: usize>(
 /// (nine rows at most) made twice, 7% more.
 const SHARPEN_BAND: usize = 256;
 
+/// Whether a pixel's finish reads the mean the mixer and the black and
+/// white take a hue from: only where one of them acts. The mixer is on
+/// by default and moves nothing until a band is set.
+fn reads_mean(global: &Baked, locals: &[Local]) -> bool {
+    !global.mixer.is_identity()
+        || global.bw.enabled
+        || locals
+            .iter()
+            .any(|l| l.enabled && !l.baked.mixer.is_identity())
+}
+
 /// [`finish_reaching`], the output sharpen held `band` rows at a time.
 #[allow(clippy::too_many_arguments)]
 fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
@@ -3263,17 +3392,18 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     to_out: &[[f32; 3]; 3],
     encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
+    // The rows below would stop where the pixels do and leave the rest
+    // black.
+    assert!(
+        image.data.len() >= image.width * image.height * 3,
+        "a picture short of its pixels"
+    );
     // The shader reads MAX_LOCALS masks at most: the plan and each
     // pixel's amounts take the same, or the CPU and the GPU would
     // diverge past sixteen.
     let locals = &locals[..locals.len().min(MAX_LOCALS)];
-    // The mean the mixer and the black and white read a hue from,
-    // only when one of them acts, and the black and white's wider one
-    // only when it does.
-    let reference = (global.mixer.enabled
-        || global.bw.enabled
-        || locals.iter().any(|l| l.enabled && l.baked.mixer.enabled))
-    .then(|| {
+    // The black and white's wider mean only when it acts.
+    let reference = reads_mean(global, locals).then(|| {
         let (w, h) = (image.width, image.height);
         let lab = pixel_lab(image);
         let local = box_ab(&lab, w, h, reach);
@@ -3320,6 +3450,10 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     // reads each pixel's factor from the masks' weights there
     // ([`grain_share`]): the rule the frame's field is drawn by.
     let grain_shared = masks_act_on_grain(global.grain, locals);
+    // The same at every pixel: the frame's own values and the output's
+    // gamut op.
+    let placed = Placed::of(global, guide.map(|(plane, _)| plane.range));
+    let op = crate::gamut::op_for(to_out, gamut_params(global.source));
     // A pixel up to the look table, display-referred in the working
     // space; the grain to lay over it at the output, as drawn; and its
     // factor on that grain, one where no mask acts on it.
@@ -3356,7 +3490,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
             }
             g = guide.map(|(plane, sw)| {
                 let own = guide_luminance(*px);
-                (plane.at(u * sw, v * sw, own), plane.range)
+                plane.at(u * sw, v * sw, own)
             });
         }
         let (stops, grain) = frame(x, y);
@@ -3367,7 +3501,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
         };
         let bands = detail.map(|(d, meta)| (d.at(x, y), meta));
         (
-            finish_pixel_display(*px, global, on, stops, ab, g, bands, look),
+            finish_pixel_placed(*px, global, &placed, on, stops, ab, g, bands, look),
             grain,
             share,
         )
@@ -3400,7 +3534,8 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
                     } else {
                         grain
                     };
-                    *o = encode(finish_pixel_output(c, global, grain, to_out), x, y);
+                    let e = finish_pixel_through(c, global, op.as_ref(), grain, to_out);
+                    *o = encode(e, x, y);
                 }
             }),
         // A band of rows at a time to the look table, with the rows its
@@ -3504,7 +3639,8 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
                             if grain_shared {
                                 grain = grain_scaled(grain, shares[(y0 - lo + r) * w + x]);
                             }
-                            *o = encode(finish_pixel_output(*c, global, grain, to_out), x, y0 + r);
+                            let e = finish_pixel_through(*c, global, op.as_ref(), grain, to_out);
+                            *o = encode(e, x, y0 + r);
                         }
                     });
             }
@@ -3553,6 +3689,138 @@ pub fn not_previewed(
 mod tests {
     use super::*;
     use greycard_edit::{Curves, Tone};
+
+    /// The mean of the frame's hues is made only where a mixer or the
+    /// black and white acts: not for the default edit, whose mixer is on
+    /// with nothing set.
+    #[test]
+    fn the_hues_mean_is_made_only_where_it_is_read() {
+        let local = |look: Look| {
+            let adjustment = greycard_edit::Adjustment {
+                id: 1,
+                mask: Mask {
+                    components: vec![greycard_edit::mask::Component {
+                        shape: greycard_edit::mask::Shape::Linear {
+                            from: [0.0, 0.3],
+                            to: [0.0, 0.8],
+                            curvature: 0.0,
+                        },
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                look,
+                ..Default::default()
+            };
+            Local::of(&adjustment, 1.0, vec![None], None)
+        };
+        let reads =
+            |edit: &Edit, locals: &[Local]| reads_mean(&Baked::global(edit, Source::SCENE), locals);
+        let plain = Edit::default();
+        assert!(plain.mixer.enabled);
+        assert!(!reads(&plain, &[]));
+        let mut look = Look::default();
+        look.light.exposure = 1.0;
+        assert!(!reads(&plain, &[local(look.clone())]));
+        look.mixer.enabled = true;
+        look.mixer.hue[2] = 0.3;
+        assert!(reads(&plain, &[local(look)]));
+        let mut mixed = Edit::default();
+        mixed.mixer.saturation[1] = -0.2;
+        assert!(reads(&mixed, &[]));
+        mixed.mixer.enabled = false;
+        assert!(!reads(&mixed, &[]));
+        let mut mono = Edit::default();
+        mono.bw.enabled = true;
+        assert!(reads(&mono, &[]));
+    }
+
+    /// A tone at a contrast of one with no region set skips the powers that
+    /// give one: the same bits as with them.
+    #[test]
+    fn a_tone_with_nothing_set_is_the_powers_to_the_bit() {
+        let t = Tone {
+            whites: 0.4,
+            blacks: -0.3,
+            ..Tone::default()
+        };
+        assert_eq!(
+            [t.contrast, t.shadows, t.midtones, t.highlights],
+            [1.0, 0.0, 0.0, 0.0]
+        );
+        let (span, pivot, stops) = (typical(), 1.0, SCENE_WHITE_STOPS);
+        // Read at run time, so the powers are the library's.
+        let one = std::hint::black_box(1.0f32);
+        for i in 0..200_000u32 {
+            let v = |k: u32| f32::from_bits((i * 3 + k).wrapping_mul(7_139) % 0x4700_0000);
+            let px = [v(0), v(1), if i % 7 == 0 { -v(2) } else { v(2) }];
+            let raised = px.map(|v| MID_GREY * (v.max(0.0) / MID_GREY).powf(one));
+            let gain = 2f32.powf(std::hint::black_box(0.0));
+            let want = ends(raised.map(|v| v * gain), &t, pivot, stops, true);
+            for guide in [None, Some(-3.7), Some(2.2)] {
+                let got = shape_pivoted(px, &t, guide, span, pivot, None, stops, true);
+                assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "{px:?}");
+            }
+        }
+    }
+
+    /// What is not finite goes the long way under a tone with nothing
+    /// set: the regions' sum over it, which is mostly no number.
+    #[test]
+    fn a_tone_with_nothing_set_keeps_what_is_not_finite() {
+        let t = Tone::default();
+        let (pivot, stops) = (1.0, SCENE_WHITE_STOPS);
+        let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        let [low, wide] = typical();
+        let mut cases = Vec::new();
+        for v in odd {
+            cases.push(([v, 0.2, 0.3], None, [low, wide]));
+            cases.push(([0.1, 0.2, 0.3], Some(v), [low, wide]));
+            cases.push(([0.1, 0.2, 0.3], None, [v, wide]));
+            cases.push(([0.1, 0.2, 0.3], None, [low, v]));
+        }
+        let mut lost = 0;
+        for (px, guide, span) in cases {
+            let c = px.map(|v: f32| MID_GREY * (v.max(0.0) / MID_GREY));
+            let g = guide.unwrap_or_else(|| {
+                let y = LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2];
+                (y.max(1e-6) / MID_GREY).log2()
+            });
+            let lifted = g + 0.0 * (1.0 - smoothstep(SHADOWS_RAMP.0, SHADOWS_RAMP.1, g));
+            let gain = 2f32.powf(lifted + 0.0 * highlights_weight(lifted, span) - g);
+            let want = ends(c.map(|v| v * gain), &t, pivot, stops, true);
+            let got = shape_pivoted(px, &t, guide, span, pivot, None, stops, true);
+            for (g, w) in got.iter().zip(&want) {
+                assert!(
+                    g.to_bits() == w.to_bits() || (g.is_nan() && w.is_nan()),
+                    "{px:?} {guide:?} {span:?}: {got:?}, not {want:?}"
+                );
+            }
+            lost += usize::from(gain.is_nan());
+        }
+        assert!(lost > 0);
+    }
+
+    /// A picture with rows missing is refused, not finished black there.
+    #[test]
+    #[should_panic(expected = "a picture short of its pixels")]
+    fn a_picture_short_of_its_pixels_is_refused() {
+        let mut image = WorkingImage::new(8, 6);
+        image.data.truncate(8 * 5 * 3);
+        finish_with(
+            &image,
+            None,
+            &Baked::global(&Edit::default(), Source::SCENE),
+            &[],
+            |_, _| (0.0, 0.0),
+            |_, _| (0.0, None),
+            None,
+            None,
+            None,
+            &crate::export::Space::Srgb.matrix(),
+            |v| (v * 255.0) as u8,
+        );
+    }
 
     /// The scene before a film is kept on the viewport's own grid: every
     /// pixel of a small picture, and of a wide one a point in the middle
@@ -4889,6 +5157,15 @@ mod tests {
         grainy.film.set_grain(0.0);
         assert_eq!(
             picture_grain(&grainy, Source::Film(FilmPrint::default())),
+            grainy.grain
+        );
+        // Its color alone is grain too, but not on a print of one color,
+        // which lays none.
+        grainy.film.set_grain_color(Some(0.5));
+        let color = FilmPrint::default();
+        assert_eq!(picture_grain(&grainy, Source::Film(color)).acting(), 0.0);
+        assert_eq!(
+            picture_grain(&grainy, Source::Film(color.in_one_color(true))),
             grainy.grain
         );
         let picture = Baked::global(&Edit::default(), Source::Display);

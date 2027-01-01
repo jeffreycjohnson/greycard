@@ -2159,6 +2159,7 @@ msgstr "톤 매핑"
 msgid "Per channel"
 msgstr "채널별"
 
+#. Film: how much of the color of the film's grain
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Chroma"
 msgstr "크로마"
@@ -2435,6 +2436,11 @@ msgstr "할레이션"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Grain"
 msgstr "그레인"
+
+#. Film: gives the grain's brightness and its color a slider each
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Split grain"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "DEMOSAIC"
@@ -12178,6 +12184,14 @@ msgstr "중립색 부분을 클릭, Esc로 끝내기"
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a tone to add a point, drag up or down to move it; Esc to finish"
 msgstr "톤을 클릭하여 점 추가, 위아래로 드래그하여 이동, Esc로 끝내기"
+
+#: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click a color to center the mask's hue on it; Esc to finish"
+msgid ""
+"Film is off while picking; click a color to center the mask's hue on it; Esc "
+"to finish"
+msgstr "색을 클릭하여 마스크의 색조를 그 색에 맞추기, Esc로 끝내기"
 
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a color to center the mask's hue on it; Esc to finish"

@@ -3629,7 +3629,7 @@ fn what_a_film_prints_by_is_developed_reduced() {
         assert_ne!(was, st.develop.edit, "moved");
         held_by(&mut st, &was)
     };
-    let print: [fn(&mut Edit); 6] = [
+    let print: [fn(&mut Edit); 7] = [
         |e| e.light.exposure += 0.2,
         |e| {
             e.effects.bloom.enabled = true;
@@ -3637,6 +3637,7 @@ fn what_a_film_prints_by_is_developed_reduced() {
         },
         |e| e.film.exposure += 0.2,
         |e| e.film.grain_amount += 0.2,
+        |e| e.film.grain_color_amount = Some(0.2),
         |e| e.film.halation_amount += 0.2,
         |e| e.film.format = greycard_edit::FilmFormat::FourFive,
     ];
@@ -3721,4 +3722,132 @@ fn a_held_move_of_anything_else_is_developed_in_full() {
         None,
         "with another beside it"
     );
+}
+
+/// Over a film's print a mask's light is the film's: moved, whatever
+/// moved it, the film is printed again, one print at a time and the
+/// newest next; not for a slider the finish has, nor again once it has
+/// been sent, nor with no film on show.
+#[test]
+fn a_masks_light_under_a_film_prints_it_again() {
+    let (app, state, worker, _) = held_setup(1);
+    let mut panel = state.borrow().develop.edit.clone();
+    panel.film.enabled = true;
+    panel.film.negative = "n".into();
+    panel.film.paper = "p".into();
+    let mut look = greycard_edit::Look::default();
+    look.light.exposure = -1.0;
+    panel.adjustments.push(greycard_edit::Adjustment {
+        id: 1,
+        mask: greycard_edit::Mask {
+            components: vec![greycard_edit::mask::Component::default()],
+            ..Default::default()
+        },
+        look,
+        ..Default::default()
+    });
+    let generation = || state.borrow().develop.generation;
+    let due = |panel: &Edit| film_light_when_due(&mut state.borrow_mut(), &app, &worker, panel);
+    let film = crate::finish::Source::Film(Default::default());
+    state.borrow_mut().develop.live = None;
+
+    let before = generation();
+    due(&panel);
+    assert_eq!(generation(), before, "no print on show");
+    state.borrow_mut().develop.drawn_kind = film;
+    due(&panel);
+    assert_eq!(generation(), before + 1);
+    assert_eq!(state.borrow().develop.edit.adjustments, panel.adjustments);
+    due(&panel);
+    panel.adjustments[0].look.light.tone.shadows = 1.0;
+    due(&panel);
+    assert_eq!(generation(), before + 1, "sent once, and not for Shadows");
+
+    // Moved twice with that one in flight: the newest follows it, in
+    // full, whatever another slider's drag before was reduced by.
+    state.borrow_mut().develop.held_reduced.by = Some(2);
+    for opacity in [0.8, 0.6] {
+        panel.adjustments[0].opacity = opacity;
+        due(&panel);
+    }
+    assert_eq!(generation(), before + 1, "one in flight");
+    state.borrow_mut().develop.live = Some((before + 1, true));
+    develop_answered(&mut state.borrow_mut(), &app);
+    assert_eq!(generation(), before + 2);
+    assert_eq!(state.borrow().develop.edit.adjustments[0].opacity, 0.6);
+    assert!(!full_owed(&state.borrow()), "sent in full");
+    due(&panel);
+    assert_eq!(generation(), before + 2);
+
+    // A mask the print went without, answered: once more, once.
+    {
+        let mut st = state.borrow_mut();
+        st.develop.live = None;
+        st.develop.film_mask_landed = true;
+    }
+    due(&panel);
+    due(&panel);
+    assert_eq!(generation(), before + 3);
+
+    // The Original on show is not asked of.
+    panel.adjustments[0].opacity = 0.4;
+    state.borrow_mut().develop.peek = Some(panel.clone());
+    state.borrow_mut().develop.live = None;
+    due(&panel);
+    assert_eq!(generation(), before + 3);
+}
+
+/// A mask's light moved by a held slider under a film is sent as any
+/// held slider's develop, the first and the one that waited, though an
+/// earlier drag was left at its pause; let go, or moved by anything
+/// else, as a develop.
+#[test]
+fn a_masks_light_dragged_under_a_film_is_sent_as_a_held_slider_s() {
+    let (app, state, worker, _) = held_setup(1);
+    let slot = || worker.slot_by_test().map(|(kind, at, _)| (kind, at));
+    // The open taken, or a develop would fold into it; from then on what
+    // is sent stays in the slot.
+    let began = std::time::Instant::now();
+    while slot().is_some() {
+        assert!(began.elapsed().as_secs() < 60, "the open is taken");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(worker.stop(), "what is sent stays in the slot");
+    let mut panel = state.borrow().develop.edit.clone();
+    panel.film.enabled = true;
+    panel.film.negative = "n".into();
+    panel.film.paper = "p".into();
+    panel.adjustments.push(greycard_edit::Adjustment {
+        id: 1,
+        mask: greycard_edit::Mask {
+            components: vec![greycard_edit::mask::Component::default()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    {
+        let mut st = state.borrow_mut();
+        st.develop.drawn_kind = crate::finish::Source::Film(Default::default());
+        st.develop.live = None;
+        st.develop.held_reduced.paused = true;
+    }
+    let before = state.borrow().develop.generation;
+    let mut to = |exposure: f32| {
+        panel.adjustments[0].look.light.exposure = exposure;
+        film_light_when_due(&mut state.borrow_mut(), &app, &worker, &panel);
+    };
+    let hold = app.global::<crate::SliderHold>();
+    hold.set_held(true);
+    to(-0.5);
+    assert_eq!(slot(), Some(("held", before + 1)));
+    to(-1.0);
+    develop_answered(&mut state.borrow_mut(), &app);
+    assert_eq!(slot(), Some(("held", before + 2)), "the one waiting");
+    to(-1.5);
+    hold.set_held(false);
+    slider_released(&mut state.borrow_mut(), &app, &worker);
+    assert_eq!(slot(), Some(("develop", before + 3)), "let go");
+    develop_answered(&mut state.borrow_mut(), &app);
+    to(-2.0);
+    assert_eq!(slot(), Some(("develop", before + 4)), "none held");
 }

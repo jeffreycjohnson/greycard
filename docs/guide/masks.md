@@ -522,9 +522,11 @@ the curves or the look, so a mask doesn't shift as you edit under it.
 While the Detail section does something (texture, clarity, structure,
 or dehaze), they read the picture from before it and before the
 capture sharpen, so those sliders don't move them either; with Detail
-at rest they read the developed picture, sharpen included. Refine edge
-always finds its edge on the picture from before Detail and before the
-capture sharpen. Exposure moves them.
+at rest they read the developed picture, sharpen included. With
+**Film** on, both read the picture from before the film, Detail, and
+the capture sharpen, and Film is off in the picture while the **Pick**
+dropper is in hand. Refine edge always finds its edge on the picture
+from before Detail and before the capture sharpen. Exposure moves them.
 
 ## A mask's own sliders
 

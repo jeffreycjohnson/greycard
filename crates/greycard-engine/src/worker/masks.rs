@@ -242,6 +242,7 @@ pub(super) fn kept_for_open(
         }
         remade += usize::from(under.is_some());
         ai.given(key, &c.shape, Some(model), under.map(|u| u.0), b.print);
+        ai.gave_raster(key, b.turn, &c.shape, &made.raster);
         kept.push(Outcome::Mask {
             key,
             shape: c.shape.clone(),

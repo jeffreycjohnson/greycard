@@ -2245,7 +2245,8 @@ fn take_back(st: &mut State, app: &App, index: usize, which: usize) {
 /// others). The crop's tools are the Crop tab's alone, and a tab
 /// change puts the rest down. Whether a develop is due: the
 /// defringe's dropper had its pass off so it could see the fringes,
-/// Neutral had Film off, and putting them down puts those back.
+/// Neutral and a Color mask's had Film off, and putting them down puts
+/// those back.
 #[must_use]
 pub(crate) fn put_down(st: &mut State, app: &App) -> bool {
     settle_brush_row(st, app);
@@ -2278,6 +2279,20 @@ pub(crate) fn put_down(st: &mut State, app: &App) -> bool {
 #[must_use]
 fn dropper_retargeted(st: &mut State, app: &App, was: Option<usize>) -> bool {
     if was.is_some() && was != st.develop.target {
+        crate::panel::viewport::dropper_down(st, app)
+    } else {
+        crate::panel::viewport::dropper_off_panel(st, app)
+    }
+}
+
+/// The edit or the chosen shape changed under the dropper in hand, by a
+/// delete, an Undo, or a click in the list, the panel already showing
+/// it: a dropper whose button went with its mask or its Color shape goes
+/// down, or it would keep Film off with nothing on the panel to say so.
+/// Whether a develop is due ([`crate::panel::viewport::dropper_down`]).
+#[must_use]
+pub(crate) fn dropper_unshaped(st: &mut State, app: &App) -> bool {
+    if app.get_picking() == "Range" && app.get_component_kind() != "Color" {
         crate::panel::viewport::dropper_down(st, app)
     } else {
         crate::panel::viewport::dropper_off_panel(st, app)
@@ -2326,8 +2341,18 @@ pub(crate) fn look_edited(st: &mut State, app: &App) {
 /// A plane already asked for and on its way counts as there, so a
 /// slider dragged on while that develop runs asks for no second one;
 /// the asking is recorded here.
+///
+/// Over a film's print the bands are the film's, which takes a mask's
+/// Detail before it prints: its next print is asked for with them
+/// (`edit::film_light_when_due`), and the finish needs none.
 pub(crate) fn detail_asks(st: &mut State, app: &App) -> bool {
-    let wants = read_edit(app, &st.develop.edit, st.develop.target).detail_wants();
+    let mut wants = read_edit(app, &st.develop.edit, st.develop.target).detail_wants();
+    if st.develop.drawn_kind.is_film() {
+        wants = greycard_edit::DetailWants {
+            sample: wants.sample,
+            ..Default::default()
+        };
+    }
     let (has, asked) = (st.develop.planes_wants, st.develop.planes_asked);
     let coming = greycard_edit::DetailWants {
         texture: has.texture || asked.texture,
@@ -2918,10 +2943,12 @@ fn select_mask(state: &Shared, app: &App, i: i32, by_user: bool) {
         target = target.map(|t| if t > removed { t - 1 } else { t });
     }
     st.develop.target = target.filter(|&t| t < st.develop.edit.adjustments.len());
-    let develop = dropper_retargeted(&mut st, app, was);
+    let mut develop = dropper_retargeted(&mut st, app, was);
     // Select the mask itself with no shape selected.
     app.set_component(-1);
     show_edit(&st, &st.develop.edit, app, st.develop.target);
+    // The chosen mask's own row leaves its Color shape's dropper no button.
+    develop |= dropper_unshaped(&mut st, app);
     let brush = st.develop.target.and_then(|t| {
         let a = &st.develop.edit.adjustments[t];
         Some((a.quick_brush.clone()?, a.mask.components.is_empty()))
@@ -3222,9 +3249,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 crate::panel::deliver::drop_hint(&app, &mut st);
                 app.set_component(which as i32);
                 show_edit(&st, &st.develop.edit, &app, st.develop.target);
+                let develop = dropper_unshaped(&mut st, &app);
                 shape_landed(&mut st, &app);
                 drop(st);
                 app.invoke_view_changed();
+                if develop {
+                    app.invoke_develop_changed();
+                }
                 arm_range_pick(&app, &state, kind.as_str());
                 return;
             }
@@ -3336,10 +3367,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             app.set_component(c.saturating_sub(1) as i32);
             shown_as_one_step(&mut st, &app);
+            let develop = dropper_unshaped(&mut st, &app);
             drop(st);
             // Arm the brush if the selected row is a Brush.
             brush_follows_choice(&state, &app);
             app.invoke_view_changed();
+            if develop {
+                app.invoke_develop_changed();
+            }
         });
     }
     {
@@ -3485,8 +3520,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             {
                 show_component(&a.mask, &app);
             }
+            let develop = dropper_unshaped(&mut st, &app);
             crate::panel::parts::rearm(&mut st, &app);
             drop(st);
+            if develop {
+                app.invoke_develop_changed();
+            }
             brush_follows_choice(&state, &app);
         });
     }
@@ -3539,8 +3578,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             }
             shown_as_one_step(&mut st, &app);
+            // The copy is the chosen mask now: a dropper was the other's.
+            let develop = crate::panel::viewport::dropper_down(&mut st, &app);
             drop(st);
             app.invoke_view_changed();
+            if develop {
+                app.invoke_develop_changed();
+            }
         });
     }
     // Mask row context menu and shortcut actions.
@@ -3554,7 +3598,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Ok(i) = usize::try_from(i) else {
                 return;
             };
-            let changed = mask_action(&mut state.borrow_mut(), &app, action, i);
+            let mut st = state.borrow_mut();
+            let changed = mask_action(&mut st, &app, action, i);
+            let develop = changed
+                && if action == crate::MaskAction::DuplicateInvert {
+                    // The copy is the chosen mask now.
+                    crate::panel::viewport::dropper_down(&mut st, &app)
+                } else {
+                    dropper_unshaped(&mut st, &app)
+                };
+            drop(st);
             if changed {
                 // Inverting does not change selection, so keep an unpainted
                 // brush armed.
@@ -3562,6 +3615,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     brush_follows_choice(&state, &app);
                 }
                 app.invoke_view_changed();
+            }
+            if develop {
+                app.invoke_develop_changed();
             }
         });
     }

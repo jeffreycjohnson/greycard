@@ -3228,7 +3228,7 @@ fn a_kept_stand_in_base_still_says_its_denoiser_was_missing() {
 
 /// The viewport's half-float texture read back as a working image,
 /// its alpha dropped.
-pub(super) fn read_viewport(
+pub(crate) fn read_viewport(
     ctx: &greycard_gpu::Context,
     texture: &greycard_gpu::wgpu::Texture,
 ) -> WorkingImage {

@@ -775,7 +775,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             let term = clamp(i32(l.tone.w + 0.5), 0, 3);
             osharp_add[term] = osharp_add[term] + osharp_share;
         }
-        if (l.white0.w > 0.5) {
+        if (l.white0.w > 0.5 && p.tone.w < 0.5) {
             wm0 = wm0 + w * (l.white0.xyz - p.w0.xyz);
             wm1 = wm1 + w * (l.white1.xyz - p.w1.xyz);
             wm2 = wm2 + w * (l.white2.xyz - p.w2.xyz);
@@ -817,6 +817,11 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // the source was.
     // Through the threshold as `detail::soft`: nothing under
     // `NEGLIGIBLE`, a ramp to twice it, then the amount as it is.
+    // None over a film's print, which was made of the picture with it on.
+    if (p.tone.w > 0.5) {
+        detail_k = vec4<f32>(0.0);
+        detail_s = 0.0;
+    }
     let ka = abs(detail_k);
     let ramp = sign(detail_k) * 2.0 * (ka - vec4<f32>(DETAIL_NEGLIGIBLE));
     detail_k = select(detail_k, ramp, ka < vec4<f32>(2.0 * DETAIL_NEGLIGIBLE));
@@ -858,7 +863,11 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         td = detail_at(td, bands, detail_k);
     }
     // #endif
-    var c = vec3<f32>(dot(wm0, td), dot(wm1, td), dot(wm2, td)) * exp2(look.exposure);
+    // What stands for light goes on before the tonemapper: a film's print
+    // has it already, so here it takes none, as `finish_pixel_display`
+    // has it. Its exposure still moves the regions `g` reads below.
+    let light_stops = select(look.exposure, 0.0, p.tone.w > 0.5);
+    var c = vec3<f32>(dot(wm0, td), dot(wm1, td), dot(wm2, td)) * exp2(light_stops);
     // The pass only where it would change something, as
     // `oklab_pass_acts` in `finish.rs`: not for the switches alone.
     // #if OKLAB
@@ -925,8 +934,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
                 wd = to_oklab(rel * from_oklab(wd));
             }
             // #endif
-            ab = m * exp2(look.exposure / 3.0);
-            wide = wd * exp2(look.exposure / 3.0);
+            ab = m * exp2(light_stops / 3.0);
+            wide = wd * exp2(light_stops / 3.0);
         }
         c = mix_color(c, look, ab, wide, by_mean, bands);
     }

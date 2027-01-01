@@ -553,6 +553,61 @@ fn the_grains_amounts_are_the_references_field() {
     }
 }
 
+/// The grain's brightness and its color at amounts of their own, on
+/// each side of the film's and none: the reference's field, by the
+/// bounds of [`the_grain_is_the_references_field`] but one. A layer's
+/// rounding reaches the others through the neutral the brightness is
+/// laid on as, so the 2e-5 is times its largest part (six, for the made
+/// paper).
+#[test]
+fn the_split_grain_is_the_references_field() {
+    let Some(ctx) = context() else { return };
+    let pack = pack();
+    let (w, h) = (240, 180);
+    let d = density(w, h);
+    let rect = Rect::new(0, 0, w, h);
+    let own = greycard_film::grain::GrainParams::default();
+    for px in [6.0, 0.4] {
+        for (brightness, color) in [
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (0.5, 0.25),
+            (0.5, 1.5),
+            (2.0, 0.0),
+            (1.5, 2.0),
+        ] {
+            let sp = SpatialParams {
+                grain: Some(own.split(brightness, color)),
+                seed: 9,
+                ..SpatialParams::off(px)
+            };
+            let f = film(&pack, "test_film", &Params::new(), &sp);
+            let split = f.plans().grain.unwrap().color.unwrap();
+            let within = 2e-5 * f64::from(split.neutral.into_iter().fold(1.0, f32::max));
+            let passes = ctx.film_passes(&f).unwrap();
+            let gpu = on_gpu(&ctx, &d, |i| ctx.film_stage(i, &passes, FilmStage::Grain));
+            let cpu = f.grain(&d, w, h, rect, 2);
+            let m = compare_grain(&gpu, &cpu, within);
+            let again = greycard_film::testing::with_seed(&f, 10).grain(&d, w, h, rect, 2);
+            let fresh = compare_grain(&again, &cpu, 0.0).worst;
+            let line = planes_most_in_a_line(&gpu, &cpu, within);
+            println!(
+                "brightness {brightness}, color {color}, {px} µm: {:.3}% tipped, the worst \
+                 {:.2e} against {fresh:.2e}, {:.1}% at most in a line",
+                100.0 * m.tipped,
+                m.worst,
+                100.0 * line
+            );
+            let at = format!("{brightness} {color}, {px} µm");
+            assert!(m.tipped < 0.01, "{at}: {}", m.tipped);
+            assert!(m.worst <= fresh, "{at}: {}", m.worst);
+            assert!(line <= 0.5, "{at}: {line}");
+            assert!((m.means.0 - m.means.1).abs() < 1e-4, "{at}");
+            assert!((m.vars.0 / m.vars.1 - 1.0).abs() < 0.005, "{at}");
+        }
+    }
+}
+
 /// Printing and the folded scan with the glare and the unsharp mask,
 /// printed and scanned, and a slide scanned.
 ///
@@ -872,21 +927,28 @@ fn a_print_holds_no_more_than_it_asks_room_for() {
     ] {
         let img = scene(w, h);
         // The grain blended (under its own amount) keeps the density
-        // before it a while longer.
+        // before it a while longer; its brightness and color apart, the
+        // longest.
         let every = [
-            (0.5, true),
-            (1.0, true),
-            (2.0, true),
-            (0.0, true),
-            (1.0, false),
-            (0.5, false),
-            (0.0, false),
+            (0.5, 0.5, true),
+            (1.0, 1.0, true),
+            (0.5, 1.5, true),
+            (2.0, 2.0, true),
+            (0.5, 0.0, true),
+            (1.5, 0.5, false),
+            (0.0, 0.0, true),
+            (1.0, 1.0, false),
+            (0.5, 0.5, false),
+            (0.0, 0.0, false),
         ];
-        let cases = if w > 1000 { &every[..2] } else { &every[..] };
-        for &(grain, halation) in cases {
+        let cases = if w > 1000 { &every[..3] } else { &every[..] };
+        for &(grain, color, halation) in cases {
             let mut sp =
                 SpatialParams::for_film(&pack.profiles["test_film"], pixel_um(35.0, w, h), 1);
-            sp.grain = sp.grain.filter(|_| grain > 0.0).map(|g| g.at(grain));
+            sp.grain = sp
+                .grain
+                .filter(|_| grain > 0.0)
+                .map(|g| g.split(grain, color));
             if !halation {
                 sp.halation = None;
             }
@@ -896,7 +958,7 @@ fn a_print_holds_no_more_than_it_asks_room_for() {
             let held = ctx.film_print_held();
             let asked = Context::film_print_bytes(w, h);
             println!(
-                "{w}x{h}, grain {grain}, halation {halation}: {:.1} bytes a pixel held, {:.1} asked",
+                "{w}x{h}, grain {grain} {color}, halation {halation}: {:.1} bytes a pixel held, {:.1} asked",
                 held as f64 / px as f64,
                 asked as f64 / px as f64
             );

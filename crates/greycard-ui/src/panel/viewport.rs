@@ -1303,24 +1303,25 @@ pub(crate) enum Picking {
 
 /// Whether the dropper `kind` reads the scene from before a film, so
 /// the picture is developed with Film off while it is out
-/// (`edit_to_develop`): the picture's own Neutral and the defringe's,
-/// not a mask's Neutral (`masked`), whose white acts on the print.
-pub(crate) fn dropper_before_film(kind: &str, masked: bool) -> bool {
-    kind == "Defringe" || (kind == "White" && !masked)
+/// (`edit_to_develop`): Neutral, the picture's own and a mask's, whose
+/// white goes on before the film too, a Color mask's, which reads its
+/// hue there, and the defringe's.
+pub(crate) fn dropper_before_film(kind: &str) -> bool {
+    matches!(kind, "Defringe" | "White" | "Range")
 }
 
 /// Whether the dropper `kind` samples a develop of its own, not the
 /// picture the edit asks for: the defringe's and the negative's always,
-/// the picture's Neutral with Film on.
+/// Neutral and a Color mask's with Film on.
 fn dropper_develops(st: &State, kind: &str) -> bool {
     kind == "Defringe"
         || kind == "Negative"
-        || (st.develop.edit.film.enabled && dropper_before_film(kind, st.develop.target.is_some()))
+        || (st.develop.edit.film.enabled && dropper_before_film(kind))
 }
 
 /// The dropper in hand put down, with its hint; whether a develop is
-/// due: the defringe's or the negative's pass, or the film the Neutral
-/// dropper had off, wants its develop back. Part of the one way a tool
+/// due: the defringe's or the negative's pass, or the film Neutral or a
+/// Color mask's dropper had off, wants its develop back. Part of the one way a tool
 /// on the picture is put down (`mask::put_down`), and by itself where
 /// only the dropper goes: a tab its button is not on, or another frame
 /// letting go of the mask it was a mask's.
@@ -1333,9 +1334,7 @@ pub(crate) fn dropper_down(st: &mut State, app: &App) -> bool {
     }
     app.set_picking("".into());
     crate::panel::deliver::drop_hint(app, st);
-    // Not by the tab or the mask: they may have changed already, which
-    // is why it goes down.
-    kind == "Defringe" || kind == "Negative" || (kind == "White" && st.develop.edit.film.enabled)
+    dropper_develops(st, &kind)
 }
 
 /// Whether the dropper `kind`'s button is on the panel's `tab`, with a
@@ -1399,8 +1398,8 @@ pub(crate) fn dropper_reads_develop(st: &State) -> bool {
 /// not yet sent: the debounce holds it back, and the generation
 /// has not risen for it yet. Nor where no develop could be asked
 /// for at all, which would leave the gate open on a picture no
-/// dropper's develop ever made. The Neutral dropper is one of them
-/// with Film on, whose print it must not read. The other droppers
+/// dropper's develop ever made. The Neutral dropper and a Color mask's
+/// are two of them with Film on, whose print they must not read. The other droppers
 /// read the picture on screen, so any develop of the frame is the
 /// right one for them.
 pub(crate) fn dropper_develop_current(st: &State, kind: &str) -> bool {
@@ -1433,8 +1432,7 @@ pub(crate) fn waiting_said(kind: &str) -> String {
 /// The hint the status line shows for a dropper in hand, which says so
 /// when it has the edit's Film off.
 pub(crate) fn picking_hint(st: &State, kind: &str) -> String {
-    let film_off =
-        st.develop.edit.film.enabled && dropper_before_film(kind, st.develop.target.is_some());
+    let film_off = st.develop.edit.film.enabled && dropper_before_film(kind);
     match kind {
         "White" if film_off => {
             tr!("Film is off while picking; click something neutral; Esc to finish")
@@ -1446,6 +1444,11 @@ pub(crate) fn picking_hint(st: &State, kind: &str) -> String {
         }
         "White" => tr!("click something neutral; Esc to finish"),
         "Curve" => tr!("click a tone to add a point, drag up or down to move it; Esc to finish"),
+        "Range" if film_off => {
+            tr!(
+                "Film is off while picking; click a color to center the mask's hue on it; Esc to finish"
+            )
+        }
         "Range" => tr!("click a color to center the mask's hue on it; Esc to finish"),
         "Defringe" => {
             tr!("defringe is off while picking; zoom to 1:1 and click a fringe; Esc to finish")
@@ -2708,7 +2711,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // Exposure alone is asked about: a mask's Detail asks for
             // its planes below. Asked before the Original is put away,
             // which would develop the edit before the move. A mask's
-            // Light is the finish's alone.
+            // Exposure and white balance under a film are asked of on
+            // the frame drawn next (`edit::film_light_when_due`), as
+            // its shape and the vignette are.
             let light = greycard_edit::Light {
                 enabled: app.get_light_enabled(),
                 exposure: app.get_exposure(),
@@ -3052,7 +3057,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // The defringe's dropper wants the pass's input on
                 // screen, not its output, and the negative's wants
                 // the scan with the conversion off; with Film on,
-                // Neutral wants the scene: see `edit_to_develop`.
+                // Neutral and a Color mask's want the scene: see
+                // `edit_to_develop`.
                 let develops = dropper_develops(&state.borrow(), kind.as_str());
                 if develops {
                     // That develop goes at once, not after the
@@ -3258,21 +3264,30 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     // Under the floor the hue is the pixel's noise, and
                     // the window would not take it in anyway: say so.
                     let floor = app.get_range_chroma();
-                    app.set_status(if s.chroma() < floor {
+                    let said = if s.chroma() < floor {
                         tr!(
                             "that color is nearly grey (chroma {chroma}, under the floor's {floor}): lower Chroma to take it in",
                             chroma = format!("{:.1}", s.chroma() * 100.0),
                             floor = format!("{:.1}", floor * 100.0)
                         )
-                        .into()
                     } else {
-                        "".into()
-                    });
+                        String::new()
+                    };
+                    // With Film on its develop follows, sent at once so
+                    // that it carries the word: its landing would take
+                    // it off the line.
+                    let develops = dropper_develops(&st, "Range");
+                    st.develop.send_now = develops;
                     drop(st);
-                    let status = app.get_status();
-                    app.invoke_stop_placing();
-                    app.set_status(status);
                     app.invoke_view_changed();
+                    app.invoke_stop_placing();
+                    app.set_status(said.as_str().into());
+                    if develops && !said.is_empty() {
+                        crate::panel::plate::stash(
+                            &mut state.borrow_mut(),
+                            crate::panel::plate::Said::Stays(said),
+                        );
+                    }
                 }
                 "Mixer" => {
                     let picked = pick_stages(&mut st, &app, px);

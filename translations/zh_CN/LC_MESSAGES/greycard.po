@@ -2016,6 +2016,7 @@ msgstr "显示曲线"
 msgid "Per channel"
 msgstr "按通道"
 
+#. Film: how much of the color of the film's grain
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Chroma"
 msgstr "色度"
@@ -2275,6 +2276,11 @@ msgstr "光晕"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Grain"
 msgstr "颗粒"
+
+#. Film: gives the grain's brightness and its color a slider each
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Split grain"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "DEMOSAIC"
@@ -11052,6 +11058,14 @@ msgstr "单击中性色的部分；按 Esc 结束"
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a tone to add a point, drag up or down to move it; Esc to finish"
 msgstr "单击某个色调添加点，上下拖动可移动它；按 Esc 结束"
+
+#: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click a color to center the mask's hue on it; Esc to finish"
+msgid ""
+"Film is off while picking; click a color to center the mask's hue on it; Esc "
+"to finish"
+msgstr "单击某种颜色，使蒙版的色相以其为中心；按 Esc 结束"
 
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a color to center the mask's hue on it; Esc to finish"

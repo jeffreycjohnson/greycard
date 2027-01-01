@@ -226,6 +226,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A DNG's DefaultScale read, so a frame desqueezed by another app
       starts with its desqueeze (§1130; a tester's three S5 II X files
       by email, 2026-12-30; being built)
+- [ ] A regular pattern in blue areas of an X-Trans raw under Black &
+      White's Red filter, with every demosaic but mimizan (issue 1258)
 
 ### Masks, fill, and models
 
@@ -354,6 +356,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       as masks (issue 1240)
 - [ ] People's menu regrouped as Skin, Head, and Clothing, with clearer
       names, after Alan's look (issue 1240)
+- [ ] Object's pick in Retouch: click a thing, such as an overhead wire,
+      and Fill removes it; check first that Object finds a thin wire
+      (issue 1237, 2026-12-31)
 
 ### Develop tools and film
 
@@ -571,6 +576,13 @@ Requests nobody has agreed to yet. A line here is not a promise.
       Sensitivity slider choosing how many, then healed in one history
       step; the detection first, then the interface (issue 1178,
       2026-12-30; yzukerman builds it)
+- [ ] Ctrl+Z taking back a preset, paste, or sync on every frame it went
+      to, whole or not at all (issue 1251)
+- [ ] The Film stock and Paper menus stepped with the arrow keys or the
+      wheel without opening them, the panel's own scroll left alone
+      (issue 1260)
+- [ ] An Auto in PERSPECTIVE that corrects the uprights alone, with an
+      action of its own for a key (issue 535)
 
 ### Library, sidecars, culling, and search
 
@@ -814,9 +826,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       numbers and capitals ignored (§1154, issue 1110)
 - [ ] Thumbnails for video clips, made by greycard itself, after
       the plain tile (discussion 924, 2026-12-28)
-- [ ] The Import menu's To as one list, the roots and then Choose...,
-      and a chosen folder that is in no root said so, with an offer to
-      add it (issue 898)
+- [ ] In the Import menu's To (§1167), a chosen folder that is in no
+      root said so, with an offer to add it (issue 898)
 - [ ] A Rebuild index button, in the notice when the index will not open
       and in Settings > Library: keeps the waiting archive writes and
       the sidecars owed to moved frames, sets a damaged file aside as
@@ -830,6 +841,15 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A stack made from a collection's view when the selected frames are
       in one folder; a stack across folders stays out (asked on Discord,
       2026-12-30; being built)
+- [ ] darktable's color labels (darktable:colorlabels) read from an XMP
+      that has no xmp:Label, and kept in step when greycard writes one;
+      a frame with several colors there takes one (issues 1188 and 725)
+- [ ] The guide warns by Hidden folder that a sync program may pass over
+      folders whose names start with a dot, and names Beside the raw for
+      that case (issue 725)
+- [ ] Saving a smart collection checks the file it writes over, so one a
+      later build wrote, or one this build skipped, is not replaced (PR
+      1257)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -1150,6 +1170,16 @@ Requests nobody has agreed to yet. A line here is not a promise.
       about 280 lines, can go once the owner's sidecars are checked for
       them; the index history comment of 258 lines can shrink any time
       (versioning measure, 2026-12-31)
+- [ ] The line for a missing ONNX Runtime says greycard was moved away
+      from its own files and how to put it right, not the script for a
+      build from source (issue 1246)
+- [ ] Three batch tests in greycard-library fail on a slow Windows
+      machine at the default thread count, because a batch ends at its
+      one second (PR 1250); names asked for
+- [ ] Windows Smart App Control refuses onnxruntime.dll, which our build
+      links and nobody signs, so every AI feature is off: ask SignPath
+      to sign it and webgpu_dawn.dll, and offer Microsoft's CPU runtime
+      when ours will not load (issue 1264)
 
 ### The interface
 
@@ -1429,6 +1459,15 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The filmstrip placed at the side of the window as well as the
       bottom, and tabs in the left panel as on the right (discussion
       1128)
+- [ ] A recents button in the header of Library's left panel, opening
+      the recent folders, as in Alan's mockup (discussion 1238,
+      2026-12-31)
+- [ ] A double tap of a key as a shortcut of its own, as in darktable: a
+      tap takes the tool, a double tap its picker or its Auto; after the
+      shortcut schemes (discussion 1259, 2026-12-31)
+- [ ] Settings with one row layout on every page, label left and control
+      right, a title bar with a close button, and settings that do not
+      apply hidden, in four parts (issue 1261)
 
 ## Leftovers
 
@@ -1550,6 +1589,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       does not see that the list of monitors was read again; found by
       reading PR 1233, not seen, accepted for now by the owner
       (2026-12-30)
+- [ ] A DNG greycard merges or writes linear from Adobe-converted DNGs
+      keeps the forward matrices without the hue map, so once PR 1265 is
+      in it is the faded one (review of PR 1265, 2026-12-31); a Pixel 4a
+      and a phone DNG with its own rendering off are still to be
+      measured with the map on
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -1799,6 +1843,17 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       learned denoisers leave a green cast in the shadows at the coarse
       scale, which the raise about doubles; X-Trans and linear raws are
       not measured; no real high-ISO raw but the reporter's was tried
+- [ ] Fujifilm's own lens tables (PR 1249, reviewed 2026-12-31): every
+      older RAF edit offers the Lens reset, which on a file without
+      tables only raises the level; a new RAF edit takes the new level
+      even with no tables; a merged DNG whose .gcd is lost opens on
+      lensfun though its tag has the tables; in-camera aspect modes are
+      untested
+- [ ] Noise in clumps, the learned tiers (issue 1199's four later
+      frames, 2026-12-31): on an ISO 32000 frame Best leaves more coarse
+      color in the deepest shadow patch after the raise than before,
+      while brighter patches gain; holding the network's coarse color to
+      the input's is the likely fix
 
 ### Masks, fill, and models
 
@@ -2304,6 +2359,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       when the last-opened frame has none, replaces that frame's stocks
       with the defaults (panel/cull.rs control_over_frame; found by
       reading in §1139's review, older than it)
+- [ ] Light's Auto over a selection (PR 1256, reviewed 2026-12-31):
+      frames behind a stack folded during the run are skipped and said
+      to be missing; the press reads every never-developed raw on the
+      window's thread; offline frames count as failed; Auto for
+      `greycard export` was to be looked at once it is in (issue 896)
 
 ### Library, sidecars, culling, and search
 
@@ -2770,6 +2830,14 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       and versions.turn reads 0 until the first index pass after the
       migration; both need a sidecar format change (PR 1088's review,
       2026-12-31)
+- [ ] A carried smart collection skipped for a column this build lacks
+      is logged as a later build's, without the column's name (review of
+      PR 1257, 2026-12-31)
+- [ ] Outside sidecar changes (PR 1263, reviewed 2026-12-31), the two
+      small ones we offered to take after its merge: our own paste or
+      rating over more than 64 frames is heard as an outside change and
+      reads the whole folder again; a moved frame whose .gcd is still to
+      follow is reread without knowing that
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -3004,6 +3072,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       Tab does not reach the export card's buttons; the frame menu's
       Reveal on Linux does not select the file; no real file manager was
       tried on any platform
+- [ ] Export presets checked together (PR 908, reviewed 2026-12-31):
+      where two would write the same file, a later one set to Skip
+      writes nothing and says nothing
 
 ### Speed and memory
 
@@ -3760,3 +3831,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       the zip install's file associations: the cmd.exe calls lose their
       quotes and register.cmd's own quoting fails, and the install still
       says done (read from the code, 2026-12-31)
+- [ ] A test that races its worker: `a_drop_starts_no_queued_build` in
+      greycard-gpu's local_contrast failed once on Ubuntu CI on a pull
+      request that touches nothing there (PR 1170, 2026-12-31); not
+      reproduced

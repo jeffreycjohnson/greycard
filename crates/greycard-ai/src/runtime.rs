@@ -525,6 +525,21 @@ pub fn webgpu_adapter_kind() -> Option<AdapterKind> {
     }
 }
 
+/// Whether the WebGPU adapter is AMD's, on which the Bayer denoisers
+/// made over ([`crate::graph`]) were measured to be quicker. On an
+/// RTX 5070 Ti they were a third slower, and no other maker's was tried.
+/// The same guess at ONNX Runtime's adapter as [`webgpu_adapter_kind`].
+fn webgpu_is_amd() -> bool {
+    #[cfg(webgpu_ep)]
+    {
+        webgpu_adapter().is_some_and(|a| a.adapter.get_info().vendor == 0x1002)
+    }
+    #[cfg(not(webgpu_ep))]
+    {
+        false
+    }
+}
+
 /// Whether the WebGPU adapter shares the machine's memory: an
 /// integrated GPU or Apple silicon ([`webgpu_adapter_kind`]); `false`
 /// for a discrete or virtual card, `None` where the kind is not known.
@@ -575,11 +590,15 @@ pub fn webgpu_memory_read() -> Option<(u64, &'static str)> {
 }
 
 /// The bytes of the WebGPU adapter's own memory free now, and what
-/// said so: on Vulkan the budget less this process's use of the
-/// largest device-local heap (`VK_EXT_memory_budget`), on DX12 DXGI's
-/// budget less the current use of the local segment. Both budgets are
-/// the driver's estimate of what this process may have, other
-/// processes' use taken out. Read from the backend at each call, not
+/// said so: on Windows DXGI's budget less this process's use of the
+/// local segment, whichever backend wgpu took ([`dxgi_twin`]); elsewhere
+/// Vulkan's budget less its use of the largest device-local heap
+/// (`VK_EXT_memory_budget`), and on Windows too where DXGI does not know
+/// the card. Both budgets are the driver's estimate of what this process
+/// may have, other processes' use taken out. The use is all of this
+/// process's, the models' sessions in it: ONNX Runtime's provider runs
+/// on D3D12 on Windows, which a Vulkan driver need not count (AMD's does
+/// not), and on Vulkan elsewhere. Read from the backend at each call, not
 /// kept; a query of the physical device, no device made. `None` when
 /// no adapter answers, on unified memory (an integrated GPU's
 /// device-local heap is the firmware's carve-out, not what it can
@@ -595,7 +614,7 @@ pub fn webgpu_free_memory() -> Option<(u64, &'static str)> {
         if matches!(a.device_type, wgpu::DeviceType::Cpu) {
             return None;
         }
-        let free = adapter_free_memory(&a.adapter);
+        let free = adapter_free_memory(a);
         static LOGGED: std::sync::Once = std::sync::Once::new();
         LOGGED.call_once(|| match free {
             Some((bytes, from)) => log::info!(
@@ -646,7 +665,7 @@ pub(crate) fn webgpu_memory_said() -> Option<String> {
 
 /// The most of the card's own memory the backend has offered this
 /// process so far: the largest budget [`webgpu_free_memory`] has read,
-/// this process's own use counted in (Vulkan's heap budget, DXGI's
+/// this process's own use counted in (DXGI's budget, or Vulkan's heap
 /// budget). A run needing more had no room even with nothing of ours
 /// on the card. `None` until a free figure has been read, and wherever
 /// none is.
@@ -767,6 +786,86 @@ struct Adapter {
     /// ([`kernel_count`]).
     #[cfg(target_os = "linux")]
     card: Option<vram::Card>,
+    /// The same card as DXGI has it, where wgpu's backend is Vulkan.
+    #[cfg(windows)]
+    dxgi: Option<IDXGIAdapter3>,
+}
+
+#[cfg(all(webgpu_ep, windows))]
+use windows::Win32::{
+    Foundation::LUID,
+    Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
+        IDXGIAdapter3, IDXGIFactory4,
+    },
+};
+
+/// The LUID Windows knows a card by, from the bytes Vulkan gives it in:
+/// a `LUID` as it lies in memory.
+#[cfg(all(webgpu_ep, windows))]
+fn luid_of(bytes: [u8; 8]) -> LUID {
+    let [a, b, c, d, e, f, g, h] = bytes;
+    LUID {
+        LowPart: u32::from_ne_bytes([a, b, c, d]),
+        HighPart: i32::from_ne_bytes([e, f, g, h]),
+    }
+}
+
+/// The DXGI adapter of the card a Vulkan `adapter` is on, by its LUID:
+/// `None` where wgpu's backend is not Vulkan, or the driver gives no
+/// LUID, or DXGI has no such card.
+#[cfg(all(webgpu_ep, windows))]
+fn dxgi_twin(adapter: &wgpu::Adapter) -> Option<IDXGIAdapter3> {
+    use ash::{khr, vk};
+    // SAFETY: as in `adapter_memory`: only read.
+    let hal = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
+    let shared = hal.shared_instance();
+    if !shared
+        .extensions()
+        .contains(&khr::get_physical_device_properties2::NAME)
+    {
+        return None;
+    }
+    let props2 =
+        khr::get_physical_device_properties2::Instance::new(shared.entry(), shared.raw_instance());
+    let mut id = vk::PhysicalDeviceIDProperties::default();
+    let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
+    // SAFETY: the physical device is the live one the adapter wraps, and
+    // the instance enabled the extension the function is loaded from. A
+    // driver that does not know the chained struct leaves it as it is,
+    // its LUID not valid.
+    unsafe { props2.get_physical_device_properties2(hal.raw_physical_device(), &mut props) };
+    if id.device_luid_valid == vk::FALSE {
+        return None;
+    }
+    // SAFETY: neither call has preconditions; the factory is live.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory1().ok()?;
+        factory.EnumAdapterByLuid(luid_of(id.device_luid)).ok()
+    }
+}
+
+/// DXGI's budget for this process on `adapter`'s own memory, and the
+/// process's use of it, by every API.
+#[cfg(all(webgpu_ep, windows))]
+fn dxgi_budget(adapter: &IDXGIAdapter3) -> Option<(u64, u64)> {
+    let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+    // SAFETY: the adapter is live, and `info` is written during the call
+    // alone.
+    unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
+    Some((info.Budget, info.CurrentUsage))
+}
+
+/// What [`webgpu_free_memory`] says its figure is from where it is DXGI's.
+#[cfg(all(webgpu_ep, windows))]
+const DXGI_BUDGET: &str = "DXGI's local video memory budget";
+
+/// What is free of a `budget` with `used` of it taken by this process:
+/// none over it, and not known where the budget is nothing.
+#[cfg(any(test, windows, target_os = "linux", target_os = "android"))]
+#[cfg_attr(not(webgpu_ep), allow(dead_code))]
+fn free_of(budget: u64, used: u64) -> Option<u64> {
+    (budget > 0).then(|| budget.saturating_sub(used))
 }
 
 /// Which of a Vulkan device's heaps, each its size and whether it is
@@ -845,9 +944,18 @@ fn adapter_memory(adapter: &wgpu::Adapter) -> Option<(u64, &'static str)> {
     None
 }
 
-/// The bytes of `adapter`'s own memory free now ([`webgpu_free_memory`]).
+/// The bytes of the adapter's own memory free now ([`webgpu_free_memory`]).
 #[cfg(webgpu_ep)]
-fn adapter_free_memory(adapter: &wgpu::Adapter) -> Option<(u64, &'static str)> {
+fn adapter_free_memory(of: &Adapter) -> Option<(u64, &'static str)> {
+    let adapter = &of.adapter;
+    // Before Vulkan's own figure, which may leave out what D3D12 took.
+    #[cfg(windows)]
+    if let Some((budget, used)) = of.dxgi.as_ref().and_then(dxgi_budget)
+        && let Some(free) = free_of(budget, used)
+    {
+        budget_read(budget);
+        return Some((free, DXGI_BUDGET));
+    }
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     {
         use ash::{ext, khr, vk};
@@ -895,24 +1003,16 @@ fn adapter_free_memory(adapter: &wgpu::Adapter) -> Option<(u64, &'static str)> {
             let largest = card_heap(&sized)?;
             let (budget, used) = (budget.heap_budget[largest], budget.heap_usage[largest]);
             budget_read(budget);
-            return (budget > 0).then_some((budget.saturating_sub(used), "Vulkan's memory budget"));
+            return free_of(budget, used).map(|free| (free, "Vulkan's memory budget"));
         }
     }
     #[cfg(windows)]
     {
         // SAFETY: as above; the DXGI adapter is only asked.
         if let Some(dx) = unsafe { adapter.as_hal::<wgpu::hal::api::Dx12>() } {
-            // The default segment group is the local one, the card's
-            // own memory.
-            let info = dx
-                .raw_adapter()
-                .query_video_memory_info(Default::default())
-                .ok()?;
-            budget_read(info.Budget);
-            return (info.Budget > 0).then_some((
-                info.Budget.saturating_sub(info.CurrentUsage),
-                "DXGI's local video memory budget",
-            ));
+            let (budget, used) = dxgi_budget(dx.raw_adapter())?;
+            budget_read(budget);
+            return free_of(budget, used).map(|free| (free, DXGI_BUDGET));
         }
     }
     let _ = adapter;
@@ -1027,6 +1127,8 @@ fn webgpu_adapter() -> Option<&'static Adapter> {
                 memory: adapter_memory(&adapter),
                 #[cfg(target_os = "linux")]
                 card: vram::Card::find(&info.device_pci_bus_id, (info.vendor, info.device)),
+                #[cfg(windows)]
+                dxgi: dxgi_twin(&adapter),
                 adapter,
             })
         })
@@ -2163,7 +2265,7 @@ fn try_open(
     // The CPU takes its weights from ONNX Runtime's own maps of the
     // files, without a copy; handed over in memory they would be copied
     // onto the heap, 5.5 GB for the remove's UNet.
-    let weights = if provider == Provider::Cpu {
+    let mut weights = if provider == Provider::Cpu {
         ExternalWeights::default()
     } else {
         ExternalWeights::beside(path)
@@ -2172,24 +2274,58 @@ fn try_open(
     // Built and warmed in its turn on the device: a failure drops the
     // session in it too.
     let session = Gated::open(provider, || {
-        let build = || build_session(path, model, level, provider, fixed, &weights);
-        let mut session = if provider == Provider::WebGpu {
-            build_on_webgpu(path, build)?
-        } else {
-            build()?
-        };
-        drop(weights);
-        if !skip_warm {
-            warm(&mut session)?;
-            if timed {
-                let t = std::time::Instant::now();
-                warm(&mut session)?;
-                run = Some(t.elapsed().as_secs_f64());
+        // The denoisers, made over for this provider.
+        let made_over = (provider == Provider::WebGpu)
+            .then(|| crate::graph::for_webgpu(path, webgpu_is_amd))
+            .flatten();
+        made_over_or_file(path, made_over.as_deref(), |graph| {
+            let build = || build_session(path, model, level, provider, fixed, &weights, graph);
+            let mut session = if provider == Provider::WebGpu {
+                build_on_webgpu(path, build)?
+            } else {
+                build()?
+            };
+            // The file is the last thing opened, so its weights go
+            // before the warm-up. A graph made over may yet give way to
+            // the file, which would want them.
+            if graph.is_none() {
+                drop(std::mem::take(&mut weights));
             }
-        }
-        Ok::<_, ort::Error>(session)
+            if !skip_warm {
+                warm(&mut session)?;
+                if timed {
+                    let t = std::time::Instant::now();
+                    warm(&mut session)?;
+                    run = Some(t.elapsed().as_secs_f64());
+                }
+            }
+            Ok::<_, ort::Error>(session)
+        })
     })?;
     Ok((session, run))
+}
+
+/// What `open` makes of the graph `made_over` from the file at `path`,
+/// or, where there is none or `open` fails it, built or warmed, of the
+/// file as it is. So a card that will not run what was made over still
+/// runs the model. A device lost is not the graph's to answer for, and
+/// nothing more is opened on it.
+fn made_over_or_file<T, E: std::fmt::Display>(
+    path: &Path,
+    made_over: Option<&[u8]>,
+    mut open: impl FnMut(Option<&[u8]>) -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    if made_over.is_some() {
+        match open(made_over) {
+            Err(e) if !on_card::says_device_lost(&e.to_string()) => log::warn!(
+                "{}: the graph made over for WebGPU failed ({}); opened again from the file",
+                path.display(),
+                first_line(&e.to_string())
+            ),
+            done => return done,
+        }
+    }
+    open(None)
 }
 
 /// `build`'s session on WebGPU of the model at `path`, its weights put
@@ -2263,7 +2399,8 @@ thread_local! {
 /// failure setting the options or registering the provider is not
 /// retried, and a provider that registers but fails when the session
 /// is made (Core ML and CUDA make theirs then) or fails the graph
-/// itself fails both builds and is recorded as failing once.
+/// itself fails both builds and is recorded as failing once. `graph`,
+/// where there is one, is opened in the file's place, once.
 fn build_session(
     path: &Path,
     model: Option<&str>,
@@ -2271,6 +2408,7 @@ fn build_session(
     provider: Provider,
     fixed: &[(&str, i64)],
     weights: &ExternalWeights,
+    graph: Option<&[u8]>,
 ) -> ort::Result<Session> {
     // Intel's notes for its provider advise leaving the graph's
     // optimization to OpenVINO, ONNX Runtime's own past the basic ones
@@ -2325,6 +2463,9 @@ fn build_session(
             None => builder,
         })
     };
+    if let Some(graph) = graph {
+        return registered(options)?.commit_from_memory(graph);
+    }
     let table = weights.files();
     if !table.is_empty() {
         match with_table(registered(options.clone())?, &table, path) {
@@ -2434,6 +2575,28 @@ fn first_line(s: &str) -> &str {
 mod tests {
     use super::*;
 
+    /// A graph made over that fails is followed by the file, a device
+    /// lost by nothing, and a file nothing was made of is opened once.
+    #[test]
+    fn a_graph_made_over_that_fails_gives_way_to_the_file() {
+        let opened = |made_over: Option<&[u8]>, fails: Option<&str>| {
+            let mut tries = Vec::new();
+            let out = made_over_or_file(Path::new("a.onnx"), made_over, |graph| {
+                tries.push(graph.is_some());
+                match fails.filter(|_| graph.is_some()) {
+                    Some(why) => Err(why),
+                    None => Ok(()),
+                }
+            });
+            (tries, out.is_ok())
+        };
+        let graph = Some(&[1u8][..]);
+        assert_eq!(opened(graph, None), (vec![true], true));
+        assert_eq!(opened(graph, Some("a shader")), (vec![true, false], true));
+        assert_eq!(opened(graph, Some("device lost")), (vec![true], false));
+        assert_eq!(opened(None, None), (vec![false], true));
+    }
+
     /// Where ONNX Runtime comes from is decided again for a folder
     /// chosen for the models after the first decision, so a CPU-only
     /// runtime in that folder is found whichever was read first, at
@@ -2478,6 +2641,61 @@ mod tests {
         assert_eq!(first.is_some(), second.is_some());
         if webgpu_unified() == Some(true) {
             assert!(first.is_none());
+        }
+    }
+
+    #[test]
+    fn free_is_the_budget_less_the_use() {
+        assert_eq!(free_of(16 << 30, 3 << 30), Some(13 << 30));
+        // Over its budget, a process has nothing free.
+        assert_eq!(free_of(1 << 30, 2 << 30), Some(0));
+        assert_eq!(free_of(0, 0), None);
+    }
+
+    /// The bytes are the struct's own, low part first.
+    #[cfg(all(webgpu_ep, windows))]
+    #[test]
+    fn a_luid_is_read_as_it_lies() {
+        let luid = luid_of([0x78, 0x56, 0x34, 0x12, 0xfe, 0xff, 0xff, 0xff]);
+        assert_eq!((luid.LowPart, luid.HighPart), (0x1234_5678, -2));
+    }
+
+    /// Each of the machine's Vulkan adapters DXGI finds is the same card
+    /// there, and the adapter the models run on, found so, is read from
+    /// DXGI, whose use counts D3D12's. A machine with none (CI) has
+    /// nothing to ask. No device is made.
+    #[cfg(all(webgpu_ep, windows))]
+    #[test]
+    fn a_vulkan_card_is_read_from_dxgi() {
+        use pollster::FutureExt as _;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        for adapter in instance
+            .enumerate_adapters(wgpu::Backends::VULKAN)
+            .block_on()
+        {
+            let info = adapter.get_info();
+            let twin = dxgi_twin(&adapter);
+            eprintln!(
+                "{}: budget and use {:?}",
+                info.name,
+                twin.as_ref().and_then(dxgi_budget)
+            );
+            let Some(twin) = twin else { continue };
+            // SAFETY: the adapter is live, and is only described.
+            let desc = unsafe { twin.GetDesc1() }.expect("DXGI describes its adapter");
+            assert_eq!((desc.VendorId, desc.DeviceId), (info.vendor, info.device));
+        }
+        if let Some(a) = webgpu_adapter()
+            && a.dxgi
+                .as_ref()
+                .and_then(dxgi_budget)
+                .is_some_and(|b| b.0 > 0)
+            && let Some((_, from)) = webgpu_free_memory()
+        {
+            assert_eq!(from, DXGI_BUDGET);
         }
     }
 
@@ -2841,6 +3059,7 @@ mod tests {
             Provider::Cpu,
             &[],
             &ExternalWeights::default(),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut session), [11.0, 22.0, 33.0, 44.0]);
@@ -3002,6 +3221,7 @@ mod tests {
             Provider::WebGpu,
             &[],
             &none,
+            None,
         ) else {
             eprintln!("skipped: WebGPU does not open the fixture here");
             return;
@@ -3016,6 +3236,7 @@ mod tests {
             Provider::WebGpu,
             &[],
             &table_of("other.onnx_data", &[0.0; 4]),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut fallback), [11.0, 22.0, 33.0, 44.0]);
@@ -3028,6 +3249,7 @@ mod tests {
             Provider::WebGpu,
             &[],
             &none,
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut later), [11.0, 22.0, 33.0, 44.0]);
@@ -3063,6 +3285,7 @@ mod tests {
                 Provider::Cpu,
                 &[],
                 &weights,
+                None,
             )
             .unwrap_or_else(|e| panic!("{case}: {e}"));
             drop(weights);
@@ -3082,6 +3305,7 @@ mod tests {
             Provider::Cpu,
             &[],
             &table_of("add.onnx_data", &[100.0, 200.0, 300.0, 400.0]),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut session), [101.0, 202.0, 303.0, 404.0]);

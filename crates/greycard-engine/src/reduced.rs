@@ -274,13 +274,13 @@ pub fn develop(
 
 /// [`develop`], with the fills kept on disk read through `fills` and
 /// the frame's depth `depth` given to a stage that reads it
-/// ([`depth_ready`]).
+/// ([`depth_ready`]), and a film's light read through `masks`.
 pub fn develop_reading(
     path: &Path,
     edit: &Edit,
     turn: u8,
     lenses: Option<&greycard_lens::Database>,
-    (fills, depth): (Option<&FillReader>, Option<&crate::stages::DepthRef>),
+    (fills, depth, masks): Given<'_>,
     hold: &dyn crate::walk::Hold,
 ) -> Result<Developed, Why> {
     walk_reduced(
@@ -289,7 +289,7 @@ pub fn develop_reading(
         turn,
         lenses,
         &Purpose::Reduced,
-        (fills, depth),
+        (fills, depth, masks),
         hold,
     )
 }
@@ -338,7 +338,21 @@ impl crate::walk::Hold for StandAside<'_> {
 
 /// The reduced develop's models: none runs; a fill kept on disk is
 /// read where there is a reader.
-struct ReadFills<'a>(Option<&'a FillReader>);
+struct ReadFills<'a>(Option<&'a FillReader>, Option<&'a ReadRasters<'a>>);
+
+/// Reads the learned masks' rasters for a picture whose full develop is
+/// this size, from the mask cache alone: what a film's light is read
+/// through before it prints.
+pub type ReadRasters<'a> = dyn Fn((u32, u32)) -> Rasters + Sync + 'a;
+
+/// What a reduced develop reads that something else made, each none
+/// where it goes without: the fills kept on disk, the frame's depth, and
+/// the masks a film's light is read through.
+pub type Given<'a> = (
+    Option<&'a FillReader>,
+    Option<&'a crate::stages::DepthRef>,
+    Option<&'a ReadRasters<'a>>,
+);
 
 impl Models for ReadFills<'_> {
     fn can_denoise(
@@ -397,6 +411,17 @@ impl Models for ReadFills<'_> {
     ) -> crate::walk::Rasters {
         NoModels.rasters(how, base, patched, meta)
     }
+
+    fn film_rasters(
+        &mut self,
+        _: crate::stages::Masks,
+        _: &greycard_edit::FilmLight,
+        _: &Arc<WorkingImage>,
+        _: Option<crate::walk::Patched<'_>>,
+        meta: &crate::walk::Meta,
+    ) -> crate::walk::Rasters {
+        self.1.map_or_else(Rasters::new, |read| read(meta.full))
+    }
 }
 
 /// The frame at `path` walked under `purpose`, the reduced develop or
@@ -410,18 +435,27 @@ pub fn develop_as(
     lenses: Option<&greycard_lens::Database>,
     purpose: &Purpose,
 ) -> Result<Developed, Why> {
-    walk_reduced(path, edit, turn, lenses, purpose, (None, None), &NoHold)
+    walk_reduced(
+        path,
+        edit,
+        turn,
+        lenses,
+        purpose,
+        (None, None, None),
+        &NoHold,
+    )
 }
 
-/// [`develop_as`], the fills read through `fills`, and `depth` given to
-/// a stage that reads it (none draws without it).
+/// [`develop_as`], the fills read through `fills`, `depth` given to a
+/// stage that reads it (none draws without it), and a film's light read
+/// through `masks`.
 fn walk_reduced(
     path: &Path,
     edit: &Edit,
     turn: u8,
     lenses: Option<&greycard_lens::Database>,
     purpose: &Purpose,
-    (fills, depth): (Option<&FillReader>, Option<&crate::stages::DepthRef>),
+    (fills, depth, masks): Given<'_>,
     hold: &dyn crate::walk::Hold,
 ) -> Result<Developed, Why> {
     debug_assert!(
@@ -454,7 +488,7 @@ fn walk_reduced(
         &plan,
         &input,
         &mut Kept::new(),
-        &mut ReadFills(fills),
+        &mut ReadFills(fills, masks),
         &mut None,
         hold,
     )
@@ -1533,17 +1567,29 @@ impl Reducer {
             &|| edited.window_at_work(),
         )
         .map_err(|_| Why::GaveWay)?;
+        // The masks a film's light is read through, and why not where one
+        // is not kept: the print is without it then, and not the edit's.
+        let missed = Mutex::new(None);
+        let read = |full: (u32, u32)| {
+            rasters(&mut self.ai(), path, edit, turn, full).unwrap_or_else(|why| {
+                *missed.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
+                Rasters::new()
+            })
+        };
         let developed = self.pool().install(|| {
             develop_reading(
                 path,
                 edit,
                 turn,
                 lenses.as_deref(),
-                (fills.as_ref(), depth.map()),
+                (fills.as_ref(), depth.map(), Some(&read)),
                 &aside,
             )
         })?;
         drop(room);
+        if let Some(why) = missed.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            return Err(why);
+        }
         // The corners past the picture's edge are made on the open frame
         // alone, as its fills are.
         let (w, h) = (developed.full.0 as usize, developed.full.1 as usize);
@@ -1868,7 +1914,7 @@ mod tests {
         ai.forget(Some(path.clone()));
         let reader = ai.fill_reader(&path).expect("a reader on disk");
         assert!(matches!(
-            develop_reading(&path, &edit, 0, None, (Some(&reader), None), &NoHold),
+            develop_reading(&path, &edit, 0, None, (Some(&reader), None, None), &NoHold),
             Err(Why::OnOpen(_))
         ));
         // The full develop makes the fill and keeps it.
@@ -1887,7 +1933,7 @@ mod tests {
         )
         .expect("the full develop");
         assert!(full.without.is_empty());
-        let read = develop_reading(&path, &edit, 0, None, (Some(&reader), None), &NoHold)
+        let read = develop_reading(&path, &edit, 0, None, (Some(&reader), None, None), &NoHold)
             .expect("the fill read");
         // The hole is the fill's, the patch's point (in units of the
         // width) at its center.
@@ -1968,7 +2014,7 @@ mod tests {
         let raw = dir.join("aside.dng");
         crate::testing::linear_dng(&raw, 600, 400, "Test", "Cam");
         let aside = StandAside::new(&edited);
-        let read = develop_reading(&raw, &warm, 0, None, (None, None), &aside);
+        let read = develop_reading(&raw, &warm, 0, None, (None, None, None), &aside);
         assert!(matches!(read, Err(Why::GaveWay)), "{:?}", read.map(|_| ()));
         let hash = greycard_library::hash_file(&frame.path).unwrap();
         let key = edited.key_of(&frame.path, &warm);

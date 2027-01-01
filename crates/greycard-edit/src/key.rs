@@ -329,6 +329,17 @@ pub const LENS_BLUR: &str = "lens-blur-1";
 /// 4: Shadows and Whites over the print act where the scene has its
 /// shadows and its middle (`FilmPrint` in `finish.rs`), 2026-12-21.
 pub const FILM: &str = "film-4";
+/// The light a film takes from the masks and the vignette
+/// ([`crate::FilmLight`]), and what a mask over its print reads: raised
+/// for any change to either that moves a pixel. Taken in beside [`FILM`]
+/// only by an edit with such light, or with a mask that reads the
+/// picture, so no other film's key moves.
+///
+/// 1: a mask's Exposure, white balance, and Detail and a vignette in the
+/// scene go on before the film, where they went on its print; and a
+/// Luminance, Color, or refined mask reads the scene, where it read the
+/// print.
+pub const FILM_LIGHT: &str = "film-light-1";
 /// What an acting lens blur's key takes in, in order.
 pub const LENS_BLUR_STAGES: &[&str] = &[LENS_BLUR, DEPTH_VERSION];
 
@@ -640,6 +651,11 @@ impl Edit {
             hasher.update(b"film\0");
             hasher.update(&(FILM.len() as u64).to_le_bytes());
             hasher.update(FILM.as_bytes());
+        }
+        if self.film_reads_masks() {
+            hasher.update(b"film light\0");
+            hasher.update(&(FILM_LIGHT.len() as u64).to_le_bytes());
+            hasher.update(FILM_LIGHT.as_bytes());
         }
         for Read { name, contents } in read {
             hasher.update(&(name.len() as u64).to_le_bytes());

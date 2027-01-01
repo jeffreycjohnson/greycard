@@ -870,6 +870,7 @@ pub(super) fn develop_with(
     // The edit's pictures wait for the depth too: a picture without what
     // reads it is not the edit's.
     h.filling = !fills.pending.is_empty() || fills.depth == DepthReport::Pending;
+    h.film_waits = !fills.film_waits.is_empty();
     let mut stages: Stages = std::mem::take(&mut walked.seconds);
     let (image, picture) = match walked.buf {
         Buf::Texture(texture) => (Developed::Texture(texture), None),
