@@ -365,6 +365,20 @@ const XTRANS_PEAKS: [(&str, [u64; 4]); 3] = [
     ("best", [51, 19, 6, 5]),
 ];
 
+/// The same on DirectML: measured on an RX 9070 XT at every tile a frame
+/// can have each of these taken down to (`Tiling::fitted`), a session a
+/// tile, the most of them rounded up. At 1024, 512, 384, and 256: 1.06,
+/// 0.36, 0.21, and 0.13 GiB for fast, 1.79, 0.68, 0.45, and 0.22 for
+/// balanced, and 3.59, 0.90, 0.45, and 0.45 for best. DirectML takes the
+/// card's memory in blocks that double in size, so a tile a little
+/// smaller may ask for half, or for a little more: the best tier took
+/// 3.59 GiB at a tile of 1008 and 1.70 at 960.
+const XTRANS_DIRECTML_PEAKS: [(&str, [u64; 4]); 3] = [
+    ("fast", [11, 4, 3, 2]),
+    ("balanced", [18, 7, 5, 3]),
+    ("best", [36, 9, 5, 5]),
+];
+
 /// What the smaller Bayer tiers' runs ask of the card over the loaded
 /// tier, as [`XTRANS_PEAKS`] has the X-Trans tiers': measured with
 /// `denoise_tiles` on the same card, a 24 MP and a 42 MP frame, one tile
@@ -376,10 +390,24 @@ const BAYER_PEAKS: [(&str, [u64; 4]); 2] = [("fast", [19, 6, 4, 2]), ("balanced"
 /// The card's free memory the learned denoiser `model`'s run at `tile`
 /// needs, loaded: its tier's own, by the mosaic it takes
 /// ([`XTRANS_PEAKS`], [`BAYER_PEAKS`]), else the Bayer best's
-/// ([`denoise_needs`]).
+/// ([`denoise_needs`]). On WebGPU, and wherever it is not known which
+/// it runs on ([`denoise_needs_on`]).
 pub fn denoise_needs_of(model: &Model, tile: usize) -> u64 {
+    denoise_needs_on(model, Provider::WebGpu, tile)
+}
+
+/// [`denoise_needs_of`] for a run on `provider`: an X-Trans tier's own on
+/// DirectML ([`XTRANS_DIRECTML_PEAKS`]), and WebGPU's everywhere else.
+/// A Bayer tier asks no more on DirectML than WebGPU's, measured the same
+/// way: 3.59, 0.89, 0.44, and 0.44 GiB for best, 1.80, 0.68, 0.45, and
+/// 0.22 for balanced, and 1.07, 0.37, 0.21, and 0.13 for fast.
+pub fn denoise_needs_on(model: &Model, provider: Provider, tile: usize) -> u64 {
     let tiers: &[(&str, [u64; 4])] = if greycard_ai::takes_xtrans(model) {
-        &XTRANS_PEAKS
+        if provider == Provider::DirectMl {
+            &XTRANS_DIRECTML_PEAKS
+        } else {
+            &XTRANS_PEAKS
+        }
     } else {
         &BAYER_PEAKS
     };
@@ -627,10 +655,12 @@ pub(super) fn offer_as_size(offer: Option<u64>, heap: Option<u64>) -> Option<u64
 /// ([`short_of`]): where its least tile is past `offer` too, else none.
 pub(super) fn denoise_small(
     model: &Model,
+    provider: Provider,
     tile: usize,
     offer: Option<u64>,
 ) -> Option<&'static str> {
-    too_small(denoise_needs_of(model, denoise_least(tile)), offer).then_some("it")
+    let least = denoise_needs_on(model, provider, denoise_least(tile));
+    too_small(least, offer).then_some("it")
 }
 
 /// The least tile the learned denoiser at `tile` steps down to

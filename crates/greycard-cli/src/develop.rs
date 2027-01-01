@@ -589,7 +589,7 @@ const CARD_SHORT: &str = "warning: graphics card memory is short; denoising on t
 
 /// The tiling a session loaded on `provider` at `held` runs at, as the
 /// card has the room for it, or none where it is short at every tile. The
-/// engine's own ask ([`Ai::denoise_room_at`]) and its smaller tiles:
+/// engine's own ask ([`Ai::denoise_room_on`]) and its smaller tiles:
 /// ONNX Runtime does not survive a buffer the card has not the memory
 /// for. `asks` is the model whose need is asked.
 fn tiling_in_room(
@@ -601,7 +601,7 @@ fn tiling_in_room(
     if !provider.on_the_card() {
         return Some(held);
     }
-    let on = card.denoise_room_at(asks, held.tile).ok()?;
+    let on = card.denoise_room_on(asks, provider, held.tile).ok()?;
     Some(run_tiling(on, held))
 }
 

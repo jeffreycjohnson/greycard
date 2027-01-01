@@ -1184,15 +1184,16 @@ fn a_patient_walk_waits_then_stops_waiting() {
 #[test]
 fn the_denoiser_is_refused_on_a_short_card() {
     set_free_by_test(Some(vec![Some(GIB)]));
-    let short = denoise_room(&greycard_ai::DENOISE_BEST, 1024).expect_err("short");
+    let short =
+        denoise_room(&greycard_ai::DENOISE_BEST, Provider::WebGpu, 1024).expect_err("short");
     assert!(
         short.0.contains("the learned denoiser at a tile of 1024"),
         "{short}"
     );
     set_free_by_test(Some(vec![Some(3 * GIB)]));
-    assert!(denoise_room(&greycard_ai::DENOISE_BEST, 512).is_ok());
+    assert!(denoise_room(&greycard_ai::DENOISE_BEST, Provider::WebGpu, 512).is_ok());
     set_free_by_test(Some(vec![None]));
-    assert!(denoise_room(&greycard_ai::DENOISE_BEST, 1024).is_ok());
+    assert!(denoise_room(&greycard_ai::DENOISE_BEST, Provider::WebGpu, 1024).is_ok());
     set_free_by_test(None);
     let e = anyhow::Error::new(CardShort("short".into()));
     assert!(matches!(
@@ -1598,6 +1599,68 @@ fn each_xtrans_tier_asks_for_its_own_peak() {
             denoise_needs_of(&DENOISE_XTRANS_BALANCED, tile)
                 < denoise_needs_of(&DENOISE_XTRANS_BEST, tile)
         );
+    }
+}
+
+/// An X-Trans tier on DirectML asks for its own peak there, in the check
+/// before a run, the last one, and a run ahead: the best one runs at its
+/// own 1024 with 4.5 GiB free, where on WebGPU it steps down to 512.
+/// Every tier's need is no more than WebGPU's, and a Bayer tier's is
+/// WebGPU's.
+#[test]
+fn an_xtrans_tier_on_directml_asks_for_its_peak_there() {
+    use greycard_ai::{DENOISE_XTRANS_BEST as BEST, denoise::Tiling};
+    let on = |provider, free| {
+        let (mut ai, _) = denoiser_on_card(free, 0);
+        ai.denoise_room_on(&BEST, provider, 1024)
+    };
+    let free = 45 * GIB / 10;
+    assert_eq!(on(Provider::DirectMl, free).unwrap(), DenoiseOn::Card);
+    assert_eq!(on(Provider::WebGpu, free).unwrap(), DenoiseOn::Tile(512));
+    // To the byte.
+    let need = denoise_needs_on(&BEST, Provider::DirectMl, 1024);
+    assert_eq!(gib_said(need), "4.1");
+    assert_eq!(on(Provider::DirectMl, need).unwrap(), DenoiseOn::Card);
+    let under = on(Provider::DirectMl, need - 1).unwrap();
+    assert_eq!(under, DenoiseOn::Tile(512));
+
+    set_free_by_test(Some(vec![Some(free), Some(free)]));
+    assert!(denoise_room(&BEST, Provider::DirectMl, 1024).is_ok());
+    assert!(denoise_room(&BEST, Provider::WebGpu, 1024).is_err());
+    set_free_by_test(None);
+
+    for (_, model) in greycard_ai::XTRANS_DENOISERS {
+        for tile in [256, 384, 512, 1024, 2048] {
+            let dml = denoise_needs_on(model, Provider::DirectMl, tile);
+            assert!(dml <= denoise_needs_of(model, tile), "{} {tile}", model.id);
+        }
+    }
+    for (_, model) in greycard_ai::DENOISERS {
+        let dml = denoise_needs_on(model, Provider::DirectMl, 1024);
+        assert_eq!(dml, denoise_needs_of(model, 1024));
+    }
+
+    // A loaded one's run, and a run ahead, go by what it is loaded on.
+    if let Err(why) = greycard_ai::runtime::status() {
+        greycard_ai::runtime::absent_in_test(why);
+        return;
+    }
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../greycard-ai/tests/fixtures/replicate.onnx"
+    );
+    for (provider, want) in [
+        (Provider::DirectMl, DenoiseOn::Card),
+        (Provider::WebGpu, DenoiseOn::Tile(512)),
+    ] {
+        let (mut ai, _) = denoiser_on_card(free, 0);
+        let mut d =
+            greycard_ai::Denoiser::load_tiled(path.as_ref(), &[Provider::Cpu], Tiling::default())
+                .expect("the fixture loads");
+        d.say_on(provider);
+        ai.denoiser = Some((BEST.id, d));
+        assert_eq!(ai.denoise_ahead_room(&BEST).unwrap(), want, "{provider:?}");
+        assert_eq!(ai.denoise_room_for(&BEST).unwrap(), want, "{provider:?}");
     }
 }
 
@@ -3170,7 +3233,7 @@ fn a_card_with_no_free_figure_is_refused_nothing() {
             .chain(greycard_ai::registry::XTRANS_DENOISERS)
         {
             for tile in [256, 384, 512, 1024] {
-                if denoise_room(model, tile).is_err() {
+                if denoise_room(model, Provider::WebGpu, tile).is_err() {
                     no.push(format!("{} at {tile}", model.id));
                 }
             }

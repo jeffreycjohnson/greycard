@@ -585,17 +585,18 @@ pub fn give_back_due(ais: &[&Ai]) -> bool {
         && ais.first().and_then(|a| a.free_memory()).is_some()
 }
 
-/// Whether the learned denoiser, loaded, may run at `tile` on the card
-/// now, refused with why when it is short: the last word before its
+/// Whether the learned denoiser, loaded on `provider`, may run at `tile`
+/// on the card now, refused with why when it is short: the last word before its
 /// run, after [`Ai::denoise_room_for`] has given the card back and
 /// waited. Where the card's free memory is not known it may.
-pub fn denoise_room(model: &Model, tile: usize) -> Result<(), CardShort> {
+pub fn denoise_room(model: &Model, provider: Provider, tile: usize) -> Result<(), CardShort> {
     let what = format!("the learned denoiser at a tile of {tile}");
     match card_free_now().and_then(|(free, card)| {
         // Read after the free figure; too small only where its least
         // tile is past the card too.
-        let small = denoise_small(model, tile, card_offer_now());
-        short_of(&card, free, denoise_needs_of(model, tile), &what, small)
+        let small = denoise_small(model, provider, tile, card_offer_now());
+        let need = denoise_needs_on(model, provider, tile);
+        short_of(&card, free, need, &what, small)
     }) {
         Some(why) => Err(CardShort(why)),
         None => Ok(()),
@@ -1568,7 +1569,7 @@ impl Ai {
         if !provider.on_the_card() {
             return Ok(DenoiseOn::Card);
         }
-        self.denoise_room_at(model, tile)
+        self.denoise_room_on(model, provider, tile)
     }
 
     /// Where the learned denoiser `model` would run for a frame nobody
@@ -1615,10 +1616,12 @@ impl Ai {
         };
         let tile = self.denoise_tile(model);
         let loaded = self.denoiser_provider(model).is_some();
+        // Not loaded, by WebGPU's figure, which is no less.
+        let provider = self.denoiser_provider(model).unwrap_or(Provider::WebGpu);
         let beside =
             self.holds_beside_the_denoiser() || self.elsewhere.iter().any(|e| e.holds_webgpu());
         let needs = |t: usize| {
-            denoise_needs_of(model, t)
+            denoise_needs_on(model, provider, t)
                 + if loaded { 0 } else { DENOISE_WEIGHTS }
                 + if beside { KEEP_FLOOR } else { 0 }
         };
@@ -1780,7 +1783,7 @@ impl Ai {
     /// Room on the card to load the learned denoiser `model` and warm it
     /// up on a small input. Short once our own memory is given back and
     /// an export has waited ([`Ai::room`]), it is refused as a run short
-    /// at every tile is ([`Ai::denoise_room_at`]), and in the same words,
+    /// at every tile is ([`Ai::denoise_room_on`]), and in the same words,
     /// its own tile's: a card short of the load is short of every run.
     pub fn denoise_small_load_room(&mut self, model: &'static Model) -> Result<(), CardShort> {
         let needs = denoise_load_needs(model, None);
@@ -1791,7 +1794,7 @@ impl Ai {
         };
         let tile = self.denoise_tile(model);
         if let Some(w) = self.free_memory().and_then(|(free, card)| {
-            let small = denoise_small(model, tile, self.card_offer());
+            let small = denoise_small(model, Provider::WebGpu, tile, self.card_offer());
             let need = denoise_needs_of(model, tile);
             short_of(&card, free, need, &what_at(tile), small)
         }) {
@@ -1816,7 +1819,8 @@ impl Ai {
         greycard_ai::denoise::webgpu_tile(model)
     }
 
-    /// [`Ai::denoise_room_for`] for a denoiser on the card at `tile`.
+    /// [`Ai::denoise_room_for`] for a denoiser on the card through
+    /// `provider`, at `tile`.
     /// Short after its own give-back, the engine's working sets let go,
     /// and an export's waits ([`Ai::room`]): the largest of
     /// [`DENOISE_SMALLER_TILES`] under it the card has the room for.
@@ -1826,9 +1830,10 @@ impl Ai {
     /// known it runs as it is; on unified memory once room is made for it
     /// ([`Ai::fit_shared`]), at the largest tile that fits or the least,
     /// never refused ([`shared_tile`]).
-    pub fn denoise_room_at(
+    pub fn denoise_room_on(
         &mut self,
         model: &'static Model,
+        provider: Provider,
         tile: usize,
     ) -> Result<DenoiseOn, CardShort> {
         let what = format!("the learned denoiser at a tile of {tile}");
@@ -1857,10 +1862,10 @@ impl Ai {
         let patience = self.patience.take();
         // Too small for it only where its least tile is past the card too.
         let least = denoise_least(tile);
-        let small = move |offer| denoise_small(model, tile, offer);
+        let small = move |offer| denoise_small(model, provider, tile, offer);
         let first = self.room(
             &what,
-            &|_| denoise_needs_of(model, tile),
+            &|_| denoise_needs_on(model, provider, tile),
             &small,
             false,
             release,
@@ -1876,7 +1881,7 @@ impl Ai {
         // smallest does.
         let past_card = self
             .card_size()
-            .is_some_and(|size| denoise_needs_of(model, tile) > size);
+            .is_some_and(|size| denoise_needs_on(model, provider, tile) > size);
         if past_card {
             self.give_back_own(false);
         }
@@ -1897,13 +1902,13 @@ impl Ai {
             std::iter::once(tile)
                 .chain(DENOISE_SMALLER_TILES)
                 .filter(|&t| t <= from)
-                .find(|&t| free.is_none_or(|f| f >= denoise_needs_of(model, t)))
+                .find(|&t| free.is_none_or(|f| f >= denoise_needs_on(model, provider, t)))
         };
         // The need as it is compared: the refusal's tenth can round it
         // away.
         let found = format!(
             "{why} ({} GiB needed)",
-            gib_said(denoise_needs_of(model, tile))
+            gib_said(denoise_needs_on(model, provider, tile))
         );
         let at = |t: usize| {
             if t == tile {
@@ -1916,7 +1921,7 @@ impl Ai {
         if let Some(t) = smaller {
             tracing::info!(
                 "{found}: the learned denoiser runs at a tile of {t}, which needs {} GiB",
-                gib_said(denoise_needs_of(model, t))
+                gib_said(denoise_needs_on(model, provider, t))
             );
             // Handled, no refusal and no short met.
             self.short = short;
@@ -1929,7 +1934,7 @@ impl Ai {
             if self
                 .room(
                     &what,
-                    &|_| denoise_needs_of(model, least),
+                    &|_| denoise_needs_on(model, provider, least),
                     &small,
                     false,
                     false,
@@ -1948,7 +1953,7 @@ impl Ai {
                 short_of(
                     &card,
                     free,
-                    denoise_needs_of(model, tile),
+                    denoise_needs_on(model, provider, tile),
                     &what_at(tile),
                     small,
                 )
@@ -1960,6 +1965,16 @@ impl Ai {
         self.short = Some(why.clone());
         self.short_failed = true;
         Err(CardShort(why))
+    }
+
+    /// [`Ai::denoise_room_on`] for WebGPU.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn denoise_room_at(
+        &mut self,
+        model: &'static Model,
+        tile: usize,
+    ) -> Result<DenoiseOn, CardShort> {
+        self.denoise_room_on(model, Provider::WebGpu, tile)
     }
 
     /// Whether `what`, about to run and asking `need` of the card, may

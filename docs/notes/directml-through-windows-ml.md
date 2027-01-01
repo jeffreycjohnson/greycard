@@ -66,7 +66,7 @@ switch for those. They are only in a run that asks.
 
 The denoisers, Sky, Subject, click-to-select, People, and the generative
 remove. Not LaMa, which fails on DirectML, and not Depth, which is slower
-there unless its input has a fixed size, and then takes 2.9 GB for 2.0.
+there unless its input has a fixed size, and then takes 2.9 GiB for 2.0.
 
 Each is raced against WebGPU once and the answer remembered, as Core ML
 is. The two share one card, so they are opened one at a time and DirectML
@@ -80,25 +80,36 @@ the same to within one level in 65,535.
 
 ## Measured
 
-On the RX 9070 XT, the model already loaded. Memory is the card's, at the
-peak. These were taken before the move to Windows ML, which measured the
-same within a few milliseconds a run on the models timed on both.
+On the RX 9070 XT, the model already loaded. WebGPU is the library
+greycard ships, DirectML is Windows ML's. Memory is what the process
+takes of the card at its peak, as the checks before a run read it, once
+the two have been timed.
 
 | Model | WebGPU | DirectML | Memory, WebGPU | Memory, DirectML |
 |---|---|---|---|---|
-| Denoise Best, X-Trans, 40 MP | 8.6–9.0 s | 2.4–2.7 s | 2.8 GB | 1.8 GB |
-| Denoise Best, Bayer, 24 MP | 4.6–4.7 s | 1.4–1.5 s | 3.6 GB | 3.7 GB |
-| Denoise Balanced, Bayer, 24 MP | 3.2 s | 1.1 s | 2.5 GB | 1.8 GB |
-| Denoise Fast, Bayer, 24 MP | 1.9 s | 0.9–1.0 s | 1.7 GB | 1.1 GB |
-| Subject | 0.30 s | 0.10–0.18 s | 6.0 GB | 8.3 GB |
-| Sky | 0.05 s | 0.03 s | 0.8 GB | 0.5 GB |
-| Click-to-select, the picture | 0.09 s | 0.07 s | 2.3 GB | 1.3 GB |
-| People, the picture | 0.89 s | 0.37–0.5 s | 4.5 GB | 8.1 GB |
-| Remove, 4 steps | 9.2 s | 1.3 s | 10.6 GB | 11.6 GB |
-| Remove, 25 steps, a part at a time | 31 s | 4 s | 6.7 GB | 5.4 GB |
+| Denoise Best, X-Trans, 40 MP | 8.6–9.0 s | 2.4–2.7 s | 2.8 GiB | 1.7 GiB |
+| Denoise Best, Bayer, 24 MP | 4.6–4.7 s | 1.4–1.5 s | 3.6 GiB | 3.6 GiB |
+| Denoise Balanced, Bayer, 24 MP | 3.2 s | 1.1 s | 2.5 GiB | 1.8 GiB |
+| Denoise Fast, Bayer, 24 MP | 1.9 s | 0.9–1.0 s | 1.6 GiB | 1.1 GiB |
+| Subject | 0.30 s | 0.10–0.18 s | 6.0 GiB | 8.2 GiB |
+| Sky | 0.05 s | 0.03 s | 0.8 GiB | 0.5 GiB |
+| Click-to-select, the picture | 0.09 s | 0.07 s | 2.5 GiB | 2.3 GiB |
+| People, the picture | 0.89 s | 0.37–0.5 s | 4.4 GiB | 8.1 GiB |
+| Remove at 1024, 4 steps | 10.7 s | 3.3 s | 7.4 GiB | 6.4 GiB |
+| Remove at 1024, 25 steps | 31 s | 4.2 s | 6.7 GiB | 5.3 GiB |
 
-A removal is mostly loading, 12 to 19 s on either, so one that loads its
-models gains a few seconds, not the whole difference.
+The load that times the two takes a little more on some: 2.7 GiB for
+click-to-select and 8.8 for People. A removal opens its models a part at
+a time, 10 to 19 s of loading on either that the table leaves out, and
+DirectML's took the longer.
+
+DirectML takes the card's memory in blocks that double in size, so a
+denoiser's peak turns on how its tile was fitted to the frame: Best for
+X-Trans took 1.7 GiB at 40 MP and 3.6 at 24. Each denoiser was measured
+at every tile a frame can be fitted with. The check before a run asks for
+the most of those for X-Trans, which at Best is less than WebGPU's figure
+(3.6 GiB for 5.1), so a card between the two keeps its whole tile. For
+Bayer, WebGPU's figure covers DirectML at every tile and is still used.
 
 Microsoft's WebGPU plugin is slower than the library greycard ships on
 some models: a Subject run took 292 ms, and a call of the remove's UNet

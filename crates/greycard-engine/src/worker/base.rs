@@ -1491,7 +1491,7 @@ pub(crate) fn network(
             // loaded between develops, the denoiser's run, not its
             // load, is what asks for the most.
             if denoiser.provider().on_the_card() {
-                crate::ai::denoise_room(model, tiling.tile)?;
+                crate::ai::denoise_room(model, denoiser.provider(), tiling.tile)?;
             }
             let rgb = denoiser.run_until(
                 &prepared.samples,
