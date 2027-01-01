@@ -1962,9 +1962,17 @@ export component App inherits Window {
             // Left with Space held: its release zooms nothing.
             if (root.hand-key) { root.hand-panned = true; }
         }
+        root.guide-lines-asked();
     }
-    changed level-mode => { if (root.level-mode) { root.crop-draw-armed = false; } }
-    changed guide-mode => { if (root.guide-mode != "") { root.crop-draw-armed = false; } }
+    changed level-mode => {
+        if (root.level-mode) { root.crop-draw-armed = false; }
+        root.guide-lines-asked();
+    }
+    changed guide-mode => {
+        if (root.guide-mode != "") { root.crop-draw-armed = false; }
+        root.guide-lines-asked();
+    }
+    changed crop-draw-armed => { root.guide-lines-asked(); }
     // Local adjustments: the list (Global first), which one the panel
     // edits (0 is global), that one's own controls, and the kind of
     // shape being drawn in the viewport, if any. The list's words are
@@ -2992,9 +3000,19 @@ export component App inherits Window {
     /// Drop a half-finished set: the tool put down, or another guide
     /// taken up, which its strokes do not belong to.
     callback guide-dropped();
+    /// Bring `guide-kept` and `guide-set` up to the tools in hand.
+    callback guide-lines-asked();
     /// The kept strokes' ends, two a stroke, where they are in the
     /// view now; empty when there are none.
     in property <[Pt]> guide-kept: [];
+    /// The same of the lines the picture was straightened by, the
+    /// level's or a guide's, in the crop. With one of those in hand
+    /// again, those of its kind from before, until a new one is drawn.
+    in property <[Pt]> guide-set: [];
+    /// An end of either dragged to a point of the view and let go: its
+    /// place in `guide-kept` while that has any, else in `guide-set`,
+    /// and the point.
+    callback guide-end-moved(int, length, length);
     // The color mixer: per-band arrays, and the chosen band's values
     // on the sliders.
     // The mixer's eight bands, in hue order: the swatches, and the
@@ -6386,8 +6404,20 @@ export component App inherits Window {
             // Then the repair tool itself: Heal, Clone, and Fill go
             // down as a shape or a dropper does.
             if (chord == "Esc" && root.retouch-mode != "") { root.stop-placing(); return EventResult.accept; }
-            if (chord == "Esc" && root.guide-mode != "") { root.guide-mode = ""; root.guide-dropped(); return EventResult.accept; }
-            if (chord == "Esc" && root.level-mode) { root.level-mode = false; return EventResult.accept; }
+            // Taken up again with its lines from before still whole, a
+            // guide or the level is no work half done: the crop goes
+            // with it, below.
+            if (chord == "Esc" && root.guide-mode != "") {
+                let whole = root.guide-set.length != 0 && !view.crop-dragging;
+                root.guide-mode = "";
+                root.guide-dropped();
+                if (!whole) { return EventResult.accept; }
+            }
+            if (chord == "Esc" && root.level-mode) {
+                let whole = root.guide-set.length != 0 && !view.crop-dragging;
+                root.level-mode = false;
+                if (!whole) { return EventResult.accept; }
+            }
             if (chord == "Esc" && root.crop-draw-armed) { root.crop-draw-armed = false; return EventResult.accept; }
             // The crop, once nothing in it is in hand: out, as by its
             // Done. The Develop view's alone, as R is.
@@ -7320,6 +7350,9 @@ export component App inherits Window {
                     level-end(a, b, c, d) => { root.level-end(a, b, c, d); }
                     guide-stroke(a, b, c, d) => { root.guide-stroke(a, b, c, d); }
                     guide-kept: root.guide-kept;
+                    correction: root.geo-angle + "/" + root.geo-vertical + "/" + root.geo-horizontal + "/" + root.geo-shear;
+                    guide-set: root.guide-set;
+                    guide-end-moved(i, a, b) => { root.guide-end-moved(i, a, b); }
                     status: root.plate-status;
                     sync-note: root.sync-note;
                     sync-retry => { root.sync-retry(); }

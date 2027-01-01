@@ -1071,7 +1071,7 @@ pub(crate) fn turn_frames(
             st.develop.edit = edit;
             // A guide's kept lines are in the pixels of the way up the
             // frame was: dropped, rather than read in the new ones.
-            st.develop.guiding.clear();
+            crate::panel::crop::drop_lines(st);
             // The developed size stands on end now, and the develop
             // that will say so is a second away: a second turn
             // pressed before it lands would otherwise measure the
@@ -3270,6 +3270,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 pending_shapes: _,
                 guiding: _,
                 guide_kept: _,
+                followed,
+                guide_set: _,
                 learned: _,
                 depth: _,
                 depth_in_store: _,
@@ -3349,6 +3351,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
         follow(p, was, to);
     }
     follow_frames(places, was, to);
+    follow_frames(followed, was, to);
     let frame = zoom_back.as_mut().and_then(|b| b.frame.as_mut());
     for p in [
         panel_mosaic.as_mut().map(|(p, _)| p),

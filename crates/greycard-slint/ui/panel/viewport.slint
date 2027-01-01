@@ -492,6 +492,32 @@ export component Viewport inherits Rectangle {
     callback level-end(length, length, length, length);
     callback guide-stroke(length, length, length, length);
     in property <[Pt]> guide-kept;
+    in property <[Pt]> guide-set;
+    callback guide-end-moved(int, length, length);
+    // The lines whose ends can be dragged: those drawn so far with a
+    // guide in hand, else the ones followed, in the crop alone and not
+    // under a first new stroke, which they give way to.
+    property <[Pt]> lines: root.guide-kept.length != 0 ? root.guide-kept : root.guide-set;
+    property <bool> guide-in-hand: root.guide-mode != "" || root.level-mode;
+    // Four lines' half from before, two more to be drawn to it.
+    property <bool> half-there: root.guide-mode == "Four" && root.guide-set.length == 4;
+    property <bool> lines-up: root.lines.length != 0 && !root.bare
+        && (root.guide-in-hand || root.crop-mode)
+        && !(root.guide-in-hand && root.line-dragging && root.guide-kept.length == 0
+            && !root.half-there);
+    // The end being dragged, by its place in `lines`, -1 for none, and
+    // where it is on the view.
+    property <int> guide-end: -1;
+    // Other lines come up under a drag (an undo, say), or the tool is
+    // put down: the end held is let go, and moves nothing.
+    property <int> line-ends: root.lines.length;
+    changed line-ends => { root.guide-end = -1; }
+    changed guide-in-hand => { root.guide-end = -1; }
+    /// What the lines set, in words: only for its changes.
+    in property <string> correction;
+    changed correction => { root.guide-end = -1; }
+    property <length> guide-end-x;
+    property <length> guide-end-y;
     in property <string> status;
     in property <string> sync-note;
     callback sync-retry();
@@ -560,7 +586,8 @@ export component Viewport inherits Rectangle {
     in property <bool> hand-space;
     /// A press of the crop's, the level's, or a guide's under way.
     out property <bool> crop-dragging: root.crop-handle-down || (root.crop-mode && ta.held)
-        || (root.line-dragging && !root.bare && (root.level-mode || root.guide-mode != ""));
+        || (root.line-dragging && !root.bare && (root.level-mode || root.guide-mode != ""))
+        || (root.guide-end != -1 && root.lines-up);
     // The level's or a guide's stroke being drawn.
     property <bool> line-dragging;
     // The hand's area over those tools (`crop-hand`) has a left press,
@@ -2231,18 +2258,6 @@ export component Viewport inherits Rectangle {
                 if (self.pressed) { guider.x1 = self.mouse-x; guider.y1 = self.mouse-y; }
             }
         }
-        for i in floor(root.guide-kept.length / 2): Path {
-            width: 100%;
-            height: 100%;
-            viewbox-x: 0;
-            viewbox-y: 0;
-            viewbox-width: self.width / 1px;
-            viewbox-height: self.height / 1px;
-            stroke: Theme.overlay;
-            stroke-width: 2px;
-            MoveTo { x: root.guide-kept[2 * i].x; y: root.guide-kept[2 * i].y; }
-            LineTo { x: root.guide-kept[2 * i + 1].x; y: root.guide-kept[2 * i + 1].y; }
-        }
         if guider.dragging: Path {
             width: 100%;
             height: 100%;
@@ -2265,7 +2280,7 @@ export component Viewport inherits Rectangle {
             hint := Text {
                 // Two of each for Four lines, in any order.
                 text: root.guide-mode == "Four"
-                    ? (root.guide-kept.length == 0
+                    ? (root.guide-kept.length == 0 && !root.half-there
                         ? @tr("Drag along two lines that should stand upright and two that should lie flat")
                         : @tr("Now the next line"))
                     : root.guide-kept.length != 0
@@ -2277,6 +2292,86 @@ export component Viewport inherits Rectangle {
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
             }
+        }
+    }
+    // The guide's lines drawn so far, and the lines the level or a guide
+    // followed, over the crop, each end a handle until they are put
+    // down. The picture holds still under a drag, so the end can be laid
+    // on what is in it, and follows at the release.
+    if root.lines-up: Rectangle {
+        init => { root.guide-end = -1; }
+        for i in floor(root.lines.length / 2): Path {
+            property <bool> first-held: root.guide-end == 2 * i;
+            property <bool> second-held: root.guide-end == 2 * i + 1;
+            width: 100%;
+            height: 100%;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: self.width / 1px;
+            viewbox-height: self.height / 1px;
+            stroke: Theme.overlay;
+            stroke-width: 2px;
+            MoveTo {
+                x: first-held ? root.guide-end-x / 1px : root.lines[2 * i].x;
+                y: first-held ? root.guide-end-y / 1px : root.lines[2 * i].y;
+            }
+            LineTo {
+                x: second-held ? root.guide-end-x / 1px : root.lines[2 * i + 1].x;
+                y: second-held ? root.guide-end-y / 1px : root.lines[2 * i + 1].y;
+            }
+        }
+        for end[i] in root.lines: line-end := CropHandle {
+            // With a tool in hand no more than the mark itself, so the
+            // next line can start close by, as round a window's corner.
+            property <length> box: root.guide-in-hand ? 12px : 20px;
+            property <bool> held: root.guide-end == i;
+            property <length> grow: self.has-hover || self.pressed ? 2px : 0px;
+            // Where the end was at the press.
+            property <length> from-x;
+            property <length> from-y;
+            property <bool> moved-off;
+            id: i;
+            x: (self.held ? root.guide-end-x : end.x * 1px) - self.width / 2;
+            y: (self.held ? root.guide-end-y : end.y * 1px) - self.height / 2;
+            width: self.box;
+            height: self.box;
+            cursor: MouseCursor.move;
+            Rectangle {
+                x: line-end.box / 2 - 5px - line-end.grow;
+                y: line-end.box / 2 - 5px - line-end.grow;
+                width: 10px + 2 * line-end.grow;
+                height: self.width;
+                background: #ffffff;
+                border-radius: self.width / 2;
+                border-width: 1px;
+                border-color: #00000080;
+            }
+            grabbed(_) => {
+                root.focus-keys();
+                self.from-x = end.x * 1px;
+                self.from-y = end.y * 1px;
+                self.moved-off = false;
+                root.guide-end-x = self.from-x;
+                root.guide-end-y = self.from-y;
+                root.guide-end = i;
+            }
+            dragged(_, dx, dy) => {
+                if (!self.held) { return; }
+                // A click that shook is no drag; past that, any point,
+                // the first one too.
+                if (abs(dx) > 2px || abs(dy) > 2px) { self.moved-off = true; }
+                if (!self.moved-off) { return; }
+                root.guide-end-x = self.from-x + dx;
+                root.guide-end-y = self.from-y + dy;
+            }
+            dropped => {
+                if (!self.held) { return; }
+                // Rust has the end where it was let go before the hold
+                // on it ends, so it does not jump back between.
+                if (self.moved-off) { root.guide-end-moved(i, root.guide-end-x, root.guide-end-y); }
+                root.guide-end = -1;
+            }
+            middle(e, x, y) => { root.middle-at(e, x, y); }
         }
     }
     // The hand over the crop, its handles, Draw, the level, and a

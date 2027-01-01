@@ -77,29 +77,291 @@ fn typed_desqueeze(text: &str) -> Option<f32> {
     (1.0..=MAX_DESQUEEZE).contains(&by).then_some(by)
 }
 
-/// The guide's kept strokes on the view, two points each: held in
-/// source pixels and mapped through the view in force, so a zoom or a
-/// pan between two strokes moves the lines with the picture. Each frame
-/// calls this, and so does the stroke that keeps or drops a line: a model changed
-/// only from the frame's own callback shows a frame late, and nothing
-/// asks for that frame on every platform.
+/// The guide's kept strokes on the view, two points each, and the
+/// lines followed, whose ends can be dragged: held in source pixels
+/// and mapped through the view in force, so a zoom or a pan moves the
+/// lines with the picture. Each frame calls this, and so does whatever
+/// keeps, moves, or drops a line: a model changed only from the frame's
+/// own callback shows a frame late, and nothing asks for that frame on
+/// every platform.
 pub(crate) fn show_guide_kept(st: &State, app: &App) {
-    let strokes = &st.develop.guiding.kept;
-    let kept: Vec<crate::Pt> =
-        if strokes.is_empty() || app.get_guide_mode().is_empty() || !source_known(st) {
-            Vec::new()
-        } else {
-            let sw = st.develop.source_size.0 as f32;
-            strokes
-                .iter()
-                .flatten()
-                .map(|&(x, y)| {
-                    let (vx, vy) = source_to_view(st, app, x / sw, y / sw);
-                    crate::Pt { x: vx, y: vy }
-                })
-                .collect()
-        };
+    let on_view = |strokes: &[GuideStroke]| -> Vec<crate::Pt> {
+        if strokes.is_empty() || !source_known(st) {
+            return Vec::new();
+        }
+        strokes
+            .iter()
+            .flatten()
+            .map(|&end| {
+                let (x, y) = end_on_view(st, app, end);
+                crate::Pt { x, y }
+            })
+            .collect()
+    };
+    let kept = if app.get_guide_mode().is_empty() {
+        Vec::new()
+    } else {
+        on_view(&st.develop.guiding.kept)
+    };
     crate::panel::startup::sync_rows(&st.develop.guide_kept, kept);
+    let set = lines_shown(st, app).map_or_else(Vec::new, |lines| on_view(lines.strokes()));
+    crate::panel::startup::sync_rows(&st.develop.guide_set, set);
+}
+
+/// The lines the open frame was straightened by, as the crop shows
+/// them: the ones in force, or with the level or a guide in hand, the
+/// last of its kind, until its first new stroke is kept. A pair under
+/// Four lines is the half of its four there is. None under Draw, whose
+/// drag may start anywhere.
+fn lines_shown(st: &State, app: &App) -> Option<Guides> {
+    if !app.get_crop_mode() || app.get_crop_draw_armed() {
+        return None;
+    }
+    let c = st.current?;
+    let followed = st.develop.followed.get(&st.key_of(c)?)?;
+    let (now, turn) = (read_geometry(app), st.sidecar_at(c)?.turn);
+    if let Some(tool) = GuideTool::from_name(app.get_guide_mode().as_str()) {
+        let guiding = &st.develop.guiding;
+        if !guiding.kept.is_empty() {
+            return None;
+        }
+        let lines = followed.again(Some(tool), &now, turn);
+        // A half whose four were refused is not joined to again: the
+        // guide in hand starts afresh, with four to draw.
+        let refused = guiding.tool == Some(GuideTool::Four);
+        return lines.filter(|lines| !(refused && matches!(lines, Guides::Pair(..))));
+    }
+    if app.get_level_mode() {
+        return followed.again(None, &now, turn);
+    }
+    followed.in_force(&now, turn)
+}
+
+/// The pair Four lines shows from before, with two more to be drawn to
+/// it: none once a stroke of its own is kept, or with all four there.
+fn half_shown(st: &State, app: &App) -> Option<[GuideStroke; 2]> {
+    if app.get_guide_mode() != "Four" {
+        return None;
+    }
+    match lines_shown(st, app)? {
+        Guides::Pair(_, pair) => Some(pair),
+        _ => None,
+    }
+}
+
+/// The guide's strokes put down, and every line off the view at once:
+/// over a view the develop's frame does not draw, such as Library's
+/// Loupe, `show_guide_kept` would not come to take them off. The lines
+/// a frame was straightened by are kept for a return to it.
+pub(crate) fn drop_lines(st: &mut State) {
+    st.develop.guiding.clear();
+    crate::panel::startup::sync_rows(&st.develop.guide_kept, Vec::new());
+    crate::panel::startup::sync_rows(&st.develop.guide_set, Vec::new());
+}
+
+/// A stroke's end, in source pixels, on the view.
+fn end_on_view(st: &State, app: &App, (x, y): (f32, f32)) -> (f32, f32) {
+    let sw = st.develop.source_size.0 as f32;
+    source_to_view(st, app, x / sw, y / sw)
+}
+
+/// A point of the view in source pixels, as a stroke's ends are held:
+/// `view_to_source` reads in the masks' units, both over the source's
+/// width.
+fn end_on_source(st: &State, app: &App, (x, y): (f32, f32)) -> (f32, f32) {
+    let sw = st.develop.source_size.0 as f32;
+    let (u, v) = view_to_source(st, app, x, y);
+    (u * sw, v * sw)
+}
+
+/// Level the picture to a line drawn between two points of the view,
+/// and hold on to it for its ends to be dragged. One too short to say
+/// which way it runs changes nothing.
+fn level_line(state: &crate::Shared, app: &App, ends: [(f32, f32); 2]) {
+    let (dx, dy) = (ends[1].0 - ends[0].0, ends[1].1 - ends[0].1);
+    if dx.hypot(dy) < 8.0 {
+        return;
+    }
+    // Read before the picture turns under it.
+    let line = {
+        let st = state.borrow();
+        source_known(&st).then(|| ends.map(|end| end_on_source(&st, app, end)))
+    };
+    // Counter-clockwise on the screen is positive; y runs down.
+    level_by(state, app, (-dy).atan2(dx).to_degrees());
+    if let Some(line) = line {
+        hold_lines(state, app, Guides::Level([line]));
+    }
+}
+
+/// Lines the panel's geometry has just been set by, held on to and
+/// shown.
+fn hold_lines(state: &crate::Shared, app: &App, lines: Guides) {
+    let mut st = state.borrow_mut();
+    let open = st
+        .current
+        .and_then(|c| Some((st.key_of(c)?, st.sidecar_at(c)?.turn)));
+    if let Some((key, turn)) = open {
+        let followed = st.develop.followed.entry(key).or_default();
+        followed.push(lines, read_geometry(app), turn);
+    }
+    show_guide_kept(&st, app);
+}
+
+/// Why a guide's lines set nothing: the status line's words, and the
+/// first two of four where those are good.
+struct Refused {
+    why: String,
+    first: Option<[GuideStroke; 2]>,
+}
+
+/// Set the panel's turn, tilts, and shear by a guide's whole set of
+/// lines. Lines that say nothing (the same line twice, a pair crossing
+/// at the center, or four that no turn and shear in range make true)
+/// are refused and change nothing, rather than setting a wrong angle
+/// silently.
+fn follow_guides(state: &crate::Shared, app: &App, guides: Guides) -> Result<(), Refused> {
+    let (sw, sh, settled, camera) = {
+        let st = state.borrow();
+        (
+            st.develop.source_size.0 as f32,
+            st.develop.source_size.1 as f32,
+            !st.develop.edit.needs_frame(),
+            crate::panel::viewport::camera_crop(&st),
+        )
+    };
+    let same_line = |first| Refused {
+        why: tr!("the guide needs two different lines"),
+        first,
+    };
+    let now = read_geometry(app);
+    let followed = match guides {
+        // The level's own way: `level_line`.
+        Guides::Level(_) => return Ok(()),
+        Guides::Pair(axis, [a, b]) => {
+            let got = now
+                .guided_by(a, b, axis, sw, sh)
+                .ok_or_else(|| same_line(None))?;
+            app.set_geo_angle(got.angle);
+            match axis {
+                Guide::Vertical => app.set_geo_vertical(got.tilt),
+                Guide::Horizontal => app.set_geo_horizontal(got.tilt),
+            }
+            guides
+        }
+        Guides::Four(lines) => {
+            let (got, dealt) = now
+                .dealt_four(lines, sw, sh)
+                .map_err(|why| match why {
+                    FourRefused::PastLimits => Refused {
+                        // The Four lines guide, past what Angle or Shear can do.
+                        why: tr!(
+                            "these lines need more rotation or shear than there is; draw two upright ones and two level"
+                        ),
+                        first: None,
+                    },
+                    FourRefused::Later => same_line(Some([lines[0], lines[1]])),
+                    FourRefused::First => same_line(None),
+                })?;
+            app.set_geo_angle(got.angle);
+            app.set_geo_vertical(got.vertical);
+            app.set_geo_horizontal(got.horizontal);
+            app.set_geo_shear(got.shear);
+            Guides::Four(dealt)
+        }
+    };
+    refit_crop(app, sw, sh, settled, camera);
+    app.invoke_view_changed();
+    hold_lines(state, app, followed);
+    Ok(())
+}
+
+/// Whether a line between two points of the view is too short for a
+/// guide to take, as for a stroke drawn (`guide-stroke`'s own limit).
+fn too_short(ends: [(f32, f32); 2]) -> bool {
+    (ends[1].0 - ends[0].0).abs() + (ends[1].1 - ends[0].1).abs() < 12.0
+}
+
+/// Whether a line between two points of the view lies along another,
+/// as near as a hand can lay it: both its ends within a few pixels of
+/// the other's line, however far along.
+fn lies_along(ends: [(f32, f32); 2], other: [(f32, f32); 2]) -> bool {
+    let [from, to] = other;
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let long = dx.hypot(dy);
+    ends.iter().all(|end| {
+        let off = (end.0 - from.0) * dy - (end.1 - from.1) * dx;
+        off.abs() <= 3.0 * long
+    })
+}
+
+/// An end of a line drawn with the guide still in hand let go at a
+/// point of the view. Refused, too short or laid on another of the
+/// lines, it goes back to where it was.
+fn move_kept_end(state: &crate::Shared, app: &App, end: usize, at: (f32, f32)) {
+    let mut st = state.borrow_mut();
+    if !source_known(&st) {
+        return;
+    }
+    let to = end_on_source(&st, app, at);
+    let Some(kept) = st.develop.guiding.kept_with_end(end, to) else {
+        return;
+    };
+    let on_view = |line: GuideStroke| line.map(|p| end_on_view(&st, app, p));
+    let moved = on_view(kept[end / 2]);
+    if too_short(moved) {
+        return;
+    }
+    let one_twice = kept
+        .iter()
+        .enumerate()
+        .any(|(i, &other)| i != end / 2 && lies_along(moved, on_view(other)));
+    if one_twice {
+        app.set_status(tr!("the guide needs two different lines").into());
+    } else {
+        st.develop.guiding.kept = kept;
+        show_guide_kept(&st, app);
+    }
+    app.window().request_redraw();
+}
+
+/// An end of a followed line let go at a point of the view: the
+/// correction follows the lines as they now are, and a tool taken up
+/// again for them lets go. Refused, the end goes back to where it was.
+fn move_guide_end(state: &crate::Shared, app: &App, end: usize, at: (f32, f32)) {
+    let moved = {
+        let st = state.borrow();
+        if !source_known(&st) {
+            return;
+        }
+        lines_shown(&st, app).and_then(|lines| {
+            let moved = lines.with_end(end, end_on_source(&st, app, at))?;
+            // The line on the view, as it was let go.
+            let ends = moved.strokes()[end / 2].map(|p| end_on_view(&st, app, p));
+            Some((moved, ends))
+        })
+    };
+    let Some((lines, ends)) = moved else {
+        return;
+    };
+    if too_short(ends) {
+        return;
+    }
+    if let Guides::Level(_) = lines {
+        app.set_level_mode(false);
+        level_line(state, app, ends);
+        return;
+    }
+    match follow_guides(state, app, lines) {
+        Ok(()) => {
+            app.set_guide_mode("".into());
+            show_guide_kept(&state.borrow(), app);
+        }
+        Err(refused) => {
+            app.set_status(refused.why.into());
+            app.window().request_redraw();
+        }
+    }
 }
 
 /// How many ratios typed in the custom box the list keeps.
@@ -1713,7 +1975,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_geo_fill_edge(false);
             app.set_level_mode(false);
             app.set_guide_mode("".into());
-            state.borrow_mut().develop.guiding.clear();
+            {
+                let mut st = state.borrow_mut();
+                drop_lines(&mut st);
+                // The frame's lines too: a tool taken up starts afresh.
+                let key = st.current.and_then(|c| st.key_of(c));
+                if let Some(followed) = key.and_then(|key| st.develop.followed.get_mut(&key)) {
+                    followed.clear();
+                }
+            }
             app.invoke_view_changed();
         });
     }
@@ -1735,7 +2005,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 )
             };
             // A guide's kept lines were drawn for the way up it was.
-            state.borrow_mut().develop.guiding.clear();
+            drop_lines(&mut state.borrow_mut());
             show_geometry(&read_geometry(&app).turned(quarters), &app);
             refit_crop(&app, sw, sh, settled, camera);
             app.invoke_view_changed();
@@ -1768,13 +2038,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             app.set_level_mode(false);
-            let (dx, dy) = (x1 - x0, y1 - y0);
-            if (dx * dx + dy * dy).sqrt() < 8.0 {
-                return;
-            }
-            // Counter-clockwise on the screen is positive; y runs down.
-            let drawn = (-dy).atan2(dx).to_degrees();
-            level_by(&state, &app, drawn);
+            level_line(&state, &app, [(x0, y0), (x1, y1)]);
         });
     }
     // Straighten: the picture's dominant line, leveled as if it had
@@ -1813,40 +2077,30 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(tool) = GuideTool::from_name(app.get_guide_mode().as_str()) else {
                 return;
             };
-            let (sw, sh, settled, camera, guides) = {
+            let (sw, sh, guides) = {
                 let mut st = state.borrow_mut();
-                let (sw, sh) = (
-                    st.develop.source_size.0 as f32,
-                    st.develop.source_size.1 as f32,
-                );
-                let settled = !st.develop.edit.needs_frame();
-                if sw < 1.0 || sh < 1.0 {
+                if !source_known(&st) {
                     return;
                 }
-                // `view_to_source` reads in the masks' units, both over
-                // the source's width.
-                let at = |st: &State, x, y| {
-                    let (u, v) = view_to_source(st, &app, x, y);
-                    (u * sw, v * sw)
-                };
-                let ends = [at(&st, x0, y0), at(&st, x1, y1)];
-                let camera = crate::panel::viewport::camera_crop(&st);
+                let ends = [(x0, y0), (x1, y1)].map(|end| end_on_source(&st, &app, end));
+                // To the half of four there is, two more.
+                if let Some(pair) = half_shown(&st, &app) {
+                    st.develop.guiding.keep_first(pair);
+                }
                 let guides = st.develop.guiding.stroke(tool, ends);
                 // The line kept, or let go, from this release on.
                 show_guide_kept(&st, &app);
-                (sw, sh, settled, camera, guides)
+                let (sw, sh) = st.develop.source_size;
+                (sw as f32, sh as f32, guides)
             };
-            let now = read_geometry(&app);
-            // Lines that say nothing (the same line twice, a pair
-            // crossing at the center, or four that no turn and shear
-            // in range make true) keep the tool in hand, rather than
-            // setting a wrong angle silently. Of four, a first two that
-            // were good are kept.
-            let refuse = |why: String, first: Option<[GuideStroke; 2]>| {
+            // Refused lines keep the tool in hand; of four, a first two
+            // that were good are kept.
+            let refuse = |Refused { why, first }: Refused| {
                 let mut st = state.borrow_mut();
                 match first {
                     Some(pair) => st.develop.guiding.keep_first(pair),
-                    None => st.develop.guiding.clear(),
+                    // The tool stays noted, which `lines_shown` reads.
+                    None => st.develop.guiding.kept.clear(),
                 }
                 show_guide_kept(&st, &app);
                 app.set_status(why.into());
@@ -1860,55 +2114,51 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     [a, b] => Some([a, b]),
                     _ => None,
                 };
-                if pair.is_some_and(|pair| !now.guides_differ(pair, sw, sh)) {
-                    refuse(tr!("the guide needs two different lines"), None);
+                if pair.is_some_and(|pair| !read_geometry(&app).guides_differ(pair, sw, sh)) {
+                    refuse(Refused {
+                        why: tr!("the guide needs two different lines"),
+                        first: None,
+                    });
                     return;
                 }
                 // More to come: this one is drawn from now on.
                 app.window().request_redraw();
                 return;
             };
-            match guides {
-                Guides::Pair(axis, [a, b]) => {
-                    let Some(got) = now.guided_by(a, b, axis, sw, sh) else {
-                        refuse(tr!("the guide needs two different lines"), None);
-                        return;
-                    };
-                    app.set_geo_angle(got.angle);
-                    match axis {
-                        Guide::Vertical => app.set_geo_vertical(got.tilt),
-                        Guide::Horizontal => app.set_geo_horizontal(got.tilt),
-                    }
+            // The tool lets go, and the lines stay for their ends to be
+            // dragged.
+            match follow_guides(&state, &app, guides) {
+                Ok(()) => {
+                    app.set_guide_mode("".into());
+                    state.borrow_mut().develop.guiding.clear();
+                    show_guide_kept(&state.borrow(), &app);
                 }
-                Guides::Four(lines) => {
-                    let got = match now.guided_by_four(lines, sw, sh) {
-                        Ok(got) => got,
-                        Err(FourRefused::PastLimits) => {
-                            refuse(
-                                // The Four lines guide, past what Angle or Shear can do.
-                                tr!(
-                                    "these lines need more rotation or shear than there is; draw two upright ones and two level"
-                                ),
-                                None,
-                            );
-                            return;
-                        }
-                        Err(why) => {
-                            let kept = (why == FourRefused::Later).then_some([lines[0], lines[1]]);
-                            refuse(tr!("the guide needs two different lines"), kept);
-                            return;
-                        }
-                    };
-                    app.set_geo_angle(got.angle);
-                    app.set_geo_vertical(got.vertical);
-                    app.set_geo_horizontal(got.horizontal);
-                    app.set_geo_shear(got.shear);
+                Err(refused) => refuse(refused),
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_guide_end_moved(move |end, x, y| {
+            if let (Some(app), Ok(end)) = (app_weak.upgrade(), usize::try_from(end)) {
+                // As the window has it: the lines being drawn, when
+                // there are any, else the ones followed.
+                let half = half_shown(&state.borrow(), &app);
+                if let Some(pair) = half {
+                    // Moved, it is the first two of the four; an end that
+                    // goes back leaves it as it was.
+                    state.borrow_mut().develop.guiding.keep_first(pair);
+                    move_kept_end(&state, &app, end, (x, y));
+                    let mut st = state.borrow_mut();
+                    if st.develop.guiding.kept == pair {
+                        st.develop.guiding.clear();
+                    }
+                } else if state.borrow().develop.guiding.kept.is_empty() {
+                    move_guide_end(&state, &app, end, (x, y));
+                } else {
+                    move_kept_end(&state, &app, end, (x, y));
                 }
             }
-            app.set_guide_mode("".into());
-            state.borrow_mut().develop.guiding.clear();
-            refit_crop(&app, sw, sh, settled, camera);
-            app.invoke_view_changed();
         });
     }
     {
@@ -1916,6 +2166,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_guide_dropped(move || {
             state.borrow_mut().develop.guiding.clear();
             if let Some(app) = app_weak.upgrade() {
+                show_guide_kept(&state.borrow(), &app);
+                app.window().request_redraw();
+            }
+        });
+    }
+    // The crop or one of its tools taken up or put down: which lines
+    // there are to drag has changed.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_guide_lines_asked(move || {
+            if let Some(app) = app_weak.upgrade() {
+                show_guide_kept(&state.borrow(), &app);
                 app.window().request_redraw();
             }
         });

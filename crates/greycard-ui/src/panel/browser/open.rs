@@ -504,7 +504,7 @@ fn pick_pending(st: &mut State, app: &App, worker: &Worker, i: usize, row: i32) 
         // A mask's dropper goes with the mask. The frame's own
         // develop follows, so a defringe dropper's ask is not wanted.
         let _ = crate::panel::viewport::dropper_off_panel(st, app);
-        st.develop.guiding.clear();
+        crate::panel::crop::drop_lines(st);
         st.launch.overridden = None;
         panel_frame(st, Some(i));
         show_edit(st, &edit, app, None);
@@ -687,7 +687,7 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         // A mask's dropper goes with the mask. The frame's own
         // develop follows, so a defringe dropper's ask is not wanted.
         let _ = crate::panel::viewport::dropper_off_panel(st, app);
-        st.develop.guiding.clear();
+        crate::panel::crop::drop_lines(st);
         panel_frame(st, Some(i));
         show_edit(st, &edit, app, None);
         st.develop.edit = edit;
@@ -808,7 +808,7 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     // again until this frame's develop lands — a turn before
     // that must not map this frame's masks by the last
     // frame's shape.
-    st.develop.guiding.clear();
+    crate::panel::crop::drop_lines(st);
     st.develop.source_size = (0, 0);
     st.develop.turn_pressed = None;
     app.set_guide_mode("".into());

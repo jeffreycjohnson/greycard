@@ -812,7 +812,7 @@ fn put_tools_down(st: &mut State, app: &App) -> bool {
     st.develop.send_now = false;
     // A hint the tool in hand left on the status line goes with it.
     crate::panel::deliver::drop_hint(app, st);
-    st.develop.guiding.clear();
+    crate::panel::crop::drop_lines(st);
     app.set_guide_mode("".into());
     app.set_level_mode(false);
     app.set_crop_mode(false);

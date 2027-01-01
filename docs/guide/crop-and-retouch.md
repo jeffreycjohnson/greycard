@@ -102,7 +102,8 @@ In **ROTATE**:
 - **Level** gives you a ruler. Drag along something in the picture
   that should be level or upright, such as a horizon or a wall. The
   picture turns to straighten it. greycard takes whichever is nearer:
-  level or upright.
+  level or upright. The line stays, and you can drag either end of it
+  to adjust the angle.
 - **Auto level** does the same by itself: it finds the longest straight
   line near level or upright, a horizon or a wall, and turns the
   picture to it. Nothing happens when no line stands out.
@@ -144,6 +145,29 @@ greycard sets the angle and the tilt so that both lines run true. If
 the two lines tell it nothing (the same line twice, for example), the
 status line says "the guide needs two different lines" and the tool
 stays in your hand. Escape puts **Level** or a guide down.
+
+Each line you draw has a round handle at both ends. Drag an end that is
+a little off its edge, before you draw the next line or after the last.
+To draw a line from the same corner as another, start just beside the
+other's handle; on it, you would move that one.
+Once all the lines are drawn, the correction is set again from them each
+time you let an end go, and Undo takes the end back with the correction.
+When you leave the crop the lines go and the correction stays. They are
+there again when you come back to the crop, until you close greycard;
+the lines are not saved with the edit. If you have since changed by hand
+what they set, such as **Angle**, click the tool that drew them to see
+them again. To start over, click the tool and draw: the new lines take
+the place of the old. **Reset all** clears them, and Undo brings them
+back with the correction.
+
+**Verticals**, **Horizontals**, and **Four lines** share their lines.
+After **Verticals**, **Four lines** shows the two you drew and needs
+only the two that lie flat; to change those two, drag their ends. If you
+have changed the correction by hand since, **Four lines** starts with
+none. After **Four lines**, **Verticals** shows
+its upright two and **Horizontals** its level two. When a pair of each
+is already there, **Four lines** shows all four, and sets the correction
+from them once you drag an end.
 
 **Four lines** corrects both ways at once, for a facade shot from below
 and from one side:

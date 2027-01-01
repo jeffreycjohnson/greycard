@@ -10,7 +10,7 @@ use greycard_core::CameraProfile;
 use greycard_core::color::Matrix3;
 use greycard_core::raw::RawFrame;
 use greycard_edit::brush::Raster;
-use greycard_edit::geometry::{Crop, Guiding};
+use greycard_edit::geometry::{Crop, Followed, Guiding};
 use greycard_edit::mask::Shape;
 use greycard_edit::preset::Entry;
 use greycard_edit::retouch::{Method as RetouchMethod, Patch};
@@ -423,6 +423,12 @@ pub(crate) struct Develop {
     /// That stroke's two ends where they are in the view now, for the
     /// overlay to draw.
     pub(crate) guide_kept: Rc<VecModel<Pt>>,
+    /// The lines each frame was straightened by, for their ends to be
+    /// dragged on a return to the crop or the tool this session: never
+    /// written anywhere.
+    pub(crate) followed: HashMap<crate::versions::Key, Followed>,
+    /// The ends of the open frame's on the view, for the overlay.
+    pub(crate) guide_set: Rc<VecModel<Pt>>,
     /// How each frame stands in its own file — its orientation tag
     /// and the size a develop comes out at — read once and kept. No
     /// pixel is decoded for it, and nothing asks until a turn is

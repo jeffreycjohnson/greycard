@@ -2354,7 +2354,18 @@ impl Geometry {
         w: f32,
         h: f32,
     ) -> Result<GuidedFour, FourRefused> {
-        let differ = |i: usize, j: usize| self.guides_differ([lines[i], lines[j]], w, h);
+        self.dealt_four(lines, w, h).map(|(got, _)| got)
+    }
+
+    /// [`Self::guided_by_four`], and the lines as it dealt them: the two
+    /// that stand up, then the two that lie flat.
+    pub fn dealt_four(
+        &self,
+        drawn: [GuideStroke; 4],
+        w: f32,
+        h: f32,
+    ) -> Result<(GuidedFour, [GuideStroke; 4]), FourRefused> {
+        let differ = |i: usize, j: usize| self.guides_differ([drawn[i], drawn[j]], w, h);
         if !differ(0, 1) {
             return Err(FourRefused::First);
         }
@@ -2366,7 +2377,7 @@ impl Geometry {
         }
         // On the source desqueezed from here, as the crossings are.
         let (sw, sh) = self.wide(w, h);
-        let lines = lines.map(|s| self.stroke_wide(s, w, h));
+        let lines = drawn.map(|s| self.stroke_wide(s, w, h));
         // Two families stand apart, whatever the tilts: four lines
         // that run nearly one way are one.
         let widest = (0..4)
@@ -2385,7 +2396,7 @@ impl Geometry {
             ([0, 3], [1, 2]),
             ([1, 2], [0, 3]),
         ];
-        let mut best: Option<(GuidedFour, f64)> = None;
+        let mut best: Option<(GuidedFour, f64, [usize; 4])> = None;
         for (n, (upright, level)) in deals.into_iter().enumerate() {
             // The order drawn, when it answers, is not dealt the other
             // way up: with a stretch and a turn near its limit both can
@@ -2407,11 +2418,13 @@ impl Geometry {
                 continue;
             };
             // A tie, a turn at its limit either way, is the order drawn.
-            if best.is_none_or(|(_, least)| moved < least - 0.1) {
-                best = Some((got, moved));
+            if best.is_none_or(|(_, least, _)| moved < least - 0.1) {
+                let ([a, b], [c, d]) = (upright, level);
+                best = Some((got, moved, [a, b, c, d]));
             }
         }
-        best.map(|(got, _)| got).ok_or(FourRefused::PastLimits)
+        best.map(|(got, _, dealt)| (got, dealt.map(|i| drawn[i])))
+            .ok_or(FourRefused::PastLimits)
     }
 
     /// [`Self::guided_by_four`] from the two pairs' vanishing points,
@@ -2665,14 +2678,173 @@ pub struct Guiding {
     pub kept: Vec<GuideStroke>,
 }
 
+/// The lines a picture was straightened by, the level's or a guide's,
+/// held on to so their ends can be dragged. Every set followed is here,
+/// in order: one as drawn, then one for every end moved since. So an
+/// undo finds the lines from before a move, and a tool taken up again
+/// its own last ones.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Followed {
+    sets: Vec<FollowedSet>,
+    /// How many of them a reset has cleared: no tool has those again,
+    /// and they show only where an undo puts back what they gave.
+    cleared: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct FollowedSet {
+    lines: Guides,
+    /// The geometry the lines gave.
+    gave: Geometry,
+    /// The frame's own turn, whose pixels the ends are in.
+    turn: u8,
+}
+
+impl Followed {
+    /// Lines just followed, the geometry they gave, and the frame's own
+    /// turn.
+    pub fn push(&mut self, lines: Guides, gave: Geometry, turn: u8) {
+        self.sets.push(FollowedSet { lines, gave, turn });
+    }
+
+    /// The geometry reset, and the lines so far with it.
+    pub fn clear(&mut self) {
+        self.cleared = self.sets.len();
+    }
+
+    /// The lines whose answer is in force in `now`, the last followed
+    /// first: none once a slider, an undo, or a preset has set
+    /// something else, and there again when that is undone.
+    pub fn in_force(&self, now: &Geometry, turn: u8) -> Option<Guides> {
+        self.last_in_force(now, turn, |_| true)
+    }
+
+    /// The lines a tool (none for the level) shows when it is taken up
+    /// again: those in force, else the last followed on the picture this
+    /// way up, whatever has been set since. The guides share theirs: the
+    /// upright pair of Four lines is Verticals', the level one is
+    /// Horizontals', and the other way about. Four lines with only one
+    /// pair known gives that pair, for two more to be drawn to it, but
+    /// only in force: strokes are joined to what the picture is
+    /// straightened by, not to lines something else has overridden.
+    pub fn again(&self, tool: Option<GuideTool>, now: &Geometry, turn: u8) -> Option<Guides> {
+        let find = |has: &dyn Fn(&Guides) -> bool| {
+            self.last_in_force(now, turn, has).or_else(|| {
+                self.last(|set, cleared| {
+                    !cleared
+                        && has(&set.lines)
+                        && set.turn == turn
+                        && set.gave.turns == now.turns
+                        && set.gave.flip == now.flip
+                })
+            })
+        };
+        let pair = |axis: Guide| find(&|lines| lines.pair(axis).is_some())?.pair(axis);
+        let half = |axis: Guide| {
+            let lines = self.last_in_force(now, turn, |lines| lines.pair(axis).is_some())?;
+            lines.pair(axis).map(|p| Guides::Pair(axis, p))
+        };
+        match tool {
+            None => find(&|lines| matches!(lines, Guides::Level(_))),
+            Some(GuideTool::Pair(axis)) => pair(axis).map(|p| Guides::Pair(axis, p)),
+            Some(GuideTool::Four) => match (pair(Guide::Vertical), pair(Guide::Horizontal)) {
+                (Some([a, b]), Some([c, d])) => Some(Guides::Four([a, b, c, d])),
+                (Some(_), None) => half(Guide::Vertical),
+                (None, Some(_)) => half(Guide::Horizontal),
+                (None, None) => None,
+            },
+        }
+    }
+
+    /// The last lines in force of those `has` takes. Lines that gave
+    /// next to nothing agree with the reset that cleared them, and are
+    /// not put back by it.
+    fn last_in_force(
+        &self,
+        now: &Geometry,
+        turn: u8,
+        has: impl Fn(&Guides) -> bool,
+    ) -> Option<Guides> {
+        let reset = Geometry::default();
+        self.last(|set, cleared| {
+            has(&set.lines)
+                && set.turn == turn
+                && set.lines.agree(&set.gave, now)
+                && !(cleared && set.lines.agree(&reset, now))
+        })
+    }
+
+    /// The last lines that `is` takes, told whether they are cleared.
+    fn last(&self, is: impl Fn(&FollowedSet, bool) -> bool) -> Option<Guides> {
+        let mut last_first = self.sets.iter().enumerate().rev();
+        last_first
+            .find(|&(i, set)| is(set, i < self.cleared))
+            .map(|(_, set)| set.lines)
+    }
+}
+
 /// A guide stroke: its two ends, in source pixels.
 pub type GuideStroke = [(f32, f32); 2];
 
-/// The strokes of a guide that has all it needs, in the order drawn.
+/// The strokes of a guide that has all it needs, in the order drawn;
+/// four that were followed are uprights then levels
+/// ([`Geometry::dealt_four`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Guides {
+    /// The level's one line.
+    Level([GuideStroke; 1]),
     Pair(Guide, [GuideStroke; 2]),
     Four([GuideStroke; 4]),
+}
+
+impl Guides {
+    /// The two of these lines that run `axis`'s way, once followed.
+    fn pair(&self, axis: Guide) -> Option<[GuideStroke; 2]> {
+        match (self, axis) {
+            (Guides::Pair(its, pair), _) if *its == axis => Some(*pair),
+            (Guides::Four([a, b, _, _]), Guide::Vertical) => Some([*a, *b]),
+            (Guides::Four([_, _, c, d]), Guide::Horizontal) => Some([*c, *d]),
+            _ => None,
+        }
+    }
+
+    pub fn strokes(&self) -> &[GuideStroke] {
+        match self {
+            Guides::Level(lines) => lines,
+            Guides::Pair(_, lines) => lines,
+            Guides::Four(lines) => lines,
+        }
+    }
+
+    /// The lines with one end put at `to`, the ends counted through the
+    /// strokes in order, two a stroke. None past the last.
+    pub fn with_end(mut self, end: usize, to: (f32, f32)) -> Option<Self> {
+        let lines: &mut [GuideStroke] = match &mut self {
+            Guides::Level(lines) => lines,
+            Guides::Pair(_, lines) => lines,
+            Guides::Four(lines) => lines,
+        };
+        lines.get_mut(end / 2)?[end % 2] = to;
+        Some(self)
+    }
+
+    /// Whether what these lines set stands the same in both: the turn,
+    /// and the tilts and the shear where the lines give them.
+    fn agree(&self, a: &Geometry, b: &Geometry) -> bool {
+        let same = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let (vertical, horizontal, shear) = match self {
+            Guides::Level(_) => (false, false, false),
+            Guides::Pair(Guide::Vertical, _) => (true, false, false),
+            Guides::Pair(Guide::Horizontal, _) => (false, true, false),
+            Guides::Four(_) => (true, true, true),
+        };
+        a.turns == b.turns
+            && a.flip == b.flip
+            && same(a.angle, b.angle)
+            && (!vertical || same(a.vertical, b.vertical))
+            && (!horizontal || same(a.horizontal, b.horizontal))
+            && (!shear || same(a.shear, b.shear))
+    }
 }
 
 impl Guiding {
@@ -2694,11 +2866,20 @@ impl Guiding {
         Some(done)
     }
 
-    /// The first two of four kept again, the later two refused
-    /// ([`FourRefused::Later`]): only those are drawn again.
+    /// The first two of four kept: again, the later two refused
+    /// ([`FourRefused::Later`]), or from a pair followed before. Only
+    /// two more are drawn.
     pub fn keep_first(&mut self, first: [GuideStroke; 2]) {
         self.tool = Some(GuideTool::Four);
         self.kept = first.to_vec();
+    }
+
+    /// The kept strokes with one end put at `to`, counted as
+    /// [`Guides::with_end`] counts. None past the last.
+    pub fn kept_with_end(&self, end: usize, to: (f32, f32)) -> Option<Vec<GuideStroke>> {
+        let mut kept = self.kept.clone();
+        kept.get_mut(end / 2)?[end % 2] = to;
+        Some(kept)
     }
 
     /// Nothing in hand: the tool put down, or the picture changed.
@@ -2992,6 +3173,116 @@ mod tests {
         assert_eq!(GuideTool::from_name("Horizontal"), Some(flat));
         assert_eq!(GuideTool::from_name("Four"), Some(GuideTool::Four));
         assert_eq!(GuideTool::from_name(""), None);
+    }
+
+    #[test]
+    fn followed_lines_are_there_while_their_answer_is() {
+        let (a, b) = (
+            [(100.0, 200.0), (120.0, 900.0)],
+            [(500.0, 200.0), (480.0, 900.0)],
+        );
+        let drawn = Guides::Pair(Guide::Vertical, [a, b]);
+        let moved = drawn.with_end(3, (470.0, 910.0)).expect("an end");
+        assert_eq!(moved.strokes(), [a, [b[0], (470.0, 910.0)]]);
+        assert_eq!(drawn.with_end(4, (0.0, 0.0)), None);
+
+        let gave = |angle, vertical| Geometry {
+            angle,
+            vertical,
+            ..Geometry::default()
+        };
+        let mut g = Followed::default();
+        assert_eq!(g.in_force(&gave(0.0, 0.0), 0), None);
+        g.push(drawn, gave(1.0, 5.0), 0);
+        g.push(moved, gave(2.0, 6.0), 0);
+        assert_eq!(g.in_force(&gave(2.0, 6.0), 0), Some(moved));
+        // The move undone, then the lines themselves.
+        assert_eq!(g.in_force(&gave(1.0, 5.0), 0), Some(drawn));
+        assert_eq!(g.in_force(&gave(0.0, 0.0), 0), None);
+        // The frame's own turn puts the ends in other pixels.
+        assert_eq!(g.in_force(&gave(2.0, 6.0), 1), None);
+        // What a pair does not set may move under it; a mirror may not.
+        let mut other = gave(2.0, 6.0);
+        other.horizontal = 9.0;
+        assert_eq!(g.in_force(&other, 0), Some(moved));
+
+        // The tool taken up again has its own lines, whatever is set
+        // since, but for the way up; the level has none of them.
+        let pair = Some(GuideTool::Pair(Guide::Vertical));
+        assert_eq!(g.again(pair, &gave(1.0, 5.0), 0), Some(drawn));
+        assert_eq!(g.again(pair, &gave(9.0, 0.0), 0), Some(moved));
+        assert_eq!(g.again(pair, &gave(2.0, 6.0), 1), None);
+        assert_eq!(g.again(None, &gave(2.0, 6.0), 0), None);
+        other.flip = true;
+        assert_eq!(g.in_force(&other, 0), None);
+        assert_eq!(g.again(pair, &other, 0), None);
+
+        // The guides share theirs: half of four, then all, each pair
+        // the last there is of its way.
+        let now = gave(2.0, 6.0);
+        let (four, level) = (
+            Some(GuideTool::Four),
+            Some(GuideTool::Pair(Guide::Horizontal)),
+        );
+        assert_eq!(g.again(four, &now, 0), Some(moved));
+        assert_eq!(g.again(four, &gave(9.0, 0.0), 0), None, "overridden");
+        assert_eq!(g.again(level, &now, 0), None);
+        let c = [(100.0, 200.0), (500.0, 210.0)];
+        let d = [(100.0, 900.0), (500.0, 890.0)];
+        let flat = Guides::Pair(Guide::Horizontal, [c, d]);
+        g.push(flat, gave(3.0, 0.0), 0);
+        let &[a, b] = moved.strokes() else {
+            panic!("a pair");
+        };
+        assert_eq!(g.again(four, &now, 0), Some(Guides::Four([a, b, c, d])));
+        g.push(Guides::Four([b, a, d, c]), gave(4.0, 1.0), 0);
+        let last = gave(4.0, 1.0);
+        let turned = Guides::Pair(Guide::Vertical, [b, a]);
+        assert_eq!(g.again(pair, &last, 0), Some(turned));
+        let turned = Guides::Pair(Guide::Horizontal, [d, c]);
+        assert_eq!(g.again(level, &last, 0), Some(turned));
+
+        // A reset clears them for every tool; its undo has them again.
+        g.push(drawn, gave(0.0, 0.0), 0);
+        g.clear();
+        let reset = Geometry::default();
+        assert_eq!(g.in_force(&reset, 0), None);
+        for tool in [pair, level, four] {
+            assert_eq!(g.again(tool, &reset, 0), None);
+        }
+        assert!(g.in_force(&last, 0).is_some());
+        g.push(moved, gave(2.0, 6.0), 0);
+        assert_eq!(g.again(pair, &reset, 0), Some(moved), "drawn since");
+    }
+
+    /// Four lines come back uprights first, whatever order they were
+    /// drawn in.
+    #[test]
+    fn four_lines_are_dealt_uprights_first() {
+        let up = [
+            [(300.0, 200.0), (320.0, 900.0)],
+            [(900.0, 200.0), (870.0, 900.0)],
+        ];
+        let flat = [
+            [(300.0, 200.0), (900.0, 230.0)],
+            [(320.0, 900.0), (870.0, 880.0)],
+        ];
+        for drawn in [
+            [up[0], up[1], flat[0], flat[1]],
+            [flat[0], flat[1], up[0], up[1]],
+            [up[0], flat[0], up[1], flat[1]],
+            [flat[1], up[1], flat[0], up[0]],
+        ] {
+            let (_, dealt) = Geometry::default()
+                .dealt_four(drawn, W, H)
+                .expect("four good lines");
+            for line in &dealt[..2] {
+                assert!(up.contains(line), "{drawn:?}: {dealt:?}");
+            }
+            for line in &dealt[2..] {
+                assert!(flat.contains(line), "{drawn:?}: {dealt:?}");
+            }
+        }
     }
 
     #[test]

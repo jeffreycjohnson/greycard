@@ -1167,6 +1167,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_person_boxes(ModelRc::from(state.borrow().develop.person_boxes.clone()));
     app.set_patch_handles(ModelRc::from(state.borrow().develop.patch_handles.clone()));
     app.set_guide_kept(ModelRc::from(state.borrow().develop.guide_kept.clone()));
+    app.set_guide_set(ModelRc::from(state.borrow().develop.guide_set.clone()));
     // The start's profile listing is awaited: no profile is said
     // missing before it is shown.
     state.borrow_mut().develop.profiles_kept.awaiting = warming;
@@ -1445,7 +1446,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     let edit = view_edit(st, &panel);
                     let handles = patch_handles(st, &app, &edit);
                     sync_rows(&st.develop.patch_handles, handles);
-                    // The guide's kept stroke follows the view.
+                    // The guide's lines follow the view.
                     crate::panel::crop::show_guide_kept(st, &app);
                     // The filmstrip's picture of this file follows its turns.
                     if let Some(i) = st.current

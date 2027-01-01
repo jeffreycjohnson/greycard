@@ -803,6 +803,463 @@ fn four_guide_strokes_refused_change_nothing() {
     assert!(app.get_geo_vertical() != 0.0 && app.get_geo_horizontal() != 0.0);
 }
 
+/// The Crop tab in crop mode over a developed frame.
+fn cropping() -> (App, Rc<crate::Shared>, Rc<crate::worker::Worker>) {
+    let (app, state, worker) = developed();
+    // The window's start hands it the model; these tests have none.
+    let (kept, set) = {
+        let st = state.borrow();
+        (st.develop.guide_kept.clone(), st.develop.guide_set.clone())
+    };
+    app.set_guide_kept(slint::ModelRc::from(kept));
+    app.set_guide_set(slint::ModelRc::from(set));
+    app.set_panel_tab("Crop".into());
+    app.set_crop_mode(true);
+    app.invoke_crop_toggled();
+    past_the_save();
+    lay_out(&app, &state);
+    (app, state, worker)
+}
+
+/// The ends of the lines followed, on the view as it is now.
+fn line_ends(app: &App, state: &Rc<crate::Shared>) -> Vec<(f32, f32)> {
+    lay_out(app, state);
+    crate::panel::crop::show_guide_kept(&state.borrow(), app);
+    crate::testing::settle(app);
+    let set = state.borrow().develop.guide_set.clone();
+    slint::Model::iter(&*set).map(|p| (p.x, p.y)).collect()
+}
+
+/// How many ends are shown, as the app last left them.
+fn ends_shown(state: &Rc<crate::Shared>) -> usize {
+    slint::Model::row_count(&*state.borrow().develop.guide_set)
+}
+
+/// The pointer takes the followed lines' end `i` and lets it go `by`
+/// further on.
+fn drag_end(app: &App, state: &Rc<crate::Shared>, i: usize, by: (f32, f32)) {
+    line_ends(app, state);
+    let handles = crate::testing::all_by_id(app, "Viewport::line-end");
+    let (at, size) = (handles[i].absolute_position(), handles[i].size());
+    let from = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+    let half = (from.0 + by.0 / 2.0, from.1 + by.1 / 2.0);
+    crate::testing::drag(app, &[from, half, (from.0 + by.0, from.1 + by.1)]);
+}
+
+/// A pair's lines stay once they are followed: an end dragged sets the
+/// correction by the lines as they then are, an undo brings back both,
+/// and one Escape leaves the crop with the correction kept.
+#[test]
+fn a_followed_guides_end_dragged_sets_it_again() {
+    let (app, state, _worker) = cropping();
+    let set = || (app.get_geo_angle(), app.get_geo_vertical());
+    app.set_guide_mode("Vertical".into());
+    app.invoke_guide_stroke(450.0, 250.0, 420.0, 650.0);
+    app.invoke_guide_stroke(800.0, 300.0, 850.0, 620.0);
+    assert_eq!(app.get_guide_mode(), "", "the tool let go");
+    let drawn = set();
+    past_the_save();
+    let ends = line_ends(&app, &state);
+    assert_eq!(ends.len(), 4);
+    assert!((ends[0].0 - ends[1].0).abs() < 0.5, "{ends:?}");
+    assert!((ends[2].0 - ends[3].0).abs() < 0.5, "{ends:?}");
+
+    drag_end(&app, &state, 3, (-30.0, 10.0));
+    // Before any frame is drawn: the release shows them itself.
+    let released: Vec<crate::Pt> = slint::Model::iter(&*state.borrow().develop.guide_set).collect();
+    assert_eq!(released.len(), 4);
+    assert!((released[2].x - released[3].x).abs() < 0.5, "{released:?}");
+    past_the_save();
+    let moved = set();
+    assert_ne!(moved, drawn);
+    let after = line_ends(&app, &state);
+    assert_eq!(after.len(), 4, "still there to drag");
+    assert!((after[0].0 - after[1].0).abs() < 0.5, "{after:?}");
+    assert!((after[2].0 - after[3].0).abs() < 0.5, "{after:?}");
+
+    // A click that shook is no change.
+    drag_end(&app, &state, 0, (1.0, -1.0));
+    assert_eq!(set(), moved);
+
+    app.invoke_undo();
+    assert_eq!(set(), drawn, "the move undone");
+    for (got, want) in line_ends(&app, &state).iter().zip(&ends) {
+        assert!((got.0 - want.0).hypot(got.1 - want.1) < 0.5, "{got:?}");
+    }
+    app.invoke_undo();
+    assert_eq!(set(), (0.0, 0.0), "the guide undone");
+    assert!(line_ends(&app, &state).is_empty(), "nothing to show");
+    app.invoke_redo();
+    app.invoke_redo();
+    assert_eq!(set(), moved);
+    assert_eq!(line_ends(&app, &state).len(), 4, "redone");
+
+    // One Escape is enough: the lines are no tool in hand.
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    assert!(!app.get_crop_mode(), "the crop left");
+    assert_eq!(ends_shown(&state), 0, "the lines with it");
+    assert_eq!(set(), moved, "the correction stays");
+}
+
+/// With the guide still in hand, an end of a line already drawn is
+/// dragged there, by the pointer, and the next line is drawn as before,
+/// from close by that end too. One laid on another line goes back.
+#[test]
+fn a_line_drawn_can_be_moved_before_the_next() {
+    let (app, state, _worker) = cropping();
+    let kept = || {
+        let set = state.borrow().develop.guide_kept.clone();
+        slint::Model::iter(&*set)
+            .map(|p| (p.x, p.y))
+            .collect::<Vec<_>>()
+    };
+    let near = |got: (f32, f32), want: (f32, f32)| {
+        assert!(
+            (got.0 - want.0).hypot(got.1 - want.1) < 0.5,
+            "{got:?}, not {want:?}"
+        );
+    };
+    app.set_guide_mode("Four".into());
+    app.invoke_guide_stroke(450.0, 250.0, 420.0, 600.0);
+    drag_end(&app, &state, 1, (20.0, -30.0));
+    let after = kept();
+    assert_eq!(after.len(), 2, "moved, not a second line");
+    near(after[0], (450.0, 250.0));
+    near(after[1], (440.0, 570.0));
+    assert_eq!(app.get_geo_angle(), 0.0, "nothing set yet");
+
+    // The next, with the pointer, from beside the end just moved.
+    let (view, _) = crate::testing::by_id(&app, "App::view");
+    let on = |x: f32, y: f32| (view.x + x, view.y + y);
+    crate::testing::drag(
+        &app,
+        &[on(452.0, 570.0), on(550.0, 560.0), on(700.0, 550.0)],
+    );
+    let after = kept();
+    assert_eq!(after.len(), 4, "a second line");
+    near(after[2], (452.0, 570.0));
+
+    // The second line's ends onto the first's line: its far one lands,
+    // and the near one, which would lay it all there, does not.
+    let (a, b) = (after[0], after[1]);
+    let along = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+    let to = along(0.5);
+    drag_end(&app, &state, 3, (to.0 - after[3].0, to.1 - after[3].1));
+    near(kept()[3], to);
+    // By hand, so a pixel off it.
+    let to = (along(0.9).0 + 1.0, along(0.9).1);
+    app.set_status("".into());
+    drag_end(&app, &state, 2, (to.0 - after[2].0, to.1 - after[2].1));
+    near(kept()[2], after[2]);
+    assert_eq!(app.get_status(), "the guide needs two different lines");
+
+    // One Escape puts the guide down, its lines with it.
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    assert_eq!(app.get_guide_mode(), "");
+    assert!(kept().is_empty());
+}
+
+/// The level's line stays likewise, and an end dragged levels by it
+/// again. Done puts it down.
+#[test]
+fn a_followed_levels_end_dragged_levels_again() {
+    let (app, state, _worker) = cropping();
+    app.set_level_mode(true);
+    app.invoke_level_end(400.0, 400.0, 700.0, 380.0);
+    let drawn = app.get_geo_angle();
+    assert!(drawn != 0.0);
+    let ends = line_ends(&app, &state);
+    assert_eq!(ends.len(), 2);
+    assert!((ends[0].1 - ends[1].1).abs() < 0.5, "{ends:?}");
+
+    drag_end(&app, &state, 1, (0.0, 30.0));
+    let across = ends[1].0 - ends[0].0;
+    let want = drawn + (30.0 / across).atan().to_degrees();
+    let got = app.get_geo_angle();
+    assert!((got - want).abs() < 0.05, "{got}, not {want}");
+    let ends = line_ends(&app, &state);
+    assert!((ends[0].1 - ends[1].1).abs() < 0.5, "{ends:?}");
+
+    // The angle set by hand since: the line is not what set it.
+    app.set_geo_angle(0.0);
+    app.invoke_geometry_changed();
+    assert!(line_ends(&app, &state).is_empty());
+    app.set_geo_angle(got);
+    app.invoke_geometry_changed();
+    assert_eq!(line_ends(&app, &state).len(), 2);
+
+    crate::testing::press(&app, "r");
+    assert!(!app.get_crop_mode());
+    assert_eq!(ends_shown(&state), 0, "gone with the crop");
+}
+
+/// The lines are there again on a return to the crop, and to the tool
+/// that drew them whatever has been set since; an end dragged then sets
+/// the correction, and a new stroke takes their place.
+#[test]
+fn a_tool_taken_up_again_has_its_lines() {
+    let (app, state, _worker) = cropping();
+    let set = || (app.get_geo_angle(), app.get_geo_vertical());
+    app.set_guide_mode("Vertical".into());
+    app.invoke_guide_stroke(400.0, 250.0, 380.0, 600.0);
+    app.invoke_guide_stroke(650.0, 300.0, 680.0, 600.0);
+    let drawn = set();
+    let ends = line_ends(&app, &state);
+    let same = |what: &str| {
+        let now = line_ends(&app, &state);
+        assert_eq!(now.len(), 4, "{what}");
+        for (got, want) in now.iter().zip(&ends) {
+            let off = (got.0 - want.0).hypot(got.1 - want.1);
+            assert!(off < 0.5, "{what}: {got:?}, not {want:?}");
+        }
+    };
+    crate::testing::press(&app, "r");
+    assert!(!app.get_crop_mode());
+    assert_eq!(ends_shown(&state), 0, "gone with the crop");
+    crate::testing::press(&app, "r");
+    assert!(app.get_crop_mode());
+    same("the crop again");
+    crate::testing::press(&app, "r");
+
+    // By the button, which brings the crop with it.
+    let click_on = |id: &str| {
+        let (at, size) = crate::testing::by_id(&app, id);
+        crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    };
+    click_on("PerspectiveSection::verticals-button");
+    assert_eq!(app.get_guide_mode(), "Vertical");
+    same("the guide again");
+    // Nothing half drawn, so one Escape leaves the crop.
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    assert_eq!(app.get_guide_mode(), "");
+    assert!(!app.get_crop_mode(), "one Escape");
+    assert_eq!(set(), drawn);
+
+    // The angle set by hand since: the crop does not show them, and
+    // their own tool does, another one not.
+    click_on("PerspectiveSection::horizontals-button");
+    assert!(line_ends(&app, &state).is_empty(), "not Horizontals' own");
+    app.set_guide_mode("".into());
+    app.set_geo_angle(drawn.0 + 2.0);
+    app.invoke_geometry_changed();
+    assert!(line_ends(&app, &state).is_empty(), "not in force");
+    app.set_guide_mode("Vertical".into());
+    assert_eq!(line_ends(&app, &state).len(), 4, "its own last ones");
+    drag_end(&app, &state, 3, (-10.0, 0.0));
+    assert_eq!(app.get_guide_mode(), "", "followed, and let go");
+    let moved = set();
+    assert_ne!(moved.0, drawn.0 + 2.0);
+    let after = line_ends(&app, &state);
+    assert!((after[2].0 - after[3].0).abs() < 0.5, "{after:?}");
+
+    // A new stroke takes their place, and put down gives it back.
+    app.set_guide_mode("Vertical".into());
+    app.invoke_guide_stroke(500.0, 250.0, 500.0, 600.0);
+    assert_eq!(ends_shown(&state), 0, "the new one alone");
+    assert_eq!(state.borrow().develop.guiding.kept.len(), 1);
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    assert!(app.get_crop_mode(), "a line half done takes an Escape");
+    assert_eq!(line_ends(&app, &state).len(), 4, "still in force");
+
+    // Under Draw there is nothing to catch its drag.
+    app.set_crop_draw_armed(true);
+    assert!(line_ends(&app, &state).is_empty());
+}
+
+/// The guides share their lines: a pair drawn is half of Four lines',
+/// with two more to draw, and four drawn in any order are Verticals'
+/// two and Horizontals' two.
+#[test]
+fn the_guides_share_their_lines() {
+    let near = |got: &[(f32, f32)], want: &[(f32, f32)], what: &str| {
+        assert_eq!(got.len(), want.len(), "{what}");
+        for (g, w) in got.iter().zip(want) {
+            assert!((g.0 - w.0).hypot(g.1 - w.1) < 0.5, "{what}: {g:?}, {w:?}");
+        }
+    };
+    let (app, state, _worker) = cropping();
+    app.set_guide_mode("Vertical".into());
+    app.invoke_guide_stroke(400.0, 250.0, 390.0, 600.0);
+    app.invoke_guide_stroke(650.0, 300.0, 670.0, 600.0);
+    let uprights = line_ends(&app, &state);
+    app.set_guide_mode("Four".into());
+    near(&line_ends(&app, &state), &uprights, "half of four");
+
+    // Nothing half drawn yet, so one Escape leaves.
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    assert!(!app.get_crop_mode(), "one Escape");
+    crate::testing::press(&app, "r");
+    app.set_guide_mode("Four".into());
+
+    // Two more, not four.
+    app.invoke_guide_stroke(420.0, 280.0, 640.0, 300.0);
+    assert_eq!(state.borrow().develop.guiding.kept.len(), 3);
+    assert_eq!(app.get_guide_mode(), "Four");
+    app.invoke_guide_stroke(420.0, 560.0, 640.0, 550.0);
+    assert_eq!(app.get_guide_mode(), "", "followed: {}", app.get_status());
+    let four = line_ends(&app, &state);
+    assert_eq!(four.len(), 8);
+    app.set_guide_mode("Vertical".into());
+    near(&line_ends(&app, &state), &four[..4], "the uprights");
+    app.set_guide_mode("Horizontal".into());
+    near(&line_ends(&app, &state), &four[4..], "the levels");
+    app.set_guide_mode("Four".into());
+    near(&line_ends(&app, &state), &four, "all four again");
+}
+
+/// A pair Four lines shows is moved as its first two, and once its four
+/// are refused the guide starts afresh, with four to draw; so it does
+/// when something else has set the correction since.
+#[test]
+fn four_lines_can_start_over_from_a_pair() {
+    let (app, state, _worker) = cropping();
+    let kept = || state.borrow().develop.guiding.kept.len();
+    app.set_guide_mode("Vertical".into());
+    app.invoke_guide_stroke(400.0, 250.0, 390.0, 600.0);
+    app.invoke_guide_stroke(650.0, 300.0, 670.0, 600.0);
+    let set = app.get_geo_angle();
+
+    app.set_guide_mode("Four".into());
+    assert_eq!(line_ends(&app, &state).len(), 4);
+    drag_end(&app, &state, 3, (-10.0, 0.0));
+    assert_eq!(app.get_guide_mode(), "Four", "still in hand");
+    assert_eq!(kept(), 2, "its first two");
+    assert_eq!(app.get_geo_angle(), set, "nothing set yet");
+    app.set_guide_mode("".into());
+    app.invoke_guide_dropped();
+
+    // Two more uprights: four one way are refused, once.
+    app.set_guide_mode("Four".into());
+    app.invoke_guide_stroke(480.0, 250.0, 480.0, 600.0);
+    assert_eq!(kept(), 3);
+    app.invoke_guide_stroke(560.0, 250.0, 560.0, 600.0);
+    assert_eq!(kept(), 0, "refused");
+    assert_eq!(app.get_guide_mode(), "Four");
+    assert!(line_ends(&app, &state).is_empty(), "not joined to again");
+    app.invoke_guide_stroke(420.0, 250.0, 415.0, 600.0);
+    assert_eq!(kept(), 1, "the first of four");
+    app.set_guide_mode("".into());
+    app.invoke_guide_dropped();
+
+    app.set_geo_angle(set + 3.0);
+    app.invoke_geometry_changed();
+    app.set_guide_mode("Four".into());
+    assert!(line_ends(&app, &state).is_empty(), "overridden");
+}
+
+/// Reset all clears the lines, for the tool that drew them too, and
+/// its undo has them again with the correction.
+#[test]
+fn reset_all_clears_the_lines() {
+    let (app, state, _worker) = cropping();
+    app.set_guide_mode("Vertical".into());
+    app.invoke_guide_stroke(400.0, 250.0, 390.0, 600.0);
+    app.invoke_guide_stroke(650.0, 300.0, 670.0, 600.0);
+    assert_eq!(line_ends(&app, &state).len(), 4);
+    past_the_save();
+    let (at, size) = crate::testing::by_id(&app, "PerspectiveSection::reset-all-button");
+    crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    assert_eq!(app.get_geo_angle(), 0.0, "reset");
+    assert!(line_ends(&app, &state).is_empty());
+    for tool in ["Vertical", "Four", ""] {
+        app.set_guide_mode(tool.into());
+        assert!(line_ends(&app, &state).is_empty(), "{tool}");
+    }
+    past_the_save();
+    app.invoke_undo();
+    assert!(app.get_geo_angle() != 0.0, "the reset undone");
+    assert_eq!(line_ends(&app, &state).len(), 4);
+}
+
+/// Each frame has its own lines: another shows none of them, and the
+/// first has them on a return to it.
+#[test]
+fn each_frame_keeps_its_own_lines() {
+    let app = crate::testing::window(2);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    let open = |i: i32| {
+        app.invoke_select(i);
+        land(&app, &state, SIZE);
+        state.borrow_mut().develop.base_white = Some(crate::worker::WhiteBase::IDENTITY);
+        app.set_panel_tab("Crop".into());
+        if !app.get_crop_mode() {
+            app.set_crop_mode(true);
+            app.invoke_crop_toggled();
+        }
+        past_the_save();
+        line_ends(&app, &state).len()
+    };
+    assert_eq!(open(0), 0);
+    app.set_level_mode(true);
+    app.invoke_level_end(400.0, 400.0, 700.0, 380.0);
+    assert_eq!(line_ends(&app, &state).len(), 2);
+    past_the_save();
+    assert_eq!(open(1), 0, "another frame");
+    app.set_level_mode(true);
+    assert_eq!(line_ends(&app, &state).len(), 0, "nor for its tool");
+    app.set_level_mode(false);
+    assert_eq!(open(0), 2, "the first again");
+    // Its own turn puts the ends in other pixels.
+    app.invoke_frame_turned(1);
+    assert_eq!(line_ends(&app, &state).len(), 0, "turned");
+}
+
+/// Culling taken up from the crop leaves no line over its frames, which
+/// the develop's own frame callback does not draw.
+#[test]
+fn followed_lines_do_not_stay_over_a_culled_frame() {
+    let (app, state, _worker) = cropping();
+    app.set_level_mode(true);
+    app.invoke_level_end(400.0, 400.0, 700.0, 380.0);
+    assert_eq!(ends_shown(&state), 2);
+    app.invoke_cull_asked();
+    assert!(!app.get_crop_mode(), "the crop left for culling");
+    assert_eq!(ends_shown(&state), 0);
+}
+
+/// An end let go where the lines say nothing changes nothing, and goes
+/// back to where it was.
+#[test]
+fn a_followed_end_refused_goes_back() {
+    let (app, state, _worker) = cropping();
+    let middle = || {
+        let st = state.borrow();
+        crate::panel::viewport::source_to_view(&st, &app, 0.5, 0.5 * 4000.0 / 6000.0)
+    };
+    // The first through the middle of the picture, the second off it.
+    let (x, y) = middle();
+    app.set_guide_mode("Vertical".into());
+    app.invoke_guide_stroke(x, y - 200.0, x, y + 200.0);
+    app.invoke_guide_stroke(x + 200.0, y - 150.0, x + 230.0, y + 150.0);
+    let set = || (app.get_geo_angle(), app.get_geo_vertical());
+    let (was, ends) = (set(), line_ends(&app, &state));
+    assert_eq!(ends.len(), 4);
+    let back = |what: &str| {
+        assert_eq!(set(), was, "{what}");
+        for (got, want) in line_ends(&app, &state).iter().zip(&ends) {
+            let off = (got.0 - want.0).hypot(got.1 - want.1);
+            assert!(off < 0.5, "{what}: {got:?}, not {want:?}");
+        }
+    };
+    // A foot onto its own head: no line at all.
+    drag_end(
+        &app,
+        &state,
+        1,
+        (ends[0].0 - ends[1].0, ends[0].1 - ends[1].1),
+    );
+    back("too short");
+    // The second made to cross the first in the middle.
+    let (x, y) = middle();
+    let to = (x - (ends[2].0 - x) * 0.8, y - (ends[2].1 - y) * 0.8);
+    app.set_status("".into());
+    drag_end(&app, &state, 3, (to.0 - ends[3].0, to.1 - ends[3].1));
+    back("crossing in the middle");
+    assert_eq!(app.get_status(), "the guide needs two different lines");
+}
+
 /// A turn between two strokes, the frame's own or the edit's, drops
 /// the kept one: it was drawn for the way up the picture was.
 #[test]

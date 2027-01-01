@@ -1185,6 +1185,8 @@ impl State {
                 pending_shapes: HashMap::new(),
                 guiding: Guiding::default(),
                 guide_kept: Rc::new(VecModel::default()),
+                followed: HashMap::new(),
+                guide_set: Rc::new(VecModel::default()),
                 stances: HashMap::new(),
                 learned: HashMap::new(),
                 depth: None,
