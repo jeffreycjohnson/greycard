@@ -1,17 +1,17 @@
-//! DirectML, for the learned models on Windows on x86-64: a
-//! prototype, offered only where the ONNX Runtime loaded carries the
-//! provider, which greycard's own does not yet. To try it,
-//! `GREYCARD_ORT_DYLIB` names a library with DirectML in it (the Windows
-//! App Runtime's, say) and [`WEBGPU_PLUGIN_VAR`] Microsoft's WebGPU
-//! plugin, since no library made has both providers built in and the
-//! other models want WebGPU. Or Windows has both
-//! ([`crate::windows_ml`]).
+//! DirectML, for the learned models on Windows on x86-64: offered only
+//! where the ONNX Runtime loaded carries the provider, which greycard's
+//! own does not. Windows ML's does, and it is the one loaded where
+//! Windows has it, with Microsoft's WebGPU plugin beside it for the
+//! models that want WebGPU ([`crate::windows_ml`]). To try another
+//! library, `GREYCARD_ORT_DYLIB` names it and [`WEBGPU_PLUGIN_VAR`] a
+//! plugin.
 //!
-//! [`crate::runtime::open`] times it against WebGPU on a whole tile and
-//! keeps the faster, as it times Core ML on a Mac; the race is
-//! remembered. The two are on one card, where Core ML and the NPU have
-//! memory or a device of their own, so they are opened there one at a
-//! time, and DirectML again where it wins.
+//! [`crate::runtime::open`] times it against WebGPU, a denoiser on a
+//! whole tile and a mask's model on its warm-up input, and keeps the
+//! faster, as it times Core ML on a Mac; the race is remembered. The two
+//! are on one card, where Core ML and the NPU have memory or a device of
+//! their own, so they are opened there one at a time, and DirectML again
+//! where it wins.
 //!
 //! The denoisers, the learned masks' models ([`offer`]) and the
 //! generative remove, which is too large to be opened twice for a race

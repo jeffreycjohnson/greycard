@@ -33,10 +33,10 @@ webgpu = ["ort/webgpu", "dep:wgpu", "dep:pollster", "dep:ash", "dep:windows"]
 # only where `target_os = "macos"`, whose library carries it.
 coreml = ["ort/coreml"]
 # DirectML on Windows on x86-64, for the denoisers, the learned masks
-# and the generative remove, timed against WebGPU: a prototype
-# (directml.rs). On by default as Core ML is, and offered only where the
-# library loaded carries it, which greycard's own does not and Windows
-# ML's does (windows_ml.rs).
+# and the generative remove, timed against WebGPU (directml.rs). On by
+# default as Core ML is, and offered only where the library loaded
+# carries it, which greycard's own does not and Windows ML's does
+# (windows_ml.rs).
 directml = ["ort/directml"]
 cuda = ["ort/cuda"]
 # Test-only seams for the crates that build on this one: the card the

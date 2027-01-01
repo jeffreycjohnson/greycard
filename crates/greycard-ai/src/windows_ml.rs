@@ -1,5 +1,5 @@
-//! Windows ML's shared ONNX Runtime, asked of Windows by name: a
-//! prototype, used where Windows has it unless [`VAR`] says not to.
+//! Windows ML's shared ONNX Runtime, asked of Windows by name: used
+//! where Windows has it, unless [`VAR`] says not to.
 //!
 //! Windows ML is installed as packages every program shares, in folders
 //! named for their version, so no path to one lasts. Windows 11's dynamic
