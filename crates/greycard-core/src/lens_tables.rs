@@ -119,7 +119,9 @@ impl LensTables {
             let r = i as f32 / (TABLE_POINTS - 1) as f32 * corner;
             // The table is read where the light landed, which it says:
             // it changes slowly enough to settle in a few steps.
-            (0..16).fold(0.0, |d, _| table_at(&self.distortion, r * (1.0 + d)))
+            (0..16).fold(0.0f32, |d, _| {
+                table_at(&self.distortion, r * (1.0 + d).max(0.0))
+            })
         });
         (at, corner)
     }
@@ -368,6 +370,23 @@ mod tests {
                 // A pixel is 28e-5.
                 assert!((landed - raw).abs() < 5e-5, "{landed} for {raw}");
             }
+        }
+    }
+
+    /// Any table in range settles, each point of it at either end of the
+    /// range: where the light landed is never short of the center.
+    #[test]
+    fn every_table_in_range_settles() {
+        for ends in 0..1u32 << TABLE_POINTS {
+            let distortion: [f32; TABLE_POINTS] =
+                std::array::from_fn(|i| if ends >> i & 1 == 0 { -50.0 } else { 50.0 });
+            let (at, corner) = tables(&distortion)
+                .by_raw_radius()
+                .corrected(6000.0, 4000.0);
+            assert!(
+                corner.is_finite() && at.iter().all(|d| d.abs() < 3.0),
+                "{distortion:?}: {at:?} to {corner}"
+            );
         }
     }
 
