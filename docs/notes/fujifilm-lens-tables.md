@@ -105,8 +105,10 @@ manual lens's three tables all do nothing, and count as none.
 
 **Merges.** A bracket's or a focus stack's DNG is in its reference's
 geometry, so its tag carries the reference's tables and it is corrected
-as the frame is. One merged before this has none, and keeps the lensfun
-profile. A panorama's lens is corrected in the merge.
+as the frame is. The tag's tables are held to the ranges a RAF's are, and
+ones outside them are left for the lensfun profile. One merged before
+this has none, and keeps the lensfun profile. A panorama's lens is
+corrected in the merge.
 
 **The digital teleconverter.** An X-T50's at 1.4x (CropMode 8) writes
 the full frame, with the crop noted beside it, and the tables of the
