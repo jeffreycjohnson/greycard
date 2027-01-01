@@ -755,7 +755,17 @@ fn models_of(kind: &str) -> &'static [&'static greycard_ai::Model] {
         "Sky" | "Landscape" => &[&greycard_ai::SKY],
         "Object" => &[&greycard_ai::SAM],
         "Part" => &[&greycard_ai::SAM3],
+        "Depth" => &[&greycard_ai::DEPTH],
         _ => &[],
+    }
+}
+
+/// The kind `shape`'s button has, as [`models_of`] takes it.
+fn kind_of(shape: &Shape) -> &'static str {
+    match shape {
+        Shape::Landscape { .. } => "Landscape",
+        Shape::Part { .. } => "Part",
+        shape => shape.name(),
     }
 }
 
@@ -820,6 +830,31 @@ pub(crate) fn offer_again(st: &mut State, kind: &str) {
         st.sheets
             .declined
             .retain(|d| !models.iter().any(|m| m.id == *d));
+    }
+}
+
+/// A preset pressed whose masks a model makes: asking for those shapes
+/// as their buttons do ([`offer_again`]), a "Not now" from earlier this
+/// session forgotten for each whose model is not here. The draw then
+/// offers the download; asked for even when the edit has the preset on
+/// already and nothing else would draw it.
+pub(crate) fn offer_for_preset(st: &mut State, app: &App, preset: &greycard_edit::Preset) {
+    if !preset
+        .sections
+        .contains(&greycard_edit::Section::Adjustments)
+    {
+        return;
+    }
+    let mut missing = false;
+    for a in preset.edit.adjustments.iter().filter(|a| a.enabled) {
+        for (_, c) in a.mask.live() {
+            let kind = kind_of(&c.shape);
+            missing |= model_missing(st, kind);
+            offer_again(st, kind);
+        }
+    }
+    if missing {
+        app.window().request_redraw();
     }
 }
 
@@ -1083,6 +1118,9 @@ pub(crate) fn bake_drawn(
         let (mut locals, _) =
             bake_locals(edit, &mut held.rasters, &mut held.learned, aspect, white);
         depth_locals(edit, &mut locals, held.depth.as_ref());
+        for local in &mut locals {
+            local.hold_back(|_, _| false);
+        }
         return (locals, Vec::new());
     }
     // Nothing held: nor are its masks, however the hold went.
@@ -1091,7 +1129,36 @@ pub(crate) fn bake_drawn(
     let d = &mut st.develop;
     let (mut locals, mut wants) = bake_locals(edit, &mut d.rasters, &mut d.learned, aspect, white);
     wants.extend(depth_locals(edit, &mut locals, depth.as_ref()));
+    // A shape with no model to make it, or whose model failed, leaves
+    // the picture alone where it would have decided, as in an export.
+    if !wants.is_empty() {
+        for (a, local) in edit.adjustments.iter().zip(&mut locals) {
+            local.hold_back(|i, shape| coming(st, (a.id, i), shape));
+        }
+    }
     (locals, wants)
+}
+
+/// Whether the mask of `shape` at `key`, not made yet, is on its way:
+/// asked of the worker and not failed, or about to be asked, its model
+/// and the runtime here. Not while either is still to be downloaded.
+fn coming(st: &State, key: Key, shape: &Shape) -> bool {
+    let d = &st.develop;
+    let asked = asked_as(shape);
+    let failed = |key: &Key| d.masks_failed.get(key).is_some_and(|(s, _)| *s == asked);
+    // One map serves every Depth shape, asked for under the first's key.
+    if shape.is_depth() {
+        let mut out = d.asked.iter().filter(|(_, s)| s.is_depth()).peekable();
+        if out.peek().is_some() {
+            return out.any(|(k, _)| !failed(k));
+        }
+    }
+    if failed(&key) {
+        return false;
+    }
+    d.asked.get(&key) == Some(&asked)
+        || (matches!(step_now(st, shape), Some(Step::Ask(_)))
+            && crate::panel::assets::runtime().is_ok())
 }
 
 /// Whether the Depth shape is offered, read again (the Masks tab shown,
@@ -1328,8 +1395,15 @@ pub(crate) fn learned_for(st: &mut State, file: &Path) {
 /// go. A mask made of a shape added or changed since was the user's to
 /// ask for, and is said on the status line once made.
 pub(crate) fn opened_with(st: &mut State, edit: &Edit) {
-    st.develop.opened_shapes = edit
-        .adjustments
+    st.develop.opened_shapes = learned_rows(edit);
+    st.develop.preset_shapes.clear();
+    st.develop.none_found.clear();
+    st.develop.sought.clear();
+}
+
+/// The shapes of `edit` a model makes, each as it is asked for.
+pub(crate) fn learned_rows(edit: &Edit) -> std::collections::HashMap<Key, Shape> {
+    edit.adjustments
         .iter()
         .flat_map(|a| {
             a.mask
@@ -1339,8 +1413,16 @@ pub(crate) fn opened_with(st: &mut State, edit: &Edit) {
                 .filter(|(_, c)| c.shape.is_learned() || c.shape.is_depth())
                 .map(move |(i, c)| ((a.id, i), asked_as(&c.shape)))
         })
-        .collect();
-    st.develop.sought.clear();
+        .collect()
+}
+
+/// A preset was laid over the open edit, which held `before`: the
+/// shapes it put there are its own.
+pub(crate) fn laid(st: &mut State, before: &std::collections::HashMap<Key, Shape>) {
+    st.develop.none_found.clear();
+    let now = learned_rows(&st.develop.edit);
+    let new = now.into_iter().filter(|(k, s)| before.get(k) != Some(s));
+    st.develop.preset_shapes.extend(new);
 }
 
 /// The shape a component's mask is asked of the worker as: its own, or
@@ -1877,6 +1959,7 @@ pub(crate) fn shapes_renumbered(st: &mut State, id: u64, to: impl Fn(usize) -> O
     shift(&mut d.retries, row);
     shift(&mut d.part_asks, row);
     shift(&mut d.opened_shapes, row);
+    shift(&mut d.preset_shapes, row);
     shift(&mut d.tried, row);
     d.quiet = d.quiet.drain().filter_map(row).collect();
     d.part_dismissed = d.part_dismissed.drain().filter_map(row).collect();

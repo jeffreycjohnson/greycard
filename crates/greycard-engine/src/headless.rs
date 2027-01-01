@@ -294,7 +294,7 @@ pub fn plan(
         Some(name) => Some(
             presets
                 .and_then(|s| {
-                    // The film presets, as the window's first run
+                    // The shipped presets, as the window's first run
                     // puts them there.
                     s.seed();
                     s.find(name)

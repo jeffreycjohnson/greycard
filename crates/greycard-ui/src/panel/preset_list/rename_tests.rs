@@ -217,12 +217,12 @@ fn a_shipped_preset_has_no_rename() {
         n
     };
     assert_eq!(offered("Mine"), 1);
-    assert_eq!(offered("Muted Slide"), 0);
-    app.invoke_preset_rename(desk.at("Muted Slide"));
+    assert_eq!(offered("Classic Silver"), 0);
+    app.invoke_preset_rename(desk.at("Classic Silver"));
     assert!(!app.get_preset_group_sheet_open());
-    desk.store.save(&light("Muted Slide", 0.2)).unwrap();
+    desk.store.save(&light("Classic Silver", 0.2)).unwrap();
     refresh_presets(&mut desk.state.borrow_mut(), app);
-    assert_eq!(offered("Muted Slide"), 1);
+    assert_eq!(offered("Classic Silver"), 1);
 }
 
 /// The star, the default preset, and the import's preset go along; a

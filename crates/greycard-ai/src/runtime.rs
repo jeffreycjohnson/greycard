@@ -22,8 +22,9 @@
 //! ONNX Runtime itself is a shared library loaded the first time a
 //! model is opened, never linked in (`dylib` has why: the build greycard
 //! ships needs x86-64-v3, and linked in it killed an older processor
-//! at exec). [`status`] says, without loading anything, whether it can
-//! be had here; where it cannot, the AI features are off, every
+//! at exec). [`status`] says, without loading anything (but on Windows
+//! on x86-64, where greycard's own is tried: [`TRIED_EARLY`]), whether
+//! it can be had here; where it cannot, the AI features are off, every
 //! [`open`] answers [`Error::Unavailable`] with the one line that says
 //! why, before any provider is tried. The provider-outcome record is
 //! not written then: it is about what a provider did with a model
@@ -31,7 +32,9 @@
 //!
 //! Where the processor is why, Linux and Windows on x86-64 have a way
 //! back: Microsoft's own CPU-only release ([`fetchable`] names it),
-//! fetched into the model store as a model is. On Windows on ARM,
+//! fetched into the model store as a model is. On Windows on x86-64 it
+//! serves too where greycard's own will not load, as one that Smart App
+//! Control refuses. On Windows on ARM,
 //! where greycard ships no runtime at all, that release is the only
 //! way the models run. Once it is there, [`refresh`] decides again and
 //! it is the library loaded, with the CPU the only provider
@@ -1215,7 +1218,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Whether ONNX Runtime can be had here, and from where: the
 /// processor asked and the library looked for, once a process, and
-/// nothing of it loaded (`dylib::probe`). Once a load has been tried,
+/// nothing of it loaded (`dylib::probe`), except on Windows on x86-64,
+/// where the first asking loads greycard's own ([`TRIED_EARLY`]) and so
+/// takes as long as that does. Once a load has been tried,
 /// its outcome: a library that is there and would not load is as off
 /// as one that is not there.
 pub fn status() -> std::result::Result<&'static Path, &'static Unavailable> {
@@ -1226,7 +1231,7 @@ pub fn status() -> std::result::Result<&'static Path, &'static Unavailable> {
 }
 
 /// Whether the AI features run on Microsoft's CPU-only runtime, fetched
-/// because the processor cannot run greycard's own or greycard ships
+/// because greycard's own cannot run or load here or greycard ships
 /// none for the platform: the CPU is then the only provider, and the
 /// slower one.
 pub fn cpu_only() -> bool {
@@ -1257,8 +1262,8 @@ pub(crate) fn switched_on(value: Option<&std::ffi::OsStr>) -> bool {
 
 /// The CPU-only runtime that would turn the AI features on here, where
 /// that is why they are off: the processor cannot run greycard's own
-/// library, or greycard ships none for this platform, and the registry
-/// has Microsoft's for it.
+/// library, Windows will not load it, or greycard ships none for this
+/// platform, and the registry has Microsoft's for it.
 pub fn fetchable() -> Option<&'static crate::Runtime> {
     status().err().and_then(Unavailable::fetchable)
 }
@@ -1322,7 +1327,7 @@ pub fn refresh() -> std::result::Result<&'static Path, &'static Unavailable> {
 /// this machine is said where its download was asked for.
 /// `Ok(true)` when it is loaded and the AI features run on it;
 /// `Ok(false)` when another library comes first (one named by hand,
-/// or greycard's own on a processor that can run it), which is left
+/// or greycard's own where it runs), which is left
 /// for the first model to load.
 ///
 /// One that arrived whole and will not load here (a glibc older than
@@ -1348,6 +1353,50 @@ pub fn load_fetched(
             );
         }
     })
+}
+
+/// Whether greycard's own library is loaded to decide on it, rather
+/// than at the first model: on Windows on x86-64, where the system may
+/// refuse a file that is there (Smart App Control, on one nobody
+/// signed) and Microsoft's can serve in its place. Found out at the
+/// first model instead, the GPU would have been taken for granted till
+/// then, by the models offered and the providers listed.
+const TRIED_EARLY: bool = cfg!(all(windows, target_arch = "x86_64"));
+
+/// The outcome of [`ours_loads`]'s one try.
+static OURS: OnceLock<std::result::Result<(), dylib::Refusal>> = OnceLock::new();
+
+/// Whether greycard's own library, at `path`, loads here. It is tried
+/// once a process, where [`TRIED_EARLY`]: one that loaded stays in the
+/// process, where [`init`] finds it with nothing loaded again, and one
+/// that did not is not tried again. Elsewhere it is taken to load,
+/// untried, and [`init`] finds out.
+fn ours_loads(path: &Path) -> std::result::Result<(), dylib::Refusal> {
+    if TRIED_EARLY {
+        return OURS.get_or_init(|| try_ours(path)).clone();
+    }
+    Ok(())
+}
+
+/// Load greycard's own library, at `path`, and say how that went.
+///
+/// By `ort::util::preload_dylib`, which asks the system's loader and
+/// leaves the library loaded, and not by `ort::init_from`: `ort`
+/// 2.0.0-rc.13 takes an `init_from` that failed for one that succeeded
+/// the next time it is asked, whatever the path, with no library behind
+/// it. So that is only ever handed one that loads, or the one failure
+/// [`LOADED`] keeps.
+fn try_ours(path: &Path) -> std::result::Result<(), dylib::Refusal> {
+    let started = std::time::Instant::now();
+    let tried = ort::util::preload_dylib(path).map_err(|e| dylib::Refusal::of(&e));
+    match &tried {
+        Ok(()) => log::info!(
+            "greycard's own ONNX Runtime loads here: tried in {:.0} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        ),
+        Err(refusal) => log::warn!("{}", refusal.line(path)),
+    }
+    tried
 }
 
 /// The outcome of loading the library, once a process.
@@ -1457,7 +1506,8 @@ pub fn absent_in_test(why: &Unavailable) {
 
 /// ONNX Runtime loaded, the first time a model is asked for, and the
 /// environment's options set; or why it cannot be. Nothing of the
-/// library is in the process before this returns `Ok` the first time.
+/// library is in the process before this returns `Ok` the first time,
+/// unless [`ours_loads`] has loaded it already.
 pub(crate) fn init() -> std::result::Result<(), &'static Unavailable> {
     // Nothing to load is not an outcome to keep: a CPU-only runtime
     // fetched later is decided again (`refresh`) and loaded then.
@@ -1491,13 +1541,13 @@ pub(crate) fn init() -> std::result::Result<(), &'static Unavailable> {
                     // reason inside the libloading error it holds
                     // rather than as its source: that reason is what
                     // is worth saying.
-                    let why = match &e {
-                        ort::LoadDynamicError::Dlopen { error, .. } => dylib::chain(error),
-                        other => dylib::chain(other),
+                    let refusal = match &e {
+                        ort::LoadDynamicError::Dlopen { error, .. } => dylib::Refusal::of(error),
+                        other => dylib::Refusal::of(other),
                     };
                     let why = Unavailable::WouldNotLoad {
                         path: path.clone(),
-                        why,
+                        why: refusal.why,
                     };
                     log::warn!("{why}");
                     Err(why)
@@ -2620,6 +2670,90 @@ mod tests {
                 Some(crate::store::user_folder_generation())
             );
         }
+    }
+
+    /// Greycard's own library is tried ahead of a model on Windows on
+    /// x86-64 alone: elsewhere it is taken to load, with nothing tried
+    /// and nothing kept, as it always was.
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    #[test]
+    fn our_library_is_tried_early_on_windows_alone() {
+        assert_eq!(ours_loads(Path::new("/nowhere/at/all")), Ok(()));
+        let _ = status();
+        assert!(OURS.get().is_none());
+    }
+
+    /// A library of ours that is junk is refused by the system's own
+    /// loader and gives way, and a good one still loads after it in the
+    /// same process, a session made on it. In a process of its own, as
+    /// `ort` keeps the first library that loads for all of it.
+    #[test]
+    fn a_junk_library_is_refused_and_a_good_one_loads_after_it() {
+        const CHILD: &str = "GREYCARD_TEST_JUNK_RUNTIME";
+        let Some(dir) = std::env::var_os(CHILD) else {
+            let dir =
+                std::env::temp_dir().join(format!("greycard-junk-runtime-{}", std::process::id()));
+            greycard_core::testing::remove_dir_retry(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(LIBRARY),
+                b"not a library, and long enough to say so",
+            )
+            .unwrap();
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "--nocapture",
+                    "runtime::tests::a_junk_library_is_refused_and_a_good_one_loads_after_it",
+                ])
+                .env(CHILD, &dir)
+                .output()
+                .unwrap();
+            greycard_core::testing::remove_dir_retry(&dir);
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && said.contains("1 passed"),
+                "{said}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        };
+        let exe = Path::new(&dir).join("greycard-ui");
+        let runtime = Some(&crate::registry::ONNXRUNTIME_CPU_WINDOWS_X64);
+        let facts = dylib::Facts {
+            missing: Vec::new(),
+            processor: None,
+            env: None,
+            exe: Some(&exe),
+            runtime,
+            shipped: true,
+        };
+        let refusal = std::cell::RefCell::new(None);
+        let off = dylib::decide(
+            &facts,
+            Path::is_file,
+            |p| try_ours(p).inspect_err(|r| *refusal.borrow_mut() = Some(r.clone())),
+            || None,
+        );
+        assert_eq!(
+            off,
+            Err(Unavailable::OursWouldNotLoad {
+                blocked: false,
+                runtime
+            })
+        );
+        let refusal = refusal.into_inner().unwrap();
+        assert_eq!(refusal.number.is_some(), cfg!(windows), "{refusal:?}");
+        assert!(!loaded());
+        if let Err(why) = status() {
+            absent_in_test(why);
+            return;
+        }
+        init().unwrap();
+        assert!(loaded());
+        // Asks the library itself, which a handle to none would not
+        // survive.
+        Session::builder().unwrap();
     }
 
     /// The card's free memory, where the backend says it, is no more

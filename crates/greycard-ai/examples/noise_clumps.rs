@@ -16,9 +16,9 @@
 //!
 //! `--residue FILE`, or `FILE` alone with the networks packed behind the
 //! program (for a run that may read nothing else): `name: count` lines,
-//! the measure in hundredths, then for the frame's flattest windows the
-//! spread of a* and b*, in hundredths, after a box average of 4, 16,
-//! and 64 pixels, `was` with the level as measured and `now` as raised.
+//! the measure in hundredths, then for the flattest window of each of
+//! three bands of level, darkest first, the spread in hundredths of a* and
+//! b* after a box average, `was` with the level as measured, `now` as raised.
 //! The Learned tiers run where `CLUMPS_FAST`, `CLUMPS_BALANCED`, and
 //! `CLUMPS_BEST` name their files.
 
@@ -571,7 +571,9 @@ fn residue(path: &str, add: Option<[f64; 8]>) {
         );
     }
     for (name, v) in ["r_g", "b_g", "r_b", "g_g"].into_iter().zip(across(&p)) {
-        count(&format!("across_{name}_from1000"), 1000.0 + v * 1000.0);
+        if !matches!(name, "r_b" | "g_g") {
+            count(&format!("across_{name}_from1000"), 1000.0 + v * 1000.0);
+        }
     }
     let mut was = p.clone();
     was.noise = Some(greycard_core::develop::noise::NoiseEstimate::of(
@@ -582,11 +584,12 @@ fn residue(path: &str, add: Option<[f64; 8]>) {
     let mut nets = nets();
     // The windows by the level as measured, so they are the same ones
     // whatever the raise.
-    for (i, w) in flattest(&was).iter().take(1).enumerate() {
+    for (i, w) in flattest(&was).iter().take(3).enumerate() {
         const M: usize = 128;
         let x = w.at.0.saturating_sub(M).min(p.width - SIDE - 2 * M);
         let y = w.at.1.saturating_sub(M).min(p.height - SIDE - 2 * M);
         let r = (w.at.0 - x, w.at.1 - y, SIDE, SIDE);
+        count(&format!("w{i}_level_e4"), f64::from(w.level) * 1e4);
         for (kind, p) in [("was", &was), ("now", &p)] {
             let p = cut(p, (x, y, SIDE + 2 * M, SIDE + 2 * M));
             for (name, rgb) in answers(&p, &s, &mut nets) {
@@ -595,7 +598,13 @@ fn residue(path: &str, add: Option<[f64; 8]>) {
                 }
                 let y = lab(&rgb, p.width, r, SIDE, m, None).0[0][0];
                 let level = ((y + 16.0) / 116.0).powi(3);
-                for k in [4, 16, 64] {
+                // Few enough that three windows stay under 64 lines.
+                let sizes: &[usize] = match name {
+                    "best" => &[4, 16, 64],
+                    "fast" => &[4, 64],
+                    _ => &[4],
+                };
+                for &k in sizes {
                     let (v, bw) = lab(&rgb, p.width, r, k, m, Some(level));
                     let left = spread(&v, bw, true)[0];
                     count(&format!("w{i}_{kind}_{name}_{k}"), left * 100.0);

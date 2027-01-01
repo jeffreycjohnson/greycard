@@ -641,6 +641,13 @@ session takes a few seconds while the model loads; after that, masks
 come quickly. Without the Object model, Sky still works, with a
 coarser edge, and clicks can only remove sky.
 
+Until a shape's model is there, or if it fails, greycard does not know
+where the shape is, so the mask leaves alone everything the shape could
+have kept out. A gradient with a Subject subtracted from it, or an
+inverted Subject, then changes nothing; what you add to the mask after
+that shape still counts. It is the same in an export, which says what
+was missing. Once the model is there, the mask is made in full.
+
 A learned mask that a Fill lies over is made again on the retouched
 picture, so a person a Fill took out leaves the Subject mask too; a
 Heal, a Clone, or a Fill elsewhere leaves it alone.
@@ -661,6 +668,22 @@ the AI features off for the session, and the status line says why.
 From the command line, `greycard models --fetch onnxruntime` fetches
 it; a `greycard export` on such a machine before it is fetched writes the
 picture without the learned masks and exits 2, naming it.
+
+### When Windows blocks ONNX Runtime
+
+Smart App Control, on in some copies of Windows 11, refuses files
+nobody has signed, and the copy of ONNX Runtime that comes with
+greycard is one. The rest of greycard works, and the first time you ask
+for a learned mask, the eraser, or the learned denoiser, greycard says
+that Windows blocked it and offers Microsoft's own, which is signed:
+the same download as above, 139 MB and 16 MB kept. A company's rules
+for its computers can block it the same way, and the same offer comes
+when Windows cannot load greycard's copy for any other reason.
+
+The models then run on the CPU alone, and the generative remove, which
+needs the GPU, is off. greycard tries its own copy again at every
+start, so once Windows lets it load, the GPU is back with nothing to
+undo.
 
 ### On Windows on ARM
 

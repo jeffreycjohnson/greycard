@@ -13,7 +13,7 @@
 
 import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
 import { Theme, MenuFit } from "../theme.slint";
-import { Tips, TipArea, Section, PanelButton, ScrollPane } from "../controls.slint";
+import { NameTip, Tips, TipArea, Section, PanelButton, ScrollPane } from "../controls.slint";
 import { PresetRow } from "../structs.slint";
 
 // The list's new words, in one place for their review. The group
@@ -163,7 +163,7 @@ export component PresetsSection inherits Section {
                 activated => { root.ungrouped(root.menu-index); root.menu-done(); }
             }
         }
-        ScrollPane {
+        preset-pane := ScrollPane {
             // A row scrolled from under a resting pointer takes its word along.
             changed content-y => { Tips.show("", 0, 0); }
             preset-list := VerticalLayout {
@@ -191,11 +191,14 @@ export component PresetsSection inherits Section {
                             }
                         }
                         property <bool> skip;
+                        // Its presses, for the name's tip.
+                        property <int> downs;
                         // With no frame a preset row is not laid over
                         // anything, and still has its menu and star.
                         mouse-cursor: row.header || root.selected >= 0 ? MouseCursor.pointer : MouseCursor.default;
                         pointer-event(e) => {
                             if (e.kind != PointerEventKind.down) { return; }
+                            self.downs += 1;
                             // As a collection's row: the press that
                             // closes a menu is nothing more, and a
                             // right-click asks for the row's own.
@@ -257,7 +260,7 @@ export component PresetsSection inherits Section {
                         // area sit under it.
                         padding-right: Theme.space-1 + Theme.scrollbar-band;
                         spacing: Theme.space-1;
-                        Text {
+                        preset-name := Text {
                             // Said by the row, which it names.
                             accessible-role: none;
                             text: row.text;
@@ -266,6 +269,20 @@ export component PresetsSection inherits Section {
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
+                            // Cut short, the whole name at the pointer:
+                            // two names may differ only past the cut.
+                            NameTip {
+                                width: 100%;
+                                height: 100%;
+                                name: row.text;
+                                cut: preset-name.preferred-width > preset-name.width;
+                                row-hover: preset-row.has-hover;
+                                hover: preset-row.has-hover;
+                                pointer-x: preset-row.mouse-x;
+                                pointer-y: preset-row.mouse-y;
+                                downs: preset-row.downs;
+                                scroll: preset-pane.content-y;
+                            }
                         }
                         // The star: filled for a favorite, outlined
                         // under the pointer otherwise, and a click

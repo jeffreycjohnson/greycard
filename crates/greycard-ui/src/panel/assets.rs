@@ -157,7 +157,7 @@ pub(crate) fn offered(
     if runtime_first(st, app, AfterRuntime::Model(model, falls_back)) {
         return true;
     }
-    if let Err(why) = greycard_ai::runtime::status() {
+    if let Err(why) = runtime() {
         if !st.sheets.declined.contains(&model.id) {
             st.sheets.declined.push(model.id);
         }
@@ -236,9 +236,38 @@ pub(crate) fn runtime_first(st: &mut State, app: &App, next: AfterRuntime) -> bo
     if let Some(why) = RUNTIME_BY_TEST.with(std::cell::Cell::get) {
         return runtime_first_for(st, app, why, next);
     }
-    match greycard_ai::runtime::status() {
+    match runtime() {
         Err(why) => runtime_first_for(st, app, why, next),
-        Ok(_) => false,
+        Ok(()) => false,
+    }
+}
+
+/// Whether ONNX Runtime can be had, or why not.
+pub(crate) fn runtime() -> Result<(), &'static greycard_ai::runtime::Unavailable> {
+    #[cfg(test)]
+    if RUNTIME_THERE.with(std::cell::Cell::get) {
+        return Ok(());
+    }
+    greycard_ai::runtime::status().map(|_| ())
+}
+
+/// While held, [`runtime`] on this thread answers as though ONNX Runtime
+/// were here: for a test that runs no model, only what is asked for.
+#[cfg(test)]
+pub(crate) struct RuntimeThere(());
+
+#[cfg(test)]
+impl RuntimeThere {
+    pub(crate) fn set() -> Self {
+        RUNTIME_THERE.with(|r| r.set(true));
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for RuntimeThere {
+    fn drop(&mut self) {
+        RUNTIME_THERE.with(|r| r.set(false));
     }
 }
 
@@ -246,6 +275,7 @@ pub(crate) fn runtime_first(st: &mut State, app: &App, next: AfterRuntime) -> bo
 thread_local! {
     static RUNTIME_BY_TEST: std::cell::Cell<Option<&'static greycard_ai::runtime::Unavailable>> =
         const { std::cell::Cell::new(None) };
+    static RUNTIME_THERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// [`runtime_first`] on this thread as though ONNX Runtime were off
@@ -472,10 +502,12 @@ pub(crate) fn offer_edge(st: &mut State, app: &App, model: &'static greycard_ai:
     );
 }
 
-/// A preset's name as the window shows it: the shipped presets in the
-/// user's language, every other preset as stored. The name in the file
-/// stays English, so the command line, the logs and a preset's place
-/// in the store do not change with the language.
+/// A preset's name as the window shows it: as stored, a shipped one's
+/// too, but for the three greycard shipped before its presets came in
+/// groups, which a store from then still has and a history still
+/// names, shown in the user's language. The name in the file stays
+/// English, so the command line, the logs and a preset's place in the
+/// store do not change with the language.
 pub(crate) fn preset_shown(name: &str) -> String {
     match name {
         "Muted Slide" => tr!(
@@ -539,6 +571,10 @@ pub(crate) fn show_presets_missing(st: &State, app: &App) {
     );
 }
 
+/// The most shipped presets named one by one, missing or restored; more
+/// are counted.
+const NAMED: usize = 5;
+
 /// The settings' words for the shipped presets not in the store.
 pub(crate) fn presets_missing_words(store: bool, missing: &[String]) -> String {
     if !store {
@@ -547,6 +583,10 @@ pub(crate) fn presets_missing_words(store: bool, missing: &[String]) -> String {
     match missing {
         [] => tr!("Every default preset is in the list."),
         [one] => tr!("{name} is not in the list.", name = preset_shown(one)),
+        many if many.len() > NAMED => {
+            tr!("{n} default preset is not in the list."
+                | "{n} default presets are not in the list." % many.len())
+        }
         [rest @ .., last] => tr!(
             "{names} and {last} are not in the list.",
             names = rest
@@ -571,6 +611,9 @@ pub(crate) enum Brought {
     },
     /// Left out, and why, as a sentence.
     Refused(String),
+    /// A preset greycard ships that the list has as shipped: passed
+    /// over, and said, as a sentence, only when nothing else is.
+    Listed(String),
 }
 
 /// How an import's report is shown: on the status line when it is one
@@ -607,8 +650,15 @@ pub(crate) fn import_presets(st: &mut State, app: &App, paths: &[PathBuf]) {
         .iter()
         .map(|(p, folder)| bring(store, p, folder.as_deref()))
         .collect();
+    let listed = !brought.is_empty() && brought.iter().all(|b| matches!(b, Brought::Listed(_)));
+    let all_there = listed && store.missing_shipped().is_empty();
     refresh_presets(st, app);
-    show_import_report(app, import_report(&brought));
+    let report = if all_there {
+        Report::Status(tr!("every default preset is in the list"))
+    } else {
+        import_report(&brought)
+    };
+    show_import_report(app, report);
 }
 
 /// One file into the store, into `folder`'s group unless it names its
@@ -635,6 +685,10 @@ fn bring(store: &preset::Store, path: &Path, folder: Option<&str>) -> Brought {
                 passed: imported.unmapped,
             }
         }
+        Err(e @ greycard_edit_io::preset::ImportError::Listed(_)) => {
+            tracing::info!("preset import {}: {e}", path.display());
+            Brought::Listed(refusal_words(&file, &e))
+        }
         Err(e) => {
             tracing::warn!("preset import {}: {e}", path.display());
             Brought::Refused(refusal_words(&file, &e))
@@ -655,7 +709,7 @@ pub(crate) fn refusal_words(file: &str, e: &greycard_edit_io::preset::ImportErro
         }
         ImportError::Newer(_) => tr!("{file} is {why}.", file = file, why = e),
         ImportError::Nameless => tr!("{file} was not imported: {why}.", file = file, why = e),
-        ImportError::Taken(name) => tr!(
+        ImportError::Taken(name) | ImportError::Listed(name) => tr!(
             "{file} was not imported: there is a preset called \"{name}\" already.",
             file = file,
             name = preset_shown(name)
@@ -670,6 +724,14 @@ pub(crate) fn refusal_words(file: &str, e: &greycard_edit_io::preset::ImportErro
 
 /// What an import's report says, and where.
 pub(crate) fn import_report(brought: &[Brought]) -> Report {
+    // What the list has as shipped is no part of the count, unless it
+    // is all there was.
+    let rest: Vec<Brought> = brought
+        .iter()
+        .filter(|b| !matches!(b, Brought::Listed(_)))
+        .cloned()
+        .collect();
+    let brought = if rest.is_empty() { brought } else { &rest };
     // On the status line: one line, the settings left out named in it.
     let line = |name: &str, carried: &str, passed: &[String]| {
         let mut line = format!("{} ({carried})", preset_shown(name));
@@ -716,7 +778,7 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
                 }
                 names.push(shown);
             }
-            Brought::Refused(why) => refusals.push(why.clone()),
+            Brought::Refused(why) | Brought::Listed(why) => refusals.push(why.clone()),
         }
     }
     let title = match (names.as_slice(), brought.len()) {
@@ -3255,14 +3317,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 Some(Ok(names)) => {
                     tracing::info!("presets restored: {}", names.join(", "));
-                    let said = tr!(
-                        "restored {names}",
-                        names = names
-                            .iter()
-                            .map(|n| preset_shown(n))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
+                    let said = if names.len() > NAMED {
+                        tr!("restored {n} default preset"
+                            | "restored {n} default presets" % names.len())
+                    } else {
+                        tr!(
+                            "restored {names}",
+                            names = names
+                                .iter()
+                                .map(|n| preset_shown(n))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
                     crate::panel::plate::say_done(&mut st, &app, said);
                 }
                 Some(Err(e)) => {

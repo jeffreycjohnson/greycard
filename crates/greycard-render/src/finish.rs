@@ -755,6 +755,24 @@ impl Local {
         self
     }
 
+    /// Its mask held back ([`greycard_edit::Mask::hold_back`]) for each
+    /// live shape a model makes that is not here: no raster, or for a
+    /// Depth shape no map. `coming` says which of them a model is at
+    /// work on: such a one reads as nothing for its seconds, as it
+    /// always has. None is in an export, which is written as it is.
+    /// After the depth map is given and before the mask is refined.
+    pub fn hold_back(&mut self, coming: impl Fn(usize, &greycard_edit::mask::Shape) -> bool) {
+        let (rasters, depth) = (&self.rasters, self.depth.is_some());
+        self.mask.hold_back(|i, shape| {
+            let here = if shape.is_depth() {
+                depth
+            } else {
+                !shape.is_prompted() || rasters.get(i).is_some_and(Option::is_some)
+            };
+            !here && !coming(i, shape)
+        });
+    }
+
     /// Its mask refined against `picture`, the picture `aspect` (height
     /// over width) tall, at the global `exposure` and shown `stops`
     /// over the picture as developed (the baseline and the exposure),
@@ -1508,6 +1526,54 @@ pub fn finish_pixel_with(
     finish_pixel_output(c, global, grain, to_out)
 }
 
+/// What the finish reads of the global look alone, the same at every
+/// pixel of a frame: worked out once for it.
+#[derive(Debug, Clone, Copy)]
+struct Placed {
+    /// The stops the picture is put at before any mask or vignette, and
+    /// the gain of them.
+    exposure: f32,
+    gain: f32,
+    /// The display white where the frame's baseline puts the clip, or
+    /// where the profile's curve reaches one when it renders.
+    white: White,
+    /// Where the highlights ramp sits, what a merge keeps over it, and
+    /// where the white point pivots.
+    span: [f32; 2],
+    kept: Option<Kept>,
+    pivot: f32,
+}
+
+impl Placed {
+    /// For `global` on a frame whose guide plane has `range`
+    /// ([`Guide::range`]), if it has a plane.
+    fn of(global: &Baked, range: Option<[f32; 2]>) -> Self {
+        let exposure = global.source.baseline(&global.light) + global.light.exposure;
+        let white = White::of(global.source, &global.light).under(global.profile_curve());
+        // The frame's range is placed by the picture's own exposure and
+        // contrast, not a pixel's, so a mask that brightens a region
+        // moves it up the highlights ramp.
+        let range = range.unwrap_or(FRAME_TYPICAL);
+        let contrast = global.light.tone.contrast;
+        let read_at = exposure + global.source.region_stops();
+        let span = highlights_span(range, read_at, contrast);
+        Placed {
+            exposure,
+            gain: 2f32.powf(exposure),
+            white,
+            span,
+            kept: Kept::of(
+                range,
+                read_at,
+                contrast,
+                global.source.headroom(),
+                white.stops,
+            ),
+            pivot: global.source.whites_pivot(span, contrast),
+        }
+    }
+}
+
 /// The first part of [`finish_pixel_with`]: everything up to the look
 /// table, the picture display-referred in the linear working space,
 /// where the output sharpen reads and writes it
@@ -1521,6 +1587,28 @@ pub fn finish_pixel_display(
     stops: f32,
     reference: Option<Reference>,
     guide: Option<(f32, [f32; 2])>,
+    detail: Option<([f32; 5], &DetailMeta)>,
+    look: Option<&lut::Look>,
+) -> [f32; 3] {
+    let placed = Placed::of(global, guide.map(|(_, range)| range));
+    let guide = guide.map(|(g, _)| g);
+    finish_pixel_placed(
+        px, global, &placed, locals, stops, reference, guide, detail, look,
+    )
+}
+
+/// [`finish_pixel_display`] with the frame's own values worked out
+/// already.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn finish_pixel_placed(
+    px: [f32; 3],
+    global: &Baked,
+    placed: &Placed,
+    locals: &[(&Baked, f32)],
+    stops: f32,
+    reference: Option<Reference>,
+    guide: Option<f32>,
     detail: Option<([f32; 5], &DetailMeta)>,
     look: Option<&lut::Look>,
 ) -> [f32; 3] {
@@ -1552,11 +1640,9 @@ pub fn finish_pixel_display(
     };
     // The vignette in the exposure, or on the picture as shown below.
     let scene_stops = if global.vignette_shown { 0.0 } else { stops };
-    let mut exposure = global.source.baseline(&global.light) + global.light.exposure + scene_stops;
-    // The display white where the frame's baseline puts the clip, or
-    // where the profile's curve reaches one when it renders.
+    let mut exposure = placed.exposure + scene_stops;
     let profile = global.profile_curve();
-    let white = White::of(global.source, &global.light).under(profile);
+    let white = placed.white;
     let mut t = global.light.tone;
     let mut mixer = global.mixer.effective();
     let mut color = global.color.effective();
@@ -1592,7 +1678,15 @@ pub fn finish_pixel_display(
     }
     let tint = Tint::from_vector(tint);
     t.contrast = t.contrast.max(MIN_CONTRAST);
-    let gain = if spent { 1.0 } else { 2f32.powf(exposure) };
+    // A mask's exposure or the vignette's makes a gain of the pixel's own;
+    // a print takes none, whatever they sum to.
+    let gain = if spent {
+        1.0
+    } else if exposure == placed.exposure {
+        placed.gain
+    } else {
+        2f32.powf(exposure)
+    };
     let mut c = px.map(|v| v * gain);
     // The black and white is the picture's, not a local's: a mask
     // carries a look, and half a mono picture is not one.
@@ -1605,27 +1699,13 @@ pub fn finish_pixel_display(
     }
     // The guide is the scene's, before any exposure: the exposure at
     // this pixel is a shift of it in stops and the contrast a scale,
-    // which is what the power about mid grey is in stops. The frame's
-    // range is placed by the picture's own exposure and contrast, not
-    // this pixel's, so a mask that brightens a region moves it up the
-    // highlights ramp.
+    // which is what the power about mid grey is in stops.
     // A film took the scene's exposure and the masks' and the vignette's,
     // so the finish puts none on, but the plane is the scene's from
     // before them all: its regions are read at the sum of them.
     let region_stops = global.source.region_stops();
-    let g = guide.map(|(g, _)| t.contrast * (g + exposure + region_stops));
-    let range = guide.map_or(FRAME_TYPICAL, |(_, range)| range);
-    let picture_exposure =
-        global.source.baseline(&global.light) + global.light.exposure + region_stops;
-    let span = highlights_span(range, picture_exposure, global.light.tone.contrast);
-    let kept = Kept::of(
-        range,
-        picture_exposure,
-        global.light.tone.contrast,
-        global.source.headroom(),
-        white.stops,
-    );
-    let pivot = global.source.whites_pivot(span, global.light.tone.contrast);
+    let g = guide.map(|g| t.contrast * (g + exposure + region_stops));
+    let (span, kept, pivot) = (placed.span, placed.kept, placed.pivot);
     let shaped = shape_pivoted(c, &t, g, span, pivot, kept, white.stops, true);
     c = match profile {
         Some(p) => p.apply(shaped),
@@ -1695,6 +1775,20 @@ pub fn finish_pixel_output(
     grain: Option<[f32; 3]>,
     to_out: &[[f32; 3]; 3],
 ) -> [f32; 3] {
+    let op = crate::gamut::op_for(to_out, gamut_params(global.source));
+    finish_pixel_through(c, global, op.as_ref(), grain, to_out)
+}
+
+/// [`finish_pixel_output`] with the output's gamut op ([`crate::gamut`])
+/// made already.
+#[inline]
+fn finish_pixel_through(
+    c: [f32; 3],
+    global: &Baked,
+    op: Option<&crate::gamut::Op>,
+    grain: Option<[f32; 3]>,
+    to_out: &[[f32; 3]; 3],
+) -> [f32; 3] {
     let mut s = [
         to_out[0][0] * c[0] + to_out[0][1] * c[1] + to_out[0][2] * c[2],
         to_out[1][0] * c[0] + to_out[1][1] * c[1] + to_out[1][2] * c[2],
@@ -1710,7 +1804,7 @@ pub fn finish_pixel_output(
     // gamut op ([`crate::gamut`]).
     if global.agx_railed() {
         s = crate::agx::output_rail(s, rail_weights(to_out));
-    } else if let Some(op) = crate::gamut::op_for(to_out, gamut_params(global.source)) {
+    } else if let Some(op) = op {
         s = op.apply(c);
     }
     let e = s.map(|v| encode(v.clamp(0.0, 1.0)));
@@ -2780,7 +2874,19 @@ fn shape_pivoted(
     white_stops: f32,
     roll: bool,
 ) -> [f32; 3] {
-    let c = c.map(|v| MID_GREY * (v.max(0.0) / MID_GREY).powf(t.contrast));
+    // A contrast of one is the power that gives each channel back.
+    let c = if t.contrast == 1.0 {
+        c.map(|v| MID_GREY * (v.max(0.0) / MID_GREY))
+    } else {
+        c.map(|v| MID_GREY * (v.max(0.0) / MID_GREY).powf(t.contrast))
+    };
+    // With no shift set the region's gain is one, but for what is not
+    // finite, which goes the long way.
+    let still = t.shadows == 0.0 && t.midtones == 0.0 && t.highlights == 0.0;
+    let mut read = c.iter().chain(&span).chain(&guide);
+    if still && read.all(|v| v.is_finite()) {
+        return ends(c, t, pivot, white_stops, roll);
+    }
     let g = guide.unwrap_or_else(|| {
         let y = LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2];
         (y.max(1e-6) / MID_GREY).log2()
@@ -2806,7 +2912,20 @@ fn shape_pivoted(
     };
     let shifted = read + highlights * highlights_weight(read, ramp_span);
     let gain = 2f32.powf(shifted - g);
-    let pointed = white_point(c.map(|v| v * gain), t.whites, pivot, white_stops);
+    ends(c.map(|v| v * gain), t, pivot, white_stops, roll)
+}
+
+/// The white point, its roll, and the black point: what [`shape`] does
+/// after the regions.
+#[inline]
+fn ends(
+    c: [f32; 3],
+    t: &greycard_edit::Tone,
+    pivot: f32,
+    white_stops: f32,
+    roll: bool,
+) -> [f32; 3] {
+    let pointed = white_point(c, t.whites, pivot, white_stops);
     let rolled = if roll {
         whites_roll(pointed, t.whites, white_stops)
     } else {
@@ -3263,6 +3382,17 @@ pub fn finish_encoded<T: Copy + Default + Send, const N: usize>(
 /// (nine rows at most) made twice, 7% more.
 const SHARPEN_BAND: usize = 256;
 
+/// Whether a pixel's finish reads the mean the mixer and the black and
+/// white take a hue from: only where one of them acts. The mixer is on
+/// by default and moves nothing until a band is set.
+fn reads_mean(global: &Baked, locals: &[Local]) -> bool {
+    !global.mixer.is_identity()
+        || global.bw.enabled
+        || locals
+            .iter()
+            .any(|l| l.enabled && !l.baked.mixer.is_identity())
+}
+
 /// [`finish_reaching`], the output sharpen held `band` rows at a time.
 #[allow(clippy::too_many_arguments)]
 fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
@@ -3280,17 +3410,18 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     to_out: &[[f32; 3]; 3],
     encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
+    // The rows below would stop where the pixels do and leave the rest
+    // black.
+    assert!(
+        image.data.len() >= image.width * image.height * 3,
+        "a picture short of its pixels"
+    );
     // The shader reads MAX_LOCALS masks at most: the plan and each
     // pixel's amounts take the same, or the CPU and the GPU would
     // diverge past sixteen.
     let locals = &locals[..locals.len().min(MAX_LOCALS)];
-    // The mean the mixer and the black and white read a hue from,
-    // only when one of them acts, and the black and white's wider one
-    // only when it does.
-    let reference = (global.mixer.enabled
-        || global.bw.enabled
-        || locals.iter().any(|l| l.enabled && l.baked.mixer.enabled))
-    .then(|| {
+    // The black and white's wider mean only when it acts.
+    let reference = reads_mean(global, locals).then(|| {
         let (w, h) = (image.width, image.height);
         let lab = pixel_lab(image);
         let local = box_ab(&lab, w, h, reach);
@@ -3337,6 +3468,10 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     // reads each pixel's factor from the masks' weights there
     // ([`grain_share`]): the rule the frame's field is drawn by.
     let grain_shared = masks_act_on_grain(global.grain, locals);
+    // The same at every pixel: the frame's own values and the output's
+    // gamut op.
+    let placed = Placed::of(global, guide.map(|(plane, _)| plane.range));
+    let op = crate::gamut::op_for(to_out, gamut_params(global.source));
     // A pixel up to the look table, display-referred in the working
     // space; the grain to lay over it at the output, as drawn; and its
     // factor on that grain, one where no mask acts on it.
@@ -3373,7 +3508,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
             }
             g = guide.map(|(plane, sw)| {
                 let own = guide_luminance(*px);
-                (plane.at(u * sw, v * sw, own), plane.range)
+                plane.at(u * sw, v * sw, own)
             });
         }
         let (stops, grain) = frame(x, y);
@@ -3384,7 +3519,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
         };
         let bands = detail.map(|(d, meta)| (d.at(x, y), meta));
         (
-            finish_pixel_display(*px, global, on, stops, ab, g, bands, look),
+            finish_pixel_placed(*px, global, &placed, on, stops, ab, g, bands, look),
             grain,
             share,
         )
@@ -3417,7 +3552,8 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
                     } else {
                         grain
                     };
-                    *o = encode(finish_pixel_output(c, global, grain, to_out), x, y);
+                    let e = finish_pixel_through(c, global, op.as_ref(), grain, to_out);
+                    *o = encode(e, x, y);
                 }
             }),
         // A band of rows at a time to the look table, with the rows its
@@ -3521,7 +3657,8 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
                             if grain_shared {
                                 grain = grain_scaled(grain, shares[(y0 - lo + r) * w + x]);
                             }
-                            *o = encode(finish_pixel_output(*c, global, grain, to_out), x, y0 + r);
+                            let e = finish_pixel_through(*c, global, op.as_ref(), grain, to_out);
+                            *o = encode(e, x, y0 + r);
                         }
                     });
             }
@@ -3570,6 +3707,138 @@ pub fn not_previewed(
 mod tests {
     use super::*;
     use greycard_edit::{Curves, Tone};
+
+    /// The mean of the frame's hues is made only where a mixer or the
+    /// black and white acts: not for the default edit, whose mixer is on
+    /// with nothing set.
+    #[test]
+    fn the_hues_mean_is_made_only_where_it_is_read() {
+        let local = |look: Look| {
+            let adjustment = greycard_edit::Adjustment {
+                id: 1,
+                mask: Mask {
+                    components: vec![greycard_edit::mask::Component {
+                        shape: greycard_edit::mask::Shape::Linear {
+                            from: [0.0, 0.3],
+                            to: [0.0, 0.8],
+                            curvature: 0.0,
+                        },
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                look,
+                ..Default::default()
+            };
+            Local::of(&adjustment, 1.0, vec![None], None)
+        };
+        let reads =
+            |edit: &Edit, locals: &[Local]| reads_mean(&Baked::global(edit, Source::SCENE), locals);
+        let plain = Edit::default();
+        assert!(plain.mixer.enabled);
+        assert!(!reads(&plain, &[]));
+        let mut look = Look::default();
+        look.light.exposure = 1.0;
+        assert!(!reads(&plain, &[local(look.clone())]));
+        look.mixer.enabled = true;
+        look.mixer.hue[2] = 0.3;
+        assert!(reads(&plain, &[local(look)]));
+        let mut mixed = Edit::default();
+        mixed.mixer.saturation[1] = -0.2;
+        assert!(reads(&mixed, &[]));
+        mixed.mixer.enabled = false;
+        assert!(!reads(&mixed, &[]));
+        let mut mono = Edit::default();
+        mono.bw.enabled = true;
+        assert!(reads(&mono, &[]));
+    }
+
+    /// A tone at a contrast of one with no region set skips the powers that
+    /// give one: the same bits as with them.
+    #[test]
+    fn a_tone_with_nothing_set_is_the_powers_to_the_bit() {
+        let t = Tone {
+            whites: 0.4,
+            blacks: -0.3,
+            ..Tone::default()
+        };
+        assert_eq!(
+            [t.contrast, t.shadows, t.midtones, t.highlights],
+            [1.0, 0.0, 0.0, 0.0]
+        );
+        let (span, pivot, stops) = (typical(), 1.0, SCENE_WHITE_STOPS);
+        // Read at run time, so the powers are the library's.
+        let one = std::hint::black_box(1.0f32);
+        for i in 0..200_000u32 {
+            let v = |k: u32| f32::from_bits((i * 3 + k).wrapping_mul(7_139) % 0x4700_0000);
+            let px = [v(0), v(1), if i % 7 == 0 { -v(2) } else { v(2) }];
+            let raised = px.map(|v| MID_GREY * (v.max(0.0) / MID_GREY).powf(one));
+            let gain = 2f32.powf(std::hint::black_box(0.0));
+            let want = ends(raised.map(|v| v * gain), &t, pivot, stops, true);
+            for guide in [None, Some(-3.7), Some(2.2)] {
+                let got = shape_pivoted(px, &t, guide, span, pivot, None, stops, true);
+                assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "{px:?}");
+            }
+        }
+    }
+
+    /// What is not finite goes the long way under a tone with nothing
+    /// set: the regions' sum over it, which is mostly no number.
+    #[test]
+    fn a_tone_with_nothing_set_keeps_what_is_not_finite() {
+        let t = Tone::default();
+        let (pivot, stops) = (1.0, SCENE_WHITE_STOPS);
+        let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        let [low, wide] = typical();
+        let mut cases = Vec::new();
+        for v in odd {
+            cases.push(([v, 0.2, 0.3], None, [low, wide]));
+            cases.push(([0.1, 0.2, 0.3], Some(v), [low, wide]));
+            cases.push(([0.1, 0.2, 0.3], None, [v, wide]));
+            cases.push(([0.1, 0.2, 0.3], None, [low, v]));
+        }
+        let mut lost = 0;
+        for (px, guide, span) in cases {
+            let c = px.map(|v: f32| MID_GREY * (v.max(0.0) / MID_GREY));
+            let g = guide.unwrap_or_else(|| {
+                let y = LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2];
+                (y.max(1e-6) / MID_GREY).log2()
+            });
+            let lifted = g + 0.0 * (1.0 - smoothstep(SHADOWS_RAMP.0, SHADOWS_RAMP.1, g));
+            let gain = 2f32.powf(lifted + 0.0 * highlights_weight(lifted, span) - g);
+            let want = ends(c.map(|v| v * gain), &t, pivot, stops, true);
+            let got = shape_pivoted(px, &t, guide, span, pivot, None, stops, true);
+            for (g, w) in got.iter().zip(&want) {
+                assert!(
+                    g.to_bits() == w.to_bits() || (g.is_nan() && w.is_nan()),
+                    "{px:?} {guide:?} {span:?}: {got:?}, not {want:?}"
+                );
+            }
+            lost += usize::from(gain.is_nan());
+        }
+        assert!(lost > 0);
+    }
+
+    /// A picture with rows missing is refused, not finished black there.
+    #[test]
+    #[should_panic(expected = "a picture short of its pixels")]
+    fn a_picture_short_of_its_pixels_is_refused() {
+        let mut image = WorkingImage::new(8, 6);
+        image.data.truncate(8 * 5 * 3);
+        finish_with(
+            &image,
+            None,
+            &Baked::global(&Edit::default(), Source::SCENE),
+            &[],
+            |_, _| (0.0, 0.0),
+            |_, _| (0.0, None),
+            None,
+            None,
+            None,
+            &crate::export::Space::Srgb.matrix(),
+            |v| (v * 255.0) as u8,
+        );
+    }
 
     /// The scene before a film is kept on the viewport's own grid: every
     /// pixel of a small picture, and of a wide one a point in the middle
@@ -9527,15 +9796,15 @@ mod tests {
     }
 }
 
-/// What the shipped film presets do to a picture, measured on the
-/// render rather than read off the sliders.
+/// What the shipped presets do to a picture, measured on the render
+/// rather than read off the sliders.
 ///
 /// A preset is a set of numbers whose effect is not the sum of their
 /// signs: a desaturation before the tone curve fights a contrast
 /// after it, and a grading wheel puts chroma into neutrals that had
-/// none. Both went wrong once — an earlier "Muted Slide" raised mean
-/// saturation and took half a frame to pure black — so what is
-/// asserted here is what came out the other end.
+/// none. Both went wrong once — a preset we shipped before these
+/// raised mean saturation and took half a frame to pure black — so
+/// what is asserted here is what came out the other end.
 #[cfg(test)]
 mod shipped_presets {
     use super::*;
@@ -9644,50 +9913,134 @@ mod shipped_presets {
         px.iter().filter(|p| p.iter().all(|&v| v == 0)).count() as f32 / px.len() as f32
     }
 
+    /// The shipped presets whose look is hard blacks, and the most of
+    /// this frame each may take to black: what it took when we took it
+    /// in, and about a hundredth over.
+    const DEEP: [(&str, f32); 10] = [
+        ("reportage-push", 0.26),
+        ("silver-noir", 0.22),
+        ("low-key-studio", 0.22),
+        ("editorial-contrast", 0.205),
+        ("slide-pushed", 0.19),
+        ("slide-vivid", 0.185),
+        ("direct-flash-look", 0.155),
+        ("bleach-bypass", 0.14),
+        ("slide-warm", 0.125),
+        ("cross-processed-negative", 0.115),
+    ];
+
+    /// Those in black and white outside its group.
+    const MONO: [&str; 4] = ["silver-noir", "duotone-amber", "duotone-teal", "solarized"];
+
     #[test]
     fn the_shipped_presets_do_what_their_names_say() {
         let bare = render(&Edit::default());
-        let plain_saturation = mean_saturation(&bare);
+        let mut mono = 0;
         assert_eq!(
             black_fraction(&bare),
             0.0,
             "the frame itself is not crushed"
         );
 
-        let of = |stem: &str| {
-            let (_, text) = SHIPPED.iter().find(|(s, _)| *s == stem).expect("shipped");
-            let preset = Preset::from_json(text).expect("it reads");
-            render(&preset.applied(&Edit::default()))
-        };
-
-        // None of them may crush the picture. A black point is a
-        // per-picture decision, and a shipped preset does not make it.
-        for (stem, _) in SHIPPED {
-            let black = black_fraction(&of(stem));
-            assert!(black < 0.10, "{stem} took {:.1}% to black", black * 100.0);
+        for s in SHIPPED {
+            let preset = Preset::from_json(s.text).expect("it reads");
+            let out = render(&preset.applied(&Edit::default()));
+            // A black point is a per-picture decision, so none of them
+            // may crush the picture. The deep ones, whose look is hard
+            // blacks, take the last stops of this frame's nine, each
+            // to its own limit.
+            let black = black_fraction(&out);
+            let deep = DEEP.iter().find(|(stem, _)| *stem == s.stem);
+            let most = deep.map_or(0.10, |(_, most)| *most);
+            assert!(preset.edit.light.tone.blacks > -0.0301, "{}", s.stem);
+            assert!(
+                black < most,
+                "{} took {:.1}% to black",
+                s.stem,
+                black * 100.0
+            );
+            // Black and white, where it is a look of it, and with no
+            // toning over it, what is left is the rounding of a
+            // neutral to eight bits.
+            assert_eq!(
+                preset.edit.bw.enabled,
+                s.group == "Black and White" || MONO.contains(&s.stem),
+                "{}",
+                s.stem
+            );
+            let g = &preset.edit.grading;
+            let toned = [g.shadows, g.midtones, g.highlights]
+                .iter()
+                .any(|w| w.saturation > 0.0);
+            if preset.edit.bw.enabled && !toned {
+                mono += 1;
+                let left = mean_saturation(&out);
+                assert!(left < 0.05, "{}: {left:.3}", s.stem);
+            }
         }
+        assert!(mono > 0);
+    }
 
-        // Muted Slide is muted: less saturation than the picture came
-        // with, not more. The desaturation has to outweigh a contrast
-        // and two grading wheels for that to hold.
-        let slide = mean_saturation(&of("muted-slide"));
-        assert!(
-            slide < plain_saturation * 0.95,
-            "Muted Slide: {slide:.3} against {plain_saturation:.3}"
-        );
-
-        // Warm Negative is softer than the picture, and also less
-        // saturated, though less so than the slide.
-        let negative = mean_saturation(&of("warm-negative"));
-        assert!(
-            negative < plain_saturation,
-            "Warm Negative: {negative:.3} against {plain_saturation:.3}"
-        );
-
-        // Red-Filter Mono is mono: what is left is the rounding of a
-        // neutral to eight bits.
-        let mono = mean_saturation(&of("red-filter-mono"));
-        assert!(mono < 0.05, "Red-Filter Mono: {mono:.3}");
+    /// A preset whose masks no model has made, laid on a picture and
+    /// written: the masked adjustments change nothing, wherever the
+    /// shape that is missing sits. The polarizers' glints, the
+    /// highlights less the sky and the water, are the case that was
+    /// wrong: with neither made they were the sky's highlights too.
+    #[test]
+    fn a_preset_whose_masks_are_not_made_draws_as_without_them() {
+        let image = a_frame();
+        let write = |edit: &Edit, learned: &Learned| {
+            let settings = crate::export::Settings::default();
+            let source = (image.width as u32, image.height as u32);
+            let out = crate::export::render(
+                &image,
+                edit,
+                &greycard_edit::NoStores,
+                source,
+                &settings,
+                learned,
+                f32::INFINITY,
+                None,
+                Source::SCENE,
+                None,
+                None,
+            );
+            match out.pixels {
+                crate::export::Pixels::Eight(d) => d,
+                _ => unreachable!("eight bit"),
+            }
+        };
+        let mut masked = 0;
+        for s in SHIPPED {
+            let edit = Preset::from_json(s.text).unwrap().applied(&Edit::default());
+            if edit.adjustments.is_empty() {
+                continue;
+            }
+            masked += 1;
+            let mut bare = edit.clone();
+            bare.adjustments.clear();
+            let bare = write(&bare, &Learned::new());
+            assert!(write(&edit, &Learned::new()) == bare, "{}", s.stem);
+            // Made, and found to hold no sky and no water: those masks
+            // are empty and change nothing, and the glints, less
+            // nothing, are every highlight.
+            if s.stem.contains("polarizer") {
+                let mut found = Learned::new();
+                let none = Arc::new(Raster::new(image.height as f32 / image.width as f32));
+                for a in &edit.adjustments {
+                    for i in 0..a.mask.components.len() {
+                        found.insert((a.id, i), none.clone());
+                    }
+                }
+                let got = write(&edit, &found);
+                assert!(got != bare, "{}: no glints", s.stem);
+                let mut glints = edit.clone();
+                glints.adjustments.retain(|a| a.name == "Polarizer glints");
+                assert_eq!(glints.adjustments.len(), 1);
+                assert!(got == write(&glints, &found), "{}", s.stem);
+            }
+        }
+        assert_eq!(masked, 4);
     }
 }
 

@@ -6940,6 +6940,13 @@ msgid "{name} is not in the list."
 msgstr "{name} 不在清單中。"
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Every default preset is in the list."
+msgid "{n} default preset is not in the list."
+msgid_plural "{n} default presets are not in the list."
+msgstr[0] "所有內建預設都在清單中。"
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "{names} and {last} are not in the list."
 msgstr "{names} 和 {last} 不在清單中。"
 
@@ -6947,6 +6954,10 @@ msgstr "{names} 和 {last} 不在清單中。"
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "no configuration folder to keep presets in"
 msgstr "沒有可儲存預設的設定資料夾"
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "every default preset is in the list"
+msgstr "所有內建預設都在清單中"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be read: {why}."
@@ -7146,8 +7157,11 @@ msgid "removing {name}: {why}"
 msgstr "移除 {name} 時出錯：{why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
-msgid "every default preset is in the list"
-msgstr "所有內建預設都在清單中"
+#, fuzzy
+#| msgid "restoring the default presets: {why}"
+msgid "restored {n} default preset"
+msgid_plural "restored {n} default presets"
+msgstr[0] "還原內建預設時出錯：{why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "restored {names}"

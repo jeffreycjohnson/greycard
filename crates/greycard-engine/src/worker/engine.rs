@@ -3075,10 +3075,7 @@ pub(super) fn run(
                             model,
                         ) {
                             Ok((made, print)) => {
-                                ai.given(key, &shape, model, print, b.print);
-                                if made.part.is_none() {
-                                    ai.gave_raster(key, b.turn, &shape, &made.raster);
-                                }
+                                ai.answered(key, b.turn, &shape, model, print, b.print, &made);
                                 Outcome::Mask {
                                     key,
                                     shape,

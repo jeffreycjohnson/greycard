@@ -1205,6 +1205,8 @@ impl State {
                 reasks: Default::default(),
                 quiet: Default::default(),
                 opened_shapes: HashMap::new(),
+                preset_shapes: HashMap::new(),
+                none_found: Vec::new(),
                 sought: Default::default(),
                 store: None,
                 lens: LensReport::NoDatabase,

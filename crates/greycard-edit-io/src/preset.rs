@@ -98,6 +98,10 @@ pub enum ImportError {
     /// one's name, as the list shows it.
     #[error("there is a preset called \"{0}\" already")]
     Taken(String),
+    /// It is a preset greycard ships, and the store has it as shipped:
+    /// nothing to bring in. The stored one's name.
+    #[error("\"{0}\" is in the list already")]
+    Listed(String),
     /// It read, and could not be written into the store.
     #[error("saving {0}: {why}", why = plain(.1))]
     Unsaved(String, Error),
@@ -155,6 +159,14 @@ pub fn import_into_group(
     let name = preset.name.trim();
     if name.is_empty() {
         return Err(ImportError::Nameless);
+    }
+    if let Some(ours) = preset.shipped_name()
+        && let Some(entry) = store
+            .list()
+            .into_iter()
+            .find(|e| e.preset.shipped_name() == Some(ours))
+    {
+        return Err(ImportError::Listed(entry.preset.name));
     }
     let written = match store.holding(name) {
         Some(entry) if replace => entry.path,

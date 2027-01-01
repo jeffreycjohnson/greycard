@@ -3284,6 +3284,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 reasks: _,
                 quiet: _,
                 opened_shapes: _,
+                preset_shapes: _,
+                none_found: _,
                 sought: _,
                 store: _,
                 lens: _,

@@ -1183,3 +1183,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§1169. The denoiser's graph on WebGPU](notes/1169-the-denoisers-graph-on-webgpu.md) (2026-12-31)
 - [§1170. Light goes on before the tonemapper](notes/1170-light-goes-on-before-the-tonemapper.md) (2026-12-31)
 - [§1171. Smart collections on columns an older build lacks](notes/1171-smart-collections-on-later-columns.md) (2026-12-31)
+- [§1172. A runtime that will not load](notes/1172-a-runtime-that-will-not-load.md) (2026-12-31)
+- [§1173. A library of presets](notes/1173-a-library-of-presets.md) (2026-12-31)
