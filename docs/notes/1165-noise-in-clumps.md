@@ -44,7 +44,7 @@ So the raise comes in with each of these:
 
 | | nothing at | all of it at |
 |---|---|---|
-| Green sigma at mid grey, before the white balance | 0.018 | 0.022 |
+| Green sigma at mid grey, before the white balance | 0.012 | 0.016 |
 | The site | 1.03 | 1.07 |
 | The cells | 1.1 | 1.2 |
 | Together | 0.2 | 0.1 |
@@ -66,7 +66,8 @@ It now goes from 1.04 to 1.16 over 24.
 
 **On our raws.** 94 Bayer raws at ISO 40 to 1600, with noise put on them,
 by the electrons at the white: 139 is that frame's noise, 280 about a stop
-less, and 440 close to the least we look at. The clumped noise is smoothed
+less, 700 reads 0.0165 and so is about the least that is raised in full,
+and 1300 reads 0.012, the least we look at. The clumped noise is smoothed
 by weights that give that frame's readings. The median of red, green, and
 blue, and in brackets the most (for clumped noise the least, but for
 together):
@@ -76,17 +77,34 @@ together):
 | Independent, 139 | 1.01 1.02 1.01 (1.11 1.31 1.14) | 1.00 1.00 1.00 (1.09 1.15 1.06) | 0.03 0.03 0.03 (0.19 0.22 0.21) | 0 |
 | Independent, 280 | 1.00 1.02 1.01 (1.15 1.39 1.22) | 1.00 1.00 1.00 (1.14 1.24 1.10) | 0.03 0.04 0.03 (0.27 0.29 0.32) | 0 |
 | Independent, 440 | 1.01 1.02 1.01 (1.19 1.47 1.30) | 1.00 1.00 1.00 (1.18 1.25 1.12) | 0.05 0.06 0.04 (0.34 0.37 0.37) | 0 |
+| Independent, 700 | 1.01 1.03 1.01 (1.27 1.57 1.41) | 1.00 1.00 1.00 (1.25 1.36 1.17) | 0.04 0.06 0.04 (0.44 0.45 0.46) | 0 |
+| Independent, 1000 | 1.01 1.03 1.01 (1.40 1.81 1.68) | 1.00 1.01 1.00 (1.30 1.41 1.21) | 0.05 0.07 0.05 (0.50 0.52 0.54) | 0 |
+| Independent, 1300 | 1.01 1.03 1.01 (1.50 2.02 1.74) | 1.00 1.01 1.00 (1.33 1.45 1.25) | 0.05 0.07 0.05 (0.56 0.57 0.59) | 0 |
 | Clumped, 139 | 1.33 1.37 1.75 (1.24 1.26 1.58) | 1.08 1.11 1.13 (1.06 1.08 1.10) | 0.02 0.03 0.02 (0.14 0.17 0.14) | 94 |
 | Clumped, 280 | 1.35 1.38 1.79 (1.26 1.26 1.60) | 1.08 1.11 1.13 (1.06 1.08 1.10) | 0.02 0.03 0.02 (0.21 0.22 0.23) | 93 |
+| Clumped, 700 | 1.35 1.39 1.80 (1.26 1.27 1.60) | 1.08 1.11 1.13 (1.06 1.08 1.10) | 0.03 0.04 0.03 (0.34 0.36 0.35) | 88 |
+| Clumped, 1000 | 1.36 1.40 1.80 (1.26 1.27 1.61) | 1.08 1.11 1.13 (1.06 1.08 1.10) | 0.04 0.05 0.04 (0.41 0.42 0.42) | 87 |
 
-We count a raise of 1.005 or more; two or fewer frames of independent
-noise take less than that. As they are, with no noise put on them, the
-sigma keeps all 94 out; their texture reads up to 12 at the cells and 2.5
-at the site. The clumped frame left at 280 is texture from edge to
-edge, and four more textured ones are raised in part.
-At 440 clumped noise is under the sigma on most frames, since it also
-reads low at the site. None of these is a real frame of high ISO: the set
-has none.
+We count a raise of 1.005 or more. Of independent noise, two frames at 139
+and one at 440 take less than that. The clumped frames left are texture
+from edge to edge, and there are more of them the less the noise. At 1000
+the sigma is 0.0132, so the raise is under a third of what it would be in
+full.
+
+As they are, with no noise put on them, the 94 read 0.0073 at most, so the
+sigma keeps them all out; their texture reads up to 12 at the cells and 2.5
+at the site. It has to: 25 would be raised by the other three, by up to
+1.5. So the band has to stay above 0.0073; a trial at 0.0100 still raised
+none. None of these is a real
+frame of high ISO: the set has none.
+
+**The sigma's band** was 0.018 to 0.022 at first, set when the site and the
+cells were steps and nothing asked whether the colors move together: at
+700 electrons two textured frames then passed the other two. With that
+asked they do not. A frame of issue 1199 at ISO 12800 reads 0.0186, its
+green and blue 1.30 and 1.44 at the cells, and was raised by a seventh of
+what its readings give. It now takes all of it, 1.30 and 1.40; its red, at
+1.03 at the site, takes none.
 
 **What takes it.**
 

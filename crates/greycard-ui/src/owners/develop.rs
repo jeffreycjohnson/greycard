@@ -500,6 +500,12 @@ pub(crate) struct Develop {
     /// The masks asked for again from their rows in this open: said on
     /// the status line once made, as a shape just added is.
     pub(crate) sought: std::collections::HashSet<Key>,
+    /// The learned shapes a preset put in the open edit: one that finds
+    /// nothing says so on the status line, not in a toast, since the
+    /// user pressed a look and not that shape.
+    pub(crate) preset_shapes: HashMap<Key, Shape>,
+    /// What those did not find, each said once, since the last press.
+    pub(crate) none_found: Vec<String>,
     /// The model store, to know what is there.
     pub(crate) store: Option<greycard_ai::Store>,
     /// What the lens database made of the open file.

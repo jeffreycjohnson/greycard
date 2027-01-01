@@ -1647,7 +1647,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // frame opened or again by the worker: only that one's
             // find is said on the status line.
             let sought = asked && crate::panel::mask::sought(&st, key, &shape);
-            st.develop.sought.remove(&key);
+            let from_its_row = st.develop.sought.remove(&key);
+            // A preset's, and not asked for again since from its row.
+            let laid = !from_its_row && st.develop.preset_shapes.get(&key) == Some(&shape);
             st.develop.masks_failed.remove(&key);
             st.develop.mask_tries.remove(&key);
             // A try again of one that failed: the mask and the picture
@@ -1707,7 +1709,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             } else if let Some(note) = note {
                 // Keep pre-existing empty shapes on the status line so stepping
                 // through frames does not raise toasts on every photo.
-                if nothing && sought {
+                if nothing && laid {
+                    if !st.develop.none_found.contains(&note) {
+                        st.develop.none_found.push(note);
+                    }
+                    app.set_status(st.develop.none_found.join("; ").into());
+                } else if nothing && sought {
                     crate::panel::plate::say_not_found(&mut st, app, note);
                 } else {
                     app.set_status(note.into());

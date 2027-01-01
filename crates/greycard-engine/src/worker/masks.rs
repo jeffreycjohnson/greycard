@@ -145,10 +145,18 @@ pub(super) fn learned_rasters(edit: &Edit, ai: &mut Ai, on: &On<'_>) -> (Rasters
                             c.shape.name()
                         ));
                     }
+                    // Nothing of its kind in the frame: the empty mask
+                    // is the answer and nothing is left out, but a
+                    // batch may want to know which frames had none.
+                    if made.part.is_none()
+                        && let Some(note) = &made.note
+                    {
+                        tracing::info!("mask: {}'s {} shape: {note}", a.name, c.shape.name());
+                    }
                     rasters.insert((a.id, i), made.raster);
                 }
                 Err(why) => left_out.push(format!(
-                    "{}'s {} shape: {why}; its mask written without it",
+                    "{}'s {} shape: {why}; its mask may be left out",
                     a.name,
                     c.shape.name()
                 )),
@@ -171,7 +179,7 @@ pub(super) fn learned_rasters(edit: &Edit, ai: &mut Ai, on: &On<'_>) -> (Rasters
         match made {
             Ok(made) => rasters.depth = Some(made.map),
             Err(why) => left_out.push(format!(
-                "the Depth shapes: {why}; their masks written without them"
+                "the Depth shapes: {why}; their masks may be left out"
             )),
         }
     }
@@ -241,8 +249,8 @@ pub(super) fn kept_for_open(
             continue;
         }
         remade += usize::from(under.is_some());
-        ai.given(key, &c.shape, Some(model), under.map(|u| u.0), b.print);
-        ai.gave_raster(key, b.turn, &c.shape, &made.raster);
+        let under = under.map(|u| u.0);
+        ai.answered(key, b.turn, &c.shape, Some(model), under, b.print, &made);
         kept.push(Outcome::Mask {
             key,
             shape: c.shape.clone(),

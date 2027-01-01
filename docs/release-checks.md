@@ -63,6 +63,21 @@ raws:
       from 0.15.0's zip, put a text file of your own in the folder, and
       run the new zip's `uninstall.cmd` (0.15.0's own removes the whole
       folder). Only your file is left.
+- [ ] On Windows, with `GREYCARD_WINDOWS_ML=0` set (without it a PC that
+      has Windows ML may use that), the log has `greycard's own ONNX
+      Runtime loads here: tried in … ms` near its top. Note the time of the first start
+      after a restart of the computer: every start waits for it, and
+      past about 100 ms it should move off the start.
+- [ ] On Windows 11 with Smart App Control on (Windows Security, App &
+      browser control), with the zip as downloaded and the same variable
+      set: the log says
+      `Windows blocked greycard's own ONNX Runtime`, with `os error` and
+      a number. Asking for a Sky mask offers Microsoft's; Download it,
+      and the mask is made. Denoise a frame, quit, and start again: both
+      still work, and nothing is offered. Note whether Windows shows a
+      notice of its own at each start (issue 1264). Then, where Windows
+      has Windows ML and its WebGPU add-on, start without the variable:
+      the denoise runs on DirectML or WebGPU, and nothing is offered.
 
 ### 3. The log
 

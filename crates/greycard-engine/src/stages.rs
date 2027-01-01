@@ -2341,17 +2341,7 @@ pub fn quarters(turn: u8) -> Option<Orientation> {
 
 /// Whether the shape has anything for a model to go on.
 pub fn prompted(shape: &greycard_edit::mask::Shape) -> bool {
-    match shape {
-        greycard_edit::mask::Shape::Subject {}
-        | greycard_edit::mask::Shape::Background {}
-        | greycard_edit::mask::Shape::Sky { .. }
-        | greycard_edit::mask::Shape::Part { .. } => true,
-        greycard_edit::mask::Shape::Landscape { .. } => !shape.is_unknown(),
-        greycard_edit::mask::Shape::Object { picks, boxes } => {
-            !picks.is_empty() || !boxes.is_empty()
-        }
-        _ => false,
-    }
+    shape.is_prompted()
 }
 
 /// The size of a develop of `full` once `geometry` has framed it, as

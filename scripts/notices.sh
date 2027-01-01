@@ -16,7 +16,8 @@
 #                                    package.sh puts beside the
 #                                    binaries, Inno Setup's programs
 #                                    in the Windows installer, and the
-#                                    artwork compiled into them
+#                                    artwork and presets compiled into
+#                                    them
 #   crates/greycard-slint/ui/icons/LICENSE
 #                                    the interface icons' license, read
 #                                    where the icons are kept

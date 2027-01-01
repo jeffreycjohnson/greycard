@@ -1304,6 +1304,9 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
             let mut local =
                 finish::Local::of(a, sh / sw, rasters, white).with_depth(learned.depth.as_ref());
+            // A mask nothing could make: nothing it would have kept
+            // out of is changed.
+            local.hold_back(|_, _| false);
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {

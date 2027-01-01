@@ -3021,6 +3021,50 @@ fn without_a_cache_a_thumbnail_is_made_every_time() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A sky and a water the models looked for and did not find are
+/// answers: an export holds their empty masks, and says nothing was
+/// left out, so a run over many frames goes on and exits as done.
+#[test]
+fn an_export_of_a_frame_without_the_sky_leaves_nothing_out() {
+    use greycard_edit::mask::{Component, Mask};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-scratch")
+        .join(format!("no-sky-{}", std::process::id()));
+    let mut ai = Ai::for_test(greycard_ai::Store::at(dir.join("models")), Vec::new());
+    let base = crate::ai::Base::stamped(1);
+    let water = Shape::Landscape {
+        group: greycard_edit::mask::LandscapeGroup::Water,
+    };
+    let none = Arc::new(greycard_edit::brush::Raster::new(0.75));
+    let mut edit = Edit::default();
+    for (id, shape) in [(1, Shape::Sky { picks: Vec::new() }), (2, water)] {
+        ai.made_by_test((id, 0), 0, &shape, base.print, none.clone());
+        edit.adjustments.push(greycard_edit::Adjustment {
+            id,
+            mask: Mask {
+                components: vec![Component {
+                    shape,
+                    ..Component::default()
+                }],
+                ..Default::default()
+            },
+            ..greycard_edit::Adjustment::default()
+        });
+    }
+    let on = super::masks::On {
+        base,
+        image: &WorkingImage::new(4, 3),
+        retouched: None,
+        edit: &edit,
+        source: greycard_render::finish::Source::SCENE,
+        turn: 0,
+    };
+    let (rasters, left_out) = super::masks::learned_rasters(&edit, &mut ai, &on);
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert_eq!(rasters.len(), 2);
+    assert!(rasters.values().all(|r| r.data().iter().all(|&v| v == 0)));
+}
+
 /// A learned mask the edit asks for whose model is not in the
 /// store is left out of the picture, as the window draws it, and
 /// said: the export does not pass over it in silence. An Object

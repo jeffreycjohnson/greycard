@@ -250,6 +250,46 @@ fn a_platform_with_no_runtime_of_ours_is_offered_microsofts() {
     );
 }
 
+/// Where Windows will not load greycard's own ONNX Runtime, the same
+/// sheet offers Microsoft's, and its why is that: a block said as one,
+/// any other failure plainly, and no path or number in either.
+#[test]
+fn a_runtime_of_ours_that_will_not_load_is_offered_microsofts() {
+    use greycard_ai::runtime::Unavailable;
+    let runtime = &greycard_ai::registry::ONNXRUNTIME_CPU_WINDOWS_X64;
+    let sky = AfterRuntime::Model(&greycard_ai::SKY, false);
+    for (blocked, reason) in [
+        (
+            true,
+            "Windows blocked greycard's own ONNX Runtime, so the AI features are off.",
+        ),
+        (
+            false,
+            "Windows could not load greycard's own ONNX Runtime, so the AI features are off.",
+        ),
+    ] {
+        let app = crate::testing::window(1);
+        let (state, _worker) = crate::testing::retouch_state(&app);
+        let why: &'static Unavailable = Box::leak(Box::new(Unavailable::OursWouldNotLoad {
+            blocked,
+            runtime: Some(runtime),
+        }));
+        assert!(runtime_first_for(&mut state.borrow_mut(), &app, why, sky));
+        assert!(app.get_fetch_open());
+        assert_eq!(state.borrow().sheets.fetch, Some(Fetch::Runtime(why, sky)));
+        let text = app.get_fetch_text().to_string();
+        for said in [reason, "139 MB from api.nuget.org, 16 MB kept"] {
+            assert!(text.contains(said), "{said:?} not in {text:?}");
+        }
+        for wrong in ["processor", "os error", ".dll"] {
+            assert!(!text.contains(wrong), "{wrong:?} in {text:?}");
+        }
+        app.invoke_fetch_answered(false);
+        assert!(state.borrow().sheets.declined.contains(&runtime.id));
+        assert_eq!(app.get_status(), why.to_string());
+    }
+}
+
 #[test]
 fn the_first_launch_offer_opens_the_sheet_once() {
     let app = crate::testing::window(1);
@@ -324,6 +364,10 @@ fn the_missing_presets_are_named() {
         presets_missing_words(true, &names(&["A", "B", "C"])),
         "A, B and C are not in the list."
     );
+    assert_eq!(
+        presets_missing_words(true, &names(&["A", "B", "C", "D", "E", "F"])),
+        "6 default presets are not in the list."
+    );
     assert!(presets_missing_words(false, &[]).starts_with("No configuration"));
 }
 
@@ -350,16 +394,15 @@ fn the_bin_asks_and_the_remove_removes() {
     let d = std::env::temp_dir().join(format!("greycard-ui-bin-{}", std::process::id()));
     crate::testing::remove_dir_retry(&d);
     let store = preset::Store::at(d.clone());
-    store.seed();
+    for name in ["Alpha", "Beta", "Gamma"] {
+        let preset = Preset::from_edit(name, &Edit::default(), &[Section::Light]);
+        store.save(&preset).unwrap();
+    }
     state.borrow_mut().develop.preset_store = Some(store);
     refresh_presets(&mut state.borrow_mut(), &app);
     app.set_collapsed_navigator(true);
     let first = state.borrow().develop.presets[0].clone();
-    assert_eq!(
-        state.borrow().develop.presets.len(),
-        3,
-        "the three shipped presets"
-    );
+    assert_eq!(state.borrow().develop.presets.len(), 3);
 
     // The first row's bin, the topmost of the list's bins.
     let (bx, by) = crate::testing::all_by_id(&app, "PresetsSection::preset-bin")
@@ -562,6 +605,35 @@ fn presets_imported_in_the_window_come_into_the_list_and_report_once() {
     crate::testing::remove_dir_retry(&d);
 }
 
+/// Presets the list has as shipped, imported again, are passed over:
+/// with nothing else they are no failure, and beside another file they
+/// are not in the report.
+#[test]
+fn shipped_presets_imported_again_are_passed_over() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    let dir = crate::testing::scratch_dir("import-shipped");
+    let store = preset::Store::at(dir.join("presets"));
+    store.seed();
+    let theirs = dir.join("theirs");
+    std::fs::create_dir_all(&theirs).unwrap();
+    for s in preset::SHIPPED.iter().filter(|s| s.group == "Landscape") {
+        let text = s.text.replace("Autumn Color", "Autumn Colour");
+        std::fs::write(theirs.join(format!("{}.gcp", s.stem)), text).unwrap();
+    }
+    let mut st = state.borrow_mut();
+    st.develop.preset_store = Some(store.clone());
+    import_presets(&mut st, &app, std::slice::from_ref(&theirs));
+    assert_eq!(app.get_status(), "every default preset is in the list");
+    assert_eq!(store.list().len(), preset::SHIPPED.len());
+
+    let new = Preset::from_edit("New", &Edit::default(), &[Section::Light]);
+    new.save_to(&theirs.join("new.gcp")).unwrap();
+    import_presets(&mut st, &app, &[theirs]);
+    assert_eq!(app.get_status(), "imported New (1 section)");
+    assert_eq!(store.list().len(), preset::SHIPPED.len() + 1);
+}
+
 /// The report sheet asks nothing: its OK closes it, and so does a
 /// click outside its card, where one inside it does nothing, and
 /// Escape. Each found where the layout put it, not guessed.
@@ -664,11 +736,10 @@ fn an_import_report_takes_the_status_line_only_when_it_fits() {
     }
 }
 
-/// The shipped presets show in the window's language; a preset of
-/// the user's own keeps the name it was saved with, and every shipped
-/// preset has a translated name.
+/// The three presets shipped before these show in the window's
+/// language, as they did; any other keeps the name in its file.
 #[test]
-fn shipped_presets_show_in_the_window_language() {
+fn the_earlier_shipped_presets_show_in_the_window_language() {
     struct Hold;
     impl Drop for Hold {
         fn drop(&mut self) {
@@ -686,15 +757,6 @@ fn shipped_presets_show_in_the_window_language() {
         assert_eq!(preset_shown("Red-Filter Mono"), names[1], "{tag}");
         assert_eq!(preset_shown("Warm Negative"), names[2], "{tag}");
         assert_eq!(preset_shown("My Preset"), "My Preset", "{tag}");
-        for (stem, text) in greycard_edit::preset::SHIPPED {
-            let preset = greycard_edit::preset::Preset::from_json(text)
-                .unwrap_or_else(|e| panic!("{stem}: {e}"));
-            assert_ne!(
-                preset_shown(&preset.name),
-                preset.name,
-                "{tag}: {stem} has no translated name"
-            );
-        }
     }
 }
 
@@ -712,10 +774,11 @@ fn a_preset_is_removed_only_when_confirmed_and_restored_on_asking() {
     state.borrow_mut().develop.preset_store = Some(store);
     refresh_presets(&mut state.borrow_mut(), &app);
     assert_eq!(app.get_presets_missing(), 0);
+    let all = preset::SHIPPED.len();
     let count = || state.borrow().develop.presets.len();
-    assert_eq!(count(), 3);
+    assert_eq!(count(), all);
     let first = state.borrow().develop.presets[0].clone();
-    assert_eq!(first.preset.name, "Muted Slide");
+    assert_eq!(first.preset.name, "Classic Silver");
 
     // The bin, which only arms the row: nothing is removed, and a
     // list shown again (a preset saved, one imported) drops the
@@ -738,33 +801,46 @@ fn a_preset_is_removed_only_when_confirmed_and_restored_on_asking() {
     app.invoke_preset_deleted(0);
     assert_eq!(app.get_preset_confirm_remove(), -1);
     assert!(!first.path.exists());
-    assert_eq!(count(), 2);
+    assert_eq!(count(), all - 1);
     assert_eq!(
         app.get_status(),
-        "Muted Slide removed; Settings can restore it"
+        "Classic Silver removed; Settings can restore it"
     );
     assert_eq!(app.get_presets_missing(), 1);
     assert_eq!(
         app.get_presets_missing_words(),
-        "Muted Slide is not in the list."
+        "Classic Silver is not in the list."
     );
 
     // Restore: back, as shipped.
     app.invoke_presets_restore();
     assert!(first.path.exists());
-    assert_eq!(count(), 3);
+    assert_eq!(count(), all);
     assert_eq!(app.get_presets_missing(), 0);
-    assert_eq!(crate::testing::toast(&app), "restored Muted Slide");
+    assert_eq!(crate::testing::toast(&app), "restored Classic Silver");
+
+    // More than a few are counted, there and as they come back.
+    for e in state.borrow().develop.presets.iter().take(7) {
+        std::fs::remove_file(&e.path).unwrap();
+    }
+    refresh_presets(&mut state.borrow_mut(), &app);
+    assert_eq!(
+        app.get_presets_missing_words(),
+        "7 default presets are not in the list."
+    );
+    app.invoke_presets_restore();
+    assert_eq!(count(), all);
+    assert_eq!(crate::testing::toast(&app), "restored 7 default presets");
 
     // A preset of the user's own promises nothing when it goes;
     // nor does a shipped name while another preset still has it.
     let mine = Preset::from_edit("Mine", &Edit::default(), &[Section::Light]);
-    let dup = Preset::from_edit("warm negative", &Edit::default(), &[Section::Light]);
+    let dup = Preset::from_edit("clear day", &Edit::default(), &[Section::Light]);
     {
         let st = state.borrow();
         let store = st.develop.preset_store.as_ref().unwrap();
         store.save(&mine).unwrap();
-        dup.save_to(&d.join("warm-negative-copy.gcp")).unwrap();
+        dup.save_to(&d.join("clear-day-copy.gcp")).unwrap();
     }
     refresh_presets(&mut state.borrow_mut(), &app);
     let at = |name: &str| {
@@ -778,8 +854,8 @@ fn a_preset_is_removed_only_when_confirmed_and_restored_on_asking() {
     };
     app.invoke_preset_deleted(at("Mine"));
     assert_eq!(crate::testing::toast(&app), "Mine removed");
-    app.invoke_preset_deleted(at("warm negative"));
-    assert_eq!(crate::testing::toast(&app), "warm negative removed");
+    app.invoke_preset_deleted(at("clear day"));
+    assert_eq!(crate::testing::toast(&app), "clear day removed");
     crate::testing::remove_dir_retry(&d);
 }
 

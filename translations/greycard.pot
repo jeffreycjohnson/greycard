@@ -6964,12 +6964,22 @@ msgid "{name} is not in the list."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs
+msgid "{n} default preset is not in the list."
+msgid_plural "{n} default presets are not in the list."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "{names} and {last} are not in the list."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "no configuration folder to keep presets in"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "every default preset is in the list"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs
@@ -7173,8 +7183,10 @@ msgid "removing {name}: {why}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs
-msgid "every default preset is in the list"
-msgstr ""
+msgid "restored {n} default preset"
+msgid_plural "restored {n} default presets"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "restored {names}"

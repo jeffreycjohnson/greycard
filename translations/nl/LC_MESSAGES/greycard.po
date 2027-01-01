@@ -7740,6 +7740,14 @@ msgid "{name} is not in the list."
 msgstr "{name} staat niet in de lijst."
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Every default preset is in the list."
+msgid "{n} default preset is not in the list."
+msgid_plural "{n} default presets are not in the list."
+msgstr[0] "Elke standaardvoorinstelling staat in de lijst."
+msgstr[1] "Elke standaardvoorinstelling staat in de lijst."
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "{names} and {last} are not in the list."
 msgstr "{names} en {last} staan niet in de lijst."
 
@@ -7748,6 +7756,10 @@ msgstr "{names} en {last} staan niet in de lijst."
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "no configuration folder to keep presets in"
 msgstr "geen configuratiemap om voorinstellingen in te bewaren"
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "every default preset is in the list"
+msgstr "elke standaardvoorinstelling staat in de lijst"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be read: {why}."
@@ -7962,8 +7974,12 @@ msgid "removing {name}: {why}"
 msgstr "{name} verwijderen: {why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
-msgid "every default preset is in the list"
-msgstr "elke standaardvoorinstelling staat in de lijst"
+#, fuzzy
+#| msgid "restoring the default presets: {why}"
+msgid "restored {n} default preset"
+msgid_plural "restored {n} default presets"
+msgstr[0] "de standaardvoorinstellingen terugzetten: {why}"
+msgstr[1] "de standaardvoorinstellingen terugzetten: {why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "restored {names}"

@@ -3271,6 +3271,9 @@ fn film_light_op(
             });
             let mut local = greycard_render::finish::Local::of(a, aspect, painted, white.as_ref())
                 .with_depth(rasters.depth.as_ref());
+            // As the finish holds it. In the window one still on its way
+            // is held too, and the film prints again as it lands.
+            local.hold_back(|_, _| false);
             if let Some(p) = &picture {
                 local.refine(p, aspect, light.exposure, stage.scene_stops);
             }
@@ -7461,6 +7464,31 @@ pub(crate) mod tests {
         let (a, b) = (picture(&walked), picture(&bare));
         assert!(a.pixel(20, 60)[1] < b.pixel(20, 60)[1] - 0.02);
         assert_eq!(a.pixel(140, 60), b.pixel(140, 60));
+    }
+
+    /// A film's light is held back as the finish is where no model has
+    /// made a mask's shape: a gradient less a Subject leaves the print
+    /// as it is without the mask, in an export and in the window.
+    #[test]
+    fn a_mask_no_model_made_lights_nothing_under_a_film() {
+        use greycard_edit::mask::{Component, Mode, Shape};
+        let input = Input::Raw(frame());
+        let on = film_edit();
+        let mut look = greycard_edit::Look::default();
+        look.light.exposure = -1.5;
+        let whole = with_whole_mask(&on, look);
+        let mut less = whole.clone();
+        less.adjustments[0].mask.components.push(Component {
+            shape: Shape::Subject {},
+            mode: Mode::Subtract,
+            ..Default::default()
+        });
+        for purpose in [Purpose::Export(Box::default()), Purpose::Viewport] {
+            let print = |e: &Edit| picture(&walk_cpu(e, &purpose, &input, 0, &mut Kept::new()));
+            let bare = print(&on);
+            assert!(print(&whole).data != bare.data, "the gradient acts");
+            assert!(print(&less).data == bare.data, "{purpose:?}");
+        }
     }
 
     /// The film runs on a device where the walk has one: the export's

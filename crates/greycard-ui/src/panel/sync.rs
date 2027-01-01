@@ -1557,6 +1557,21 @@ pub(crate) fn apply_preset_to(
     probe: impl Fn(&State, usize) -> Option<greycard_core::decode::Probe>,
 ) {
     let preset = &curve_settled(preset, profiles);
+    crate::panel::mask::offer_for_preset(st, app, preset);
+    let before = crate::panel::mask::learned_rows(&st.develop.edit);
+    lay_preset(st, app, worker, preset, frames, profiles, probe);
+    crate::panel::mask::laid(st, &before);
+}
+
+fn lay_preset(
+    st: &mut State,
+    app: &App,
+    worker: &Worker,
+    preset: &Preset,
+    frames: &[usize],
+    profiles: &[camera::Entry],
+    probe: impl Fn(&State, usize) -> Option<greycard_core::decode::Probe>,
+) {
     let Some(c) = st.current.filter(|c| frames.contains(c)) else {
         // The pressed-on frames, none of them on screen: as a sync's
         // targets, every one.

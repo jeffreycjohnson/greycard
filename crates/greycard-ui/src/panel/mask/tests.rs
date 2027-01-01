@@ -7044,6 +7044,248 @@ fn a_depth_shape_without_its_model_offers_the_fetch_and_is_not_failed() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// `count` frames, the first open, with an empty store under `name`'s
+/// folder and one of the shipped presets laid on all of them as a press
+/// of its row lays it. No model runs, so ONNX Runtime is said to be
+/// here, whether or not it is beside the build.
+struct Laid {
+    app: App,
+    state: Rc<Shared>,
+    worker: Rc<crate::worker::Worker>,
+    preset: greycard_edit::Preset,
+    dir: crate::testing::Scratch,
+    _runtime: crate::panel::assets::RuntimeThere,
+}
+
+fn shipped_preset_laid(name: &str, stem: &str, count: usize) -> Laid {
+    let _runtime = crate::panel::assets::RuntimeThere::set();
+    let dir = crate::testing::scratch_dir(name);
+    let app = window(count);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(count));
+    state.borrow_mut().develop.store = empty_store(&dir);
+    app.invoke_select(0);
+    let shipped = greycard_edit::preset::SHIPPED;
+    let text = shipped.iter().find(|s| s.stem == stem).unwrap().text;
+    let preset = greycard_edit::Preset::from_json(text).unwrap();
+    press_preset(&app, &state, &worker, &preset, count);
+    Laid {
+        app,
+        state,
+        worker,
+        preset,
+        dir,
+        _runtime,
+    }
+}
+
+fn press_preset(
+    app: &App,
+    state: &Rc<Shared>,
+    worker: &crate::worker::Worker,
+    preset: &greycard_edit::Preset,
+    count: usize,
+) {
+    let mut st = state.borrow_mut();
+    let frames: Vec<usize> = (0..count).collect();
+    crate::panel::sync::apply_preset_to(&mut st, app, worker, preset, &frames, &[], |_, _| None);
+}
+
+/// The open edit's masks drawn once, as the viewport draws them, what
+/// they want asked for: the weight each has at the middle of a picture
+/// bright there.
+fn drawn_weights(app: &App, state: &Rc<Shared>) -> Vec<f32> {
+    let mut st = state.borrow_mut();
+    let st = &mut *st;
+    let edit = st.develop.edit.clone();
+    let (locals, wants) = bake_drawn(st, &edit, 0.667, None);
+    ask_for(st, app, wants);
+    let bright = greycard_edit::mask::Sample {
+        lightness: 0.9,
+        a: 0.0,
+        b: 0.0,
+    };
+    locals
+        .iter()
+        .map(|l| l.weight_sampled(0.5, 0.3, Some(bright)))
+        .collect()
+}
+
+/// A preset whose masks a model makes, pressed with the model not
+/// downloaded, asks for it as those shapes' buttons do. Until it is
+/// here its masks change nothing, the polarizer's glints included,
+/// which are the highlights less a sky and a water no one has found.
+/// "Not now" says what goes without and leaves the masks in the list,
+/// and is asked again only by another press of the preset, even with
+/// the preset on already.
+#[test]
+fn a_preset_with_masks_offers_their_model_and_changes_nothing_without_it() {
+    for (stem, masks, model) in [
+        ("fog", 1, &greycard_ai::DEPTH),
+        ("instant-flash", 1, &greycard_ai::DEPTH),
+        ("blue-and-yellow-polarizer-blue", 3, &greycard_ai::SKY),
+    ] {
+        let name = format!("preset-offer-{stem}");
+        let Laid {
+            app,
+            state,
+            worker,
+            preset,
+            dir,
+            _runtime,
+        } = shipped_preset_laid(&name, stem, 1);
+        let offered =
+            |state: &Rc<Shared>| state.borrow().sheets.fetch == Some(crate::Fetch::Model(model));
+        let nothing = vec![0.0; masks];
+        assert_eq!(drawn_weights(&app, &state), nothing, "{stem}");
+        assert!(offered(&state) && app.get_fetch_open(), "{stem}: offered");
+        app.invoke_fetch_answered(false);
+        assert_eq!(
+            app.get_status(),
+            "without the model the shape masks nothing"
+        );
+        assert_eq!(state.borrow().develop.edit.adjustments.len(), masks);
+        assert_eq!(drawn_weights(&app, &state), nothing, "{stem}");
+        assert!(!offered(&state), "{stem}: asked once");
+
+        press_preset(&app, &state, &worker, &preset, 1);
+        assert_eq!(drawn_weights(&app, &state), nothing, "{stem}");
+        assert!(offered(&state), "{stem}: a press asks again");
+
+        // Here: asked of the worker, and nothing held back any more.
+        app.invoke_fetch_answered(true);
+        assert_eq!(drawn_weights(&app, &state), nothing, "{stem}: on its way");
+        place(state.borrow().develop.store.as_ref().unwrap(), model);
+        place(
+            state.borrow().develop.store.as_ref().unwrap(),
+            &greycard_ai::SAM,
+        );
+        crate::panel::deliver::deliver(&app, Outcome::Fetched { model });
+        drawn_weights(&app, &state);
+        let st = state.borrow();
+        assert!(!st.develop.asked.is_empty(), "{stem}: asked for");
+        assert!(st.sheets.fetch.is_none());
+        drop(st);
+        crate::testing::remove_scratch(state, &dir);
+    }
+}
+
+/// A mask the worker could not make is held back as one with no model
+/// is, so the view and an export of it agree; one it is at work on
+/// draws as it did, a Subtract of it taking nothing out yet.
+#[test]
+fn a_shape_that_failed_is_held_back_and_one_on_its_way_is_not() {
+    let sky = Shape::Sky { picks: Vec::new() };
+    let (app, state, keys, _worker) = masks_asked(None, std::slice::from_ref(&sky));
+    {
+        let mut st = state.borrow_mut();
+        let mask = &mut st.develop.edit.adjustments[0].mask;
+        mask.components[0].mode = Mode::Subtract;
+        mask.components.insert(
+            0,
+            greycard_edit::mask::Component {
+                shape: Shape::LUMINANCE,
+                ..Default::default()
+            },
+        );
+        st.develop.asked = [((keys[0].0, 1), sky.clone())].into();
+    }
+    let key = (keys[0].0, 1);
+    let on_its_way = drawn_weights(&app, &state)[0];
+    assert!(on_its_way > 0.5, "{on_its_way}");
+    state
+        .borrow_mut()
+        .develop
+        .masks_failed
+        .insert(key, (sky, None));
+    assert_eq!(drawn_weights(&app, &state), [0.0]);
+}
+
+/// A preset laid on frames with no sky and no water in them: each is
+/// said once, on the status line and in no toast, however many masks
+/// asked and frames took it. Nothing asks or stops, and every mask stays
+/// in the list, the empty ones changing nothing. The glints, the
+/// highlights less neither, stay.
+#[test]
+fn a_preset_on_frames_without_its_target_says_so_and_keeps_the_masks() {
+    let stem = "blue-and-yellow-polarizer-gold";
+    for count in [1, 3] {
+        let name = format!("preset-no-target-{count}");
+        let Laid {
+            app, state, dir, ..
+        } = &shipped_preset_laid(&name, stem, count);
+        let before = state.borrow().window.toasts.texts();
+        {
+            let st = state.borrow();
+            let store = st.develop.store.as_ref().unwrap();
+            place(store, &greycard_ai::SKY);
+            place(store, &greycard_ai::SAM);
+        }
+        drawn_weights(app, state);
+        let mut asked: Vec<_> = {
+            let st = state.borrow();
+            st.develop.asked.clone().into_iter().collect()
+        };
+        asked.sort_by_key(|(key, _)| *key);
+        assert_eq!(asked.len(), 4, "two skies and two waters");
+        let answer = |key, shape: Shape| {
+            let what = shape.name().to_lowercase();
+            let file = state.borrow().develop.learned_of.clone();
+            crate::panel::deliver::deliver(
+                app,
+                Outcome::Mask {
+                    key,
+                    shape,
+                    file,
+                    raster: Arc::new(Raster::from_data(0.667, 16, vec![0; 16 * 11])),
+                    provider: Some("CPU"),
+                    seconds: 0.1,
+                    note: Some(format!("no {what} found in a.jpg")),
+                    part: None,
+                },
+            );
+        };
+        for (key, shape) in asked.clone() {
+            answer(key, shape);
+        }
+        let mut notes: Vec<_> = app.get_status().split("; ").map(String::from).collect();
+        notes.sort();
+        assert_eq!(notes, ["no sky found in a.jpg", "no water found in a.jpg"]);
+        assert_eq!(state.borrow().window.toasts.texts(), before, "no toast");
+        assert!(!app.get_fetch_open());
+        assert!(!app.invoke_sheet_open(), "nothing asks");
+        for f in 0..count {
+            let st = state.borrow();
+            let line = st.line(f).unwrap();
+            let edit = if f == 0 {
+                &st.develop.edit
+            } else {
+                line.current()
+            };
+            let names: Vec<&str> = edit.adjustments.iter().map(|a| a.name.as_str()).collect();
+            assert_eq!(
+                names,
+                ["Polarizer water", "Polarizer glints", "Polarizer sky"],
+                "{f}"
+            );
+        }
+        let weights = drawn_weights(app, state);
+        assert_eq!((weights[0], weights[2]), (0.0, 0.0));
+        assert!(weights[1] > 0.5, "{weights:?}");
+
+        // Asked for again from its row, it is the user's own ask, and
+        // says so as the shape's button does.
+        let (key, shape) = asked[0].clone();
+        {
+            let mut st = state.borrow_mut();
+            ask_again(&mut st, key);
+            st.develop.asked.insert(key, shape.clone());
+        }
+        answer(key, shape);
+        assert_eq!(state.borrow().window.toasts.texts().len(), before.len() + 1);
+        let _ = dir;
+    }
+}
+
 /// A learned shape added by its button with no model in the store,
 /// and every download it is offered declined. `more` shapes are put in
 /// the mask before it. The app and its state as that leaves them, or

@@ -42,8 +42,9 @@ use crate::raw::CfaPattern;
 type Band = [f32; 2];
 /// The green noise at mid grey, before white balance, over which a frame
 /// is looked at: fine texture passes for clumps where the noise is too
-/// low to cover it. The frame of issue 1199, at ISO 51200, reads 0.037.
-pub const NOISY_SIGMA: Band = [0.018, 0.022];
+/// low to cover it. The first frame of issue 1199, at ISO 51200, reads
+/// 0.037, and the quietest with clumps, at 12800, 0.0186.
+pub const NOISY_SIGMA: Band = [0.012, 0.016];
 /// What a clumped color reads at the site ...
 pub const SITE_SHARES: Band = [1.03, 1.07];
 /// ... and at the cells.
@@ -341,6 +342,11 @@ pub(super) mod tests {
         a: [7.2e-3; 3],
         b: [6e-5; 3],
     };
+    /// And 1000 at the white, about the least that is looked at.
+    const FAINT: NoiseModel = NoiseModel {
+        a: [1e-3; 3],
+        b: [9e-6; 3],
+    };
     /// Red's, green's, and blue's weights over their neighbors, side and
     /// corner, that read as the frame in issue 1199 does: 1.39, 1.33,
     /// and 1.77 at the cells, and 1.08, 1.12, and 1.15 at the site.
@@ -483,11 +489,13 @@ pub(super) mod tests {
                 ("blobs", under(|x, y| 0.3 * blob(x, y)), 1.4),
             ];
             for (what, truth, cells) in scenes {
-                let cfa = noisy(&truth, &pattern, SIZE.0, &LOUD, 3 + k as u64);
-                let found = measure(&cfa, SIZE.0, SIZE.1, &pattern).unwrap();
-                let read = found.coarse.iter().all(|&c| c > cells);
-                assert!(read, "{what}, no test: {found:?}");
-                assert_eq!(found.raise(1.0), [1.0; 3], "{what}: {found:?}");
+                for noise in [LOUD, FAINT] {
+                    let cfa = noisy(&truth, &pattern, SIZE.0, &noise, 3 + k as u64);
+                    let found = measure(&cfa, SIZE.0, SIZE.1, &pattern).unwrap();
+                    let read = found.coarse.iter().all(|&c| c > cells);
+                    assert!(read, "{what}, no test: {found:?}");
+                    assert_eq!(found.raise(1.0), [1.0; 3], "{what}: {found:?}");
+                }
             }
         }
     }
@@ -616,32 +624,45 @@ pub(super) mod tests {
             (6.0, 1.03, 0.0, 0.04),
             (1.1, 1.3, 0.0, 0.04),
             (1.4, 1.1, 0.2, 0.04),
-            (1.4, 1.1, 0.0, 0.018),
+            (1.4, 1.1, 0.0, 0.012),
         ] {
             assert_eq!(of(coarse, site, together, sigma), (1.0, 1.0));
         }
-        assert_eq!(of(1.4, 1.1, 0.0, 0.022), (1.4, 1.1 / 1.4));
+        assert_eq!(of(1.4, 1.1, 0.0, 0.016), (1.4, 1.1 / 1.4));
         assert_eq!(of(1.4, 1.1, 0.1, 0.04).0, 1.4);
         assert!((of(6.0, 1.1, 0.0, 0.04).0 - 1.5).abs() < 1e-5);
         assert_eq!(of(9.0, 2.0, 0.0, 0.04).0, 2.5);
-        for halfway in [of(1.4, 1.1, 0.0, 0.02), of(1.4, 1.1, 0.15, 0.04)] {
+        for halfway in [of(1.4, 1.1, 0.0, 0.014), of(1.4, 1.1, 0.15, 0.04)] {
             assert!((halfway.0 - 1.2).abs() < 1e-4, "{halfway:?}");
         }
         assert!((of(1.2, 1.05, 0.0, 0.04).0 - 1.1).abs() < 1e-4);
         assert!((of(1.15, 1.1, 0.0, 0.04).0 - 1.075).abs() < 1e-4);
     }
 
-    /// The frame of issue 1199, by what was read on it, is raised in full.
+    /// Two frames of issue 1199, by what was read on them, are raised in
+    /// full: one at ISO 51200, and one at 12800, whose red is hardly
+    /// clumped.
     #[test]
     fn issue_1199s_readings_are_raised_in_full() {
-        let read = Clumps {
+        let loud = Clumps {
             coarse: [1.39, 1.33, 1.77],
             site: [1.08, 1.12, 1.15],
             together: [0.001, 0.012, 0.023],
             tiles: 5000,
         };
-        for (got, want) in read.raise(0.0369).into_iter().zip([1.39, 1.33, 1.75]) {
-            assert!((got - want).abs() < 1e-4, "{got} {want}");
+        let quieter = Clumps {
+            coarse: [1.14, 1.3, 1.44],
+            site: [1.03, 1.1, 1.08],
+            together: [0.022, 0.034, 0.037],
+            tiles: 5000,
+        };
+        for (read, sigma, want) in [
+            (loud, 0.0369, [1.39, 1.33, 1.75]),
+            (quieter, 0.0186, [1.0, 1.3, 1.4]),
+        ] {
+            for (got, want) in read.raise(sigma).into_iter().zip(want) {
+                assert!((got - want).abs() < 1e-4, "{got} {want}");
+            }
         }
     }
 

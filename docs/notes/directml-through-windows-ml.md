@@ -48,6 +48,17 @@ takes Microsoft's installer.
 `GREYCARD_WINDOWS_ML=0` turns all of this off. So do
 `GREYCARD_DIRECTML_OFF` and `GREYCARD_MODELS_CPU`, and it is off in tests.
 
+## Where Windows refuses our own library
+
+§1172 loads greycard's library at the start, to learn whether Windows
+lets it, as Smart App Control does not. Windows ML's copy is chosen before
+that, so where it is used ours is neither tried nor in the process, and a
+PC that refuses ours should keep its GPU on Microsoft's. With a junk file
+in place of our library a denoise ran on DirectML; with Smart App Control
+on it has not been tried. Windows ML's copy is still loaded at the first
+model and not at the start: if it will not load, ours is tried then, and
+if that is refused too, §1172's offer of the CPU runtime follows.
+
 ## The plugin's uploader
 
 §563 turned off the events Microsoft's builds give Windows. The WebGPU
@@ -122,6 +133,14 @@ not used.
 
 ## Left
 
+- Where Windows ML will not load and Windows refuses ours too, the models
+  end on the CPU runtime with the list of providers made before that: for
+  that run each tries WebGPU first, fails, and goes to the CPU, and the
+  generative remove is offered and fails.
+- Where Windows refuses our own library and has the runtime but not the
+  plugin, the window offers the CPU runtime and never the plugin, which
+  would give the GPU back: the plugin is offered only where the models run
+  on the GPU already.
 - A plugin that loads and then will not register, or has no device for
   the card, leaves LaMa and Depth on the CPU for that run, where our own
   library had them on the card.

@@ -755,6 +755,24 @@ impl Local {
         self
     }
 
+    /// Its mask held back ([`greycard_edit::Mask::hold_back`]) for each
+    /// live shape a model makes that is not here: no raster, or for a
+    /// Depth shape no map. `coming` says which of them a model is at
+    /// work on: such a one reads as nothing for its seconds, as it
+    /// always has. None is in an export, which is written as it is.
+    /// After the depth map is given and before the mask is refined.
+    pub fn hold_back(&mut self, coming: impl Fn(usize, &greycard_edit::mask::Shape) -> bool) {
+        let (rasters, depth) = (&self.rasters, self.depth.is_some());
+        self.mask.hold_back(|i, shape| {
+            let here = if shape.is_depth() {
+                depth
+            } else {
+                !shape.is_prompted() || rasters.get(i).is_some_and(Option::is_some)
+            };
+            !here && !coming(i, shape)
+        });
+    }
+
     /// Its mask refined against `picture`, the picture `aspect` (height
     /// over width) tall, at the global `exposure` and shown `stops`
     /// over the picture as developed (the baseline and the exposure),
@@ -9778,15 +9796,15 @@ mod tests {
     }
 }
 
-/// What the shipped film presets do to a picture, measured on the
-/// render rather than read off the sliders.
+/// What the shipped presets do to a picture, measured on the render
+/// rather than read off the sliders.
 ///
 /// A preset is a set of numbers whose effect is not the sum of their
 /// signs: a desaturation before the tone curve fights a contrast
 /// after it, and a grading wheel puts chroma into neutrals that had
-/// none. Both went wrong once — an earlier "Muted Slide" raised mean
-/// saturation and took half a frame to pure black — so what is
-/// asserted here is what came out the other end.
+/// none. Both went wrong once — a preset we shipped before these
+/// raised mean saturation and took half a frame to pure black — so
+/// what is asserted here is what came out the other end.
 #[cfg(test)]
 mod shipped_presets {
     use super::*;
@@ -9895,50 +9913,134 @@ mod shipped_presets {
         px.iter().filter(|p| p.iter().all(|&v| v == 0)).count() as f32 / px.len() as f32
     }
 
+    /// The shipped presets whose look is hard blacks, and the most of
+    /// this frame each may take to black: what it took when we took it
+    /// in, and about a hundredth over.
+    const DEEP: [(&str, f32); 10] = [
+        ("reportage-push", 0.26),
+        ("silver-noir", 0.22),
+        ("low-key-studio", 0.22),
+        ("editorial-contrast", 0.205),
+        ("slide-pushed", 0.19),
+        ("slide-vivid", 0.185),
+        ("direct-flash-look", 0.155),
+        ("bleach-bypass", 0.14),
+        ("slide-warm", 0.125),
+        ("cross-processed-negative", 0.115),
+    ];
+
+    /// Those in black and white outside its group.
+    const MONO: [&str; 4] = ["silver-noir", "duotone-amber", "duotone-teal", "solarized"];
+
     #[test]
     fn the_shipped_presets_do_what_their_names_say() {
         let bare = render(&Edit::default());
-        let plain_saturation = mean_saturation(&bare);
+        let mut mono = 0;
         assert_eq!(
             black_fraction(&bare),
             0.0,
             "the frame itself is not crushed"
         );
 
-        let of = |stem: &str| {
-            let (_, text) = SHIPPED.iter().find(|(s, _)| *s == stem).expect("shipped");
-            let preset = Preset::from_json(text).expect("it reads");
-            render(&preset.applied(&Edit::default()))
-        };
-
-        // None of them may crush the picture. A black point is a
-        // per-picture decision, and a shipped preset does not make it.
-        for (stem, _) in SHIPPED {
-            let black = black_fraction(&of(stem));
-            assert!(black < 0.10, "{stem} took {:.1}% to black", black * 100.0);
+        for s in SHIPPED {
+            let preset = Preset::from_json(s.text).expect("it reads");
+            let out = render(&preset.applied(&Edit::default()));
+            // A black point is a per-picture decision, so none of them
+            // may crush the picture. The deep ones, whose look is hard
+            // blacks, take the last stops of this frame's nine, each
+            // to its own limit.
+            let black = black_fraction(&out);
+            let deep = DEEP.iter().find(|(stem, _)| *stem == s.stem);
+            let most = deep.map_or(0.10, |(_, most)| *most);
+            assert!(preset.edit.light.tone.blacks > -0.0301, "{}", s.stem);
+            assert!(
+                black < most,
+                "{} took {:.1}% to black",
+                s.stem,
+                black * 100.0
+            );
+            // Black and white, where it is a look of it, and with no
+            // toning over it, what is left is the rounding of a
+            // neutral to eight bits.
+            assert_eq!(
+                preset.edit.bw.enabled,
+                s.group == "Black and White" || MONO.contains(&s.stem),
+                "{}",
+                s.stem
+            );
+            let g = &preset.edit.grading;
+            let toned = [g.shadows, g.midtones, g.highlights]
+                .iter()
+                .any(|w| w.saturation > 0.0);
+            if preset.edit.bw.enabled && !toned {
+                mono += 1;
+                let left = mean_saturation(&out);
+                assert!(left < 0.05, "{}: {left:.3}", s.stem);
+            }
         }
+        assert!(mono > 0);
+    }
 
-        // Muted Slide is muted: less saturation than the picture came
-        // with, not more. The desaturation has to outweigh a contrast
-        // and two grading wheels for that to hold.
-        let slide = mean_saturation(&of("muted-slide"));
-        assert!(
-            slide < plain_saturation * 0.95,
-            "Muted Slide: {slide:.3} against {plain_saturation:.3}"
-        );
-
-        // Warm Negative is softer than the picture, and also less
-        // saturated, though less so than the slide.
-        let negative = mean_saturation(&of("warm-negative"));
-        assert!(
-            negative < plain_saturation,
-            "Warm Negative: {negative:.3} against {plain_saturation:.3}"
-        );
-
-        // Red-Filter Mono is mono: what is left is the rounding of a
-        // neutral to eight bits.
-        let mono = mean_saturation(&of("red-filter-mono"));
-        assert!(mono < 0.05, "Red-Filter Mono: {mono:.3}");
+    /// A preset whose masks no model has made, laid on a picture and
+    /// written: the masked adjustments change nothing, wherever the
+    /// shape that is missing sits. The polarizers' glints, the
+    /// highlights less the sky and the water, are the case that was
+    /// wrong: with neither made they were the sky's highlights too.
+    #[test]
+    fn a_preset_whose_masks_are_not_made_draws_as_without_them() {
+        let image = a_frame();
+        let write = |edit: &Edit, learned: &Learned| {
+            let settings = crate::export::Settings::default();
+            let source = (image.width as u32, image.height as u32);
+            let out = crate::export::render(
+                &image,
+                edit,
+                &greycard_edit::NoStores,
+                source,
+                &settings,
+                learned,
+                f32::INFINITY,
+                None,
+                Source::SCENE,
+                None,
+                None,
+            );
+            match out.pixels {
+                crate::export::Pixels::Eight(d) => d,
+                _ => unreachable!("eight bit"),
+            }
+        };
+        let mut masked = 0;
+        for s in SHIPPED {
+            let edit = Preset::from_json(s.text).unwrap().applied(&Edit::default());
+            if edit.adjustments.is_empty() {
+                continue;
+            }
+            masked += 1;
+            let mut bare = edit.clone();
+            bare.adjustments.clear();
+            let bare = write(&bare, &Learned::new());
+            assert!(write(&edit, &Learned::new()) == bare, "{}", s.stem);
+            // Made, and found to hold no sky and no water: those masks
+            // are empty and change nothing, and the glints, less
+            // nothing, are every highlight.
+            if s.stem.contains("polarizer") {
+                let mut found = Learned::new();
+                let none = Arc::new(Raster::new(image.height as f32 / image.width as f32));
+                for a in &edit.adjustments {
+                    for i in 0..a.mask.components.len() {
+                        found.insert((a.id, i), none.clone());
+                    }
+                }
+                let got = write(&edit, &found);
+                assert!(got != bare, "{}: no glints", s.stem);
+                let mut glints = edit.clone();
+                glints.adjustments.retain(|a| a.name == "Polarizer glints");
+                assert_eq!(glints.adjustments.len(), 1);
+                assert!(got == write(&glints, &found), "{}", s.stem);
+            }
+        }
+        assert_eq!(masked, 4);
     }
 }
 

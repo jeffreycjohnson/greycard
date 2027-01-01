@@ -532,6 +532,26 @@ impl Ai {
         self.given.insert(key, (shape.clone(), model, print, base));
     }
 
+    /// The open frame's panel was given `made`, at `turn`: the ask
+    /// ([`Ai::given`]) and the raster, whatever came of it. A Part's
+    /// whose person is not settled is empty, and is the answer: the
+    /// panel draws it, and without it a film's light would hold the
+    /// mask back.
+    #[allow(clippy::too_many_arguments)]
+    pub fn answered(
+        &mut self,
+        key: Key,
+        turn: u8,
+        shape: &Shape,
+        model: Option<&'static Model>,
+        print: Option<u64>,
+        base: Print,
+        made: &Made,
+    ) {
+        self.given(key, shape, model, print, base);
+        self.gave_raster(key, turn, shape, &made.raster);
+    }
+
     /// The raster [`Ai::given`] was said of, at `turn`.
     pub fn gave_raster(&mut self, key: Key, turn: u8, shape: &Shape, raster: &Arc<Raster>) {
         self.given_rasters
