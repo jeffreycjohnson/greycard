@@ -1079,6 +1079,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 learned,
                 LearnedReport::Ran { .. } | LearnedReport::Cached { .. } | LearnedReport::Kept
             );
+            let filled = !fills.made.is_empty();
             // The learned denoiser or a fill failed where the AI
             // features are off until the CPU-only runtime is fetched
             // (their models are not even asked for there): the runtime
@@ -1428,8 +1429,16 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // offered, its license first, once the develop is at rest
             // and no other offer has the screen; one another sheet held
             // off comes at the next such develop. Never fetched unasked.
-            if denoised && !original && !settles {
-                crate::panel::assets::offer_npu_once(&mut st, app);
+            let offered = denoised
+                && !original
+                && !settles
+                && crate::panel::assets::offer_npu_once(&mut st, app);
+            // And Microsoft's add-on for Windows ML, after the denoiser, a
+            // fill, or a mask made since, where that is all the models lack
+            // to run through it.
+            let ran = denoised || filled || st.sheets.windows_ml_due;
+            if ran && !offered && !original && !settles {
+                crate::panel::assets::offer_windows_ml_once(&mut st, app);
             }
             st.develop.pending = Some(Landed {
                 image,
@@ -1718,6 +1727,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         )
                         .into(),
                     );
+                    st.sheets.windows_ml_due = true;
                 } else {
                     tracing::info!(
                         "mask: {name} at {key:?} of {of} found on {p} in {seconds:.2} s, {}",

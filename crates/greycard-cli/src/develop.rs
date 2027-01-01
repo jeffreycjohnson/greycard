@@ -598,7 +598,7 @@ fn tiling_in_room(
     provider: greycard_ai::Provider,
     held: Tiling,
 ) -> Option<Tiling> {
-    if provider != greycard_ai::Provider::WebGpu {
+    if !provider.on_the_card() {
         return Some(held);
     }
     let on = card.denoise_room_at(asks, held.tile).ok()?;
@@ -807,7 +807,7 @@ impl<N: Network> Learned<'_, N> {
         // what its run took, or the next ask would count that as another
         // program's; a load is a tenth of a second. Elsewhere nothing is
         // asked, and it is kept.
-        if network.provider() != greycard_ai::Provider::WebGpu || card_free_now().is_none() {
+        if !network.provider().on_the_card() || card_free_now().is_none() {
             self.held = Some(network);
         }
         tracing::info!(

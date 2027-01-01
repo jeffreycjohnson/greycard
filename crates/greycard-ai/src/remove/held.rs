@@ -100,9 +100,21 @@ impl<T> Slot<T> {
     /// dropped first. While the held one is lent, `open` makes another
     /// beside it, as two removals at once would have each made their
     /// own.
+    #[cfg(test)]
     pub(crate) fn acquire<E>(
         &self,
         path: &Path,
+        open: impl FnOnce() -> std::result::Result<T, E>,
+    ) -> std::result::Result<Lease<'_, T>, E> {
+        self.acquire_if(path, |_| true, open)
+    }
+
+    /// [`Slot::acquire`], where one held at `path` is taken only if it
+    /// `suits`: else it is let go as one for another path is.
+    pub(crate) fn acquire_if<E>(
+        &self,
+        path: &Path,
+        suits: impl Fn(&T) -> bool,
         open: impl FnOnce() -> std::result::Result<T, E>,
     ) -> std::result::Result<Lease<'_, T>, E> {
         let mut entry = self.lock();
@@ -115,7 +127,7 @@ impl<T> Slot<T> {
                 }) => {
                     entry = self.changed.wait(entry).unwrap_or_else(|e| e.into_inner());
                 }
-                Some(e) if e.path == path && matches!(e.state, State::Ready(_)) => {
+                Some(e) if e.path == path && matches!(&e.state, State::Ready(v) if suits(v)) => {
                     let ticket = self.ticket();
                     let State::Ready(value) = std::mem::replace(&mut e.state, State::Lent(ticket))
                     else {
@@ -131,7 +143,8 @@ impl<T> Slot<T> {
                     return open().map(|value| self.lease(path, value, None));
                 }
                 Some(_) => {
-                    // Ready for another path: let go before opening.
+                    // Ready for another path, or not one that suits: let
+                    // go before opening.
                     let old = entry.take();
                     drop(entry);
                     drop(old);
@@ -325,6 +338,17 @@ impl<T> Slot<T> {
         entry
             .as_ref()
             .is_some_and(|e| e.path == path && !matches!(e.state, State::Opening))
+    }
+
+    /// `ask`'s answer of the value at `path`, held open and free.
+    pub(crate) fn read<R>(&self, path: &Path, ask: impl FnOnce(&T) -> R) -> Option<R> {
+        match self.lock().as_ref() {
+            Some(Entry {
+                path: at,
+                state: State::Ready(value),
+            }) if at == path => Some(ask(value)),
+            _ => None,
+        }
     }
 
     /// The one held and free let go unless `keep` says its path is
@@ -571,5 +595,30 @@ mod tests {
         release.wait();
         opener.join().unwrap().unwrap();
         assert!(slot.wait_open(path, Duration::from_millis(50)));
+    }
+
+    /// What is held is read where it is open and free, at its own path.
+    #[test]
+    fn the_one_held_is_read_only_while_it_is_free() {
+        let slot: Slot<u32> = Slot::new();
+        let (at, other) = (Path::new("a"), Path::new("b"));
+        assert_eq!(slot.read(at, |v| *v), None);
+        let lease = slot.acquire(at, || Ok::<_, ()>(7)).unwrap();
+        assert_eq!(slot.read(at, |v| *v), None, "lent");
+        drop(lease);
+        assert_eq!(slot.read(at, |v| *v), Some(7));
+        assert_eq!(slot.read(other, |v| *v), None);
+    }
+
+    /// One held that does not suit is let go and another opened, not lent.
+    #[test]
+    fn one_held_that_does_not_suit_is_opened_afresh() {
+        let slot: Slot<u32> = Slot::new();
+        let at = Path::new("a");
+        drop(slot.acquire(at, || Ok::<_, ()>(7)).unwrap());
+        let mut lease = slot.acquire_if(at, |v| *v == 8, || Ok::<_, ()>(8)).unwrap();
+        assert_eq!(*lease.value(), 8);
+        drop(lease);
+        assert_eq!(slot.read(at, |v| *v), Some(8));
     }
 }

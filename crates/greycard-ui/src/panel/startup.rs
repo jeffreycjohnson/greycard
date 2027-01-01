@@ -787,6 +787,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         let show_patch = cli.patch.and_then(|i| i.checked_sub(1));
         let store = greycard_ai::Store::user().ok();
         let lenses_declined = remembered.lenses_declined;
+        let windows_ml_declined = remembered.windows_ml_declined;
         let models_asked = remembered.models_asked;
         let screenshot = cli.screenshot.clone();
         let snapshot = cli.snapshot.clone();
@@ -896,6 +897,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.launch.scripted = scripted;
         st.launch.owned = crate::open_note::scripted(&cli) || cli.cull_develop;
         st.sheets.lenses_declined = lenses_declined;
+        st.sheets.windows_ml_declined = windows_ml_declined;
         st.sheets.models.asked = models_asked;
         st.work.export_presets = export_presets;
         st.work.export_last_folder = export_last_folder;
@@ -2958,6 +2960,7 @@ fn merged(
         menu_bar_shown,
         sort,
         lenses_declined,
+        windows_ml_declined,
         models_asked,
         rawtherapee_answered,
         preset_favorites,
@@ -3070,6 +3073,7 @@ fn merged(
     settings.menu_bar_shown = menu_bar_shown;
     settings.sort = sort;
     settings.lenses_declined = lenses_declined;
+    settings.windows_ml_declined = windows_ml_declined;
     settings.models_asked = models_asked;
     settings.rawtherapee_answered = rawtherapee_answered;
     settings.preset_favorites = preset_favorites;
@@ -3522,6 +3526,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // Persisted when the drawn menu bar is toggled.
         menu_bar_shown: false,
         lenses_declined: false,
+        windows_ml_declined: false,
         models_asked: false,
         // Written as the RawTherapee offer is answered.
         rawtherapee_answered: Vec::new(),

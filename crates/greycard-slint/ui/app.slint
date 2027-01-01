@@ -3908,6 +3908,9 @@ export component App inherits Window {
     in property <string> fetch-no: @tr("Not now");
     in property <bool> fetch-no-default: false;
     callback fetch-answered(bool);
+    /// The no being answered came from the sheet's button, not from Esc
+    /// or a click outside it: an offer may keep only that one for good.
+    in-out property <bool> fetch-no-pressed: false;
     /// A page to read about what is offered, and its opening.
     in property <string> fetch-link: "";
     callback fetch-link-opened(string);
@@ -10225,6 +10228,7 @@ export component App inherits Window {
         fetch-no: root.fetch-no;
         fetch-no-default: root.fetch-no-default;
         fetch-answered(a) => { root.fetch-answered(a); }
+        fetch-declined => { root.fetch-no-pressed = true; root.fetch-answered(false); }
         fetch-link: root.fetch-link;
         fetch-link-opened(u) => { root.fetch-link-opened(u); }
     }

@@ -14,6 +14,7 @@ pub mod borrow;
 pub mod cache;
 pub mod denoise;
 pub mod depth;
+pub mod directml;
 pub mod fill;
 mod graph;
 pub mod highlight;
@@ -35,6 +36,7 @@ pub mod store;
 pub mod subject;
 mod unpack;
 pub mod whole;
+pub mod windows_ml;
 
 pub use cache::Cache as DenoiseCache;
 pub use denoise::Denoiser;

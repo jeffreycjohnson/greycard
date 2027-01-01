@@ -118,6 +118,17 @@ pub(crate) fn say_done(st: &mut State, app: &App, word: impl Into<String>) {
     toast(st, app, word.into());
 }
 
+/// Put a failed action's word up as an error toast, and the status line
+/// back to what it stands on.
+pub(crate) fn say_failed(st: &mut State, app: &App, word: impl Into<String>) {
+    let under = standing(st, app);
+    app.set_status(under);
+    under_the_view(st, app);
+    st.window
+        .toasts
+        .push(app, crate::toast::Kind::Error, word.into());
+}
+
 /// Show a warning toast when a user-requested mask model finds nothing, and
 /// restore the status line so progress text like "finding the sky..." clears.
 pub(crate) fn say_not_found(st: &mut State, app: &App, word: impl Into<String>) {

@@ -8,7 +8,9 @@
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 
+use crate::directml;
 use crate::image::{IMAGENET_MEAN, IMAGENET_STD, Mask, Rgb8};
+use crate::peaks;
 use crate::registry::{Model, SUBJECT, SUBJECT_WEBGPU};
 use crate::runtime::{self, Error, Loaded, Provider, Result};
 use crate::store::Store;
@@ -55,11 +57,13 @@ pub fn model_for(
 /// turns [`model_for`] (and the offer sheet, `greycard-ui`) to the
 /// rewrite for a store that has only the original.
 pub fn original_failed_on_webgpu(store: &Store, providers: &[Provider]) -> bool {
+    // As the load has them: the record is kept under them.
+    let providers = crate::directml::before_webgpu(&offered(providers), crate::directml::ready());
     runtime::remembered_failure(
         store.root(),
         SUBJECT.files[0].sha256,
         Provider::WebGpu,
-        providers,
+        &providers,
     )
 }
 
@@ -120,10 +124,12 @@ impl Subject {
             model: model.id,
             hash: model.files[0].sha256,
         };
-        let loaded = runtime::open(
+        let offer = directml::offer(&offered(providers), peaks::SUBJECT_DIRECTML);
+        let loaded = runtime::open_skipping(
             &path,
             GraphOptimizationLevel::Level3,
-            &offered(providers),
+            &offer.providers,
+            &offer.skip,
             Some(remember),
             |s| {
                 let zeros =

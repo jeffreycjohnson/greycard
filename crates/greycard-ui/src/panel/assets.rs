@@ -442,6 +442,110 @@ pub(crate) fn npu_declined() -> String {
     tr!("without OpenVINO the learned denoiser stays on the GPU")
 }
 
+/// Offer Microsoft's WebGPU add-on for Windows ML, once an AI model has
+/// run: where it is all that is missing for the models to run through
+/// Windows ML (`Here::windows_ml`) and they run on the GPU here, it was
+/// not answered this session or declined by its button in any, and nothing
+/// else has the screen, as for [`offer_npu_once`]. Windows downloads it,
+/// and only on a yes. Whether the sheet opened.
+pub(crate) fn offer_windows_ml_once(st: &mut State, app: &App) -> bool {
+    let wanted = st
+        .sheets
+        .models
+        .here
+        .as_ref()
+        .is_some_and(|h| h.windows_ml && h.webgpu);
+    if !wanted
+        || st.window.batch
+        || st.sheets.windows_ml_answered
+        || st.sheets.windows_ml_declined
+        || st.sheets.fetch.is_some()
+        || st.sheets.fetching
+        || app.invoke_sheet_open()
+    {
+        return false;
+    }
+    tracing::info!("Windows ML lacks only its WebGPU add-on here: offering it");
+    st.sheets.fetch = Some(Fetch::WindowsMl);
+    app.set_fetch_title(windows_ml_title().into());
+    // Unasked, this button is for good and says so; Esc or a click outside
+    // the sheet, easily meant for the picture, is this session's no.
+    app.set_fetch_no(tr!("Do not ask again").into());
+    app.set_fetch_link(greycard_ai::windows_ml::PLUGIN_LICENSE.into());
+    app.set_fetch_text(
+        tr!(
+            "greycard can run its AI models through Microsoft's Windows ML, which can be faster on this machine's GPU. All of them then use Microsoft's libraries in place of greycard's own.
+
+This needs Microsoft's WebGPU add-on: about {download} MB from Microsoft, {kept} MB kept. Windows downloads and installs it, and greycard uses it from its next start.
+License: Microsoft's own terms, on the page below.",
+            download = mb(greycard_ai::windows_ml::PLUGIN_DOWNLOAD),
+            kept = mb(greycard_ai::windows_ml::PLUGIN_KEPT),
+        )
+        .into(),
+    );
+    app.set_fetch_note(
+        tr!("Windows may report the install to Microsoft, as its diagnostic data setting allows.")
+            .into(),
+    );
+    app.set_fetch_open(true);
+    true
+}
+
+/// The sheet's title for Microsoft's add-on for Windows ML.
+pub(crate) fn windows_ml_title() -> String {
+    tr!("Download the WebGPU add-on for Windows ML?")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often Windows would have been asked for the add-on, in a test.
+    pub(crate) static WINDOWS_ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The add-on's offer answered yes: Windows asked for it on a thread of
+/// its own, which a quit leaves behind, and its answer said when it comes.
+/// Never asked in a test, which answers for Windows itself.
+fn windows_ml_install(app: &App) {
+    app.set_status(tr!("Windows is installing the WebGPU add-on...").into());
+    #[cfg(test)]
+    WINDOWS_ASKED.with(|n| n.set(n.get() + 1));
+    #[cfg(not(test))]
+    {
+        let weak = app.as_weak();
+        let asked = std::thread::Builder::new()
+            .name("windows-ml-install".into())
+            .spawn(move || {
+                let installed = greycard_ai::windows_ml::install().is_ok();
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if let Some(state) = crate::STATE.with(|s| s.borrow().clone()) {
+                        windows_ml_installed(&mut state.borrow_mut(), &app, installed);
+                    }
+                });
+            });
+        if let Err(e) = asked {
+            tracing::warn!("no thread to ask Windows for its add-on on: {e}");
+            app.set_status(windows_ml_failed().into());
+        }
+    }
+}
+
+/// What came of asking Windows for the add-on, said as a toast.
+pub(crate) fn windows_ml_installed(st: &mut State, app: &App, installed: bool) {
+    if installed {
+        crate::panel::plate::say_done(
+            st,
+            app,
+            tr!("the WebGPU add-on is installed; greycard uses it from its next start"),
+        );
+    } else {
+        crate::panel::plate::say_failed(st, app, windows_ml_failed());
+    }
+}
+
+fn windows_ml_failed() -> String {
+    tr!("the WebGPU add-on was not installed; see the log")
+}
+
 /// The status line once the Subject model is declined for a Whole
 /// person's edge.
 pub(crate) fn edge_declined() -> String {
@@ -2600,6 +2704,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let mut st = state.borrow_mut();
             app.set_fetch_open(false);
+            let pressed = app.get_fetch_no_pressed();
+            app.set_fetch_no_pressed(false);
             let Some(fetch) = st.sheets.fetch.take() else {
                 return;
             };
@@ -2709,6 +2815,22 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         st.sheets.declined.push(plugin.id);
                     }
                     app.set_status(npu_declined().into());
+                }
+                (Fetch::WindowsMl, yes) => {
+                    st.sheets.windows_ml_answered = true;
+                    if yes {
+                        windows_ml_install(&app);
+                    } else {
+                        if pressed {
+                            st.sheets.windows_ml_declined = true;
+                            if !st.window.batch && !cfg!(test) {
+                                settings::Settings::change(|s| s.windows_ml_declined = true);
+                            }
+                        }
+                        app.set_status(
+                            tr!("without the WebGPU add-on the AI models run as before").into(),
+                        );
+                    }
                 }
                 (Fetch::Lenses, true) => {
                     st.sheets.fetching = true;

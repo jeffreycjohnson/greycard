@@ -35,6 +35,11 @@ pub struct Here {
     /// the store or not: a fetch of every model takes it first where
     /// the store lacks it.
     pub npu: Option<&'static greycard_ai::Runtime>,
+    /// Whether Microsoft's WebGPU add-on is all that is missing for the
+    /// models to run through Windows ML
+    /// (`greycard_ai::windows_ml::installable`). Windows installs it, and
+    /// only once the user says so.
+    pub windows_ml: bool,
 }
 
 /// Why a model would never run here.
@@ -135,6 +140,8 @@ impl Here {
             f16,
             card,
             npu,
+            // Known once the runtime was looked for, above.
+            windows_ml: greycard_ai::windows_ml::installable(),
         }
     }
 

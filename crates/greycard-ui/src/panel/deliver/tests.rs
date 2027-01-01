@@ -4505,6 +4505,9 @@ fn a_mask_found_is_said_only_when_the_user_asked_for_it() {
     app.set_status("developed".into());
     deliver(&app, made());
     assert_eq!(app.get_status().as_str(), found, "a shape added");
+    // And Microsoft's add-on is offered after it, not after the others.
+    let due = || std::mem::take(&mut state.borrow_mut().sheets.windows_ml_due);
+    assert!(due());
     // The frame sent to open with the shape: its mask is made unasked.
     let edit = state.borrow().develop.edit.clone();
     crate::panel::mask::opened_with(&mut state.borrow_mut(), &edit);
@@ -4516,6 +4519,7 @@ fn a_mask_found_is_said_only_when_the_user_asked_for_it() {
     // Made again by the worker, not asked for at all.
     deliver(&app, made());
     assert_eq!(app.get_status().as_str(), "developed", "made again");
+    assert!(!due());
     // Asked for again from its row: said.
     crate::panel::mask::ask_again(&mut state.borrow_mut(), key);
     ask(&state);

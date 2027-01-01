@@ -1176,7 +1176,7 @@ impl Ai {
         let mut held = std::collections::BTreeSet::new();
         let ours = std::iter::once(self).chain(others.iter().map(|a| &**a));
         for ai in ours.flat_map(|a| std::iter::once(a).chain(a.lent.iter().flatten())) {
-            held.extend(ai.other_webgpu_sessions());
+            held.extend(ai.card_sessions());
             if ai.remove.as_ref().is_some_and(Remove::holds_vae) {
                 held.insert("the remove's VAE");
             }
@@ -1282,7 +1282,15 @@ impl Ai {
             return Ok(());
         }
         let (short, hit_short) = (self.short.clone(), self.hit_short);
-        let need = move |_: &Ai| mask_needs(model);
+        // A session held on DirectML keeps the buffers of its runs, so
+        // another asks the card for no more; let go, it asks for the load.
+        let need = move |ai: &Ai| {
+            if ai.holds_on_directml(model) {
+                CARD_MARGIN
+            } else {
+                mask_needs(model)
+            }
+        };
         let small = move |offer| too_small(mask_needs(model), offer).then_some("it");
         let Err(why) = self.room("a learned mask", &need, &small, false, false, false) else {
             self.leave_cpu();
@@ -1303,7 +1311,7 @@ impl Ai {
         };
         let after = self.free_memory().map(|(b, _)| b);
         // A second read not known fits, as `room` has it.
-        let fits = after.is_none_or(|b| b >= mask_needs(model));
+        let fits = after.is_none_or(|b| b >= need(self));
         tracing::info!("{}", second_ask_said(&why, &freed, before, after, fits));
         // Not refused, the short is not the develop's or the export's
         // to fail on; a patient walk keeps it met, so its later frames
@@ -1542,7 +1550,7 @@ impl Ai {
     /// the memory for it ([`denoise_needs`], [`Ai::room`]): at its own
     /// tile, or a smaller one. Its session may be dropped on the way,
     /// when the card is given back: the caller loads it again. Where it
-    /// does not run on WebGPU it runs as it is.
+    /// does not run on the card it runs as it is.
     pub fn denoise_room_for(&mut self, model: &'static Model) -> Result<DenoiseOn, CardShort> {
         let Some((_, d)) = self.denoiser.as_ref().filter(|(id, _)| *id == model.id) else {
             return Ok(DenoiseOn::Card);
@@ -1557,7 +1565,7 @@ impl Ai {
             }
             return Ok(DenoiseOn::Card);
         }
-        if provider != Provider::WebGpu {
+        if !provider.on_the_card() {
             return Ok(DenoiseOn::Card);
         }
         self.denoise_room_at(model, tile)
@@ -1596,7 +1604,7 @@ impl Ai {
             return Err("another tier of the denoiser is open".into());
         }
         let on_card = match on {
-            Some((_, d)) => d.provider() == Provider::WebGpu,
+            Some((_, d)) => d.provider().on_the_card(),
             None => self.providers().contains(&Provider::WebGpu),
         };
         if !on_card {
@@ -1671,7 +1679,7 @@ impl Ai {
         let on_card = self
             .denoiser
             .as_ref()
-            .is_some_and(|(_, d)| d.provider() == Provider::WebGpu);
+            .is_some_and(|(_, d)| d.provider().on_the_card());
         if !(self.denoiser_ahead && on_card) {
             return;
         }
@@ -1719,7 +1727,9 @@ impl Ai {
     /// a small input ([`Ai::denoise_small_load_room`]), as it does on a
     /// machine with no NPU. A tile smaller than its own may yet run there,
     /// so a load is not refused for the whole one's room, and nothing is
-    /// given back for it.
+    /// given back for it. A race against DirectML opens the two on the
+    /// card one at a time, so it is asked for one tile's room, and is
+    /// left for a load with it too.
     pub fn denoise_load_room(&mut self, model: &'static Model) -> Result<CardLoad, CardShort> {
         if !self.providers().contains(&Provider::WebGpu) {
             return Ok(CardLoad::AsGiven);

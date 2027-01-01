@@ -380,7 +380,8 @@ impl Tiling {
 /// what [`Denoiser::load`] and [`Denoiser::from_store`] choose, from
 /// what this machine says ([`crate::ram::physical`] and the WebGPU
 /// probe); [`Denoiser::load_tiled`] runs the tiling it is handed.
-/// Only WebGPU's is chosen: from the card's own memory (`card`) on a
+/// Only WebGPU's is chosen, and DirectML's as WebGPU's, on the same
+/// card: from the card's own memory (`card`) on a
 /// discrete adapter, from the machine's (`machine`) on unified memory
 /// ([`runtime::webgpu_adapter_kind`]), [`DEFAULT_TILE`] where the
 /// memory is not known, as before there was a choice. An integrated
@@ -416,7 +417,7 @@ pub fn choose_tile(
     if let Some((v, Some(tile))) = asked {
         return (tile, format!("GREYCARD_DENOISE_TILE={v}"));
     }
-    let (tile, why) = if provider != Provider::WebGpu {
+    let (tile, why) = if !provider.on_the_card() {
         (DEFAULT_TILE, format!("on {}", provider.label()))
     } else {
         match (unified, card, machine) {
@@ -443,8 +444,7 @@ pub fn choose_tile(
     };
     // Past the memory's choice, an integrated GPU's watchdog.
     let watchdog = tier.integrated_tile();
-    let integrated =
-        provider == Provider::WebGpu && adapter == Some(runtime::AdapterKind::Integrated);
+    let integrated = provider.on_the_card() && adapter == Some(runtime::AdapterKind::Integrated);
     let (tile, mut why) = if integrated && tile > watchdog {
         let why = format!("{why}, integrated: the {} tier's tile", tier.name());
         (watchdog, why)
@@ -612,12 +612,14 @@ pub fn npu_offered_from(store: &Store, given: &[Provider]) -> bool {
 }
 
 /// `given` with the NPU first where the denoiser is offered it
-/// ([`npu_offered_from`]). What a tier is loaded on
+/// ([`npu_offered_from`]), and DirectML before WebGPU where that is
+/// ([`crate::directml::usable`]). What a tier is loaded on
 /// ([`Denoiser::from_store`]), and what the disk cache's key is made
 /// from before a load ([`crate::DenoiseCache::kept_runs`]), so the two
 /// cannot settle apart.
 pub(crate) fn offered_on(store: &Store, given: &[Provider]) -> Vec<Provider> {
-    crate::npu::first(given, npu_offered_from(store, given))
+    let given = crate::npu::first(given, npu_offered_from(store, given));
+    crate::directml::before_webgpu(&given, crate::directml::usable())
 }
 
 /// What a load has WebGPU warm up on ([`card_warm_up`]).
@@ -629,7 +631,8 @@ pub enum CardWarmUp {
     Small,
     /// A tile whole: the load needs a run's room. `spare`: the provider
     /// it is to be raced against, the NPU, could run the denoiser alone
-    /// ([`CardLoad::Without`]).
+    /// ([`CardLoad::Without`]). DirectML could not: it is on the card
+    /// too, and takes its turn there in the race.
     Whole { tile: usize, spare: bool },
 }
 
@@ -652,7 +655,7 @@ impl CardLoad {
     fn skips(self, providers: &[Provider]) -> Vec<Provider> {
         let skipped = |p: &Provider| match self {
             Self::AsGiven => false,
-            Self::Small => p.takes_fixed(),
+            Self::Small => p.takes_fixed() || *p == Provider::DirectMl,
             Self::Without => !p.takes_fixed(),
         };
         providers.iter().copied().filter(skipped).collect()
@@ -663,12 +666,24 @@ impl CardLoad {
 /// ([`Denoiser::from_store`]) has WebGPU warm up on, as the record of
 /// earlier loads has it: a tile whole where it is raced against the NPU
 /// or won that race, nothing where the NPU won it or WebGPU is on
-/// record as failing the model, and a small input elsewhere.
+/// record as failing the model, a tile whole where it is still to be
+/// raced against DirectML, and a small input elsewhere.
 pub fn card_warm_up(store: &Store, model: &Model, given: &[Provider]) -> CardWarmUp {
     let providers = offered_and_registered(store, model, given);
     let (_, hash) = core_ml_choice(store, model, &providers);
     let tiling = session_tiling(&providers);
     let fixed = fixed_sides(tiling, Takes::of(model));
+    if providers.contains(&Provider::DirectMl) {
+        // The race's winner opens on the card, whichever it is.
+        return if races_on_card(store.root(), &hash, &providers, &fixed) {
+            CardWarmUp::Whole {
+                tile: webgpu_tile(model),
+                spare: false,
+            }
+        } else {
+            CardWarmUp::Small
+        };
+    }
     let spare = match runtime::on_webgpu(store.root(), &hash, &providers, &fixed) {
         runtime::OnWebGpu::Nothing => return CardWarmUp::Nothing,
         runtime::OnWebGpu::Opened { spare } => spare,
@@ -684,6 +699,27 @@ pub fn card_warm_up(store: &Store, model: &Model, given: &[Provider]) -> CardWar
     }
 }
 
+/// `providers` as the caller gave them, before [`offered_on`] put the
+/// NPU or DirectML in.
+fn as_given(providers: &[Provider]) -> Vec<Provider> {
+    crate::directml::without(&crate::npu::without(providers))
+}
+
+/// Whether a load on `providers` of the file named by `hash` has the
+/// race of DirectML against WebGPU still to run: neither won it before,
+/// nor is on record as failing the file.
+fn races_on_card(
+    store_root: &Path,
+    hash: &str,
+    providers: &[Provider],
+    fixed: &[(&str, i64)],
+) -> bool {
+    providers.contains(&Provider::DirectMl)
+        && runtime::on_webgpu(store_root, hash, providers, fixed)
+            == runtime::OnWebGpu::Opened { spare: true }
+        && crate::directml::has_rival()
+}
+
 /// The free dimensions of a network taking `takes` and their sizes at
 /// `tiling`, which Core ML and the NPU are compiled for, and a race is
 /// on record under.
@@ -693,9 +729,13 @@ fn fixed_sides(tiling: Tiling, takes: Takes) -> [(&'static str, i64); 2] {
 }
 
 /// [`offered_on`], Intel's provider registered with ONNX Runtime where
-/// the NPU is offered, or the NPU left out where it would not register.
+/// the NPU is offered, or the NPU left out where it would not register,
+/// and DirectML left out where the library, now loaded, lacks it.
 fn offered_and_registered(store: &Store, model: &Model, given: &[Provider]) -> Vec<Provider> {
-    let providers = offered_on(store, given);
+    let mut providers = offered_on(store, given);
+    if providers.contains(&Provider::DirectMl) && !crate::directml::ready() {
+        providers = crate::directml::without(&providers);
+    }
     if providers.contains(&Provider::Npu)
         && let Err(why) = crate::npu::offered(store)
             .ok_or_else(|| "it is not in the model store".to_string())
@@ -782,7 +822,7 @@ fn session_tiling(providers: &[Provider]) -> Tiling {
 /// ([`crate::DenoiseCache::kept_runs`]), so a record made on another
 /// card keys by this one's tile.
 pub(crate) fn tile_on(provider: Provider, tier: Tier) -> (usize, String) {
-    let webgpu = provider == Provider::WebGpu;
+    let webgpu = provider.on_the_card();
     let adapter = webgpu.then(runtime::webgpu_adapter_kind).flatten();
     let env = std::env::var("GREYCARD_DENOISE_TILE").ok();
     choose_tile(
@@ -919,9 +959,18 @@ impl Denoiser {
         // whole, not a smaller one scaled up: the race's two times are
         // measured, not modelled, and a GPU that wins has compiled its
         // shaders for the tile it runs.
+        //
+        // DirectML's race with WebGPU is on a whole tile too, the card's
+        // own, and only where it is still to be run: the winner alone
+        // warms up on a small input, as WebGPU does.
         let npu = providers.contains(&Provider::Npu);
+        let fixed_sides = fixed_sides(tiling, input);
+        let on_card_race = card != CardLoad::Small
+            && providers.contains(&Provider::DirectMl)
+            && remember
+                .is_none_or(|r| races_on_card(r.store_root, r.hash, providers, &fixed_sides));
         let own = |p: Provider| {
-            if npu && !p.takes_fixed() {
+            if (npu || on_card_race) && !p.takes_fixed() {
                 Tiling {
                     tile: tile_on(p, tier).0,
                     ..tiling
@@ -937,16 +986,20 @@ impl Denoiser {
             };
             (core * core) as f64
         };
+        // DirectML opened again once it has won warms up as a winner does.
+        let mut rival_warmed = false;
         let loaded = runtime::open_raced(
             path,
             core_ml,
             GraphOptimizationLevel::Level3,
             providers,
             remember,
-            &fixed_sides(tiling, input),
+            &fixed_sides,
             &card.skips(providers),
             |s, p| {
-                let whole = fixed_on_offer && card != CardLoad::Small;
+                rival_warmed |= p == Provider::WebGpu;
+                let again = p == Provider::DirectMl && rival_warmed;
+                let whole = (fixed_on_offer || on_card_race) && card != CardLoad::Small && !again;
                 warm(s, own(p).input_side(input), whole)
             },
             |p| {
@@ -968,10 +1021,10 @@ impl Denoiser {
         let fixed = loaded.provider.takes_fixed().then_some(side);
         let fp16 = loaded.provider == Provider::Npu
             || (core_ml.is_some() && loaded.provider == Provider::CoreMl);
-        // The off-card record keys a card by the providers without the
-        // NPU, which no card holds: `denoisers_off_here` is asked with
-        // the list the NPU was put in front of.
-        let rest = crate::npu::without(providers);
+        // The off-card record keys a card by the providers as they were
+        // given: `denoisers_off_here` is asked with the list the NPU, or
+        // DirectML, was put into.
+        let rest = as_given(providers);
         let on_card = runtime::OnCard::of(remember, loaded.provider, &rest);
         let rest_on_card = if loaded.provider == Provider::Npu {
             runtime::OnCard::of(remember, Provider::WebGpu, &rest)
@@ -2354,6 +2407,25 @@ impl Mirror {
 mod tests {
     use super::*;
     use greycard_core::raw::CfaColor;
+
+    /// The off-card record is written under the providers it is asked by:
+    /// the caller's, without what a load puts in.
+    #[test]
+    fn what_a_load_offers_is_taken_out_again_for_the_off_card_key() {
+        use Provider::*;
+        let store = Store::at(std::env::temp_dir().join("greycard-no-such-store"));
+        let given = [WebGpu, Cpu];
+        crate::npu::set_by_test(Some(false));
+        crate::directml::set_by_test(Some(true));
+        assert_eq!(offered_on(&store, &given), [DirectMl, WebGpu, Cpu]);
+        assert_eq!(as_given(&offered_on(&store, &given)), given);
+        crate::directml::set_by_test(None);
+        assert_eq!(offered_on(&store, &given), given);
+        crate::npu::set_by_test(Some(true));
+        assert_eq!(as_given(&offered_on(&store, &given)), given);
+        crate::npu::set_by_test(None);
+        assert_eq!(CardLoad::Small.skips(&[DirectMl, WebGpu, Cpu]), [DirectMl]);
+    }
 
     /// Short of a whole tile, a load opens the NPU alone, the CPU not
     /// after it, or WebGPU without the NPU, so neither runs the race;

@@ -1358,6 +1358,87 @@ fn a_load_short_of_a_whole_tile_runs_the_npu_or_warms_up_small() {
     set_test_off_card(None);
 }
 
+/// A denoiser on DirectML is in the card's memory and not in ONNX
+/// Runtime's WebGPU context: it is given back for an op short of the
+/// card, a lent model's too, and does not count as keeping the context.
+#[test]
+fn a_denoiser_on_directml_is_given_back_for_an_op() {
+    use greycard_ai::{DENOISE_BEST, denoise::Tiling};
+    if let Err(why) = greycard_ai::runtime::status() {
+        greycard_ai::runtime::absent_in_test(why);
+        return;
+    }
+    let dir = crate::testing::scratch_dir("denoiser-directml-idle");
+    let held = |on| {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../greycard-ai/tests/fixtures/replicate.onnx"
+        );
+        let small = Tiling {
+            tile: 32,
+            margin: 16,
+        };
+        let mut d = greycard_ai::Denoiser::load_tiled(path.as_ref(), &[Provider::Cpu], small)
+            .expect("the fixture loads");
+        d.say_on(on);
+        let mut ai = Ai::for_test(store_with(&dir, &DENOISE_BEST), vec![Provider::WebGpu]);
+        ai.denoiser = Some((DENOISE_BEST.id, d));
+        ai
+    };
+    let mut ai = held(Provider::DirectMl);
+    assert!(ai.holds_webgpu() && !ai.holds_other_webgpu_sessions());
+    assert_eq!(ai.context_kept(), None);
+    assert!(ai.give_back_for_op(&mut [], GIB, 0));
+    assert!(ai.denoiser.is_none() && !ai.holds_webgpu());
+
+    let mut lent = held(Provider::DirectMl);
+    let mut none = held(Provider::Cpu);
+    assert!(none.give_back_for_op(&mut [&mut lent], GIB, 0));
+    assert!(lent.denoiser.is_none());
+    assert!(none.denoiser.is_some(), "the CPU's stays");
+    assert!(!none.give_back_for_op(&mut [], GIB, 0));
+}
+
+/// A race against DirectML opens the two on the card one at a time, so
+/// it is run with the room for a whole tile, to the byte, which a card of
+/// 8 GB has for the best denoiser; short, WebGPU is warmed up alone on a
+/// small input and the race left. Once run, or DirectML on record as
+/// failing the file, a small input's room is enough.
+#[test]
+fn a_race_on_the_card_asks_for_one_session() {
+    use greycard_ai::{DENOISE_BEST, denoise, directml};
+    use {CardLoad::*, Provider::*};
+    set_test_off_card(Some(false));
+    let dir = crate::testing::scratch_dir("denoiser-directml");
+    let given = [WebGpu, Cpu];
+    denoise::load_by_test(false);
+    directml::set_by_test(Some(true));
+    let ask = |what: &str, free: u64, record: &[(Provider, Option<u64>)]| {
+        let store = store_with(&dir.join(what), &DENOISE_BEST);
+        denoise::load_by_test(false);
+        for &(provider, run_us) in record {
+            denoise::record_by_test(&store, &DENOISE_BEST, &given, provider, run_us);
+        }
+        let (mut ai, _) = denoiser_on_card(free, 0);
+        ai.store = Some(store);
+        let e = ai.denoiser(&DENOISE_BEST).err().expect("no model here");
+        assert!(matches!(e, NoDenoiser::Failed(_)), "{what}: not refused");
+        denoise::loads_by_test().unwrap()
+    };
+    let whole = denoise_load_needs(&DENOISE_BEST, Some(1024));
+    assert!(whole < 7 * GIB);
+    let small = denoise_load_needs(&DENOISE_BEST, None);
+    assert_eq!(ask("room", whole, &[]), [AsGiven], "to the byte");
+    assert_eq!(ask("short", whole - 1, &[]), [Small]);
+    let won = [(DirectMl, Some(100)), (WebGpu, Some(500))];
+    let lost = [(DirectMl, Some(900)), (WebGpu, Some(500))];
+    assert_eq!(ask("won", small, &won), [AsGiven]);
+    assert_eq!(ask("lost", small, &lost), [AsGiven]);
+    assert_eq!(ask("failed", small, &[(DirectMl, None)]), [AsGiven]);
+    directml::set_by_test(None);
+    set_test_off_card(None);
+}
+
 /// On unified memory a load that would warm up on a whole tile asks for
 /// the run's peak alone, to the byte, of what is free as it stands with
 /// other models' sessions held: nothing is let go for it, and short, it

@@ -13,10 +13,12 @@
 //! So a WebGPU session is built, warmed, run, and dropped only in its
 //! turn on [`DEVICE`], a lock a thread may take again while it holds
 //! it, in the order the turns were asked for. A model on another
-//! provider never waits for it. Nothing is done
+//! provider never waits for it, but where DirectML opens and is timed on
+//! the same card. Nothing is done
 //! under a turn but ONNX Runtime's own work and a warm-up's run, so it
 //! is the innermost lock: a thread holding it never waits on another
-//! lock of ours.
+//! lock of ours, but the WebGPU plugin's registration
+//! ([`crate::directml`]), under which no turn is asked for.
 
 use std::mem::ManuallyDrop;
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -149,6 +151,10 @@ impl<S> Gated<S> {
             session: ManuallyDrop::new(open()?),
             provider,
         })
+    }
+
+    pub(crate) fn provider(&self) -> Provider {
+        self.provider
     }
 
     /// `f` on the session, in its turn.

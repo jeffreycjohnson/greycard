@@ -1997,6 +1997,7 @@ dependencies = [
  "ash",
  "dirs 7.0.0",
  "flate2",
+ "greycard-ai",
  "greycard-core",
  "half",
  "image",

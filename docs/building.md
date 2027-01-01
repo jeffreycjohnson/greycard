@@ -165,6 +165,14 @@ Zen); on an older processor the AI features are off the same way.
 `GREYCARD_ORT_DYLIB` names another ONNX Runtime library to load in its
 place, taken without that check.
 
+On Windows on x86-64, where Windows has Windows ML's ONNX Runtime and
+Microsoft's WebGPU plugin for it, those are loaded in place of the
+library beside greycard, for DirectML. Where it has the first and not
+the second, the window asks whether Windows should install the second,
+for the next start; the command line never does.
+`GREYCARD_WINDOWS_ML=0` turns both off, to try a library you built;
+tests run with it off.
+
 On ARM64 Linux the one prebuilt archive carries the CPU's execution
 provider alone, so the script links the library from that, with no
 Dawn beside it, and the models run on the CPU. A tester's ARM64 Linux

@@ -257,14 +257,14 @@ pub fn set_test_store(root: Option<&Path>) {
 
 impl OnCard {
     /// For a session `remember` names, settled on `provider` of
-    /// `providers`: a denoiser tier on WebGPU, its adapter named. `None`
-    /// otherwise.
+    /// `providers`: a denoiser tier on the card, through WebGPU or
+    /// DirectML, its adapter named. `None` otherwise.
     pub(crate) fn of(
         remember: Option<Remembered<'_>>,
         provider: Provider,
         providers: &[Provider],
     ) -> Option<Self> {
-        let r = remember.filter(|r| provider == Provider::WebGpu && is_denoiser(r.model))?;
+        let r = remember.filter(|r| provider.on_the_card() && is_denoiser(r.model))?;
         let (adapter, build) = here(providers)?;
         Some(Self {
             store_root: crate::store::HeldRoot::new(r.store_root),
@@ -750,13 +750,17 @@ fn denoisers_off_in(entries: &[Off], adapter: &str, build: &str) -> bool {
 /// read: Dawn's `device_lost` (as in `VK_ERROR_DEVICE_LOST`), its
 /// "[device] is lost.", and its "Device lost"; and D3D's removal codes
 /// by name. Matched in lower case.
-const LOST_WORDS: [&str; 6] = [
+const LOST_WORDS: [&str; 9] = [
     "device_lost",
     "is lost.",
     "device lost",
     "dxgi_error_device_removed",
     "dxgi_error_device_hung",
     "dxgi_error_device_reset",
+    // The same three as DirectML says them, by their codes.
+    "887a0005",
+    "887a0006",
+    "887a0007",
 ];
 
 /// Whether an error from a run says its device was lost
@@ -948,6 +952,7 @@ mod tests {
             "D3D12 device was removed: DXGI_ERROR_DEVICE_REMOVED",
             "GetDeviceRemovedReason: DXGI_ERROR_DEVICE_HUNG",
             "DXGI_ERROR_DEVICE_RESET",
+            "Exception(3) tid(378a0) 887A0005 The GPU device instance has been suspended.",
         ] {
             assert!(says_device_lost(lost), "{lost}");
         }

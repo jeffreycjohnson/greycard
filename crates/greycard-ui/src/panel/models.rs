@@ -2141,6 +2141,192 @@ mod tests {
         crate::testing::remove_scratch(state, store.root());
     }
 
+    /// Where Microsoft's add-on is all that Windows ML lacks, the sheet
+    /// offers it after the denoiser or a fill, with its size, its license,
+    /// and what Windows may report; Windows is asked for it on Download
+    /// alone, and it is asked once a session. No offer where the add-on
+    /// is not missing, where the models run on the CPU, after a develop no
+    /// model answered, in a batch, or over another sheet.
+    #[test]
+    fn the_windows_ml_add_on_is_asked_about_before_windows_downloads_it() {
+        use crate::testing::land_develop;
+        use crate::worker::{FillReport, LearnedReport};
+        let ran = || LearnedReport::Ran {
+            version: "balanced".into(),
+            provider: "WebGPU",
+            seconds: 4.7,
+        };
+        let filled = || FillReport {
+            made: vec!["a fill".into()],
+            ..FillReport::default()
+        };
+        let store = store("windows-ml-offer", &[]);
+        let lacking = Here {
+            windows_ml: true,
+            ..gpu()
+        };
+        let offered = |state: &crate::Shared| state.borrow().sheets.fetch == Some(Fetch::WindowsMl);
+        let asked = || crate::panel::assets::WINDOWS_ASKED.with(std::cell::Cell::get);
+
+        for here in [
+            gpu(),
+            Here {
+                windows_ml: true,
+                ..cpu()
+            },
+        ] {
+            let (app, state) = window(here, &store);
+            land_develop(&app, &state, ran(), filled());
+            assert!(!offered(&state));
+        }
+
+        let (app, state) = window(lacking.clone(), &store);
+        land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+        assert!(!offered(&state), "no model answered");
+        state.borrow_mut().window.batch = true;
+        land_develop(&app, &state, ran(), FillReport::default());
+        assert!(!offered(&state), "a batch has nobody to ask");
+        state.borrow_mut().window.batch = false;
+        state.borrow_mut().sheets.fetch = Some(Fetch::Lenses);
+        land_develop(&app, &state, ran(), FillReport::default());
+        assert!(!offered(&state), "not over another sheet");
+        state.borrow_mut().sheets.fetch = None;
+
+        // The sheet, and No.
+        land_develop(&app, &state, ran(), FillReport::default());
+        assert!(offered(&state) && app.get_fetch_open());
+        assert_eq!(app.get_fetch_no(), "Do not ask again");
+        assert_eq!(
+            app.get_fetch_title(),
+            crate::panel::assets::windows_ml_title()
+        );
+        let text = app.get_fetch_text().to_string();
+        for said in [
+            "14 MB from Microsoft, 32 MB kept",
+            "All of them then use Microsoft's libraries",
+        ] {
+            assert!(text.contains(said), "{said}: {text}");
+        }
+        assert!(app.get_fetch_note().contains("may report the install"));
+        // Esc, a click outside the sheet, or its button: each is the
+        // session's no, and the button's is kept for the next start too,
+        // where nothing but the settings' answer is left of this one.
+        use slint::platform::Key;
+        let button = |app: &App| {
+            crate::testing::settle(app);
+            let words = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                app,
+                "Do not ask again",
+            )
+            .next()
+            .expect("the button that declines");
+            let (at, size) = (words.absolute_position(), words.size());
+            crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        };
+        let outside = |app: &App| crate::testing::click(app, 4.0, 4.0);
+        let escape = |app: &App| crate::testing::press(app, Key::Escape);
+        let ways: [&dyn Fn(&App); 3] = [&escape, &outside, &button];
+        for (n, no) in ways.into_iter().enumerate() {
+            let kept = n == 2;
+            assert!(offered(&state) && app.get_fetch_open(), "way {n}");
+            no(&app);
+            assert!(!offered(&state) && !app.get_fetch_open(), "way {n}");
+            assert_eq!(
+                app.get_status(),
+                "without the WebGPU add-on the AI models run as before"
+            );
+            assert_eq!(state.borrow().sheets.windows_ml_declined, kept, "way {n}");
+            land_develop(&app, &state, ran(), filled());
+            assert!(!offered(&state), "once a session");
+            // The next start.
+            state.borrow_mut().sheets.windows_ml_answered = false;
+            land_develop(&app, &state, ran(), FillReport::default());
+            assert_eq!(offered(&state), !kept, "way {n}");
+        }
+        assert!(sent(&state).is_empty());
+
+        // After a mask the user asked for, at the next develop at rest;
+        // and after Intel's provider where both are to be offered.
+        let (app, state) = window(
+            Here {
+                npu: Some(&greycard_ai::registry::OPENVINO_NPU_WINDOWS_X64),
+                ..lacking.clone()
+            },
+            &store,
+        );
+        state.borrow_mut().sheets.windows_ml_due = true;
+        land_develop(&app, &state, ran(), FillReport::default());
+        assert!(matches!(state.borrow().sheets.fetch, Some(Fetch::Npu(_))));
+        app.invoke_fetch_answered(false);
+        assert!(!offered(&state));
+        land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+        assert!(offered(&state));
+        assert_eq!(asked(), 0, "Windows is asked on a yes alone");
+
+        // Yes, after a fill: said as it goes, and as it ends.
+        let (app, state) = window(lacking, &store);
+        land_develop(&app, &state, LearnedReport::Off, filled());
+        assert!(offered(&state));
+        app.invoke_fetch_answered(true);
+        assert_eq!(asked(), 1);
+        assert_eq!(
+            app.get_status(),
+            "Windows is installing the WebGPU add-on..."
+        );
+        land_develop(&app, &state, ran(), FillReport::default());
+        assert!(!offered(&state), "asked already");
+        let said = |installed: bool| {
+            let mut st = state.borrow_mut();
+            crate::panel::assets::windows_ml_installed(&mut st, &app, installed);
+            st.window.toasts.texts().last().cloned()
+        };
+        assert_eq!(
+            said(true).as_deref(),
+            Some("the WebGPU add-on is installed; greycard uses it from its next start")
+        );
+        assert_eq!(
+            said(false).as_deref(),
+            Some("the WebGPU add-on was not installed; see the log")
+        );
+        crate::testing::remove_scratch(state, store.root());
+    }
+
+    /// The add-on's sheet drawn to the file `GREYCARD_WINDOWS_ML_CAPTURE`
+    /// names, for the pull request.
+    #[test]
+    #[ignore]
+    fn capture_the_windows_ml_offer() {
+        let Some(path) = std::env::var_os("GREYCARD_WINDOWS_ML_CAPTURE") else {
+            return;
+        };
+        crate::testing::drawing_backend();
+        let store = store("windows-ml-capture", &[]);
+        let (app, state) = window(
+            Here {
+                windows_ml: true,
+                ..gpu()
+            },
+            &store,
+        );
+        app.invoke_select(0);
+        assert!(crate::panel::assets::offer_windows_ml_once(
+            &mut state.borrow_mut(),
+            &app
+        ));
+        app.window()
+            .set_size(slint::LogicalSize::new(1000.0, 640.0));
+        for _ in 0..8 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(200));
+            crate::testing::settle(&app);
+        }
+        let s = app.window().take_snapshot().expect("a drawing backend");
+        image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec())
+            .unwrap()
+            .save(path)
+            .unwrap();
+        crate::testing::remove_scratch(state, store.root());
+    }
+
     /// The offer is made once, As needed its default; answered, it is
     /// not made again. Now fetches what Fetch all does.
     #[test]

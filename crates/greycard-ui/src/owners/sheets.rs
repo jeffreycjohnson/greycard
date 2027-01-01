@@ -79,6 +79,14 @@ pub(crate) struct Sheets {
     /// Models whose fetch failed this session: a Subject turns from
     /// its WebGPU file to the original when that one fails.
     pub(crate) fetch_failed: Vec<&'static str>,
+    /// The offer of Microsoft's add-on for Windows ML was answered this
+    /// session, and whether it was ever declined by its button, which is
+    /// for good (`settings.windows_ml_declined`).
+    pub(crate) windows_ml_answered: bool,
+    pub(crate) windows_ml_declined: bool,
+    /// A mask the user asked for was made by a model: the offer comes at
+    /// the next develop at rest, not over the mask in hand.
+    pub(crate) windows_ml_due: bool,
     /// The lens profiles' first-launch offer: whether it was ever
     /// answered Not now (`settings.lenses_declined`), and whether it
     /// has been made this launch.

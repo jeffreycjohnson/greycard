@@ -63,7 +63,7 @@ pub struct Entry {
     #[serde(flatten)]
     pub outcome: Outcome,
     /// The timed warm run, where the provider was raced against another
-    /// (Core ML or the NPU against the GPU provider after it,
+    /// (Core ML, the NPU or DirectML against the GPU provider after it,
     /// `runtime::open`), so the next load can open the winner alone.
     /// Absent in a record written before there was one, and for a
     /// provider never raced.
@@ -82,8 +82,8 @@ pub struct Race {
     /// its own (`Denoiser::from_store`).
     pub shape: String,
     /// The warm run in microseconds, a unit of the caller's work
-    /// (`runtime::open_raced`): the whole run in Core ML's race, the
-    /// default tile's area in the NPU's.
+    /// (`runtime::open_raced`): the whole run in Core ML's race and
+    /// DirectML's, the default tile's area in the NPU's.
     pub run_us: u64,
 }
 

@@ -731,6 +731,12 @@ enum Fetch {
     /// (`panel::assets::offer_npu_once`): declined, the denoiser stays
     /// where it ran, and it is not offered again this session.
     Npu(&'static greycard_ai::Runtime),
+    /// Microsoft's WebGPU add-on for Windows ML, which Windows itself
+    /// downloads and installs, offered once an AI model has run
+    /// (`panel::assets::offer_windows_ml_once`): declined, the models
+    /// stay where they ran, and it is not offered again this session,
+    /// nor ever once its button declined it.
+    WindowsMl,
 }
 
 /// A change to one frame's sidecar, by its number in the list, made
@@ -899,6 +905,9 @@ impl State {
                 edge_offer_due: false,
                 edge_loaded: false,
                 fetch_failed: Vec::new(),
+                windows_ml_answered: false,
+                windows_ml_declined: false,
+                windows_ml_due: false,
                 lenses_declined: false,
                 lenses_asked: false,
                 lenses_wanted: false,

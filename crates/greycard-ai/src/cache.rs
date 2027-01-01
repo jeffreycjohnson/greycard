@@ -258,6 +258,7 @@ impl Cache {
             Provider::Cuda,
             Provider::CoreMl,
             Provider::Npu,
+            Provider::DirectMl,
             Provider::WebGpu,
             Provider::Cpu,
         ]

@@ -91,6 +91,10 @@ pub enum Provider {
     /// the denoiser alone is offered it, before the GPU, and times the
     /// two.
     Npu,
+    /// A GPU on Windows through DirectML ([`crate::directml`]). Never in
+    /// [`Provider::all`]: the models it is for are offered it by name,
+    /// before WebGPU, and time the two.
+    DirectMl,
     /// Any Vulkan, Metal or DX12 device through Dawn.
     WebGpu,
     Cpu,
@@ -172,6 +176,7 @@ impl Provider {
             Provider::Cuda => "CUDA",
             Provider::CoreMl => "CoreML",
             Provider::Npu => "NPU",
+            Provider::DirectMl => "DirectML",
             Provider::WebGpu => "WebGPU",
             Provider::Cpu => "CPU",
         }
@@ -188,6 +193,13 @@ impl Provider {
         } else {
             self.name()
         }
+    }
+
+    /// Whether it runs on the graphics card WebGPU does, in the card's
+    /// memory: what the card is asked for before a run, and what a lost
+    /// device takes with it, holds for both.
+    pub fn on_the_card(self) -> bool {
+        matches!(self, Provider::WebGpu | Provider::DirectMl)
     }
 
     /// Whether its session takes one shape only, fixed at the load
@@ -230,6 +242,17 @@ impl Provider {
             // over the desktop under the default and 8.3 GB under lazy
             // release, the remove's own share 7.3 GB either way.
             Provider::WebGpu => Some(ort::ep::WebGPU::default().build().error_on_failure()),
+            // The powerful GPU where there are two, as WebGPU's provider
+            // asks Dawn for.
+            #[cfg(all(feature = "directml", windows, target_arch = "x86_64"))]
+            Provider::DirectMl => Some(
+                ort::ep::DirectML::default()
+                    .with_performance_preference(
+                        ort::ep::directml::PerformancePreference::HighPerformance,
+                    )
+                    .build()
+                    .error_on_failure(),
+            ),
             Provider::Cpu => Some(cpu_ep().build()),
             #[allow(unreachable_patterns)]
             _ => None,
@@ -243,7 +266,7 @@ impl Provider {
     /// `ort` nor ONNX Runtime's own execution providers say which
     /// adapter they picked, so this asks the graphics stack directly
     /// and only for that name, not to run anything on it.
-    fn adapter_identity(self) -> Option<String> {
+    pub(crate) fn adapter_identity(self) -> Option<String> {
         match self {
             #[cfg(feature = "cuda")]
             Provider::Cuda => cuda_adapter_identity(),
@@ -255,9 +278,17 @@ impl Provider {
             Provider::CoreMl => None,
             Provider::Npu => crate::npu::identity(),
             #[cfg(webgpu_ep)]
-            Provider::WebGpu => webgpu_adapter_identity(),
+            Provider::DirectMl => webgpu_adapter_identity(),
+            #[cfg(webgpu_ep)]
+            Provider::WebGpu => {
+                let adapter = webgpu_adapter_identity()?;
+                Some(match crate::directml::webgpu_plugin_identity() {
+                    Some(plugin) => format!("{adapter}|{plugin}"),
+                    None => adapter,
+                })
+            }
             #[cfg(not(webgpu_ep))]
-            Provider::WebGpu => None,
+            Provider::WebGpu | Provider::DirectMl => None,
             Provider::Cpu => None,
         }
     }
@@ -477,6 +508,12 @@ fn coreml_machine_identity() -> Option<String> {
 #[cfg(webgpu_ep)]
 fn webgpu_adapter_identity() -> Option<String> {
     webgpu_adapter().map(|a| a.identity.clone())
+}
+
+/// The WebGPU adapter's PCI device id.
+#[cfg(all(webgpu_ep, windows, target_arch = "x86_64"))]
+pub(crate) fn webgpu_device_id() -> Option<u32> {
+    webgpu_adapter().map(|a| a.adapter.get_info().device)
 }
 
 /// What kind of GPU the WebGPU adapter is, for what its memory and its
@@ -1322,8 +1359,8 @@ pub fn refresh() -> std::result::Result<&'static Path, &'static Unavailable> {
 /// this machine is said where its download was asked for.
 /// `Ok(true)` when it is loaded and the AI features run on it;
 /// `Ok(false)` when another library comes first (one named by hand,
-/// or greycard's own on a processor that can run it), which is left
-/// for the first model to load.
+/// Windows ML's where Windows has it, or greycard's own on a processor
+/// that can run it), which is left for the first model to load.
 ///
 /// One that arrived whole and will not load here (a glibc older than
 /// it needs, say) is removed from the store, so the next launch
@@ -1359,8 +1396,9 @@ pub fn loaded() -> bool {
 }
 
 /// End the process with `code`, its work done and said, without the
-/// exit handlers when ONNX Runtime was loaded; return `code` for
-/// `main` to hand back otherwise.
+/// exit handlers when ONNX Runtime was loaded, or Windows asked to
+/// install what goes with it, which a thread may be waiting on still;
+/// return `code` for `main` to hand back otherwise.
 ///
 /// With the runtime loaded, `ort` releases its environment from an
 /// exit handler (a `.fini_array` entry on Linux, `__cxa_atexit` on a
@@ -1384,7 +1422,7 @@ pub fn loaded() -> bool {
 /// dropped and the window's Vulkan device, and perhaps under a worker
 /// thread the exit has already killed mid-call.
 pub fn leave(code: u8) -> std::process::ExitCode {
-    if loaded() {
+    if loaded() || crate::windows_ml::asked() {
         end(code)
     }
     std::process::ExitCode::from(code)
@@ -1457,55 +1495,86 @@ pub fn absent_in_test(why: &Unavailable) {
 
 /// ONNX Runtime loaded, the first time a model is asked for, and the
 /// environment's options set; or why it cannot be. Nothing of the
-/// library is in the process before this returns `Ok` the first time.
+/// library is in the process before this is called.
 pub(crate) fn init() -> std::result::Result<(), &'static Unavailable> {
+    #[cfg(windows)]
+    no_uploads();
     // Nothing to load is not an outcome to keep: a CPU-only runtime
     // fetched later is decided again (`refresh`) and loaded then.
-    let found = probed().as_ref()?;
+    let mut found = probed().as_ref()?;
+    // Windows' copy is not one greycard was tried with, so it is asked
+    // first, and the decision made again without it where it will not do.
+    // Not by trying the one and then the other: `ort` 2.0.0-rc.13 takes a
+    // load that failed for done, and the next use of it panics.
+    if found.from == dylib::Source::WindowsMl
+        && LOADED.get().is_none()
+        && let Err(why) = crate::windows_ml::loads()
+    {
+        log::warn!("Windows ML is not used: {why}");
+        crate::windows_ml::put_aside();
+        refresh()?;
+        found = probed().as_ref()?;
+    }
     LOADED
-        .get_or_init(|| {
-            let path = &found.path;
-            let started = std::time::Instant::now();
-            match ort::init_from(path) {
-                Ok(builder) => {
-                    // Microsoft's own Windows builds carry an ETW
-                    // telemetry provider, on unless told otherwise, that
-                    // Windows' diagnostic data can forward: model file
-                    // names and hashes, providers, devices, run counts,
-                    // errors. The CPU-only fallback is one of those
-                    // builds. Off, on every library: nothing of what a
-                    // user runs leaves the machine.
-                    builder.with_name("greycard").with_telemetry(false).commit();
-                    log::info!(
-                        "ONNX Runtime loaded from {} in {:.0} ms",
-                        path.display(),
-                        started.elapsed().as_secs_f64() * 1000.0
-                    );
-                    #[cfg(all(webgpu_ep, target_os = "linux"))]
-                    weights::find(path);
-                    Ok(())
-                }
-                Err(e) => {
-                    // `ort`'s error says the path (ours already does)
-                    // and "dlopen failed", and keeps the loader's own
-                    // reason inside the libloading error it holds
-                    // rather than as its source: that reason is what
-                    // is worth saying.
-                    let why = match &e {
-                        ort::LoadDynamicError::Dlopen { error, .. } => dylib::chain(error),
-                        other => dylib::chain(other),
-                    };
-                    let why = Unavailable::WouldNotLoad {
-                        path: path.clone(),
-                        why,
-                    };
-                    log::warn!("{why}");
-                    Err(why)
-                }
-            }
-        })
+        .get_or_init(|| load(&found.path))
         .as_ref()
         .map(|_| ())
+}
+
+/// Keep Microsoft's builds from sending what they record to Microsoft by
+/// themselves: their WebGPU plugin carries an uploader
+/// (`telemetry_1ds.cc`), on unless this is set before it is loaded, which
+/// `with_telemetry(false)`, asked of the runtime ([`load`]), does not
+/// reach.
+#[cfg(windows)]
+pub(crate) fn no_uploads() {
+    static SET: std::sync::Once = std::sync::Once::new();
+    // SAFETY: on Windows the environment may be changed with other threads
+    // running.
+    SET.call_once(|| unsafe { std::env::set_var("ORT_DISABLE_TELEMETRY", "1") });
+}
+
+/// The library at `path` loaded into the process, which takes one, and is
+/// to be asked once.
+fn load(path: &Path) -> std::result::Result<(), Unavailable> {
+    let started = std::time::Instant::now();
+    match ort::init_from(path) {
+        Ok(builder) => {
+            // Microsoft's own Windows builds carry an ETW
+            // telemetry provider, on unless told otherwise, that
+            // Windows' diagnostic data can forward: model file
+            // names and hashes, providers, devices, run counts,
+            // errors. The CPU-only fallback is one of those
+            // builds. Off, on every library: nothing of what a
+            // user runs leaves the machine.
+            builder.with_name("greycard").with_telemetry(false).commit();
+            log::info!(
+                "ONNX Runtime loaded from {} in {:.0} ms",
+                path.display(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            #[cfg(all(webgpu_ep, target_os = "linux"))]
+            weights::find(path);
+            Ok(())
+        }
+        Err(e) => {
+            // `ort`'s error says the path (ours already does)
+            // and "dlopen failed", and keeps the loader's own
+            // reason inside the libloading error it holds
+            // rather than as its source: that reason is what
+            // is worth saying.
+            let why = match &e {
+                ort::LoadDynamicError::Dlopen { error, .. } => dylib::chain(error),
+                other => dylib::chain(other),
+            };
+            let why = Unavailable::WouldNotLoad {
+                path: path.to_path_buf(),
+                why,
+            };
+            log::warn!("{why}");
+            Err(why)
+        }
+    }
 }
 
 /// A session and the provider it settled on.
@@ -1527,13 +1596,16 @@ pub struct Loaded {
 /// that has not actually run the graph this launch, with nothing to
 /// fall through to and nothing written back if that turns out wrong.
 ///
-/// Core ML and the NPU are the exceptions to "first that passes": a
-/// graph Core ML partly declines runs the rest on the CPU, with a copy
-/// at each cut, and it says so only in its compute plan; the NPU runs a
-/// graph whole, but is not faster than every GPU. So where a GPU
+/// Core ML, the NPU and DirectML are the exceptions to "first that
+/// passes": a graph Core ML partly declines runs the rest on the CPU,
+/// with a copy at each cut, and it says so only in its compute plan; the
+/// NPU runs a graph whole, but is not faster than every GPU, and
+/// DirectML has not been timed on every one. So where a GPU
 /// provider follows either in the list, both are opened, `warm` is run
 /// once more on each and timed, and the faster is kept; the other
-/// session is dropped. The CPU after them is not tried. Each side's
+/// session is dropped. DirectML's is dropped before WebGPU's is opened,
+/// the two being on one card, and opened again if it was the faster. The
+/// CPU after them is not tried. Each side's
 /// time is remembered with its outcome, and a later load of the same
 /// file at the same shape, on the same adapter and build, opens the
 /// winner first without a race, the other after it only if the winner
@@ -1546,6 +1618,29 @@ pub fn open(
     warm: impl FnMut(&mut Session) -> ort::Result<()>,
 ) -> Result<Loaded> {
     open_fixed(path, None, level, providers, remember, &[], warm)
+}
+
+/// [`open`] with those of `providers` in `skip` left unopened this once
+/// ([`open_raced`]).
+pub(crate) fn open_skipping(
+    path: &Path,
+    level: GraphOptimizationLevel,
+    providers: &[Provider],
+    skip: &[Provider],
+    remember: Option<Remembered<'_>>,
+    mut warm: impl FnMut(&mut Session) -> ort::Result<()>,
+) -> Result<Loaded> {
+    open_raced(
+        path,
+        None,
+        level,
+        providers,
+        remember,
+        &[],
+        skip,
+        |s, _| warm(s),
+        |_| 1.0,
+    )
 }
 
 /// A model's sessions being opened, counted across threads, and who
@@ -1726,16 +1821,50 @@ pub(crate) fn open_raced(
         None => providers.to_vec(),
     };
     order.retain(|p| !skip.contains(p));
-    // The raced provider's session, its timed run and the run's work,
-    // held while the provider after it is timed against it.
-    let mut held: Option<(Loaded, f64, f64)> = None;
+    let mut order = std::collections::VecDeque::from(order);
+    // The raced provider timed, while the one after it is timed against
+    // it.
+    let mut held: Option<Timed> = None;
+    // Whether the race is run, or was at an earlier load.
+    let mut run_already = settled.is_some();
+    // The provider that won it here, let go of and opened again.
+    let mut reopened = None;
 
-    for (i, &provider) in order.iter().enumerate() {
-        if held.is_some() && provider == Provider::Cpu {
-            break;
+    loop {
+        if matches!(order.front(), None | Some(Provider::Cpu))
+            && let Some(first) = held.take()
+        {
+            // What the raced provider was timed against failed: it
+            // stands.
+            match first.session {
+                Some(loaded) => return Ok(loaded),
+                None => {
+                    order.push_front(first.provider);
+                    reopened = Some(first.provider);
+                    run_already = true;
+                }
+            }
         }
-        let last = i + 1 == order.len();
-        let racing = settled.is_none() && held.is_none() && races(provider, &order[i + 1..]);
+        let Some(provider) = order.pop_front() else {
+            break;
+        };
+        let last = order.is_empty();
+        let mut racing = !run_already && held.is_none() && races(provider, order.make_contiguous());
+        // A rival known not to open would have this one opened twice, at
+        // this load and each after it, for nothing.
+        if racing && shares_rivals_card(provider) {
+            let rival = order.iter().copied().find(|&p| p != Provider::Cpu);
+            let failed = remember.zip(rival).is_some_and(|(r, rival)| {
+                let entries = entries.get_or_insert_with(|| record::read(r.store_root));
+                rival.adapter_identity().is_some_and(|adapter| {
+                    matches!(
+                        plan(entries, r.hash, rival, &adapter, &build),
+                        Some(record::Outcome::Failed { .. })
+                    )
+                })
+            });
+            racing = !failed && crate::directml::has_rival();
+        }
         let timed = racing || held.is_some();
         // Started before the adapter probe (cached after its first
         // call a process, but the first call still costs something),
@@ -1778,7 +1907,12 @@ pub(crate) fn open_raced(
             timed,
             &mut |s: &mut Session| warm(s, provider),
         );
-        let blamed = !matches!(&outcome, Err(e) if on_card::lost_ahead(&e.to_string()));
+        // Nor is a model blamed for the WebGPU plugin not loading, nor
+        // for failing where it ran a moment before, which is the card's
+        // memory.
+        let blamed = !matches!(&outcome, Err(e) if reopened == Some(provider)
+            || on_card::lost_ahead(&e.to_string())
+            || crate::directml::plugin_failed(&e.to_string()));
         if let (Some(r), Some(adapter), true) = (remember, &adapter, blamed) {
             let entries = entries.get_or_insert_with(|| record::read(r.store_root));
             let recorded = match &outcome {
@@ -1841,26 +1975,41 @@ pub(crate) fn open_raced(
                             provider.name(),
                             timing(run, weight)
                         );
-                        held = Some((loaded, run, weight));
+                        held = Some(Timed {
+                            provider,
+                            // Let go of here where it would be on the
+                            // card beside the other.
+                            session: (!shares_rivals_card(provider)).then_some(loaded),
+                            run,
+                            weight,
+                        });
                     }
-                    (Some((first, first_run, first_weight)), Some(run)) => {
-                        let first_name = first.provider.name();
-                        let keep = if quicker((run, weight), (first_run, first_weight)) {
-                            loaded
-                        } else {
-                            first
-                        };
+                    (Some(first), Some(run)) => {
+                        let won = quicker((run, weight), (first.run, first.weight));
                         log::info!(
-                            "{name}: a warm run in {} on {first_name} and {} on {}; keeping {}",
-                            timing(first_run, first_weight),
+                            "{name}: a warm run in {} on {} and {} on {}; keeping {}",
+                            timing(first.run, first.weight),
+                            first.provider.name(),
                             timing(run, weight),
                             provider.name(),
-                            keep.provider.name()
+                            if won { provider } else { first.provider }.name()
                         );
-                        return Ok(keep);
+                        if won {
+                            return Ok(loaded);
+                        }
+                        if let Some(first) = first.session {
+                            return Ok(first);
+                        }
+                        // The winner is opened again, untimed, once this
+                        // one is off the card, and this one after it
+                        // should that fail.
+                        drop(loaded);
+                        order.push_front(provider);
+                        order.push_front(first.provider);
+                        reopened = Some(first.provider);
+                        run_already = true;
                     }
-                    (Some((first, ..)), None) => return Ok(first),
-                    (None, _) => return Ok(loaded),
+                    (_, _) => return Ok(loaded),
                 }
             }
             Err(e) => {
@@ -1870,11 +2019,6 @@ pub(crate) fn open_raced(
                 tried.push(format!("{}: {why}", provider.name()));
             }
         }
-    }
-    // What the raced provider was timed against failed, or was the
-    // last: it stands.
-    if let Some((loaded, ..)) = held {
-        return Ok(loaded);
     }
     // Each provider warned as it failed; the caller decides what the
     // whole means.
@@ -2086,9 +2230,33 @@ fn timing(seconds: f64, weight: f64) -> String {
 /// Whether `provider` is raced against the GPU provider after it
 /// rather than kept on its warm run alone: Core ML, which can pass and
 /// still run most of a graph on the CPU, and the NPU, which runs a
-/// graph whole but is not faster than every GPU.
+/// graph whole but is not faster than every GPU, and DirectML, timed
+/// against WebGPU on the same GPU.
 fn timed_against_gpu(provider: Provider) -> bool {
-    matches!(provider, Provider::CoreMl | Provider::Npu)
+    matches!(
+        provider,
+        Provider::CoreMl | Provider::Npu | Provider::DirectMl
+    )
+}
+
+/// A raced provider timed, waiting on the one it is timed against
+/// ([`open_raced`]).
+struct Timed {
+    provider: Provider,
+    /// Its session, or `None` where it was let go of meanwhile
+    /// ([`shares_rivals_card`]) and is opened again should it win.
+    session: Option<Loaded>,
+    /// Its timed run, in seconds, and the run's work.
+    run: f64,
+    weight: f64,
+}
+
+/// Whether `provider`'s session is on the card its rival in the race
+/// opens on. The two are then opened one at a time, so a race takes no
+/// more of the card's memory than a run: with both held, a card of 8 GB
+/// had no room for the best denoiser's.
+fn shares_rivals_card(provider: Provider) -> bool {
+    provider == Provider::DirectMl
 }
 
 /// Whether `provider` is timed against the next GPU provider in
@@ -2271,6 +2439,10 @@ fn try_open(
         ExternalWeights::beside(path)
     };
     let mut run = None;
+    // DirectML opens in a turn too, though its runs take none: a model of
+    // another thread's running on the same card meanwhile would be timed
+    // with it, and the race lost for good.
+    let _turn = (provider == Provider::DirectMl).then(|| gate::turn(Provider::WebGpu));
     // Built and warmed in its turn on the device: a failure drops the
     // session in it too.
     let session = Gated::open(provider, || {
@@ -2447,6 +2619,18 @@ fn build_session(
         if provider == Provider::Npu {
             return crate::npu::on_npu(builder);
         }
+        #[cfg(all(webgpu_ep, windows, target_arch = "x86_64"))]
+        if provider == Provider::WebGpu
+            && let Some(made) = crate::directml::webgpu_plugin(&builder)
+        {
+            return made;
+        }
+        // DirectML's provider takes no memory pattern.
+        let builder = if provider == Provider::DirectMl {
+            builder.with_memory_pattern(false)?
+        } else {
+            builder
+        };
         // `ort` asks ONNX Runtime to choose the device of a session
         // handed no provider, the most efficient one, and the CPU's
         // provider only sets the arena, handing none: with Intel's
@@ -3191,6 +3375,107 @@ mod tests {
         }
         // Another model's session keeps the fusion.
         assert_eq!(opened(crate::registry::DEPTH.id).1, None);
+    }
+
+    /// DirectML and WebGPU are timed one at a time, and DirectML, let go
+    /// of meanwhile, is opened again where it wins. Where the library
+    /// has both.
+    #[cfg(all(webgpu_ep, windows, target_arch = "x86_64"))]
+    #[test]
+    fn a_race_on_one_card_opens_the_winner_again() {
+        use Provider::{Cpu, DirectMl, WebGpu};
+        if let Err(why) = init() {
+            absent_in_test(why);
+            return;
+        }
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/external/named")
+            .join("add.onnx");
+        let race = |order: &[Provider], winner: Provider| {
+            let mut warmed = Vec::new();
+            let loaded = open_raced(
+                &model,
+                None,
+                GraphOptimizationLevel::Level1,
+                order,
+                None,
+                &[],
+                &[],
+                |s, p| {
+                    warmed.push(p);
+                    assert_eq!(add(s), [11.0, 22.0, 33.0, 44.0]);
+                    Ok(())
+                },
+                |p| if p == winner { 1e9 } else { 1.0 },
+            )
+            .unwrap();
+            (loaded.provider, warmed)
+        };
+        // Asked before a session is opened, as every load with a record
+        // does: where wgpu's first look at the card came after a WebGPU
+        // session, no session opened on the card again.
+        let _ = WebGpu.adapter_identity();
+        let both = [DirectMl, WebGpu, Cpu];
+        let (_, warmed) = race(&both, DirectMl);
+        if !(warmed.contains(&DirectMl) && warmed.contains(&WebGpu)) {
+            eprintln!("skipped: the library does not open the fixture on both");
+            return;
+        }
+        assert_eq!(warmed, [DirectMl, DirectMl, WebGpu, WebGpu, DirectMl]);
+        let (kept, warmed) = race(&both, WebGpu);
+        assert_eq!(kept, WebGpu);
+        assert_eq!(warmed, [DirectMl, DirectMl, WebGpu, WebGpu]);
+        // Nothing to be timed against.
+        assert_eq!(race(&[DirectMl, Cpu], DirectMl), (DirectMl, vec![DirectMl]));
+
+        // The same with a record, where one of the warm-ups fails, by its
+        // number: what is kept, what was warmed, and what a load after it
+        // warms.
+        let root = std::env::temp_dir().join(format!("greycard-reopen-{}", std::process::id()));
+        let recorded = |fails: usize| {
+            greycard_core::testing::remove_dir_retry(&root);
+            let load = |fails: usize| {
+                let mut warmed = Vec::new();
+                let loaded = open_raced(
+                    &model,
+                    None,
+                    GraphOptimizationLevel::Level1,
+                    &both,
+                    Some(Remembered {
+                        model: "add",
+                        hash: "h",
+                        store_root: &root,
+                    }),
+                    &[],
+                    &[],
+                    |s, p| {
+                        warmed.push(p);
+                        if warmed.len() == fails {
+                            return Err(ort::Error::new("out of memory"));
+                        }
+                        add(s);
+                        Ok(())
+                    },
+                    |p| if p == DirectMl { 1e9 } else { 1.0 },
+                )
+                .unwrap();
+                (loaded.provider, warmed)
+            };
+            (load(fails), load(0))
+        };
+        // The winner failing as it is opened again is not held against
+        // it: the race stands, and the next load opens it.
+        let (first, next) = recorded(5);
+        let all = vec![DirectMl, DirectMl, WebGpu, WebGpu, DirectMl, WebGpu];
+        assert_eq!(first, (WebGpu, all));
+        assert_eq!(next, (DirectMl, vec![DirectMl]));
+        // WebGPU failing leaves DirectML, and later loads run no race
+        // against it.
+        let (first, next) = recorded(3);
+        let all = vec![DirectMl, DirectMl, WebGpu, DirectMl];
+        assert_eq!(first, (DirectMl, all));
+        assert_eq!(next, (DirectMl, vec![DirectMl]));
+        greycard_core::testing::remove_dir_retry(&root);
     }
 
     /// A build with the table that fails on WebGPU, and the fallback

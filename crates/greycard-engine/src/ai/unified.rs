@@ -685,7 +685,7 @@ impl Ai {
     fn shared_held(&self, me: &str) -> (Option<u64>, u64) {
         let mut open = self.elsewhere.iter().any(|e| e.holds_webgpu());
         let (mut others, mut own) = (0u64, 0u64);
-        for name in self.other_webgpu_sessions() {
+        for name in self.card_sessions() {
             if name == me {
                 own = self.session_holds(name);
             } else {
@@ -694,7 +694,7 @@ impl Ai {
             }
         }
         for ai in self.lent.iter().flatten() {
-            for name in ai.other_webgpu_sessions() {
+            for name in ai.card_sessions() {
                 open = true;
                 others = others.saturating_add(ai.session_holds(name));
             }
@@ -704,8 +704,11 @@ impl Ai {
         let unet = unet || self.unet_by_test.is_some();
         let ais = || std::iter::once(self).chain(self.lent.iter().flatten());
         let vae = ais().any(|a| a.remove.as_ref().is_some_and(Remove::holds_vae));
-        // The removals' buffers stay while any session does, `me`'s too.
-        let left = unet || vae || ((open || own > 0) && ais().any(|a| a.removes_ran));
+        // The removals' buffers stay while any session does, `me`'s too;
+        // one on DirectML is not in their context.
+        let context = self.elsewhere.iter().any(|e| e.holds_webgpu())
+            || ais().any(Ai::holds_other_webgpu_sessions);
+        let left = unet || vae || (context && ais().any(|a| a.removes_ran));
         if left {
             open = true;
             let held = ais()
@@ -975,10 +978,12 @@ impl Ai {
         }
     }
 
-    /// Whether this holds a WebGPU session in ONNX Runtime's context,
-    /// the remove's VAE sessions counted ([`Elsewhere`]).
+    /// Whether this holds a session in the card's memory, the remove's
+    /// VAE sessions counted ([`Elsewhere`]): WebGPU's, or DirectML's,
+    /// which are not in ONNX Runtime's WebGPU context but are let go with
+    /// those that are.
     pub fn holds_webgpu(&self) -> bool {
-        self.holds_other_webgpu_sessions() || self.remove.as_ref().is_some_and(Remove::holds_vae)
+        self.card_sessions().next().is_some() || self.remove.as_ref().is_some_and(Remove::holds_vae)
     }
 
     /// What the system could give without swapping as a round of the
@@ -1015,7 +1020,13 @@ impl Ai {
 
     /// Those sessions by name, the denoiser's by its tier's.
     pub(super) fn other_webgpu_sessions(&self) -> impl Iterator<Item = &'static str> {
-        let web = |p: Provider| p == Provider::WebGpu;
+        self.sessions_on(|p| p == Provider::WebGpu)
+    }
+
+    /// The sessions other than the remove's on a provider `on` says yes
+    /// to, by name.
+    fn sessions_on(&self, on: impl Fn(Provider) -> bool) -> impl Iterator<Item = &'static str> {
+        let web = |p: Provider| on(p);
         let pair = |(a, b): (Provider, Provider)| web(a) || web(b);
         let held = |name: &'static str, on: Option<bool>| on.unwrap_or(false).then_some(name);
         // A test's sessions holding the card back are WebGPU's.
@@ -1042,11 +1053,31 @@ impl Ai {
         .flatten()
     }
 
-    /// Every WebGPU session but the remove's dropped
-    /// ([`Ai::holds_other_webgpu_sessions`]); Core ML's and the CPU's
+    /// The sessions in the card's memory other than the remove's, by
+    /// name: WebGPU's ([`Ai::other_webgpu_sessions`]) and DirectML's.
+    pub(super) fn card_sessions(&self) -> impl Iterator<Item = &'static str> {
+        self.sessions_on(Provider::on_the_card)
+    }
+
+    /// Whether `model`'s session is held, whole, on DirectML.
+    pub(super) fn holds_on_directml(&self, model: MaskModel) -> bool {
+        let on = |p: Provider| p == Provider::DirectMl;
+        let pair = |(a, b): (Provider, Provider)| on(a) && on(b);
+        match model {
+            MaskModel::Sky => self.sky.as_ref().is_some_and(|m| on(m.provider())),
+            MaskModel::Subject => self.subject.as_ref().is_some_and(|m| on(m.provider())),
+            MaskModel::Sam => self.sam.as_ref().is_some_and(|m| pair(m.providers())),
+            MaskModel::People => self.sam3.as_ref().is_some_and(|m| pair(m.providers())),
+            // Not run there.
+            MaskModel::Depth => false,
+        }
+    }
+
+    /// Every session in the card's memory but the remove's dropped
+    /// ([`Ai::card_sessions`]); Core ML's and the CPU's
     /// stay, and what any made is kept, as [`Ai::drop_sessions`] keeps it.
     pub(super) fn drop_webgpu_sessions(&mut self) {
-        let web = |p: Provider| p == Provider::WebGpu;
+        let web = Provider::on_the_card;
         let pair = |(a, b): (Provider, Provider)| web(a) || web(b);
         if self.subject.as_ref().is_some_and(|m| web(m.provider())) {
             self.subject = None;

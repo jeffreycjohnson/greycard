@@ -15,3 +15,13 @@ pub const SAM: u64 = 25 * TENTH_GIB;
 pub const PEOPLE: u64 = 45 * TENTH_GIB;
 pub const DEPTH: u64 = 20 * TENTH_GIB;
 pub const LAMA: u64 = 22 * TENTH_GIB;
+
+/// The same on DirectML, where a model runs there too: measured on an RX
+/// 9070 XT with `mask_peak` (greycard-ai's example) at the load that
+/// races the two, the most any load asks, and rounded up a tenth. Subject and People take more
+/// than on WebGPU, so a card with the room for those may not have it for
+/// these ([`crate::directml::offer`]).
+pub const SKY_DIRECTML: u64 = 9 * TENTH_GIB;
+pub const SUBJECT_DIRECTML: u64 = 84 * TENTH_GIB;
+pub const SAM_DIRECTML: u64 = 25 * TENTH_GIB;
+pub const PEOPLE_DIRECTML: u64 = 89 * TENTH_GIB;

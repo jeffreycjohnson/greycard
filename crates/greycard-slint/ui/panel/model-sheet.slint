@@ -15,6 +15,9 @@ export component ModelSheet inherits Rectangle {
     in property <string> fetch-no: @tr("Not now");
     in property <bool> fetch-no-default: false;
     callback fetch-answered(bool);
+    /// The button that declines, pressed. A click outside the sheet
+    /// answers no as well, but is not that button.
+    callback fetch-declined();
     /// A page to read about what is offered; none with no address.
     in property <string> fetch-link;
     callback fetch-link-opened(string);
@@ -53,6 +56,7 @@ export component ModelSheet inherits Rectangle {
                 accessible-action-default => { root.fetch-link-opened(root.fetch-link); }
                 text: root.fetch-link;
                 font-size: Theme.font-sm;
+                wrap: char-wrap;
                 color: link-area.has-hover ? Theme.text : Theme.accent-text;
                 link-area := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
@@ -71,7 +75,7 @@ export component ModelSheet inherits Rectangle {
                 PanelButton {
                     text: root.fetch-no;
                     primary: root.fetch-no-default;
-                    clicked => { root.fetch-answered(false); }
+                    clicked => { root.fetch-declined(); }
                 }
                 PanelButton {
                     text: root.fetch-yes;

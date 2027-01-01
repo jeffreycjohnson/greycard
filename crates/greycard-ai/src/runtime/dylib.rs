@@ -33,6 +33,10 @@
 //! order is: the library named by hand, the shipped one where the
 //! processor can run it, a fetched one, and else off.
 //!
+//! On Windows, Windows ML's shared copy comes after the one named by hand
+//! and before the shipped one, where Windows has it
+//! ([`crate::windows_ml`]).
+//!
 //! On a platform greycard ships no runtime for at all ([`SHIPS`] is
 //! false: Windows on ARM, where pyke's one build has DirectML, which
 //! greycard does not use, and none has WebGPU), there is no shipped
@@ -57,6 +61,8 @@ pub(crate) struct Found {
 pub(crate) enum Source {
     /// `GREYCARD_ORT_DYLIB`.
     Named,
+    /// Windows ML's shared copy ([`crate::windows_ml`]).
+    WindowsMl,
     /// The one greycard ships, beside the executable.
     Shipped,
     /// Microsoft's CPU-only release, fetched into the model store.
@@ -383,6 +389,17 @@ pub(crate) fn probe() -> Result<Found, Unavailable> {
     } else {
         processor_name()
     };
+    // Microsoft's build, which asks nothing of the processor, and so
+    // before it is asked.
+    if env.as_ref().is_none_or(|e| e.is_empty())
+        && crate::windows_ml::wanted()
+        && let Some(found) = crate::windows_ml::find()
+    {
+        return Ok(Found {
+            path: found.runtime.clone(),
+            from: Source::WindowsMl,
+        });
+    }
     let runtime = crate::registry::cpu_runtime();
     decide(
         &Facts {

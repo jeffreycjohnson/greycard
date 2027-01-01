@@ -48,7 +48,9 @@ use rayon::prelude::*;
 
 use greycard_core::image::WorkingImage;
 
+use crate::directml;
 use crate::image::{IMAGENET_MEAN, IMAGENET_STD, Mask, Rgb8};
+use crate::peaks;
 use crate::registry::SKY;
 use crate::runtime::{self, Error, Loaded, Provider, Result};
 use crate::sam::Prompt;
@@ -144,10 +146,12 @@ impl Sky {
             model: SKY.id,
             hash: SKY.files[0].sha256,
         };
-        let loaded = runtime::open(
+        let offer = directml::offer(providers, peaks::SKY_DIRECTML);
+        let loaded = runtime::open_skipping(
             &path,
             GraphOptimizationLevel::Level3,
-            providers,
+            &offer.providers,
+            &offer.skip,
             Some(remember),
             |s| {
                 let zeros =

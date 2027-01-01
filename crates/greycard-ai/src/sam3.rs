@@ -74,7 +74,9 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{DynValue, Tensor};
 use serde::{Deserialize, Serialize};
 
+use crate::directml;
 use crate::image::{Mask, Rgb8};
+use crate::peaks;
 use crate::refine::refine;
 use crate::registry::SAM3;
 use crate::runtime::{self, Loaded, Provider};
@@ -294,17 +296,18 @@ impl Sam3 {
         if !store.have(&SAM3) {
             return Err(runtime::Error::Missing(SAM3.name).into());
         }
-        let providers = &offered(providers);
+        let offer = directml::offer(&offered(providers), peaks::PEOPLE_DIRECTML);
         let level = GraphOptimizationLevel::Level3;
         let remembered = |file: usize| runtime::Remembered {
             store_root: store.root(),
             model: SAM3.id,
             hash: SAM3.files[file].sha256,
         };
-        let encoder = runtime::open(
+        let encoder = runtime::open_skipping(
             &store.path(&SAM3, &SAM3.files[0]),
             level,
-            providers,
+            &offer.providers,
+            &offer.skip,
             Some(remembered(0)),
             |s| {
                 let input = Tensor::from_array(([3usize, SIDE, SIDE], vec![0u8; 3 * SIDE * SIDE]))?;
@@ -312,10 +315,11 @@ impl Sam3 {
                 Ok(())
             },
         )?;
-        let decoder = runtime::open(
+        let decoder = runtime::open_skipping(
             &store.path(&SAM3, &SAM3.files[1]),
             level,
-            providers,
+            &offer.providers,
+            &offer.skip,
             Some(remembered(1)),
             |s| {
                 let maps = MAPS

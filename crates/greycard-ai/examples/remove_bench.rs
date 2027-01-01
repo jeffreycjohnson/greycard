@@ -142,8 +142,9 @@ fn main() {
         let answer = remove.remove(&image, &hole, seed).expect("remove");
         let t = remove.times();
         println!(
-            "seed {seed} at {}, decoder {}: loads {:.2}s, encode {:.2}s, {} UNet calls {:.2}s, decode {:.2}s, total {:.2}s; outside off by {:.4}, detail {:.4}",
+            "seed {seed} at {} on {}, decoder {}: loads {:.2}s, encode {:.2}s, {} UNet calls {:.2}s, decode {:.2}s, total {:.2}s; outside off by {:.4}, detail {:.4}",
             t.size,
+            remove.provider().name(),
             if t.tiled { "in tiles" } else { "whole" },
             t.loads,
             t.encode,

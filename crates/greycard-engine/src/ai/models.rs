@@ -109,7 +109,7 @@ pub fn set_test_off_card(off: Option<bool>) {
 /// adapter's kind is not known, so that a caller about to ask the
 /// machine for memory asks too much and never too little.
 pub fn has_its_own_memory(provider: Provider) -> bool {
-    let gpu = matches!(provider, Provider::WebGpu | Provider::Cuda);
+    let gpu = provider.on_the_card() || provider == Provider::Cuda;
     let unified = || {
         #[cfg(any(test, feature = "testing"))]
         if let Some(on) = TEST_UNIFIED.with(|t| t.get()) {

@@ -85,6 +85,7 @@ mod scale;
 mod seam;
 mod start;
 mod surface;
+mod which;
 
 pub use middle::{Middle, evened};
 pub use scale::{FACTOR, factor_for, scaled, scaled_size, takes};
@@ -243,6 +244,8 @@ pub struct Partway {
     x: Vec<f32>,
     done: usize,
     calls: usize,
+    /// What it ran on, which the rest of it runs on too.
+    on: Provider,
 }
 
 impl Partway {
@@ -1810,6 +1813,8 @@ struct Conditions {
 /// One of the remove's graphs, loaded: ONNX Runtime's session, or a
 /// test's stand-in.
 trait Graph: Send {
+    /// What it runs on.
+    fn provider(&self) -> Provider;
     /// A VAE graph's one input to its one output.
     fn vae(&mut self, shape: [usize; 4], data: &[f32]) -> Result<Vec<f32>>;
     /// The UNet's answer for a `sample` of nine channels, `side` square.
@@ -1825,6 +1830,10 @@ trait Graph: Send {
 type Loaded = Box<dyn Graph>;
 
 impl Graph for Gated {
+    fn provider(&self) -> Provider {
+        Gated::provider(self)
+    }
+
     fn vae(&mut self, shape: [usize; 4], data: &[f32]) -> Result<Vec<f32>> {
         run1(self, shape, data)
     }
@@ -1864,12 +1873,18 @@ pub type CallByTest = std::sync::Arc<dyn Fn() + Send + Sync>;
 #[cfg(any(test, feature = "testing"))]
 struct Flat {
     part: Part,
+    /// What it says it runs on. DirectML fails it at the UNet.
+    on: Provider,
     varying: Option<CallByTest>,
     _held: Box<dyn std::any::Any + Send>,
 }
 
 #[cfg(any(test, feature = "testing"))]
 impl Graph for Flat {
+    fn provider(&self) -> Provider {
+        self.on
+    }
+
     fn vae(&mut self, [_, _, h, w]: [usize; 4], given: &[f32]) -> Result<Vec<f32>> {
         if self.varying.is_some() {
             // The means of the picture's blocks of 8, a channel's latents
@@ -1898,6 +1913,9 @@ impl Graph for Flat {
     }
 
     fn unet(&mut self, side: usize, sample: Vec<f16>, t: f32, _: &Conditions) -> Result<Vec<f32>> {
+        if self.on == Provider::DirectMl {
+            return Err(Error::Implausible("a test's DirectML".into()));
+        }
         let n = 4 * side * side;
         if let Some(told) = &self.varying {
             told();
@@ -1988,7 +2006,7 @@ fn unet_path(store: &Store, steps: Steps, size: usize) -> std::path::PathBuf {
 }
 
 /// A session of one of the remove's graphs, on `provider` alone (WebGPU
-/// but for [`Remove::load_on_cpu`]). No warm-up: with one provider
+/// or DirectML, [`which`], but for [`Remove::load_on_cpu`]). No warm-up: with one provider
 /// there is nothing to fall through to, and a warm-up of the UNet is a
 /// step's time on every open.
 fn open_graph(path: &std::path::Path, provider: Provider) -> Result<Loaded> {
@@ -2069,6 +2087,7 @@ pub fn prepare(store: &Store, steps: Steps) {
     if UNET.holds(&path) {
         return;
     }
+    let store = store.clone();
     let spawned = std::thread::Builder::new()
         .name("remove-prepare".into())
         .spawn(move || {
@@ -2109,7 +2128,18 @@ pub fn prepare(store: &Store, steps: Steps) {
             let available = crate::ram::available();
             let t = Instant::now();
             let prepared = ahead_in(&UNET, &path, machine.unified, available, || {
-                open_graph(&path, Provider::WebGpu)
+                let on = which::choose(&store, PREPARED);
+                open_graph(&path, on).or_else(|e| {
+                    if on == Provider::WebGpu {
+                        return Err(e);
+                    }
+                    log::warn!("remove: the UNet did not open on DirectML ({e}); on WebGPU");
+                    if which::blamed(&e) {
+                        let root = crate::store::HeldRoot::new(store.root());
+                        which::failed(&root, PREPARED, &e.to_string());
+                    }
+                    open_graph(&path, Provider::WebGpu)
+                })
             });
             if matches!(prepared, Ok(Ahead::Opened)) {
                 OPENED_AHEAD.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2145,8 +2175,13 @@ pub fn prepare(store: &Store, steps: Steps) {
 /// for the size last run kept open.
 pub struct Remove {
     store: Store,
-    /// WebGPU, but for [`Remove::load_on_cpu`].
+    /// WebGPU or DirectML, whichever [`which`] has the next removal on,
+    /// but for [`Remove::load_on_cpu`].
     provider: Provider,
+    /// DirectML failed a removal here, and is not asked again.
+    directml_off: bool,
+    /// The seconds each UNet call of the last removal took.
+    took: Vec<f64>,
     memory: Memory,
     vae: Vae,
     steps: Steps,
@@ -2256,6 +2291,8 @@ impl Remove {
         Ok(Self {
             store: store.clone(),
             provider: Provider::WebGpu,
+            directml_off: false,
+            took: Vec::new(),
             memory,
             vae,
             steps: Steps::Euler25,
@@ -2419,6 +2456,8 @@ impl Remove {
         Remove {
             store: Store::at("no-store"),
             provider: Provider::WebGpu,
+            directml_off: false,
+            took: Vec::new(),
             memory,
             vae,
             steps: Steps::Euler25,
@@ -2577,7 +2616,8 @@ impl Remove {
         }
     }
 
-    /// Where it runs: WebGPU, but for [`Remove::load_on_cpu`].
+    /// Where the last removal ran: WebGPU or DirectML, but for
+    /// [`Remove::load_on_cpu`].
     pub fn provider(&self) -> Provider {
         self.provider
     }
@@ -2866,6 +2906,7 @@ impl Remove {
         if let Some(load) = &self.load_by_test {
             return Ok(Box::new(Flat {
                 part,
+                on: self.provider,
                 varying: self.varying_by_test.clone(),
                 _held: load(self.load_of(part, size)),
             }));
@@ -2922,10 +2963,25 @@ impl Remove {
             // Asked before the slot is, never inside its open: what makes
             // room looks at the slot. One being opened ahead is waited
             // for first: should that open fail, this one is asked for.
-            if !slot.wait_open(&path, OPEN_WAIT) {
+            let on = self.provider;
+            let mut open = slot.wait_open(&path, OPEN_WAIT);
+            // One held on the other provider is not this removal's to run.
+            if slot.read(&path, |unet| unet.provider() != on) == Some(true) {
+                log::info!(
+                    "remove: the UNet held on another provider than {} let go",
+                    on.name()
+                );
+                slot.let_go_unless(|_| false);
+                open = false;
+            }
+            if !open {
                 self.room(part, size, ask)?;
             }
-            let mut lease = slot.acquire(&path, || self.open(part, size, &path))?;
+            let mut lease = slot.acquire_if(
+                &path,
+                |unet| unet.provider() == on,
+                || self.open(part, size, &path),
+            )?;
             let load = t.elapsed().as_secs_f64();
             let out = f(lease.value().as_mut());
             drop(lease);
@@ -2963,7 +3019,91 @@ impl Remove {
         Ok((out?, load))
     }
 
+    /// The removal on the provider chosen for it, and on WebGPU after
+    /// DirectML failed it.
     fn run(
+        &mut self,
+        image: &Rgbf,
+        hole: &[f32],
+        noise: &[f32],
+        pipeline: Pipeline,
+        told: &mut dyn FnMut(usize, usize),
+        ask: &mut Ask,
+    ) -> Result<Rgbf> {
+        let root = crate::store::HeldRoot::new(self.store.root());
+        let size = self.check(image, hole)?;
+        let out = self.run_once(image, hole, noise, pipeline, told, ask);
+        let e = match out {
+            Err(e) if self.provider == Provider::DirectMl && which::runs_again(&e) => e,
+            out => {
+                // Only an answer that stands has its time kept.
+                if out.is_ok() && !self.graphs_by_test() {
+                    which::timed(&root, size, self.provider, &self.took);
+                }
+                return out;
+            }
+        };
+        if self.stop.as_ref().is_some_and(|s| s()) {
+            return Err(Error::Stopped);
+        }
+        log::warn!("remove: failed on DirectML ({e}); run again on WebGPU");
+        let blamed = which::blamed(&e);
+        if blamed {
+            which::failed(&root, size, &e.to_string());
+        }
+        self.directml_off = true;
+        self.provider = Provider::WebGpu;
+        self.let_go_sessions();
+        unet_slot().let_go_unless(|_| false);
+        let out = self.run_once(image, hole, noise, pipeline, told, ask);
+        // An answer that could not be right, where WebGPU's was, is
+        // DirectML's failure and not the window's.
+        if out.is_ok() && !blamed && matches!(e, Error::Implausible(_)) && !self.graphs_by_test() {
+            which::failed(&root, size, &e.to_string());
+        }
+        out
+    }
+
+    /// Whether a test loads the graphs, with no ONNX Runtime
+    /// ([`Remove::loading_by_test`]).
+    fn graphs_by_test(&self) -> bool {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            self.load_by_test.is_some()
+        }
+        #[cfg(not(any(test, feature = "testing")))]
+        {
+            false
+        }
+    }
+
+    /// The provider the removal about to run at `size` is on: the one its
+    /// UNet is held open on, else the one a removal put aside began on,
+    /// else as [`which::choose`] has it. The VAE's sessions kept open on
+    /// another go.
+    fn settle_provider(&mut self, size: usize) {
+        if self.graphs_by_test() || self.provider == Provider::Cpu {
+            return;
+        }
+        // Without DirectML there is nothing to choose, nor a UNet being
+        // opened ahead to wait for.
+        if self.provider == Provider::WebGpu && !crate::directml::usable() {
+            return;
+        }
+        let on = if self.directml_off {
+            Provider::WebGpu
+        } else {
+            which::held(&self.store, self.steps, size)
+                .or_else(|| self.partway.as_ref().map(|p| p.on))
+                .unwrap_or_else(|| which::choose(&self.store, size))
+        };
+        if on != self.provider {
+            self.resident = None;
+            self.provider = on;
+        }
+    }
+
+    fn run_once(
         &mut self,
         image: &Rgbf,
         hole: &[f32],
@@ -3043,6 +3183,8 @@ impl Remove {
                 log::info!("remove: the UNet held for a queue of fills let go for another size");
             }
         }
+        self.settle_provider(size);
+        self.took.clear();
         let mut times = Times {
             size,
             factor: 1.0,
@@ -3166,6 +3308,7 @@ impl Remove {
                 x,
                 done,
                 calls: of,
+                on: self.provider,
             });
             sampled?;
             return Err(Error::Stopped);
@@ -3180,6 +3323,7 @@ impl Remove {
         if x.iter().any(|v| !v.is_finite()) {
             return Err(Error::Implausible("the latents are not finite".into()));
         }
+        self.took = took;
 
         let t = Instant::now();
         let unscaled: Vec<f32> = x.iter().map(|v| v / SCALE).collect();
@@ -4684,6 +4828,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 Ok::<Loaded, ()>(Box::new(Flat {
                     part: Part::Unet,
+                    on: Provider::WebGpu,
                     varying: None,
                     _held: Box::new(()),
                 }))
@@ -4745,6 +4890,61 @@ mod tests {
         assert_eq!(*loads.lock().unwrap(), [Part::Encoder, Part::Unet]);
         remove.stop_when(None);
         remove.remove_window(&image, &hole, 1).expect("made");
+    }
+
+    /// One DirectML fails part way is run again whole on WebGPU, which
+    /// every removal after it is on.
+    #[test]
+    fn a_removal_directml_fails_is_run_again_on_webgpu() {
+        use std::sync::{Arc, Mutex};
+        let image = Rgbf::new(600, 520, vec![0.461; 600 * 520 * 3]);
+        let mut hole = vec![0.0; 600 * 520];
+        hole[260 * 600 + 300] = 1.0;
+        let loads = Arc::new(Mutex::new(Vec::new()));
+        let seen = loads.clone();
+        let mut remove =
+            Remove::for_test(None, true).loading_by_test(Arc::new(move |load: Load| {
+                seen.lock().unwrap().push(load.part);
+                Box::new(())
+            }));
+        remove.provider = Provider::DirectMl;
+        remove.remove_window(&image, &hole, 1).expect("made");
+        assert_eq!(remove.provider(), Provider::WebGpu);
+        assert!(remove.directml_off);
+        assert_eq!(
+            *loads.lock().unwrap(),
+            [
+                Part::Encoder,
+                Part::Unet,
+                Part::Encoder,
+                Part::Unet,
+                Part::Decoder
+            ]
+        );
+    }
+
+    /// A UNet held open on DirectML is not run by a removal on WebGPU.
+    #[test]
+    fn a_unet_held_on_the_other_provider_is_not_run() {
+        let image = Rgbf::new(600, 520, vec![0.461; 600 * 520 * 3]);
+        let mut hole = vec![0.0; 600 * 520];
+        hole[260 * 600 + 300] = 1.0;
+        let mut remove =
+            Remove::for_test(None, true).loading_by_test(std::sync::Arc::new(|_| Box::new(())));
+        let size = run_size(600, 520).unwrap();
+        let path = unet_path(&remove.store, remove.steps, size);
+        unet_slot()
+            .prepare(&path, || {
+                Ok::<Loaded, ()>(Box::new(Flat {
+                    part: Part::Unet,
+                    on: Provider::DirectMl,
+                    varying: None,
+                    _held: Box::new(()),
+                }))
+            })
+            .unwrap();
+        remove.remove_window(&image, &hole, 1).expect("made");
+        assert!(!remove.directml_off, "DirectML's was never run");
     }
 
     /// Whatever a removal's answer is made from makes it another one to go

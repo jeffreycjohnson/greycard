@@ -5,7 +5,9 @@
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 
+use crate::directml;
 use crate::image::{IMAGENET_MEAN, IMAGENET_STD, Mask, Rgb8};
+use crate::peaks;
 use crate::registry::SAM;
 use crate::runtime::{self, Error, Loaded, Provider, Result};
 use crate::store::Store;
@@ -51,14 +53,15 @@ impl Sam {
         if !store.have(&SAM) {
             return Err(Error::Missing(SAM.name));
         }
-        let providers = &offered(providers);
+        let offer = directml::offer(&offered(providers), peaks::SAM_DIRECTML);
         // Level1: ORT 1.28's transpose optimizer throws on this export
         // at higher levels.
         let level = GraphOptimizationLevel::Level1;
-        let encoder = runtime::open(
+        let encoder = runtime::open_skipping(
             &store.path(&SAM, &SAM.files[0]),
             level,
-            providers,
+            &offer.providers,
+            &offer.skip,
             Some(runtime::Remembered {
                 store_root: store.root(),
                 model: SAM.id,
@@ -71,10 +74,11 @@ impl Sam {
                 Ok(())
             },
         )?;
-        let decoder = runtime::open(
+        let decoder = runtime::open_skipping(
             &store.path(&SAM, &SAM.files[2]),
             level,
-            providers,
+            &offer.providers,
+            &offer.skip,
             Some(runtime::Remembered {
                 store_root: store.root(),
                 model: SAM.id,

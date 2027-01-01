@@ -306,6 +306,10 @@ pub struct Settings {
     /// was answered Not now. It is asked once: from then on the LENS
     /// section's own button is the way to them.
     pub lenses_declined: bool,
+    /// Whether the offer of Microsoft's add-on for Windows ML, made
+    /// unprompted once an AI model has run, was answered with its Do not
+    /// ask again button. Cleared here, it is offered again.
+    pub windows_ml_declined: bool,
     /// Whether the offer to fetch every model at once, made unprompted
     /// once a picture opens, was answered, Now or As needed. It is
     /// asked once: from then on the Settings sheet's Models category
@@ -1343,6 +1347,7 @@ impl Default for Settings {
             cull_developed: false,
             menu_bar_shown: false,
             lenses_declined: false,
+            windows_ml_declined: false,
             models_asked: false,
             rawtherapee_answered: Vec::new(),
             preset_favorites: Vec::new(),
@@ -2226,6 +2231,7 @@ mod tests {
             cull_developed: true,
             menu_bar_shown: true,
             lenses_declined: true,
+            windows_ml_declined: true,
             models_asked: true,
             rawtherapee_answered: vec!["/home/x/Pictures/rt".into()],
             preset_favorites: vec!["warm.gcp".into(), "Film/portra.gcp".into()],
