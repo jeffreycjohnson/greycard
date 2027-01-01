@@ -723,6 +723,7 @@ geometry.rs: pub crop: Option<Crop>,
 geometry.rs: pub facing: Option<Facing>,
 geometry.rs: pub kept: Vec<GuideStroke>,
 geometry.rs: pub tool: Option<GuideTool>,
+geometry.rs: sets: Vec<FollowedSet>,
 grading.rs: pub harmony: Option<Harmony>,
 lens.rs: pub ca_mode: Option<LensMode>,
 look.rs: enum Row: struct variant Heading
