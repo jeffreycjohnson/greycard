@@ -215,8 +215,10 @@ pub const HIGHLIGHT_FILL: &str = "highlight-fill-1";
 /// pipeline's own, under [`DEVELOP_RECIPE`]. 1: the gate falling to
 /// four sigmas on a frame dense with defects, a defect's bleed not
 /// sparing it, and a defect of several sites of one color taken,
-/// 2026-12-13.
-pub const HOT_PIXELS_AGGRESSIVE: &str = "hot-pixels-aggressive-1";
+/// 2026-12-13. 2: lone defects on a lit background by local contrast,
+/// and on Bayer three in a row, 2027-01-01. 3: those past the ratio
+/// too, the same day.
+pub const HOT_PIXELS_AGGRESSIVE: &str = "hot-pixels-aggressive-3";
 
 /// The crop in force at a size other than the source's, by version:
 /// taken into the key of an edit whose crop could come out otherwise

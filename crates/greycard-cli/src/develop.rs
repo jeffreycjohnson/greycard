@@ -122,10 +122,13 @@ pub(crate) struct DevelopArgs {
     /// falls toward four sigmas on a frame dense with defects (a long
     /// exposure, a warm sensor), a defect's bleed into the next
     /// photosite does not spare it, and a defect of several photosites
-    /// of one color is taken. On a daylight frame it now and then takes
-    /// a speck of shadow noise at black. The threshold falls from
-    /// --hot-sigmas to the lower of four and two thirds of it, so a
-    /// --hot-sigmas of four or under still falls on a dense frame
+    /// of one color is taken. It also takes a lone defect on a lit
+    /// background that --hot-ratio leaves, by its own test of the
+    /// colors round it, not --hot-others (not on a monochrome sensor). On
+    /// a daylight frame it now and then takes a speck of shadow noise at
+    /// black. The threshold falls from --hot-sigmas to the lower of four
+    /// and two thirds of it, so a --hot-sigmas of four or under still
+    /// falls on a dense frame
     #[arg(long, conflicts_with = "no_hot_pixels")]
     aggressive_hot_pixels: bool,
     /// Capture sharpening: Richardson-Lucy deconvolution of the

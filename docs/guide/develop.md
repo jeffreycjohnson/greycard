@@ -857,8 +857,11 @@ sites stuck bright or dark and replaces them from their neighbors:
 - **Aggressive** is for long exposures and warm sensors, whose
   defects are many and faint. Where a frame has many sure defects it
   also takes the weaker ones, a defect whose glow lights the site
-  beside it, and defects a few sites long. On a daylight frame it
-  changes little, but it may take a speck of noise in deep shadow.
+  beside it, and defects a few sites long. It also takes
+  single defects on midtones, which Normal leaves mostly because they
+  are under three times as bright as their surroundings (not on a
+  monochrome sensor). It may take a speck of noise in deep shadow or
+  of fine texture, or dim a tiny, sharp, strongly colored light.
 - **Off** leaves every site as shot.
 
 The row is greyed on a raw with no repair to set: a linear DNG, a

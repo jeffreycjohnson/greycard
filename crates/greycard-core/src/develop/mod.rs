@@ -1659,6 +1659,12 @@ fn balanced_samples(
             }
             laps.lap("noise");
             if let (Some(options), Some(estimate), false) = (hot_pixels, &noise, merged) {
+                // The local test weighs each color by its response, and
+                // one plane has one color.
+                let options = hotpixels::HotPixelOptions {
+                    local: f32::INFINITY,
+                    ..options
+                };
                 hot = Some(hotpixels::fix_hot_pixels(
                     &mut samples,
                     width,
@@ -2383,6 +2389,35 @@ pub(crate) mod tests {
         for (a, b) in camera.image.data.iter().zip(&developed.image.data) {
             assert!((a - b).abs() < 1e-6);
         }
+    }
+
+    /// The hot pixel repair's local test weighs colors, which a
+    /// monochrome plane has none of: the aggressive repair leaves there
+    /// a lone site on a midtone it takes on the same samples in color.
+    #[test]
+    fn a_monochrome_frame_gets_no_local_hot_pixel_test() {
+        let at = |y: usize, x: usize| match (y, x) {
+            (32, 32) => 300,
+            _ => 198 + ((y * 7919 + x * 104_729 + y * x * 31) % 5) as u16,
+        };
+        let mono = mono_frame(64, 64, at);
+        let color = RawFrame {
+            layout: SensorLayout::Cfa(CfaPattern::rggb()),
+            calibrations: flat_frame().calibrations,
+            ..mono_frame(64, 64, at)
+        };
+        let hot = |frame: &RawFrame| {
+            let settings = DevelopSettings {
+                hot_pixels: Some(hotpixels::HotPixelOptions::aggressive()),
+                ..Default::default()
+            };
+            prepare(frame, &settings, true)
+                .unwrap()
+                .hot_pixels
+                .unwrap()
+                .hot
+        };
+        assert_eq!((hot(&color), hot(&mono)), (1, 0));
     }
 
     /// No white tints a monochrome frame: a 3000 K light with a tint,

@@ -124,6 +124,7 @@ const OLD_RULE: HotPixelOptions = HotPixelOptions {
     floor: DEFAULT_SIGMAS,
     share: 0.0,
     cluster: f32::INFINITY,
+    local: f32::INFINITY,
 };
 
 /// The area under a unit Gaussian of deviation `s` centered at `c`
@@ -676,6 +677,30 @@ fn fix_on(samples: &mut [f32], w: usize, h: usize, pattern: &CfaPattern) -> HotP
     fix_both(samples, w, h, pattern, &HotPixelOptions::default())
 }
 
+/// The defect at `site` goes with the one at `ring` near it: the
+/// normal repair takes it alone, and the aggressive one may take `ring`
+/// too, a lone defect itself, and nothing else.
+fn goes_by(
+    shot: &[f32],
+    w: usize,
+    h: usize,
+    pattern: &CfaPattern,
+    (site, ring): (usize, usize),
+    tag: &str,
+) {
+    for (options, both) in [
+        (HotPixelOptions::default(), false),
+        (HotPixelOptions::aggressive(), true),
+    ] {
+        let mut s = shot.to_vec();
+        fix_hot_pixels(&mut s, w, h, pattern, &base_iso(), &options).unwrap();
+        assert_ne!(s[site], shot[site], "{tag}: by {ring}");
+        for i in (0..w * h).filter(|&i| s[i] != shot[i]) {
+            assert!(i == site || both && i == ring, "{tag}: {i} by {ring}");
+        }
+    }
+}
+
 #[test]
 fn every_phase_and_parity_reads_its_neighbors_right() {
     let (w, h) = (40usize, 40usize);
@@ -728,11 +753,7 @@ fn every_phase_and_parity_reads_its_neighbors_right() {
             ] {
                 let mut s = shot.clone();
                 s[at(dy, dx)] *= 2.5;
-                assert_eq!(
-                    fix_on(&mut s, w, h, &pattern).hot,
-                    1,
-                    "{tag}: ring ({dy},{dx}) lit"
-                );
+                goes_by(&s, w, h, &pattern, (ci, at(dy, dx)), &tag);
             }
 
             // The dead mirror: a lone dark site goes, and one with
@@ -865,11 +886,7 @@ fn every_x_trans_site_reads_its_neighbors_right() {
                     }
                     let mut s = shot.clone();
                     s[at(dy, dx)] *= 2.0;
-                    assert_eq!(
-                        fix_on(&mut s, w, h, &pattern).hot,
-                        1,
-                        "{tag}: ring ({dy},{dx}) lit"
-                    );
+                    goes_by(&s, w, h, &pattern, (ci, at(dy, dx)), &tag);
                 }
             }
 
@@ -1014,4 +1031,360 @@ fn other_patterns_are_refused() {
         )
         .is_err()
     );
+}
+
+/// How high white reads on each color before the white balance: a body
+/// a little off the one the local test assumes, in daylight, by
+/// lamplight, and in shade.
+const WHITE: [f32; 3] = [0.45, 1.0, 0.7];
+const LAMP: [f32; 3] = [0.77, 1.0, 0.39];
+const SHADE: [f32; 3] = [0.37, 1.0, 0.9];
+
+/// A mosaic of white at `level` of green with `add`, in units of what
+/// white puts on each site, the noise a little different in each color:
+/// the Nikon Z 5's at ISO 1000, as measured, to scale.
+fn white(on: (&CfaPattern, f32), add: &[(usize, usize, f32)], seed: u64) -> (Vec<f32>, NoiseModel) {
+    under(WHITE, on, add, seed)
+}
+
+/// [`white`] with the light reading `response` on each color.
+fn under(
+    response: [f32; 3],
+    (pattern, level): (&CfaPattern, f32),
+    add: &[(usize, usize, f32)],
+    seed: u64,
+) -> (Vec<f32>, NoiseModel) {
+    let model = NoiseModel {
+        a: [1.9e-4, 1.6e-4, 1.4e-4],
+        b: [0.0; 3],
+    };
+    let color = |i: usize| pattern.color_at(i / 48, i % 48).rgb_index().unwrap();
+    let mut light = vec![level; 48 * 48];
+    for &(y, x, v) in add {
+        light[y * 48 + x] += v;
+    }
+    let mut g = Gauss(seed);
+    let samples = (light.iter().enumerate())
+        .map(|(i, v)| {
+            let (c, v) = (color(i), v * response[color(i)]);
+            v + g.next() * model.sigma(c, v)
+        })
+        .collect();
+    (samples, model)
+}
+
+/// The aggressive repair of `samples`, the normal one leaving them: the
+/// count, the sites changed, and the repaired samples.
+fn aggressive(
+    samples: &[f32],
+    pattern: &CfaPattern,
+    model: &NoiseModel,
+) -> (usize, Vec<(usize, usize)>, Vec<f32>) {
+    let run = |options: HotPixelOptions| {
+        let mut s = samples.to_vec();
+        let stats = fix_hot_pixels(&mut s, 48, 48, pattern, model, &options).unwrap();
+        (stats.hot, s)
+    };
+    assert_eq!(run(HotPixelOptions::default()).0, 0, "normal leaves it");
+    let (hot, s) = run(HotPixelOptions::aggressive());
+    let changed = (0..48 * 48)
+        .filter(|&i| s[i] != samples[i])
+        .map(|i| (i / 48, i % 48))
+        .collect();
+    (hot, changed, s)
+}
+
+/// Every phase of Bayer.
+fn bayers() -> [CfaPattern; 4] {
+    [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, y)| CfaPattern::rggb().shifted(x, y))
+}
+
+/// A defect two and a half times its background is many sigmas out and
+/// under the ratio of three: the aggressive repair takes it on every
+/// phase of Bayer, and at every site of X-Trans's period, and nothing
+/// else.
+#[test]
+fn a_lone_defect_on_a_midtone_goes() {
+    let xtrans = CfaPattern::xtrans();
+    let sites = (bayers().into_iter().map(|p| (p, 20, 21)))
+        .chain((0..36).map(|k| (xtrans.clone(), 18 + k / 6, 18 + k % 6)));
+    for (k, (p, y, x)) in sites.enumerate() {
+        let (s, model) = white((&p, 0.1), &[(y, x, 0.15)], 50 + k as u64);
+        let (hot, changed, after) = aggressive(&s, &p, &model);
+        assert_eq!((hot, changed), (1, vec![(y, x)]), "{p}, ({y},{x})");
+        assert!(after[y * 48 + x] < 0.15, "{}", after[y * 48 + x]);
+    }
+}
+
+/// So does one with a single neighbor a little raised, as the red
+/// defect of a Nikon Z 5 has; one with a neighbor half as far up stays.
+#[test]
+fn a_lone_defect_may_have_one_weak_neighbor() {
+    for (k, p) in bayers().into_iter().enumerate() {
+        for (side, want) in [(0.02, 1), (0.1, 0)] {
+            let add = [(20, 20, 0.19), (20, 21, side)];
+            // At that noise, and at a sixteenth of its variance, where the
+            // weak neighbor is far past it.
+            for quieter in [1.0, 4.0] {
+                let (mut s, mut model) = white((&p, 0.1), &[], 60 + k as u64);
+                for (i, v) in s.iter_mut().enumerate() {
+                    let level = 0.1 * WHITE[p.color_at(i / 48, i % 48).rgb_index().unwrap()];
+                    *v = level + (*v - level) / quieter;
+                }
+                model.a = model.a.map(|a| a / (quieter * quieter));
+                for (y, x, v) in add {
+                    s[y * 48 + x] += v * WHITE[p.color_at(y, x).rgb_index().unwrap()];
+                }
+                let hot = aggressive(&s, &p, &model).0;
+                assert_eq!(hot, want, "{p}, side {side}, {quieter}");
+            }
+        }
+    }
+}
+
+/// Two defects of one color side by side are not each other's repair.
+#[test]
+fn two_lone_defects_side_by_side_both_go() {
+    for (k, p) in bayers().into_iter().enumerate() {
+        let add = [(20, 20, 0.17), (20, 22, 0.15)];
+        let (s, model) = white((&p, 0.1), &add, 70 + k as u64);
+        let (hot, changed, after) = aggressive(&s, &p, &model);
+        assert_eq!((hot, changed), (2, vec![(20, 20), (20, 22)]), "{p}");
+        assert!(after[20 * 48 + 20] < 0.15 && after[20 * 48 + 22] < 0.15);
+    }
+}
+
+/// A green defect with both its row neighbors raised, as a Nikon Z 5
+/// shows one, goes whole; the same raised by as much in a column, or
+/// with the sites above and below raised too, stays.
+#[test]
+fn three_in_a_row_go_together() {
+    for (k, p) in bayers().into_iter().enumerate() {
+        let seed = 80 + k as u64;
+        let green = |x: &usize| p.color_at(20, *x).rgb_index() == Some(1);
+        let x = (20..22).find(green).unwrap();
+        let row = [(20, x - 1, 0.08), (20, x, 0.19), (20, x + 1, 0.08)];
+        let (s, model) = white((&p, 0.1), &row, seed);
+        let (hot, changed, after) = aggressive(&s, &p, &model);
+        assert_eq!((hot, changed), (3, row.map(|r| (r.0, r.1)).to_vec()), "{p}");
+        assert!((x - 1..x + 2).all(|x| after[20 * 48 + x] < 0.14));
+
+        let column = [(19, x, 0.08), (20, x, 0.19), (21, x, 0.08)];
+        let cross = [&row[..], &[(19, x, 0.08), (21, x, 0.08)]].concat();
+        for add in [&column[..], &cross] {
+            let (s, model) = white((&p, 0.1), add, seed);
+            assert_eq!(aggressive(&s, &p, &model).0, 0, "{p}");
+        }
+    }
+}
+
+/// The same defect stays where its surroundings are busier than the
+/// noise: there it may be the picture's.
+#[test]
+fn a_busy_background_spares_a_lone_site() {
+    for p in bayers().into_iter().chain([CfaPattern::xtrans()]) {
+        let (s, mut model) = white((&p, 0.1), &[(20, 20, 0.15)], 90);
+        assert_eq!(aggressive(&s, &p, &model).0, 1, "{p}");
+        // The noise in the samples, read as three times the sensor's.
+        model.a = model.a.map(|a| a / 9.0);
+        assert_eq!(aggressive(&s, &p, &model).0, 0, "{p}");
+    }
+}
+
+/// White points of light as sharp as a lens draws them, and short
+/// dashes along the row, by daylight, lamplight and shade, on a midtone
+/// and on a dark sky, at every position of the pattern and across the
+/// site: of none of these does the local test take more than a few in a
+/// hundred that the rules before it left, the faintest and sharpest,
+/// whose neighbors the noise hides.
+#[test]
+fn sharp_white_light_stays() {
+    let shapes = [(0.4f64, 0.0f64), (0.5, 0.0), (0.4, 1.5)];
+    let lights = [(0.1f32, 0.25f32), (0.1, 0.1), (0.005, 0.5), (0.005, 0.06)];
+    let mut bad = Vec::new();
+    for p in [CfaPattern::rggb(), CfaPattern::xtrans()] {
+        for response in [WHITE, LAMP, SHADE] {
+            for ((level, peak), (blur, long)) in
+                (lights.iter()).flat_map(|&l| shapes.iter().map(move |&s| (l, s)))
+            {
+                let taken = (0..36 * 4).into_par_iter().filter(|&k| {
+                    let (y, x) = (18 + k % 36 / 6, 18 + k % 6);
+                    // Centered, then toward each side and a corner.
+                    let (cy, cx) = [(0.5, 0.5), (0.5, 0.75), (0.75, 0.5), (0.25, 0.4)][k / 36];
+                    let light: Vec<_> = (0..49)
+                        .map(|i| (i / 7, i % 7))
+                        .map(|(j, i)| {
+                            let (dy, dx) = (j as f64 - 3.0, i as f64 - 3.0);
+                            // A dash as the mean of points along it.
+                            let along = (0..9)
+                                .map(|q| cx + long * (q as f64 / 8.0 - 0.5))
+                                .map(|cx| gauss_share(dx, dx + 1.0, cx, blur))
+                                .sum::<f64>()
+                                / 9.0;
+                            let share = gauss_share(dy, dy + 1.0, cy, blur) * along;
+                            (y + j - 3, x + i - 3, peak * share as f32)
+                        })
+                        .collect();
+                    let (s, model) = under(response, (&p, level), &light, k as u64 + 1);
+                    let run = |local: f32| {
+                        let options = HotPixelOptions {
+                            local,
+                            ..HotPixelOptions::aggressive()
+                        };
+                        let mut s = s.clone();
+                        fix_hot_pixels(&mut s, 48, 48, &p, &model, &options).unwrap();
+                        s
+                    };
+                    run(LOCAL_CONTRAST) != run(f32::INFINITY)
+                });
+                let taken = taken.count();
+                if taken > 4 {
+                    bad.push(format!(
+                        "{p} {response:?} {level} {peak} {blur} {long}: {taken}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "of 144 each: {bad:#?}");
+}
+
+/// Two defects of one color side by side, one far past the ratio, both
+/// go to the background, neither to the other.
+#[test]
+fn a_bright_defect_is_not_repaired_by_the_one_beside_it() {
+    for (k, p) in bayers().into_iter().enumerate() {
+        let (mut s, model) = white((&p, 0.1), &[], 70 + k as u64);
+        s[20 * 48 + 20] = 1.0;
+        s[20 * 48 + 22] = 0.3;
+        let options = HotPixelOptions::aggressive();
+        let stats = fix_hot_pixels(&mut s, 48, 48, &p, &model, &options).unwrap();
+        assert_eq!(stats.hot, 2, "{p}");
+        assert!(s[20 * 48 + 20] < 0.15 && s[20 * 48 + 22] < 0.15, "{p}");
+    }
+}
+
+/// On a lit background a defect past the scan's ratio goes as one a
+/// little under it does, though a site beside it is a little past the
+/// three sigmas the scan allows; on a dark one the scan's verdict
+/// stands, and so it does by a site far past its noise.
+#[test]
+fn a_lone_defect_past_the_ratio_goes_on_a_lit_background() {
+    for p in [CfaPattern::rggb(), CfaPattern::xtrans()] {
+        let color = |x: usize| p.color_at(20, x).rgb_index().unwrap();
+        let x = (18..24).find(|&x| color(x) == 1 && color(x + 1) == 0);
+        let x = x.unwrap();
+        // How many of 40 the scan takes, and the local test with it.
+        let taken = |level: f32, (excess, beside): (f32, f32), noisier: f32| {
+            let (mut scan, mut both) = (0, 0);
+            for seed in 1..=40 {
+                let flat =
+                    |i: usize| level * WHITE[p.color_at(i / 48, i % 48).rgb_index().unwrap()];
+                let (mut s, mut model) = white((&p, level), &[], seed);
+                for (i, v) in s.iter_mut().enumerate() {
+                    *v = flat(i) + (*v - flat(i)) * noisier;
+                }
+                model.a = model.a.map(|a| a * noisier * noisier);
+                model.b = model.b.map(|b| b * noisier * noisier);
+                let at = 20 * 48 + x;
+                s[at] = flat(at) + excess;
+                s[at + 1] = flat(at + 1) + beside * excess;
+                let by = |local: f32| {
+                    let options = HotPixelOptions {
+                        local,
+                        ..HotPixelOptions::aggressive()
+                    };
+                    let mut t = s.clone();
+                    fix_hot_pixels(&mut t, 48, 48, &p, &model, &options).unwrap();
+                    usize::from(t[at] != s[at])
+                };
+                scan += by(f32::INFINITY);
+                both += by(LOCAL_CONTRAST);
+            }
+            (scan, both)
+        };
+        let (lit, dark, far) = (
+            taken(0.1, (0.4, 0.09), 3.0),
+            taken(0.002, (0.02, 0.1), 1.0),
+            taken(0.1, (0.4, 0.09), 0.25),
+        );
+        assert!(lit.1 >= lit.0 + 10, "{p}: {lit:?}");
+        assert_eq!(dark.0, dark.1, "{p}, dark");
+        assert_eq!(far, (0, 0), "{p}, far past its noise");
+    }
+}
+
+/// A site of the surroundings standing out by near half a defect's
+/// excess spares it, though that is under five sigmas of its noise,
+/// which the mean of all of them hides.
+#[test]
+fn one_high_site_near_by_spares_a_lone_site() {
+    // A red site, and a green two down and one across.
+    let p = CfaPattern::rggb();
+    let taken = |other: f32| {
+        let add = [(20, 20, 0.104), (22, 21, other)];
+        let one = |seed: &u64| {
+            let (s, model) = white((&p, 0.1), &add, *seed);
+            aggressive(&s, &p, &model).1.contains(&(20, 20))
+        };
+        (1..=40).filter(one).count()
+    };
+    let (alone, beside) = (taken(0.0), taken(0.02));
+    assert!(alone >= 30 && beside <= 8, "{alone} and {beside} of 40");
+}
+
+/// An amber lamp, which puts next to nothing on blue, lights a green's
+/// row or column alone beside it, and its diagonals. As sharp as most
+/// lenses draw one, centered on a green, the worst place: on a dark sky
+/// it is seldom taken for a three in a row, and on a midtone, where the
+/// noise hides the diagonals' share and a real one is as faint, in under
+/// half the cases.
+#[test]
+fn an_amber_light_is_no_three_in_a_row() {
+    const AMBER: [f32; 3] = [1.1, 1.0, 0.07];
+    for p in bayers() {
+        let green = |x: &usize| p.color_at(20, *x).rgb_index() == Some(1);
+        let x = (20..22).find(green).unwrap();
+        for (level, peak, most) in [(0.1f32, 0.25f32, 20), (0.1, 0.1, 20), (0.005, 0.06, 6)] {
+            let light: Vec<_> = (0..49)
+                .map(|i| (i / 7, i % 7))
+                .map(|(j, i)| {
+                    let at = |d: usize| gauss_share(d as f64 - 3.0, d as f64 - 2.0, 0.5, 0.5);
+                    (17 + j, x + i - 3, peak * (at(j) * at(i)) as f32)
+                })
+                .collect();
+            let rows = (1..=40).filter(|&seed| {
+                let (mut s, model) = under(AMBER, (&p, level), &light, seed);
+                let shot = s.clone();
+                let options = HotPixelOptions::aggressive();
+                fix_hot_pixels(&mut s, 48, 48, &p, &model, &options).unwrap();
+                (x - 1..=x + 1).all(|x| s[20 * 48 + x] != shot[20 * 48 + x])
+            });
+            let rows = rows.count();
+            assert!(rows <= most, "{p}, {level}, {peak}: {rows} of 40");
+        }
+    }
+}
+
+/// Lone defects under the ratio say nothing of the density that
+/// lowers the gate, which was measured without them.
+#[test]
+fn lone_defects_do_not_lower_the_gate() {
+    let (w, h) = (512usize, 512usize);
+    let model = NoiseModel {
+        a: [1e-6; 3],
+        b: [1e-10; 3],
+    };
+    // Dark above, lit below; the noise `MIN_SIGMA` in both.
+    let level = |i: usize| if i / w < 256 { MIN_SIGMA } else { 0.01 };
+    let mut s: Vec<f32> = (0..w * h).map(level).collect();
+    for k in 0..40 {
+        s[(300 + 16 * (k / 20)) * w + 16 * (k % 20) + 21] += 25.0 * MIN_SIGMA;
+    }
+    for k in 0..10 {
+        s[100 * w + 16 * k + 21] += 4.5 * MIN_SIGMA;
+    }
+    let options = HotPixelOptions::aggressive();
+    let stats = fix_hot_pixels(&mut s, w, h, &CfaPattern::rggb(), &model, &options).unwrap();
+    assert_eq!(stats.hot, 40);
 }

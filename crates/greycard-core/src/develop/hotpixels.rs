@@ -44,6 +44,10 @@
 
 use rayon::prelude::*;
 
+mod local;
+
+pub use local::LOCAL_CONTRAST;
+
 use super::noise::NoiseModel;
 pub use super::rcd::is_bayer;
 use super::sites::{Phases, of_color};
@@ -88,6 +92,14 @@ pub struct HotPixelOptions {
     /// ([`CLUSTER_RATIO`]). Infinite judges every site against its
     /// brightest neighbor.
     pub cluster: f32,
+    /// The share of its surroundings' variation a hot site past
+    /// `sigmas` but under `ratio`, or past it on a lit background, must
+    /// depart by to be taken, where the sites round it do not read as
+    /// light ([`LOCAL_CONTRAST`]); with it, on Bayer, three raised
+    /// sites in a row whatever the ratio.
+    /// Infinite leaves both out. Not for a plane of one color, since it
+    /// weighs the sites by their colors' response.
+    pub local: f32,
 }
 
 /// The normal repair: the same-color and others tests at a fixed gate,
@@ -102,6 +114,7 @@ impl Default for HotPixelOptions {
             floor: DEFAULT_SIGMAS,
             share: 0.0,
             cluster: f32::INFINITY,
+            local: f32::INFINITY,
         }
     }
 }
@@ -110,8 +123,9 @@ impl HotPixelOptions {
     /// The aggressive repair: the normal one, with the gate falling to
     /// [`DEFAULT_FLOOR`] on a frame dense with defects, a defect's
     /// bleed into the next site no reason to spare it
-    /// ([`OTHERS_SHARE`]), and a defect of several sites of one color
-    /// taken ([`CLUSTER_RATIO`]). It takes more of a long exposure's
+    /// ([`OTHERS_SHARE`]), a defect of several sites of one color
+    /// taken ([`CLUSTER_RATIO`]), and a lone one on a lit
+    /// background ([`LOCAL_CONTRAST`]). It takes more of a long exposure's
     /// defects, and on a daylight frame now and then a speck of shadow
     /// noise clamped at black.
     pub fn aggressive() -> Self {
@@ -119,6 +133,7 @@ impl HotPixelOptions {
             floor: DEFAULT_FLOOR,
             share: OTHERS_SHARE,
             cluster: CLUSTER_RATIO,
+            local: LOCAL_CONTRAST,
             ..Self::default()
         }
     }
@@ -229,7 +244,7 @@ pub const MIN_SIGMA: f32 = 2e-4;
 /// What the repair did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HotPixelStats {
-    /// Photosites above all their neighbors, replaced by the brightest.
+    /// Photosites above their neighbors, or in a row with one, lowered.
     pub hot: usize,
     /// Photosites below all their neighbors, replaced by the darkest.
     pub dead: usize,
@@ -731,10 +746,25 @@ pub fn fix_hot_pixels(
             sigmas: options.sigmas,
         },
     )?;
+    // Lone defects under the ratio, from the values as shot too. They
+    // do not count towards the density below, which was measured
+    // without them.
+    let lone = if options.local.is_finite() && options.sigmas > 0.0 {
+        local::find(
+            samples,
+            (width, height),
+            pattern,
+            model,
+            (options.sigmas, options.ratio.max(1.0)),
+            options.local,
+        )
+    } else {
+        Vec::new()
+    };
     let defect = |c: &Candidate| !c.others_follow(options.others, OTHERS_SIGMAS, options.share);
     if scanned >= options.sigmas {
         // A fixed gate: every candidate is past it already.
-        return Ok(replace(samples, found.into_iter().filter(defect)));
+        return Ok(replace(samples, found.into_iter().filter(defect), lone));
     }
     let sure = found
         .iter()
@@ -758,13 +788,29 @@ pub fn fix_hot_pixels(
         found
             .into_iter()
             .filter(|c| c.sigmas > threshold && defect(c)),
+        lone,
     ))
 }
 
-/// Each of `repairs` replaced in `samples`, counted.
-fn replace(samples: &mut [f32], repairs: impl Iterator<Item = Candidate>) -> HotPixelStats {
+/// Each of `repairs` replaced in `samples`, and each of `lone`, hot
+/// sites with their replacements, that `repairs` did not take; counted.
+fn replace(
+    samples: &mut [f32],
+    repairs: impl Iterator<Item = Candidate>,
+    mut lone: Vec<(usize, f32)>,
+) -> HotPixelStats {
     let mut stats = HotPixelStats::default();
+    lone.sort_unstable_by_key(|l| l.0);
+    lone.dedup_by_key(|l| l.0);
+    for &(i, v) in &lone {
+        samples[i] = v;
+    }
+    stats.hot = lone.len();
     for c in repairs {
+        // Both took it: the local test's stands.
+        if c.hot && lone.binary_search_by_key(&c.index, |l| l.0).is_ok() {
+            continue;
+        }
         samples[c.index] = c.replacement;
         if c.hot {
             stats.hot += 1;
