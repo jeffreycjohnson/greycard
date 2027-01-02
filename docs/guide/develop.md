@@ -848,22 +848,22 @@ choice has no effect.
 
 ### Hot pixels
 
-The row under the method chooses how hard greycard looks for sensor
-sites stuck bright or dark and replaces them from their neighbors:
+Hot pixels are tiny dots, often white, red, green, or blue, that the
+sensor adds to a picture. They show most in long exposures, at high
+ISO, and when the camera is warm. The row under the method chooses how
+hard greycard looks for them. It fills each one in from the picture
+round it, and does the same for pixels stuck dark:
 
-- **Normal**, the default, replaces a site far out from its own
-  color's neighbors when the colors round it are not lit, so stars,
-  glints and catchlights stay. A stuck pixel on busy texture may be
-  missed.
-- **Aggressive** is for long exposures and warm sensors, whose
-  defects are many and faint. Where a frame has many sure defects it
-  also takes the weaker ones, a defect whose glow lights the site
-  beside it, and defects a few sites long. It also takes
-  single defects on midtones, which Normal leaves mostly because they
-  are under three times as bright as their surroundings (not on a
-  monochrome sensor). It may take a speck of noise in deep shadow or
-  of fine texture, or dim a tiny, sharp, strongly colored light.
-- **Off** leaves every site as shot.
+- **Normal**, the default, removes the dots that clearly stand out and
+  is careful to keep stars, glints, and catchlights. It can miss
+  fainter dots, and dots on busy texture.
+- **Aggressive** removes more. Try it when Normal leaves dots behind,
+  in a long exposure or against a midtone such as a wall or an evening
+  sky. It can now and then smooth over a speck of fine detail, or
+  slightly dim a tiny, brightly colored light, so look closely at
+  those. On a black and white camera it finds fewer of the dots on
+  midtones.
+- **Off** leaves every dot as shot.
 
 The row is greyed on a raw with no repair to set: a linear DNG, a
 merge, or a sensor layout greycard does not read. The choice is kept
