@@ -68,7 +68,8 @@ pub const LUT_SIZE: usize = 33;
 ///    editor opens it, not darker with the stops on the exposure.
 /// 5. A Fujifilm white balance shift counted as a setting of the look,
 ///    on every body but those whose raw has it: frames at different
-///    shifts are no longer fitted as one look.
+///    shifts are no longer fitted as one look. And a Fujifilm frame
+///    corrected by its camera's own lens tables, as its JPEG is.
 ///
 /// The hold on greys no pair reaches is not a bump: on sets from
 /// several folders it moves no table by more than a few thousandths,
@@ -84,7 +85,8 @@ pub const FIT_VERSION: u32 = 5;
 /// its cube (`gamut::look_kept`) moves pictures by nothing measurable
 /// inside it (four tables, 2026-11-21), where fit 1's tables can turn
 /// color noise into blotches. Fit 4 changed only lifted frames, and
-/// fit 5 only which Fujifilm frames are fitted together, so neither
+/// fit 5 only Fujifilm frames (which are fitted together, and what
+/// corrects their lens), so neither
 /// asks a table to be refitted. A refit replaces any table from before
 /// [`FIT_VERSION`] whatever its frames.
 pub const STALE_FIT: u32 = 2;

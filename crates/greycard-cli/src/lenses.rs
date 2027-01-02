@@ -28,6 +28,9 @@ pub(crate) fn lenses(
             "no lens database in {} or lensfun's own places; run with --fetch",
             store.dir().display()
         );
+        if let Some(file) = file {
+            print_own(&load(file)?);
+        }
         return Ok(());
     };
     println!(
@@ -121,7 +124,16 @@ pub(crate) fn lenses(
         }
         None => println!("profile       none"),
     }
+    print_own(&frame);
     Ok(())
+}
+
+/// What the file's own lens tables correct, where it has them.
+fn print_own(frame: &greycard_core::RawFrame) {
+    if let Some(tables) = &frame.shot.lens_tables {
+        let c = tables.over(Default::default(), frame.width, frame.height);
+        println!("file's own    {}", correction_words(&c));
+    }
 }
 
 /// What a profile would do to this picture, in words: the engine's own
@@ -133,6 +145,7 @@ fn correction_words(c: &greycard_core::develop::lens::LensCorrection) -> String 
         Some(Distortion::Poly5 { .. }) => "distortion (poly5)",
         Some(Distortion::Ptlens { .. }) => "distortion (ptlens)",
         Some(Distortion::Acm { .. }) => "distortion (acm)",
+        Some(Distortion::Table { .. }) => "distortion (table)",
         None => "no distortion",
     };
     let ca = match c.chromatic_aberration {

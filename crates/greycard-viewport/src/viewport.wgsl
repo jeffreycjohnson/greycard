@@ -2035,8 +2035,8 @@ const MEAN_RADIUS: i32 = 2;
 const BW_RANGE: f32 = 1.0;
 const BW_BREADTH: f32 = 1.6;
 const BW_STRETCH_MIN: f32 = 1.0;
-const BW_WIDE_STEP: f32 = 4.0;
-const BW_WIDE_TAPS: i32 = 2;
+const BW_WIDE_STEP: f32 = 2.0;
+const BW_WIDE_REACH: f32 = 10.0;
 const BW_WIDE_SIGMA: f32 = 0.04;
 const BW_LIGHT_FLOOR: f32 = 1e-4;
 
@@ -2253,12 +2253,12 @@ fn texel_kept(t: vec3<f32>) -> bool {
 
 // The black and white's mean of Oklab L, a, and b about a texture
 // position, as `wide_lab_at` in `finish.rs`: taps `bw_wide_step`
-// texels apart, each a texel's own L, a, and b through the white
-// balance, weighed by the distance of its a and b from `local`, the
-// 5x5 mean there, over the texel's own lightness; that lightness and
-// that mean count as one tap more. The taps are held to the frame's
-// texels (`frame_texels`), as the export, which has the frame alone,
-// holds them to its edges.
+// texels apart, each the L, a, and b of the mean of two texels by two
+// (`wide_pair`) through the white balance, weighed by the distance of
+// its a and b from `local`, the 5x5 mean there, over the texel's own
+// lightness; that lightness and that mean count as one tap more. The
+// taps are held to the frame's texels (`frame_texels`), as the export,
+// which has the frame alone, holds them to its edges.
 fn wide_lab(s: vec2<f32>, local: vec2<f32>) -> vec3<f32> {
     // #if EDGE
     if (p.edge_size.w > 0.5) {
@@ -2270,33 +2270,29 @@ fn wide_lab(s: vec2<f32>, local: vec2<f32>) -> vec3<f32> {
     return wide_lab_in(clamp(vec2<i32>(floor(s)), edges.xy, edges.zw), local, edges.xy, edges.zw);
 }
 
-// The wide mean's taps' spacing in the texels of the source as it went
-// up, reduced (`p.minify.y`) or not.
-fn wide_step() -> i32 {
+// The texels of the source as it went up, reduced (`p.minify.y`) or
+// not, to a pixel of the full-size develop.
+fn wide_scale() -> f32 {
     let k = p.minify.y;
-    return bw_wide_step(select(1.0, 1.0 / k, k > 1.5));
+    return select(1.0, 1.0 / k, k > 1.5);
 }
 
 // `wide_lab` about the texel `center`, its taps held to `lo` and `hi`.
 fn wide_lab_in(center: vec2<i32>, local: vec2<f32>, lo: vec2<i32>, hi: vec2<i32>) -> vec3<f32> {
-    let step = wide_step();
+    let step = bw_wide_step(wide_scale());
+    let taps = bw_wide_taps(wide_scale());
     let own = wide_tap(center);
     let sigma = BW_WIDE_SIGMA * max(own.x, BW_LIGHT_FLOOR);
     let falloff = -0.5 / (sigma * sigma);
     var acc = vec3<f32>(own.x, local);
     var total = 1.0;
-    for (var j = -BW_WIDE_TAPS; j <= BW_WIDE_TAPS; j = j + 1) {
-        let sy = clamp(center.y + j * step, lo.y, hi.y);
-        for (var i = -BW_WIDE_TAPS; i <= BW_WIDE_TAPS; i = i + 1) {
-            let sx = clamp(center.x + i * step, lo.x, hi.x);
-            var raw = textureLoad(src, vec2<i32>(sx, sy), 0).rgb;
-            // #if EDGE
-            if (off_source(vec2<i32>(sx, sy))) {
-                raw = edge_load(vec2<i32>(sx, sy)).rgb;
-            }
-            // #endif
-            // A texel the means leave out counts for nothing, as
-            // `wide_lab` in `finish.rs` skips it.
+    for (var j = -taps; j < taps; j = j + 1) {
+        let dy = select(j * step, (j + 1) * step - 1, j < 0);
+        for (var i = -taps; i < taps; i = i + 1) {
+            let dx = select(i * step, (i + 1) * step - 1, i < 0);
+            let raw = wide_pair(center + vec2<i32>(dx, dy), lo, hi);
+            // A tap with a texel the means leave out counts for
+            // nothing, as `wide_lab_at` in `finish.rs` skips it.
             if (!texel_kept(raw)) {
                 continue;
             }
@@ -2310,8 +2306,26 @@ fn wide_lab_in(center: vec2<i32>, local: vec2<f32>, lo: vec2<i32>, hi: vec2<i32>
     return half_of(acc / total);
 }
 
+// The mean of the two texels by two from `at`, each held to `lo` and
+// `hi`, as `pair_lab` in `finish.rs`. Four loads and not one read of
+// the sampler at the corner they share: a card may hold a filtered read
+// to no more than a half float's precision, and where the mean's weights
+// are steep that moves the picture by whole levels from the CPU's.
+fn wide_pair(at: vec2<i32>, lo: vec2<i32>, hi: vec2<i32>) -> vec3<f32> {
+    let a = clamp(at, lo, hi);
+    let b = clamp(at + vec2<i32>(1, 1), lo, hi);
+    // #if EDGE
+    if (off_source(a) || off_source(b)) {
+        return 0.25 * edge_load(a).rgb + 0.25 * edge_load(vec2<i32>(b.x, a.y)).rgb
+            + 0.25 * edge_load(vec2<i32>(a.x, b.y)).rgb + 0.25 * edge_load(b).rgb;
+    }
+    // #endif
+    return 0.25 * textureLoad(src, a, 0).rgb + 0.25 * textureLoad(src, vec2<i32>(b.x, a.y), 0).rgb
+        + 0.25 * textureLoad(src, vec2<i32>(a.x, b.y), 0).rgb + 0.25 * textureLoad(src, b, 0).rgb;
+}
+
 // `v` to the nearest half float, and to zero under the least normal
-// one, as `wide_lab` in `finish.rs` rounds it: what `wide_mean` holds,
+// one, as `wide_lab_at` in `finish.rs` rounds it: what `wide_mean` holds,
 // so the mean read from it and the mean worked out where it is drawn
 // are one number. A half float that is normal is stored as it is
 // whatever a driver does with the rest.
@@ -2422,7 +2436,14 @@ fn lab_of(t: vec3<f32>) -> vec3<f32> {
 // The texels apart the wide mean's taps are at a scale of the
 // full-size develop, as `wide_step` in `bw.rs`.
 fn bw_wide_step(scale: f32) -> i32 {
-    return max(i32(floor(BW_WIDE_STEP * scale + 0.25)), 1);
+    return max(i32(floor(BW_WIDE_STEP * scale + 0.25)), 2);
+}
+
+// The wide mean's taps either side at that scale, as `wide_taps` in
+// `bw.rs`.
+fn bw_wide_taps(scale: f32) -> i32 {
+    let step = f32(bw_wide_step(scale));
+    return max(i32(ceil(BW_WIDE_REACH * scale / step - 0.01)), 2);
 }
 
 // The Oklab chroma a mid grey takes at a full tint, and the

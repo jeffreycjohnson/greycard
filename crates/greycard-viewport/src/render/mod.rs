@@ -38,6 +38,8 @@ pub(crate) mod minify;
 mod osharp;
 #[cfg(test)]
 mod sibling_tests;
+#[cfg(test)]
+mod wide_mean_tests;
 pub use lend::STAND_IN_SIDE;
 mod peaking;
 pub mod reduce;

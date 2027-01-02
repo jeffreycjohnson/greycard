@@ -1188,3 +1188,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§1174. Lossless JPEG XL by the encoder's fast entry](notes/1174-lossless-jpeg-xl-by-the-fast-encoder.md) (2027-01-01)
 - [§1175. Rating and label keys that can be changed](notes/1175-rebindable-rating-and-label-keys.md) (2026-12-29)
 - [§1176. A converted negative's tone range](notes/1176-a-converted-negatives-tone-range.md) (2026-12-30)
+- [§1177. A red filter's weave on X-Trans](notes/1177-a-red-filter-on-x-trans.md) (2027-01-01)

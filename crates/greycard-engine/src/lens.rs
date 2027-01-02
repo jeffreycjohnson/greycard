@@ -209,13 +209,13 @@ impl Carries {
 
     /// What a profile has, from its correction; nothing when there is
     /// no correction to be had.
-    fn of_any(c: Option<LensCorrection>) -> Self {
+    pub(crate) fn of_any(c: Option<LensCorrection>) -> Self {
         c.map_or(Self::NONE, |c| Self::of(&c))
     }
 }
 
 /// The size a correction is asked at when only what it has matters.
-const ANY_SIZE: (usize, usize) = (3, 2);
+pub(crate) const ANY_SIZE: (usize, usize) = (3, 2);
 
 /// The profile's correction for a picture `width` by `height` of the
 /// frame, standing at `orientation` from the sensor, for the lens
@@ -334,7 +334,8 @@ pub fn profile_correction_in(
     }
     let path;
     let pick = match &lens.chosen {
-        LensChoice::FromFile => Pick::FromFile,
+        LensChoice::FromFile if lens.wants_camera_tables() => Pick::FromFile,
+        LensChoice::FromFile => Pick::Matched,
         LensChoice::Database(name) => Pick::Named(name),
         LensChoice::Lcp(file) => {
             path = lcp::path_in(profiles?, file)?;

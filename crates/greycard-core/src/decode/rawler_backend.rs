@@ -2031,6 +2031,12 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         .map_or((frame.width, frame.height), |c| (c.width, c.height));
     frame.shot.focus_point = focus_point_of(source, area);
     frame.shot.exposure_lift = exposure_lift_of(source);
+    let xtrans = matches!(&frame.layout, SensorLayout::Cfa(cfa) if cfa.is_xtrans());
+    // A merge of ours is in its reference's geometry, and says its tables.
+    frame.shot.lens_tables = match &frame.dng.merged {
+        Some(tag) => tag.lens_tables,
+        None => lens_tables_of(decoder.as_ref(), source, xtrans),
+    };
     frame.shot.pixels_per_site = pixels_per_site_of(source, area);
     if let Some(stops) = frame.shot.exposure_lift.filter(|s| *s != 0.0) {
         log::info!("exposed {stops:.1} stops under its rendering by its dynamic range");
@@ -2640,6 +2646,7 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
         exposure_lift: None,
         pixels_per_site: None,
         camera_whites: Default::default(),
+        lens_tables: None,
     }
 }
 
@@ -2655,6 +2662,63 @@ fn dng_start_of(source: &RawSource) -> super::style::DngStart {
         log::debug!("the file's own render and baseline: {e}");
         Default::default()
     })
+}
+
+/// [`Shot::lens_tables`] of a RAF; none for any other file, for a RAF
+/// without them (an older body's), and for one the body cropped, whose
+/// corner we have not seen the radii of ([`tables_cover_the_frame`]).
+fn lens_tables_of(
+    decoder: &dyn ::rawler::decoders::Decoder,
+    source: &RawSource,
+    xtrans: bool,
+) -> Option<crate::lens_tables::LensTables> {
+    use ::rawler::decoders::raf::{FujiIFD, RafMakernotes};
+    use ::rawler::decoders::{FormatHint, WellKnownIFD};
+    if decoder.format_hint() != FormatHint::RAF {
+        return None;
+    }
+    let params = RawDecodeParams::default();
+    let ifd = |which| decoder.ifd(source, &params, which).ok().flatten();
+    let cropped = ifd(WellKnownIFD::Makernote)?
+        .get_entry(RafMakernotes::CropMode)
+        .filter(|e| e.value.count() > 0)
+        .is_some_and(|e| !tables_cover_the_frame(e.force_u32(0)));
+    if cropped {
+        log::debug!("a frame cropped in camera: its lens tables left");
+        return None;
+    }
+    let raw = ifd(WellKnownIFD::Raw)?;
+    let values = |tag: FujiIFD| -> Option<Vec<f32>> {
+        match &raw.get_entry(tag)?.value {
+            ::rawler::formats::tiff::Value::SRational(v) => {
+                Some(v.iter().map(|r| r.n as f32 / r.d as f32).collect())
+            }
+            _ => None,
+        }
+    };
+    let tables = crate::lens_tables::LensTables::fujifilm(
+        &values(FujiIFD::GeometricDistortionParams)?,
+        &values(FujiIFD::ChromaticAberrationParams)?,
+        &values(FujiIFD::VignettingParams)?,
+    );
+    if tables.is_none() {
+        log::debug!("the file's lens tables are not ones we read");
+    }
+    // By the camera's JPEG: an X-T100 and a GFX 100S II are the Bayer
+    // bodies measured, an X-T20 and an X-T50 the X-Trans ones.
+    if xtrans {
+        tables
+    } else {
+        tables.map(crate::lens_tables::LensTables::by_raw_radius)
+    }
+}
+
+/// Whether a RAF of this CropMode has its lens tables over the whole
+/// raw: an uncropped frame's, and the digital teleconverter's (8), whose
+/// raw is the full frame with the crop only noted beside it. The 1.25x
+/// modes and a full frame lens on a GFX have not been seen.
+fn tables_cover_the_frame(crop_mode: u32) -> bool {
+    matches!(crop_mode, 0 | 8)
 }
 
 /// [`Shot::exposure_lift`] of `source`: a RAF's, read from its head;
@@ -3926,6 +3990,17 @@ pub(super) mod tests {
                 Err(Error::Decode(text)) => assert_eq!(text, RAF_HALF_COPIED),
                 other => panic!("{other:?}"),
             }
+        }
+    }
+
+    /// The teleconverter's raw is the full frame (an X-T50's); the 1.25x
+    /// modes and a full frame lens's crop keep the lensfun profile.
+    #[test]
+    fn lens_tables_are_read_for_the_teleconverter_and_no_other_crop() {
+        assert!(tables_cover_the_frame(0));
+        assert!(tables_cover_the_frame(8));
+        for cropped in [1, 2, 4] {
+            assert!(!tables_cover_the_frame(cropped), "mode {cropped}");
         }
     }
 

@@ -315,7 +315,7 @@ impl Renderer {
 
     /// `texture`'s texels read back, row after row without padding, a
     /// band of rows at a time.
-    fn read_texels(&self, texture: &gpu::Texture) -> Result<Vec<half::f16>> {
+    pub(super) fn read_texels(&self, texture: &gpu::Texture) -> Result<Vec<half::f16>> {
         let (w, h) = (texture.width(), texture.height());
         let row = w * LENT_TEXEL;
         let padded =

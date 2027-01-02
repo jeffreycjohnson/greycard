@@ -13,7 +13,10 @@
 
 use super::Noise;
 use super::pano::{Axis, Canvas, Kernel, Model, Projection, Rect, of_quaternion, quaternion};
-use crate::develop::lens::{ChromaticAberration, Distortion, LensCorrection, Scale, Vignetting};
+use crate::develop::lens::{
+    ChromaticAberration, Distortion, LensCorrection, Scale, TABLE_POINTS, Vignetting,
+};
+use crate::lens_tables::LensTables;
 use crate::register::{Homography, Transform};
 
 /// What a merge of ours says of itself.
@@ -36,6 +39,9 @@ pub struct Tag {
     /// panorama's is): the develop's lens profile stands down on such
     /// a file, which is in no one frame's geometry.
     pub lens_corrected: bool,
+    /// The reference's own lens tables (`Shot::lens_tables`), for a
+    /// merge in its geometry whose lens is still to be corrected.
+    pub lens_tables: Option<LensTables>,
     /// Each frame's content hash, the library's (its first 64 KB and
     /// its size), in the frames' order: a frame renamed, or another
     /// file under its name, is told from it. None for a frame whose
@@ -287,6 +293,43 @@ fn of_frame<const N: usize>(value: &str) -> Option<(usize, [f64; N])> {
     Some((k.parse().ok()?, numbers(rest, ' ')?))
 }
 
+/// A camera's lens tables in one fact: whose radii the distortion's
+/// are, then the distortion, red, blue, and the vignetting.
+fn tables_text(t: &LensTables) -> String {
+    fn list<T: std::fmt::Display>(values: &[T]) -> String {
+        join(values).replace(' ', ",")
+    }
+    [
+        if t.by_raw_radius { "raw" } else { "framed" }.to_string(),
+        list(&t.distortion),
+        list(&t.red),
+        list(&t.blue),
+        list(&t.vignetting),
+    ]
+    .join(" ")
+}
+
+/// [`tables_text`] read back; none for one that does not read whole, or
+/// that no RAF's tables would give.
+fn parse_tables(text: &str) -> Option<LensTables> {
+    let parts: Vec<&str> = text.split(' ').collect();
+    let [radii, distortion, red, blue, vignetting] = parts[..] else {
+        return None;
+    };
+    LensTables {
+        by_raw_radius: match radii {
+            "raw" => true,
+            "framed" => false,
+            _ => return None,
+        },
+        distortion: numbers(distortion, ',')?,
+        red: numbers(red, ',')?,
+        blue: numbers(blue, ',')?,
+        vignetting: numbers(vignetting, ',')?,
+    }
+    .sane()
+}
+
 /// A lens correction in one fact: its scales, then each model it has,
 /// `name:values`.
 fn correction_text(c: &LensCorrection) -> String {
@@ -308,6 +351,11 @@ fn correction_text(c: &LensCorrection) -> String {
             v.push(focal_scale);
             parts.push(format!("acm:{}", list(&v)));
         }
+        Some(Distortion::Table { at, reach }) => {
+            let mut v = at.to_vec();
+            v.push(reach);
+            parts.push(format!("table:{}", list(&v)));
+        }
         None => {}
     }
     if let Some(ca) = c.chromatic_aberration {
@@ -316,7 +364,10 @@ fn correction_text(c: &LensCorrection) -> String {
         parts.push(format!("ca:{}", list(&v)));
     }
     if let Some(v) = c.vignetting {
-        parts.push(format!("vignetting:{}", list(&v.k)));
+        parts.push(match v.table {
+            Some(table) => format!("vignetting-table:{}", list(&table)),
+            None => format!("vignetting:{}", list(&v.k)),
+        });
     }
     parts.join(" ")
 }
@@ -349,6 +400,13 @@ fn parse_correction(text: &str) -> Option<LensCorrection> {
                     focal_scale,
                 });
             }
+            "table" => {
+                let v = numbers::<{ TABLE_POINTS + 1 }, f32>(v, ',')?;
+                c.distortion = Some(Distortion::Table {
+                    at: std::array::from_fn(|i| v[i]),
+                    reach: v[TABLE_POINTS],
+                });
+            }
             "ca" => {
                 let [r0, r1, r2, b0, b1, b2] = numbers(v, ',')?;
                 c.chromatic_aberration = Some(ChromaticAberration {
@@ -359,6 +417,13 @@ fn parse_correction(text: &str) -> Option<LensCorrection> {
             "vignetting" => {
                 c.vignetting = Some(Vignetting {
                     k: numbers(v, ',')?,
+                    table: None,
+                })
+            }
+            "vignetting-table" => {
+                c.vignetting = Some(Vignetting {
+                    table: Some(numbers(v, ',')?),
+                    ..Default::default()
                 })
             }
             _ => return None,
@@ -733,6 +798,9 @@ impl Tag {
         if self.lens_corrected {
             text.push_str("lens=corrected\n");
         }
+        if let Some(t) = &self.lens_tables {
+            text.push_str(&format!("lens-tables={}\n", tables_text(t)));
+        }
         for (k, f) in self.frames.iter().enumerate() {
             // A name is one line: a line break in it would end the fact.
             text.push_str(&format!("frame={}\n", f.replace(['\n', '\r'], " ")));
@@ -773,6 +841,12 @@ impl Tag {
                         .filter(|v| v.is_finite() && (0.0..=32.0).contains(v))?;
                 }
                 "lens" => tag.lens_corrected = value == "corrected",
+                "lens-tables" => {
+                    tag.lens_tables = parse_tables(value);
+                    if tag.lens_tables.is_none() {
+                        log::warn!("a merge's lens tables do not read: left");
+                    }
+                }
                 "frame" => {
                     tag.frames.push(value.to_string());
                     tag.heads.push(None);
@@ -831,6 +905,7 @@ mod tests {
             denoised: true,
             headroom_stops: 2.5,
             lens_corrected: false,
+            lens_tables: None,
             heads: vec![Some("0f".repeat(32)), Some("0f".repeat(32)), None],
             wholes: vec![Some("1e".repeat(32)), Some("2d".repeat(32)), None],
             unread: None,
@@ -871,6 +946,7 @@ mod tests {
             denoised: false,
             headroom_stops: 1.37,
             lens_corrected: true,
+            lens_tables: None,
             heads: vec![Some("ab".repeat(32)), Some("cd".repeat(32))],
             wholes: vec![None, None],
             unread: None,
@@ -897,6 +973,7 @@ mod tests {
                             }),
                             vignetting: Some(Vignetting {
                                 k: [-0.5, 0.1, -0.01],
+                                table: None,
                             }),
                             radius_scale: 0.987_654_3,
                             vignetting_scale: 1.1,
@@ -913,6 +990,17 @@ mod tests {
                             distortion: Some(Distortion::Poly5 {
                                 k1: 0.01,
                                 k2: -2e-3,
+                            }),
+                            ..LensCorrection::default()
+                        },
+                        LensCorrection {
+                            distortion: Some(Distortion::Table {
+                                at: std::array::from_fn(|i| -0.006 * i as f32),
+                                reach: 1.83,
+                            }),
+                            vignetting: Some(Vignetting {
+                                table: Some(std::array::from_fn(|i| 1.0 - 0.05 * i as f32)),
+                                ..Default::default()
                             }),
                             ..LensCorrection::default()
                         },
@@ -1016,6 +1104,74 @@ mod tests {
         assert_eq!(Tag::parse(b"greycard\0reference=1\n"), None);
     }
 
+    /// The reference's lens tables read back to the bit, of either
+    /// reading; ones that do not read whole are left, and the rest of
+    /// the tag kept.
+    #[test]
+    fn the_lens_tables_round_trip() {
+        let tables = LensTables::fujifilm(
+            &[1.0, 0.3, 1.0, -1.1, -6.542],
+            &[1.0, 0.3, 1.0, 1e-4, 2.3e-4, -3e-5, -1e-4],
+            &[1.0, 0.3, 1.0, 93.7, 41.3],
+        )
+        .unwrap();
+        for t in [tables, tables.by_raw_radius()] {
+            let tag = Tag {
+                lens_tables: Some(t),
+                ..hdr()
+            };
+            assert_eq!(Tag::parse(&tag.to_bytes()), Some(tag));
+        }
+        let bytes = Tag {
+            lens_tables: Some(tables),
+            ..hdr()
+        }
+        .to_bytes();
+        let text = String::from_utf8(bytes).unwrap();
+        let broken = text.replace("lens-tables=framed 0,", "lens-tables=framed ");
+        assert_ne!(broken, text);
+        assert_eq!(Tag::parse(broken.as_bytes()), Some(hdr()));
+    }
+
+    /// Tables no RAF would give are left, the rest of the tag kept: a
+    /// value out of range, a table of another length, the tables in
+    /// another order, and ones that do nothing.
+    #[test]
+    fn lens_tables_out_of_range_are_left() {
+        let table = |v: &str| [v; TABLE_POINTS].join(",");
+        let (d, ca, light) = (table("-0.05"), "1.0001,0,0", table("0.8"));
+        let read = |parts: [&str; 5]| {
+            let mut bytes = hdr().to_bytes();
+            bytes.extend(format!("lens-tables={}\n", parts.join(" ")).bytes());
+            let mut tag = Tag::parse(&bytes).expect("the tag");
+            let tables = tag.lens_tables.take();
+            assert_eq!(tag, hdr(), "{parts:?}");
+            tables
+        };
+        assert!(read(["framed", &d, ca, ca, &light]).is_some());
+        let with = |table: &str, last: &str| {
+            let (kept, _) = table.rsplit_once(',').unwrap();
+            format!("{kept},{last}")
+        };
+        for bad in ["-0.51", "0.51", "-1", "1e30", "NaN", "inf"] {
+            assert_eq!(read(["framed", &with(&d, bad), ca, ca, &light]), None);
+        }
+        for bad in ["0", "0.009", "-0.5", "2.1", "1e30", "NaN"] {
+            assert_eq!(read(["raw", &d, ca, ca, &with(&light, bad)]), None);
+        }
+        for bad in ["0,0,0", "1.1,0,0", "1,-0.3,0", "1,0,1e30", "1,0", "1,0,0,0"] {
+            assert_eq!(read(["framed", &d, bad, ca, &light]), None, "{bad}");
+            assert_eq!(read(["framed", &d, ca, bad, &light]), None, "{bad}");
+        }
+        let long = vec!["-0.05"; 100_000].join(",");
+        for bad in [with(&d, "-0.05,-0.05"), long] {
+            assert_eq!(read(["framed", &bad, ca, ca, &light]), None);
+        }
+        assert_eq!(read(["framed", &light, ca, ca, &d]), None);
+        let (zeros, ones) = (table("0"), table("1"));
+        assert_eq!(read(["framed", &zeros, "1,0,0", "1,0,0", &ones]), None);
+    }
+
     /// A file written before the recipe was kept reads as it did, with
     /// no recipe and no hashes; so does one whose recipe is short of a
     /// fact or has one that does not read, its other facts kept.
@@ -1070,6 +1226,7 @@ mod tests {
             denoised: false,
             headroom_stops: 0.75,
             lens_corrected: false,
+            lens_tables: None,
             heads: vec![Some("0f".repeat(32)), Some("1e".repeat(32)), None],
             wholes: vec![None, None, None],
             unread: None,

@@ -1012,6 +1012,7 @@ pub fn hdr_of(
         denoised,
         headroom_stops: headroom.log2(),
         lens_corrected: false,
+        lens_tables: ref_frame.shot.lens_tables,
         heads,
         wholes,
         unread: None,

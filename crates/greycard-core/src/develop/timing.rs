@@ -266,6 +266,7 @@ fn ops_alone() {
             }),
             vignetting: Some(lens::Vignetting {
                 k: [-0.3, 0.05, -0.01],
+                table: None,
             }),
             radius_scale: 1.0,
             vignetting_scale: 1.0,
@@ -284,6 +285,7 @@ fn ops_alone() {
             chromatic_aberration: None,
             vignetting: Some(lens::Vignetting {
                 k: [-0.3, 0.05, -0.01],
+                table: None,
             }),
             radius_scale: 1.0,
             vignetting_scale: 1.0,

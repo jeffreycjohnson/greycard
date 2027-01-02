@@ -128,8 +128,8 @@ Built, as of 0.15.0:
   profiled denoiser, on the GPU too, and a learned one, for Bayer and
   X-Trans, on Core ML on Apple silicon, deconvolution sharpening,
   lensfun corrections with a lens picker that takes Adobe LCP profiles,
-  and a DNG's own corrections read. Every operation has a CPU reference
-  and a test.
+  and a Fujifilm raw's and a DNG's own corrections read. Every operation
+  has a CPU reference and a test.
 - **Editing.** Exposure, tone, curves, a color mixer, grading, black and
   white, a live white balance on a JPEG or TIFF too, texture, clarity,
   structure, dehaze, grain, bloom, halation, diffusion, a blur by depth,

@@ -53,6 +53,7 @@ pub mod guided;
 pub mod horizon;
 pub mod image;
 pub mod kept;
+pub mod lens_tables;
 pub mod lut;
 pub mod merge;
 pub mod names;

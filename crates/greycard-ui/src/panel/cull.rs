@@ -1017,7 +1017,10 @@ pub(crate) fn set_cull_source(st: &mut State, app: &App, worker: &Worker, develo
 /// sidecar; the control's change alone is laid over the latter. What
 /// changed is read as a difference of the two panel edits, leaf by
 /// leaf, rather than a section of the other frame's edit coming
-/// across with it. None when nothing on the panel moved.
+/// across with it. A frame whose lens was picked by hand, given its own
+/// back, takes its camera's tables as it would in the editor
+/// (`LensReport::picked`): no open has said yet whether it has them, so
+/// the file is asked. None when nothing on the panel moved.
 pub(crate) fn control_over_frame(st: &mut State, app: &App) -> Option<Edit> {
     let c = st.current?;
     let before = st.develop.edit.clone();
@@ -1037,6 +1040,12 @@ pub(crate) fn control_over_frame(st: &mut State, app: &App) -> Option<Edit> {
             // culled frame has already keeps its own.
             if !before.film.chosen() && frame.film.chosen() {
                 edit.film.format = frame.film.format;
+            }
+            if edit.lens.chosen.is_from_file()
+                && !frame.lens.chosen.is_from_file()
+                && greycard_core::decode::may_have_lens_tables(st.path_at(c)?)
+            {
+                edit.lens.camera_tables = true;
             }
             Some(edit)
         }

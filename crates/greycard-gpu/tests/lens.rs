@@ -131,7 +131,13 @@ const CA: ChromaticAberration = ChromaticAberration {
 
 const VIGNETTING: Vignetting = Vignetting {
     k: [-0.45, 0.08, -0.05],
+    table: None,
 };
+
+/// A camera's fall-off, less one: an X-T20's with a 13 mm.
+const TABLE: [f32; 11] = [
+    0.0, 0.0316, 0.0652, 0.1029, 0.1468, 0.1961, 0.2482, 0.3022, 0.3538, 0.4058, 0.455,
+];
 
 #[test]
 fn distortion_ca_and_vignetting_match_the_reference() {
@@ -178,6 +184,21 @@ fn distortion_ca_and_vignetting_match_the_reference() {
                     focal_scale: 0.6,
                 }),
                 chromatic_aberration: Some(CA),
+                ..Default::default()
+            },
+        ),
+        (
+            "a camera's tables",
+            LensCorrection {
+                distortion: Some(Distortion::Table {
+                    at: TABLE.map(|v| v * -0.13),
+                    reach: 1.79,
+                }),
+                chromatic_aberration: Some(CA),
+                vignetting: Some(Vignetting {
+                    table: Some(TABLE.map(|v| 1.0 - v)),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         ),
@@ -289,7 +310,10 @@ fn the_identity_gives_the_picture_back() {
             c: 0.0,
         }),
         chromatic_aberration: Some(ChromaticAberration::IDENTITY),
-        vignetting: Some(Vignetting { k: [0.0; 3] }),
+        vignetting: Some(Vignetting {
+            k: [0.0; 3],
+            table: None,
+        }),
         ..Default::default()
     };
     for c in [LensCorrection::default(), zero] {

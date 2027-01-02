@@ -1690,7 +1690,9 @@ fn orient_rgb(
 }
 
 /// The edit a frame is developed under for the fit: the default, on
-/// the run's display curve, with capture sharpening off (the fit
+/// the run's display curve, with the camera's own lens tables where the
+/// file has them, as its JPEG was corrected and as a new edit of a RAF
+/// starts, and with capture sharpening off (the fit
 /// downscales to [`LONG_EDGE`] and averages flat blocks, where capture
 /// sharpening adds CPU cost without changing the color table). Before
 /// tables declared their curve this was the default edit alone, so
@@ -1700,6 +1702,10 @@ fn orient_rgb(
 pub(crate) fn fit_edit(curve: DisplayCurve) -> Edit {
     Edit {
         display_curve: curve,
+        lens: greycard_edit::Lens {
+            camera_tables: true,
+            ..greycard_edit::Lens::default()
+        },
         sharpen: greycard_edit::Sharpen {
             enabled: false,
             ..greycard_edit::Sharpen::default()
@@ -5504,6 +5510,10 @@ mod tests {
             let edit = fit_edit(curve);
             assert_eq!(edit.display_curve, curve);
             assert!(edit.look_lut.is_off(), "the fit develops with no look");
+            assert!(
+                edit.lens.wants_camera_tables(),
+                "the lens as the camera's JPEG has it"
+            );
             pictures.push(picture_of(&developed.finish(&edit, &settings()).unwrap()));
         }
         let moved = pictures[0]

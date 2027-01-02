@@ -559,6 +559,16 @@ pub enum LensReport {
     NoLensName,
     /// The lens is not in the database.
     Unknown(String),
+    /// The file corrects its lens by tables of the camera's own
+    /// (`Shot::lens_tables`): the lens it names, which corrections there
+    /// are for the frame, and what the database makes of the file, which
+    /// an edit made before the tables were read is corrected by
+    /// ([`LensReport::under`]).
+    Camera {
+        lens: String,
+        carries: crate::lens::Carries,
+        matched: Box<LensReport>,
+    },
     /// The lens found, whether the body was, whether the profile was
     /// measured on a smaller sensor than the body's, and which
     /// corrections it has for the frame.
@@ -568,6 +578,44 @@ pub enum LensReport {
         smaller_sensor: bool,
         carries: crate::lens::Carries,
     },
+}
+
+impl LensReport {
+    /// What corrects the file's own lens under `lens`: the database for
+    /// an edit that wants no tables of the camera's.
+    pub fn under(&self, lens: &greycard_edit::Lens) -> &Self {
+        match self {
+            Self::Camera { matched, .. } if !lens.camera_tables => matched,
+            _ => self,
+        }
+    }
+
+    /// `now`, a Lens section changed from `was`, as the file takes it:
+    /// its own lens picked again after another is the camera's tables,
+    /// where it has them, on an edit made before they were read too.
+    pub fn picked(&self, was: &greycard_edit::Lens, now: &mut greycard_edit::Lens) {
+        if matches!(self, Self::Camera { .. })
+            && now.chosen.is_from_file()
+            && !was.chosen.is_from_file()
+        {
+            now.camera_tables = true;
+        }
+    }
+
+    /// Whether this machine has no lens database.
+    pub fn no_database(&self) -> bool {
+        match self {
+            Self::NoDatabase => true,
+            Self::Camera { matched, .. } => matched.no_database(),
+            _ => false,
+        }
+    }
+
+    /// Whether a database is missed for this frame: there is none, and
+    /// no table of the camera's straightens the picture without it.
+    pub fn misses_database(&self) -> bool {
+        self.no_database() && !matches!(self, Self::Camera { carries, .. } if carries.distortion)
+    }
 }
 
 /// What kind of file is open.

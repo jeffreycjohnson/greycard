@@ -65,8 +65,9 @@ use crate::{
     grain::Grain,
     harmony::{Harmony, Rule},
     levels::{
-        CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL,
-        HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
+        CAMERA_TABLES_LEVEL, CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL,
+        FILM_FORMAT_LEVEL, HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL,
+        QUICK_BRUSH_LEVEL,
     },
     look::LutChoice,
 };
@@ -142,6 +143,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("vignette.center", 26, "[0.5,0.5]"),
     ("look.enabled", 28, "true"),
     ("lens.ca_mode", 29, "null"),
+    ("lens.camera_tables", CAMERA_TABLES_LEVEL, "false"),
     ("enum LensMode::Auto", 29, "variant"),
     ("enum LensMode::Manual", 29, "variant"),
     ("own_tone_curve", 30, "false"),
@@ -818,6 +820,7 @@ fn lens_tree(l: &Lens) -> Value {
         enabled,
         profile,
         chosen => en_of(lens_choice_enum),
+        camera_tables,
         distortion,
         chromatic_aberration,
         vignetting,
@@ -1319,6 +1322,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.enabled = false;
     e.lens.ca_mode = Some(LensMode::Manual);
+    e.lens.camera_tables = true;
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
     e.hot_pixels = HotPixels::Aggressive;
@@ -1913,6 +1917,7 @@ fn preset_reference_names_every_edit_field_it_can_carry() {
         "lift",
         "own_render",
         "own_tone_curve",
+        "lens.camera_tables",
         "light.baseline",
         "adjustments[].look.light.baseline",
         "noise.learned",
@@ -2356,6 +2361,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // this test is about the lift, so it goes out with it.
         e.negative = Default::default();
         e.lens.ca_mode = None;
+        e.lens.camera_tables = false;
         for a in &mut e.adjustments {
             a.quick_brush = None;
         }

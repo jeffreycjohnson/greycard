@@ -125,12 +125,35 @@ pub(super) fn open_for(
     Ok((Input::Raw(Arc::new(f)), m))
 }
 
-/// What the lens database says of a file.
+/// What the file's own lens tables, or the lens database, say of a file.
 pub(super) fn lens_report(db: Option<&greycard_lens::Database>, input: &Input) -> LensReport {
+    let (make, model, shot) = input.identity();
+    if shot.lens_tables.is_some() && !shot.merged {
+        let c = greycard_lens::picked_correction(
+            db,
+            (make, model, shot, input.is_raw()),
+            greycard_lens::Pick::FromFile,
+            crate::lens::ANY_SIZE,
+            Default::default(),
+        );
+        // A compact's lens is its body's, and may go unnamed.
+        let lens = shot.lens_model.clone().unwrap_or_else(|| model.to_string());
+        tracing::info!("lens {lens}: the file has the camera's own tables for it");
+        return LensReport::Camera {
+            lens,
+            carries: crate::lens::Carries::of_any(c),
+            matched: Box::new(matched_report(db, input)),
+        };
+    }
+    matched_report(db, input)
+}
+
+/// What the lens database says of a file, its own tables left out.
+fn matched_report(db: Option<&greycard_lens::Database>, input: &Input) -> LensReport {
+    let (make, model, shot) = input.identity();
     let Some(db) = db else {
         return LensReport::NoDatabase;
     };
-    let (make, model, shot) = input.identity();
     let named = shot.lens_model.as_deref();
     // A merge another program made gets no profile by itself
     // (`greycard_lens::picked_correction`): said as a lens with none.
@@ -203,7 +226,7 @@ mod tests {
             </calibration></lens></lensdatabase>"#,
         )
         .unwrap();
-        let report = |p: Panorama| {
+        let read = |p: Panorama| {
             let mut f = greycard_core::decode::rawler_backend::RawlerDecoder
                 .decode_bytes(&panorama_dng(&p))
                 .unwrap();
@@ -211,8 +234,9 @@ mod tests {
             f.model = "Canon EOS R5".into();
             f.shot.lens_model = Some("Canon RF 50mm F1.8 STM".into());
             f.shot.focal_length = Some(50.0);
-            lens_report(Some(&db), &Input::Raw(Arc::new(f)))
+            f
         };
+        let report = |p| lens_report(Some(&db), &Input::Raw(Arc::new(read(p))));
         assert_eq!(
             report(Panorama::default()),
             LensReport::Unknown("Canon RF 50mm F1.8 STM".into())
@@ -222,6 +246,59 @@ mod tests {
             reduced: None,
             ..Default::default()
         };
+        // The camera's own tables need no database.
+        let mut own = read(Panorama {
+            opaque: None,
+            reduced: None,
+            ..Default::default()
+        });
+        own.shot.lens_tables = greycard_core::lens_tables::LensTables::fujifilm(
+            &[1.0, 0.5, 1.0, 1.0, 2.0],
+            &[1.0, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0],
+            &[1.0, 0.5, 1.0, 90.0, 60.0],
+        );
+        let own = Input::Raw(Arc::new(own));
+        assert!(!lens_report(Some(&db), &own).no_database());
+        let alone = lens_report(None, &own);
+        assert!(alone.no_database() && !alone.misses_database());
+        assert_eq!(
+            alone,
+            LensReport::Camera {
+                lens: "Canon RF 50mm F1.8 STM".into(),
+                carries: crate::lens::Carries {
+                    distortion: true,
+                    chromatic_aberration: false,
+                    vignetting: true,
+                },
+                matched: Box::new(LensReport::NoDatabase),
+            }
+        );
+        // An edit made before the tables were read is the database's.
+        let new = greycard_edit::Lens {
+            camera_tables: true,
+            ..Default::default()
+        };
+        let old_lens = greycard_edit::Lens::default();
+        // Until its file's lens is picked again after another.
+        let hand = greycard_edit::Lens {
+            chosen: greycard_edit::LensChoice::Database("Another".into()),
+            ..Default::default()
+        };
+        for (report, was, takes) in [
+            (&alone, &hand, true),
+            (&alone, &old_lens, false),
+            (&LensReport::NoLensName, &hand, false),
+        ] {
+            let mut now = old_lens.clone();
+            report.picked(was, &mut now);
+            assert_eq!(now.camera_tables, takes);
+        }
+        assert_eq!(alone.under(&new), &alone);
+        assert!(alone.under(&old_lens).misses_database());
+        assert!(matches!(
+            lens_report(Some(&db), &own).under(&old_lens),
+            LensReport::Found { .. }
+        ));
         assert!(matches!(report(plain), LensReport::Found { .. }));
     }
 }

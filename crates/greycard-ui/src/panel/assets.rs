@@ -964,7 +964,7 @@ fn file_lens<'a>(
         LensReport::Found { lens, .. } => options
             .iter()
             .find(|o| o.choice == greycard_edit::LensChoice::Database(lens.clone())),
-        LensReport::Unknown(name) => options
+        LensReport::Unknown(name) | LensReport::Camera { lens: name, .. } => options
             .iter()
             .find(|o| lens_name(o).is_some_and(|n| n.eq_ignore_ascii_case(name))),
         _ => None,
@@ -1147,7 +1147,12 @@ fn carries_read(app: &App, option: greycard_engine::lens::LensOption) {
     };
     let d = &st.develop;
     if d.lens_options.contains(&option) {
-        show_lens(&d.lens, &d.lens_options, &d.edit.lens.chosen, app);
+        show_lens(
+            d.lens.under(&d.edit.lens),
+            &d.lens_options,
+            &d.edit.lens.chosen,
+            app,
+        );
     }
 }
 
@@ -1293,7 +1298,13 @@ pub(crate) fn another_lens_frame(st: &mut State) -> bool {
 pub(crate) fn lens_frame_shown(st: &mut State, app: &App) {
     if another_lens_frame(st) {
         let d = &st.develop;
-        show_lens_opened(&d.lens, &d.lens_options, &d.edit.lens.chosen, app, true);
+        show_lens_opened(
+            d.lens.under(&d.edit.lens),
+            &d.lens_options,
+            &d.edit.lens.chosen,
+            app,
+            true,
+        );
     }
 }
 
@@ -1381,12 +1392,14 @@ fn show_lens_as(
     app.set_lens_maker_index(index as i32);
     let label = show_lens_rows(report, options, chosen, &matched, app);
     app.set_lens_choice(chosen.key().into());
-    app.set_lens_database(!matches!(report, LensReport::NoDatabase));
+    app.set_lens_database(!report.no_database());
     // What the profile has, for the switches; all three where there is
     // no profile, whose switches stand down on that alone.
     let carries = if chosen.is_from_file() {
         match report {
-            LensReport::Found { carries, .. } => Some(*carries),
+            LensReport::Found { carries, .. } | LensReport::Camera { carries, .. } => {
+                Some(*carries)
+            }
             _ => None,
         }
     } else {
@@ -1416,6 +1429,7 @@ fn show_lens_as(
             LensReport::NoDatabase => tr!("no lens profiles on this machine"),
             LensReport::NoLensName => tr!("the file names no lens"),
             LensReport::Unknown(name) => tr!("no profile for {name}", name = name),
+            LensReport::Camera { lens, .. } => lens.clone(),
             LensReport::Found {
                 lens,
                 camera: true,
@@ -1439,13 +1453,18 @@ fn show_lens_as(
 }
 
 /// Where the lens line's profile comes from, after its name: the
-/// database for the file's own lens found or one of its lenses picked,
-/// an Adobe profile for one of those picked. None where the line names
-/// no profile.
+/// camera for a file with its own tables, the database for the file's
+/// own lens found or one of its lenses picked, an Adobe profile for one
+/// of those picked. None where the line names no profile.
 fn lens_source(report: &LensReport, chosen: &greycard_edit::LensChoice) -> Option<String> {
     use greycard_edit::LensChoice;
     match chosen {
-        LensChoice::FromFile => matches!(report, LensReport::Found { .. }).then(lensfun),
+        LensChoice::FromFile => match report {
+            LensReport::Found { .. } => Some(lensfun()),
+            // Lens section, after the lens name: corrected by the data the camera wrote in the raw
+            LensReport::Camera { .. } => Some(tr!("camera")),
+            _ => None,
+        },
         LensChoice::Database(_) => Some(lensfun()),
         LensChoice::Lcp(_) => Some(
             // Lens section, after the lens name: profile from an Adobe .lcp file
@@ -2623,7 +2642,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             {
                 st.develop.lens_options = held;
                 let d = &st.develop;
-                show_lens(&d.lens, &d.lens_options, &d.edit.lens.chosen, &app);
+                show_lens(
+                    d.lens.under(&d.edit.lens),
+                    &d.lens_options,
+                    &d.edit.lens.chosen,
+                    &app,
+                );
                 return;
             }
             let chosen = greycard_edit::LensChoice::from_key(app.get_lens_choice().as_str());
@@ -2632,7 +2656,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let d = &st.develop;
             let matched = lens_matched(&d.lens_options, &filter);
             show_lens_makers(&d.lens_options, &chosen, &matched, maker.as_deref(), &app);
-            show_lens_rows(&d.lens, &d.lens_options, &chosen, &matched, &app);
+            show_lens_rows(
+                d.lens.under(&d.edit.lens),
+                &d.lens_options,
+                &chosen,
+                &matched,
+                &app,
+            );
         });
     }
     // The LENS section opened: the profile folder walked again behind

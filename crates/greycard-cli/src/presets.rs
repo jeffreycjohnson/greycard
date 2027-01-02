@@ -192,7 +192,7 @@ pub(crate) fn presets(
 /// the read (the editor's window on the same frame) is never written
 /// over unseen; it is kept beside the frame when both changed the
 /// frame's lines ([`greycard_edit::Sidecar::save_checked`]).
-fn write_back(
+pub(crate) fn write_back(
     sidecar: &mut greycard_edit::Sidecar,
     file: &std::path::Path,
 ) -> Result<greycard_edit::Checked> {
@@ -209,7 +209,7 @@ fn write_back(
 /// it is, or a new one at the edit the editor would open the frame at,
 /// a raw's lens section as `fresh` says, read as an open reads it (the
 /// XMP's word, and for a raw with no `.gcd` the camera's stars).
-fn sidecar_for(
+pub(crate) fn sidecar_for(
     file: &std::path::Path,
     fresh: &greycard_edit_io::on_disk::Fresh,
 ) -> Result<greycard_edit::Sidecar> {

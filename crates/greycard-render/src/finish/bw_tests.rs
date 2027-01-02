@@ -52,6 +52,11 @@ fn skin_of(n: usize, chroma: f32) -> WorkingImage {
 /// The picture through the finish in black and white under `weights`,
 /// each pixel's linear luminance out.
 fn mono(image: &WorkingImage, weights: [f32; BANDS]) -> Vec<f32> {
+    mono_at(image, 1.0, weights)
+}
+
+/// [`mono`] of a picture `reach` of its pixels to one of the full size.
+fn mono_at(image: &WorkingImage, reach: f32, weights: [f32; BANDS]) -> Vec<f32> {
     let edit = Edit {
         bw: BlackWhite {
             enabled: true,
@@ -62,8 +67,9 @@ fn mono(image: &WorkingImage, weights: [f32; BANDS]) -> Vec<f32> {
     };
     let global = Baked::global(&edit, Source::SCENE);
     let n = image.width as f32;
-    let out = finish_with(
+    let out = finish_reaching(
         image,
+        reach,
         None,
         &global,
         &[],
@@ -80,6 +86,67 @@ fn mono(image: &WorkingImage, weights: [f32; BANDS]) -> Vec<f32> {
         .iter()
         .map(|px| decode(px[1]))
         .collect()
+}
+
+/// The picture at one over `k` of its size, each pixel the mean of `k`
+/// by `k`.
+fn reduced(image: &WorkingImage, k: usize) -> WorkingImage {
+    let (width, height) = (image.width / k, image.height / k);
+    let mut data = Vec::with_capacity(width * height * 3);
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0.0f32; 3];
+            for i in 0..k * k {
+                let px = image.pixel(x * k + i % k, y * k + i / k);
+                for c in 0..3 {
+                    sum[c] += px[c] / (k * k) as f32;
+                }
+            }
+            data.extend(sum);
+        }
+    }
+    WorkingImage {
+        width,
+        height,
+        data,
+    }
+}
+
+/// How far the gain `weights` put on each pixel strays from its mean, in
+/// stops, `pad` in from the edges, of the picture at one over `k`.
+fn stray(image: &WorkingImage, k: usize, weights: [f32; BANDS]) -> f32 {
+    let small = reduced(image, k);
+    let reach = 1.0 / k as f32;
+    let plain = mono_at(&small, reach, [0.0; BANDS]);
+    let under = mono_at(&small, reach, weights);
+    let (n, pad) = (small.width, 24usize.div_ceil(k).max(5));
+    let gains: Vec<f32> = (pad..n - pad)
+        .flat_map(|y| (pad..n - pad).map(move |x| y * n + x))
+        .map(|i| (under[i] / plain[i]).log2())
+        .collect();
+    let mean = gains.iter().sum::<f32>() / gains.len() as f32;
+    (gains.iter().map(|g| (g - mean) * (g - mean)).sum::<f32>() / gains.len() as f32).sqrt()
+}
+
+/// A picture held reduced, or exported small, has its weight no noisier
+/// than at full size: the wide mean's window is no narrower in the
+/// scene there.
+#[test]
+fn the_weight_is_no_noisier_in_a_reduced_picture() {
+    let mut lowered = [0.0; BANDS];
+    lowered[0] = -0.6;
+    let red = greycard_edit::bw::Filter::Red.weights();
+    for (name, image, weights) in [
+        ("pale blue", pale_blue(192), red),
+        ("skin", skin(192), lowered),
+    ] {
+        let full = stray(&image, 1, weights);
+        let small = [2, 3, 4, 8].map(|k| (k, stray(&image, k, weights)));
+        eprintln!("{name}: {full:.4} at full size, {small:.4?}");
+        for (k, at) in small {
+            assert!(at < 1.1 * full, "{name}, 1/{k}: {at} against {full}");
+        }
+    }
 }
 
 #[test]
@@ -117,39 +184,64 @@ fn a_weight_on_the_red_band_darkens_skin_evenly() {
 /// and the sky's darkening reached four pixels into the cloud.
 #[test]
 fn a_white_cloud_against_blue_sky_keeps_its_rim_to_two_pixels() {
+    keeps_its_rim(1, 0);
+}
+
+/// And so in a reduced picture, in its own pixels, where the edge falls
+/// between two of them and where it falls inside one.
+#[test]
+fn a_white_cloud_keeps_its_rim_in_a_reduced_picture() {
+    for k in [2, 3, 4, 8] {
+        for inside in [0, k / 2] {
+            keeps_its_rim(k, inside);
+        }
+    }
+}
+
+/// The cloud's rim in the picture at one over `k`, its edge `inside`
+/// full-size pixels into one of the reduced.
+fn keeps_its_rim(k: usize, inside: usize) {
     let (w, h) = (64usize, 24usize);
     let cloud = [0.95, 0.0, 0.0];
     let sky = [0.7, -0.02, -0.0795];
     let (cloud_px, sky_px) = OKLAB.with(|ok| (ok.to_rgb(cloud), ok.to_rgb(sky)));
-    let mut data = Vec::with_capacity(w * h * 3);
-    for _ in 0..h {
-        for x in 0..w {
-            data.extend(if x < w / 2 { cloud_px } else { sky_px });
+    let mut data = Vec::with_capacity(w * h * k * k * 3);
+    for _ in 0..h * k {
+        for x in 0..w * k {
+            let in_cloud = x < w / 2 * k + inside;
+            data.extend(if in_cloud { cloud_px } else { sky_px });
         }
     }
-    let image = WorkingImage {
-        width: w,
-        height: h,
-        data,
-    };
-    let plain = mono(&image, [0.0; BANDS]);
-    let red = mono(&image, greycard_edit::bw::Filter::Red.weights());
+    let image = reduced(
+        &WorkingImage {
+            width: w * k,
+            height: h * k,
+            data,
+        },
+        k,
+    );
+    let reach = 1.0 / k as f32;
+    let plain = mono_at(&image, reach, [0.0; BANDS]);
+    let red = mono_at(&image, reach, greycard_edit::bw::Filter::Red.weights());
     let row = h / 2;
     let gain = |x: usize| (red[row * w + x] / plain[row * w + x]).log2();
-    // Each side's own, well inside it.
+    // Each side's own, well inside it. The sky's first whole pixel is
+    // past the one the edge is in.
     let (cloud_own, sky_own) = (gain(6), gain(w - 7));
+    let first = w / 2 + usize::from(inside > 0);
     let rim: Vec<(f32, f32)> = (1..=6)
-        .map(|d| (gain(w / 2 - d) - cloud_own, gain(w / 2 - 1 + d) - sky_own))
+        .map(|d| (gain(w / 2 - d) - cloud_own, gain(first - 1 + d) - sky_own))
         .collect();
+    eprintln!("1/{k}, {inside} inside: {rim:+.3?}");
     for (d, (c, s)) in rim.iter().enumerate().skip(2) {
         assert!(
             c.abs() < 0.05,
-            "the cloud {} px from the sky: {rim:+.3?}",
+            "1/{k}: the cloud {} px from the sky: {rim:+.3?}",
             d + 1
         );
         assert!(
             s.abs() < 0.05,
-            "the sky {} px from the cloud: {rim:+.3?}",
+            "1/{k}: the sky {} px from the cloud: {rim:+.3?}",
             d + 1
         );
     }
@@ -282,5 +374,106 @@ fn the_weight_skin_takes_is_the_same_at_any_exposure() {
             assert!((exposed - at).abs() < 1e-3, "{ev}: {at} {exposed}");
             assert!((shade - at).abs() < 1e-3, "{ev}: {at} {shade}");
         }
+    }
+}
+
+/// The autocorrelation of `v`, an `n` square, less its 13-pixel mean,
+/// `lag` pixels along the rows and the columns, both ways' mean, `pad`
+/// in from its edges.
+fn repeats(v: &[f32], n: usize, pad: usize, lag: usize) -> f32 {
+    let t = n - 2 * pad;
+    let mut high = Vec::with_capacity(t * t);
+    for y in pad..n - pad {
+        for x in pad..n - pad {
+            let mean = (y - 6..=y + 6)
+                .map(|r| v[r * n + x - 6..=r * n + x + 6].iter().sum::<f32>())
+                .sum::<f32>()
+                / 169.0;
+            high.push(v[y * n + x] - mean);
+        }
+    }
+    let own = high.iter().map(|v| v * v).sum::<f32>() / (t * t) as f32;
+    let mut sum = 0.0;
+    for i in 0..t {
+        for j in 0..t - lag {
+            sum += high[i * t + j] * high[i * t + j + lag];
+            sum += high[j * t + i] * high[(j + lag) * t + i];
+        }
+    }
+    sum / (2 * t * (t - lag)) as f32 / own
+}
+
+/// A flat pale blue off an X-Trans sensor, `n` pixels square: its chroma
+/// on the confidence's ramp, where the noise left in the mean moves the
+/// weight most; demosaiced by the default, whose flat noise is colored
+/// and as wide as a few pixels.
+fn pale_blue(n: usize) -> WorkingImage {
+    use greycard_core::DemosaicMethod;
+    use greycard_core::develop::demosaic_cfa_balanced;
+    use greycard_core::develop::dual::DualContrast;
+    use greycard_core::develop::noise::NoiseModel;
+    use greycard_core::raw::CfaPattern;
+    let pattern = CfaPattern::xtrans();
+    let (hue, chroma) = (255f32.to_radians(), 0.014);
+    let blue = OKLAB.with(|ok| ok.to_rgb([0.7, chroma * hue.cos(), chroma * hue.sin()]));
+    // A base ISO's shot noise, and what a camera's matrix adds to it.
+    let model = NoiseModel {
+        a: [6e-4, 2e-4, 4e-4],
+        b: [1e-6; 3],
+    };
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut uniform = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let samples: Vec<f32> = (0..n * n)
+        .map(|i| {
+            let c = pattern.color_at(i / n, i % n).rgb_index().expect("RGB");
+            let (u, v) = (uniform().max(1e-7), uniform());
+            let gauss = (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).cos();
+            blue[c] + model.sigma(c, blue[c]) * gauss
+        })
+        .collect();
+    let (data, _) = demosaic_cfa_balanced(
+        &samples,
+        n,
+        n,
+        &pattern,
+        DemosaicMethod::Markesteijn3Bilinear,
+        DualContrast::Noise(model),
+        None,
+    )
+    .expect("the demosaic");
+    WorkingImage {
+        width: n,
+        height: n,
+        data,
+    }
+}
+
+/// [`pale_blue`] under the Red filter: the grey carries no weave of the
+/// wide mean's own taps (issue 1258).
+#[test]
+fn a_pale_blue_off_x_trans_takes_no_weave_under_the_red_filter() {
+    let n = 168;
+    let image = pale_blue(n);
+    let stops = |weights| -> Vec<f32> {
+        let grey = mono(&image, weights);
+        grey.iter().map(|v| v.max(1e-6).log2()).collect()
+    };
+    let plain = stops([0.0; BANDS]);
+    let red = stops(greycard_edit::bw::Filter::Red.weights());
+    // A lattice repeats at its step and not a pixel short of it or past
+    // it; noise, however wide its blotches, falls off evenly.
+    let lattice = |v: &[f32], lag: usize| {
+        let at = |lag| repeats(v, n, 24, lag);
+        at(lag) - 0.5 * (at(lag - 1) + at(lag + 1))
+    };
+    for lag in 2..=8 {
+        let (with, without) = (lattice(&red, lag), lattice(&plain, lag));
+        eprintln!("{lag} pixels: {with:+.3} under the filter, {without:+.3} without");
+        assert!(with - without < 0.08, "{lag}: {with} {without}");
     }
 }

@@ -4662,28 +4662,21 @@ fn a_grey_look_on_the_gpu_gives_no_color() {
 #[test]
 fn the_shaders_black_and_white_constants_are_the_cpus() {
     use greycard_edit::bw::{
-        BREADTH, RANGE, STRETCH_MIN, WIDE_LIGHT_FLOOR, WIDE_SIGMA, WIDE_STEP, WIDE_TAPS,
+        BREADTH, RANGE, STRETCH_MIN, WIDE_LIGHT_FLOOR, WIDE_REACH, WIDE_SIGMA, WIDE_STEP,
     };
     assert_eq!(shader_literal("BW_RANGE"), RANGE);
     assert_eq!(shader_literal("BW_BREADTH"), BREADTH);
     assert_eq!(shader_literal("BW_STRETCH_MIN"), STRETCH_MIN);
     assert_eq!(shader_literal("BW_WIDE_STEP"), WIDE_STEP);
+    assert_eq!(shader_literal("BW_WIDE_REACH"), WIDE_REACH);
     assert_eq!(shader_literal("BW_WIDE_SIGMA"), WIDE_SIGMA);
     assert_eq!(shader_literal("BW_LIGHT_FLOOR"), WIDE_LIGHT_FLOOR);
-    let taps = include_str!("../viewport.wgsl")
-        .lines()
-        .find_map(|l| l.strip_prefix("const BW_WIDE_TAPS: i32 = "))
-        .expect("BW_WIDE_TAPS");
-    assert_eq!(
-        taps.trim_end_matches(';').parse::<i32>().unwrap(),
-        WIDE_TAPS
-    );
 }
 
 /// Skin with blotchy chroma noise beside a blue shirt, `w` by `h`, and
 /// lights past the clip, white and red, along the top: the black and
 /// white's checks' picture.
-fn bw_frame(w: usize, h: usize) -> WorkingImage {
+pub(super) fn bw_frame(w: usize, h: usize) -> WorkingImage {
     let ok = greycard_core::color::Oklab::for_working_space();
     let from_lms = greycard_core::color::invert3(ok.to_lms).unwrap();
     let lab_to = |lab: [f32; 3]| {
@@ -4745,12 +4738,13 @@ fn wide_frame(w: usize, h: usize) -> WorkingImage {
 }
 
 /// How a black and white check is drawn: the whole source at 1:1, the
-/// source in a texture reduced by two and drawn in blocks of two, or a
-/// crop of it.
+/// source in a texture reduced by two or by four and drawn in blocks of
+/// as many, or a crop of it.
 #[derive(Clone, Copy, Debug)]
 enum BwDraw {
     Whole,
     Halved,
+    Quartered,
     Crop {
         origin: (usize, usize),
         size: (usize, usize),
@@ -4797,6 +4791,7 @@ fn bw_both_sides_poisoned(
     let mut renderer = Renderer::new(device, queue);
     let k = match draw {
         BwDraw::Halved => 2,
+        BwDraw::Quartered => 4,
         _ => 1,
     };
     if k > 1 {
@@ -4902,7 +4897,7 @@ fn bw_both_sides_poisoned(
 /// is read from and the stretch of hue the weights are read over
 /// included (issue 369): under the red band alone, the lights past the
 /// clip as grey as the rest. On the whole source; on a texture reduced
-/// by two, the wide mean's taps a texel fewer apart; and on a crop,
+/// by two and by four, the wide mean's taps fewer a side; and on a crop,
 /// whose edges both means are held to as the export's are.
 #[test]
 fn the_black_and_white_on_the_gpu_is_the_cpus() {
@@ -4916,6 +4911,7 @@ fn the_black_and_white_on_the_gpu_is_the_cpus() {
     for draw in [
         BwDraw::Whole,
         BwDraw::Halved,
+        BwDraw::Quartered,
         BwDraw::Crop {
             origin: (9, 5),
             size: (40, 30),
@@ -5009,7 +5005,9 @@ fn wide_mean_variant(device: &gpu::Device, queue: &gpu::Queue, never: bool) -> R
     } else {
         (
             "return vec4<f32>(wide_lab_in(at, local, vec2<i32>(0), hi), 1.0);",
-            "return vec4<f32>(0.0);",
+            // The mean still worked out, so the pass keeps its bindings,
+            // whose layout is taken from what it reads.
+            "return 0.0 * vec4<f32>(wide_lab_in(at, local, vec2<i32>(0), hi), 1.0);",
         )
     };
     assert!(wgsl.contains(from));

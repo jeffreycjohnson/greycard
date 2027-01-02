@@ -51,6 +51,9 @@ for and not yet decided, and an item there is not a yes.
   the edit schema. Decoding is rawler's: a camera fix is written
   against upstream and sent there; our fork pin only carries it until
   a release does.
+- New code is Rust. Nothing adds C++ or CMake to the build, so a
+  wrapper around a C++ library is out; ask before adding any
+  dependency.
 - Nothing binary in the repo: no raws or slices of them, no JPEGs,
   no models. Fixtures are scrubbed heads: a raw's first kilobytes, cut
   at a stated byte count, with the preview and the serial numbers

@@ -10,23 +10,35 @@ are in `docs/backlog.md`: an item moves here when we say yes to it.
 
 ## Next
 
-0.15.1: fixes for 0.15.0, picked onto its release line.
+0.15.1, by January 5: fixes for 0.15.0, picked onto its release line.
 
 - [ ] The fixes picked from master onto the release line, built and
       tested there as one: the Fill's memory (§1041), the card's room
       asked before a learned model, the Qualcomm drag (issue 739), the
       locked library's wait (PR 925), the menu on a keyboard layout
-      without a shortcut's key (issue 930, PR 936), and Rust 1.101's
-      lints
+      without a shortcut's key (issue 930, PR 936), Rust 1.101's
+      lints, a Fill with the filmstrip hidden (issue 1211), plain
+      paths on Windows, issue 1195, and a Panasonic raw whose header
+      overstates its data (issue 984)
 - [ ] The Mac and Windows checks of `docs/release-checks.md`
 
-0.16.0
+0.16.0, by January 17; from January 14 only fixes merge. Its list is
+the [0.16.0 milestone](https://github.com/jessolmstead/greycard/milestone/3).
 
 - [ ] The default preset, tried by hand (§1046), and the film's
       Halation and Grain amounts (§1042)
 - [ ] The Highlights and Shadows guide at an edge (§1043) and the
       lens-shaped CA fit (§1039), both process 18, and the XMP kept at
       a save (§1038), tried by hand
+- [ ] Settled before the cut: the batch delete run on a Mac (issue
+      1221), the film tests' crash on Windows (issue 1122), Heal kept
+      or taken back (issue 861), the ONNX Runtime fallback run under
+      Smart App Control (issue 1264), the six tone sliders before the
+      film (issue 1004), and one rule for another tool's XMP position
+      in the window and the export (issue 1156)
+- [ ] The sidecar levels promised to open pull requests: 43, 44, and
+      48 each land with theirs or are given up
+- [ ] The Mac and Windows checks of `docs/release-checks.md`
 
 
 ## Planned
@@ -398,6 +410,9 @@ What we mean to build, in no order within a theme.
 
 ### Library, sidecars, culling, and search
 
+- [ ] New version on every selected frame (issue 1307): one name
+      asked once for all, one undo step for all, and the new versions
+      left selected; ours to build, after PR 1088 merges
 - [ ] The Back up sheet says "N frames already there have newer
       sidecars here" for every sidecar-only item, also when the
       archive's edit is the newer one coming home, or a join
@@ -700,6 +715,11 @@ What we mean to build, in no order within a theme.
 
 ### Platforms, packaging, and code health
 
+- [ ] A page where a reporter uploads a sample file: a link made for
+      one thread, write-only private storage off our own machines, a
+      size cap, an expiry, and a consent line; the files go to the
+      sandbox as every sample does. After 0.15.1, with a security
+      review before it is public
 - [ ] Inline tests of over 1,000 lines move to files of their own, the
       ten largest first (index.rs is 19,139 lines, 13,425 of them one
       test module); a pure move, after the branches in review land

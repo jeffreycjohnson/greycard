@@ -94,6 +94,10 @@ pub const CREDIT_LEVEL: u32 = 42;
 /// at landing.
 pub const CONTACT_LEVEL: u32 = 46;
 
+/// The level of a lens corrected by its camera's tables: a named number,
+/// settled at landing.
+pub const CAMERA_TABLES_LEVEL: u32 = 50;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -394,6 +398,16 @@ pub const LEVELS: &[Level] = &[
         level: GRAIN_COLOR_LEVEL,
         name: "film.grain_color_amount",
         holds: |e| e.film.grain_color_amount.is_some(),
+    },
+    // 2026-12-30: a lens corrected by the tables its camera wrote. A
+    // build at 49 corrects it by the database's profile and would drop
+    // the field. A new edit of a RAF holds it, whether its file has
+    // tables or not; every other file, and an edit made before, holds
+    // nothing.
+    Level {
+        level: CAMERA_TABLES_LEVEL,
+        name: "lens.camera_tables",
+        holds: |e| e.lens.camera_tables,
     },
 ];
 
@@ -847,6 +861,23 @@ mod tests {
         edit.camera.tone_curve = true;
         edit.camera.profile = crate::camera::ProfileChoice::Named("Natural".into());
         assert!(write_floor([&edit]) < 17);
+    }
+
+    /// A lens corrected by its camera's tables holds its own level, and is no
+    /// develop; an edit made before them is written as it was.
+    #[test]
+    fn the_cameras_lens_tables_hold_their_level() {
+        let old = Edit::default();
+        let mut new = old.clone();
+        new.lens.camera_tables = true;
+        assert_eq!(write_floor([&old]), VERSION);
+        assert_eq!(write_floor([&new]), CAMERA_TABLES_LEVEL);
+        assert!(new.develops_as(&old) && old.develops_as(&new));
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("camera_tables"));
+        assert_eq!(serde_json::from_str::<Edit>(&text).unwrap(), old);
+        new.lens.manual = 0.01;
+        assert!(!new.develops_as(&old));
     }
 
     /// An embedded DNG's own tone curve (without a gain table map) holds

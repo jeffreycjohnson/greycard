@@ -51,15 +51,21 @@ pub const BREADTH: f32 = 1.6;
 pub const STRETCH_MIN: f32 = 1.0;
 
 /// The step between the taps of the wide mean the weight reads its hue
-/// and saturation from, in pixels of the full-size develop: five taps
-/// a side ([`WIDE_TAPS`]), so a 17-pixel square. The mixer's own 5x5
-/// mean (`mixer::MEAN_RADIUS`) is too small for this: a demosaiced
-/// picture's chroma noise is blotchy at ten pixels and more, and under
-/// a weight it became blotches of grey.
-pub const WIDE_STEP: f32 = 4.0;
+/// and saturation from, in pixels of the full-size develop, out to
+/// [`WIDE_REACH`] either side. A tap is the mean of two pixels by two,
+/// and the taps lie edge to edge, so every pixel of the square is read:
+/// single pixels four apart, as it first was, were shared with the
+/// pixel four along and not with the one beside, and the noise left in
+/// the mean repeated every four pixels, a weave over a pale blue under
+/// the Red filter, plain to see on X-Trans (issue 1258).
+pub const WIDE_STEP: f32 = 2.0;
 
-/// The wide mean's taps either side of the pixel, a side.
-pub const WIDE_TAPS: i32 = 2;
+/// How far the wide mean reaches either side of the pixel, in pixels of
+/// the full-size develop, the pixel's own counted in: a 19-pixel
+/// square. The mixer's own 5x5 mean (`mixer::MEAN_RADIUS`) is too small
+/// for this: a demosaiced picture's chroma noise is blotchy at ten
+/// pixels and more, and under a weight it became blotches of grey.
+pub const WIDE_REACH: f32 = 10.0;
 
 /// The distance in Oklab a and b from the pixel's 5x5 mean, over the
 /// pixel's own lightness, at which a tap of the wide mean counts for
@@ -82,12 +88,35 @@ pub const WIDE_LIGHT_FLOOR: f32 = 1e-4;
 
 /// The pixels apart the wide mean's taps are in a picture `scale` of
 /// its pixels to one of the full-size develop: [`WIDE_STEP`] scaled,
-/// to a whole pixel and at least one. Rounded at a quarter rather than
-/// a half, so the reduced sizes the viewport holds a picture at (a
-/// half, a quarter, an eighth) never land on the tie, where the CPU and
-/// the shader could round apart. The shader's `wide_lab` is the same.
+/// to a whole pixel and at least two, a tap's own width, so a reduced
+/// picture's taps never lie over each other. Rounded at a quarter
+/// rather than a half, so the reduced sizes the viewport holds a
+/// picture at (a half, a quarter, an eighth) never land on the tie,
+/// where the CPU and the shader could round apart. The shader's
+/// `bw_wide_step` is the same.
 pub fn wide_step(scale: f32) -> i32 {
-    ((WIDE_STEP * scale + 0.25).floor() as i32).max(1)
+    ((WIDE_STEP * scale + 0.25).floor() as i32).max(2)
+}
+
+/// The wide mean's taps either side of the pixel, [`wide_step`] apart,
+/// at that scale: as many as reach all of [`WIDE_REACH`] of the full
+/// size's pixels, and at least two, so a reduced picture's window is no
+/// narrower in the scene and its weight no noisier. Rounded up from a
+/// hundredth over, so a whole number of taps never lands on the tie.
+/// The shader's `bw_wide_taps` is the same.
+pub fn wide_taps(scale: f32) -> i32 {
+    let step = wide_step(scale) as f32;
+    ((WIDE_REACH * scale / step - 0.01).ceil() as i32).max(2)
+}
+
+/// The first pixel of each tap along a side, from the pixel the mean is
+/// about: the near taps both take that pixel in, and the rest lie
+/// outward from them, the same either way, so a picture turned or
+/// mirrored has the mean it had.
+pub fn wide_offsets(scale: f32) -> Vec<i32> {
+    let step = wide_step(scale);
+    let right = (0..wide_taps(scale)).map(|i| i * step);
+    right.flat_map(|at| [-1 - at, at]).collect()
 }
 
 /// Degrees either side of its hue a color of this Oklab `chroma` and
@@ -397,6 +426,25 @@ mod tests {
                 assert!((moved - at).abs() < 1e-5, "{hue} {ev}: {at} {moved}");
             }
         }
+    }
+
+    #[test]
+    fn the_wide_mean_reads_every_pixel_of_its_square() {
+        // At full size and the sizes the viewport holds a picture at:
+        // each pixel out to the last tap once, the pixel itself twice,
+        // so no grid is left for the noise to repeat on (issue 1258).
+        for (scale, reach) in [(1.0, 9), (0.5, 5), (1.0 / 3.0, 3), (0.25, 3), (0.125, 3)] {
+            let mut read: Vec<i32> = wide_offsets(scale)
+                .into_iter()
+                .flat_map(|at| [at, at + 1])
+                .collect();
+            read.sort_unstable();
+            let mut want: Vec<i32> = (-reach..=reach).chain([0]).collect();
+            want.sort_unstable();
+            assert_eq!(read, want, "{scale}");
+        }
+        // A doubled export's taps spread with it, no more of them.
+        assert_eq!((wide_step(2.0), wide_taps(2.0)), (4, 5));
     }
 
     #[test]

@@ -1648,7 +1648,10 @@ pub(crate) fn starting_edit(raw: &Path) -> (Edit, Option<String>) {
     if greycard_core::picture::is_picture_path(raw) {
         return (Edit::for_picture(), None);
     }
-    starting_of(greycard_core::decode::probe_ends_path(raw).ok().as_ref())
+    starting_of(
+        raw,
+        greycard_core::decode::probe_ends_path(raw).ok().as_ref(),
+    )
 }
 
 /// What an import wants of a frame's file, from one read of it: the
@@ -1731,7 +1734,7 @@ impl FrameRead {
                 (None, None, 0, None)
             }
         };
-        let (starting, camera) = starting_of(probe.as_ref());
+        let (starting, camera) = starting_of(raw, probe.as_ref());
         let read = FrameRead {
             starting,
             camera,

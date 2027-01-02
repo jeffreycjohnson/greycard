@@ -1000,6 +1000,9 @@ pub struct Shot {
     /// The gains the camera itself would use for each of its white
     /// balance presets, where its maker note says; empty for the rest.
     pub camera_whites: CameraWhites,
+    /// The lens correction the camera wrote for this frame: what the
+    /// file's own lens is corrected with, before a profile of it.
+    pub lens_tables: Option<crate::lens_tables::LensTables>,
 }
 
 /// A camera's own white balance presets: the gains it keeps for each
@@ -1506,6 +1509,7 @@ mod tests {
             pixels_per_site: None,
             merged: false,
             camera_whites: Default::default(),
+            lens_tables: None,
         };
         let s = shot.summary("Canon", "Canon EOS R5");
         assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF 50mm F1.2L USM");

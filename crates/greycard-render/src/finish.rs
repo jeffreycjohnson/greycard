@@ -2224,20 +2224,51 @@ fn pixel_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
     image
         .data
         .par_chunks(3)
-        .map(|px| {
-            if px.iter().all(|v| v.abs() <= TAP_LIMIT) {
-                oklab([px[0], px[1], px[2]])
-            } else {
-                [f32::NAN; 3]
-            }
-        })
+        .map(|px| kept_lab([px[0], px[1], px[2]]))
         .collect()
+}
+
+/// A color's Oklab L, a, and b, or NaN where the means leave it out.
+#[inline]
+fn kept_lab(px: [f32; 3]) -> [f32; 3] {
+    if px.iter().all(|v| v.abs() <= TAP_LIMIT) {
+        oklab(px)
+    } else {
+        [f32::NAN; 3]
+    }
+}
+
+/// The Oklab L, a, and b of the mean of two pixels by two, for a first
+/// pixel from one before the picture's first to its last, the pixels
+/// past an edge the edge's: a row and a column more than the picture.
+/// NaN where one of the four is no number, or their mean is past
+/// [`TAP_LIMIT`]. The shader's `wide_pair`.
+fn pair_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
+    let (w, h) = (image.width, image.height);
+    let mut out = vec![[0.0f32; 3]; (w + 1) * (h + 1)];
+    out.par_chunks_mut(w + 1).enumerate().for_each(|(y, line)| {
+        let rows = [y.saturating_sub(1), y.min(h - 1)];
+        for (x, o) in line.iter_mut().enumerate() {
+            let cols = [x.saturating_sub(1), x.min(w - 1)];
+            let mut sum = [0.0f32; 3];
+            for (sy, sx) in rows.iter().flat_map(|y| cols.map(|x| (*y, x))) {
+                let px = image.pixel(sx, sy);
+                for c in 0..3 {
+                    // A quarter at a time, so no sum passes the largest
+                    // number a float holds.
+                    sum[c] += 0.25 * px[c];
+                }
+            }
+            *o = kept_lab(sum);
+        }
+    });
+    out
 }
 
 /// The black and white's mean of Oklab L, a, and b about every pixel:
 /// a cross-bilateral mean over a grid of taps
-/// ([`greycard_edit::bw::wide_step`] pixels apart, `WIDE_TAPS` a side),
-/// each pixel's own L, a, and b, weighed by how near its a and b are to
+/// ([`greycard_edit::bw::wide_offsets`]), each the L, a, and b of the
+/// mean of two pixels by two, weighed by how near its a and b are to
 /// `local`, the pixel's 5x5 mean ([`local_ab_at`]), over the pixel's own
 /// lightness ([`greycard_edit::bw::WIDE_SIGMA`]); the pixel's own
 /// lightness and that mean count as one tap more. A tap across a color
@@ -2249,47 +2280,46 @@ fn pixel_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
 /// any exposure. The edges clamped, and the mean rounded to half floats
 /// ([`half_of`]); the shader's `wide_lab` is the same arithmetic.
 pub fn wide_lab_at(image: &WorkingImage, local: &[[f32; 2]], reach: f32) -> Vec<[f32; 3]> {
-    wide_lab(&pixel_lab(image), local, image.width, image.height, reach)
-}
-
-fn wide_lab(lab: &[[f32; 3]], local: &[[f32; 2]], w: usize, h: usize, reach: f32) -> Vec<[f32; 3]> {
-    use greycard_edit::bw::{WIDE_LIGHT_FLOOR, WIDE_SIGMA, WIDE_TAPS, wide_step};
-    let step = wide_step(reach) as isize;
-    let offsets: Vec<isize> = (-WIDE_TAPS..=WIDE_TAPS)
-        .map(|i| i as isize * step)
+    use greycard_edit::bw::{WIDE_LIGHT_FLOOR, WIDE_SIGMA, wide_offsets};
+    let (w, h) = (image.width, image.height);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let offsets: Vec<isize> = wide_offsets(reach)
+        .into_iter()
+        .map(|i| i as isize)
         .collect();
+    let pairs = pair_lab(image);
     let mut out = vec![[0.0f32; 3]; w * h];
-    out.par_chunks_mut(w.max(1))
-        .enumerate()
-        .for_each(|(y, line)| {
-            for (x, o) in line.iter_mut().enumerate() {
-                let m = local[y * w + x];
-                let own = lab[y * w + x][0];
-                let sigma = WIDE_SIGMA * own.max(WIDE_LIGHT_FLOOR);
-                let k = -0.5 / (sigma * sigma);
-                let (mut acc, mut total) = ([own, m[0], m[1]], 1.0f32);
-                for dy in &offsets {
-                    let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
-                    for dx in &offsets {
-                        let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
-                        let t = lab[sy * w + sx];
-                        // A tap that is no number counts for nothing,
-                        // or the mean about every pixel it reaches is
-                        // none (the shader's `wide_lab_in`).
-                        if !t.iter().all(|v| v.is_finite()) {
-                            continue;
-                        }
-                        let (da, db) = (t[1] - m[0], t[2] - m[1]);
-                        let wt = (k * (da * da + db * db)).exp();
-                        for c in 0..3 {
-                            acc[c] += wt * t[c];
-                        }
-                        total += wt;
+    out.par_chunks_mut(w).enumerate().for_each(|(y, line)| {
+        for (x, o) in line.iter_mut().enumerate() {
+            let m = local[y * w + x];
+            let own = kept_lab(image.pixel(x, y))[0];
+            let sigma = WIDE_SIGMA * own.max(WIDE_LIGHT_FLOOR);
+            let k = -0.5 / (sigma * sigma);
+            let (mut acc, mut total) = ([own, m[0], m[1]], 1.0f32);
+            for dy in &offsets {
+                let sy = (y as isize + dy).clamp(-1, h as isize - 1) + 1;
+                for dx in &offsets {
+                    let sx = (x as isize + dx).clamp(-1, w as isize - 1) + 1;
+                    let t = pairs[sy as usize * (w + 1) + sx as usize];
+                    // A tap that is no number counts for nothing,
+                    // or the mean about every pixel it reaches is
+                    // none (the shader's `wide_lab_in`).
+                    if !t.iter().all(|v| v.is_finite()) {
+                        continue;
                     }
+                    let (da, db) = (t[1] - m[0], t[2] - m[1]);
+                    let wt = (k * (da * da + db * db)).exp();
+                    for c in 0..3 {
+                        acc[c] += wt * t[c];
+                    }
+                    total += wt;
                 }
-                *o = acc.map(|v| half_of(v / total));
             }
-        });
+            *o = acc.map(|v| half_of(v / total));
+        }
+    });
     out
 }
 
@@ -3440,12 +3470,8 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     // The black and white's wider mean only when it acts.
     let reference = reads_mean(global, locals).then(|| {
         let (w, h) = (image.width, image.height);
-        let lab = pixel_lab(image);
-        let local = box_ab(&lab, w, h, reach);
-        let wide = global
-            .bw
-            .enabled
-            .then(|| wide_lab(&lab, &local, w, h, reach));
+        let local = box_ab(&pixel_lab(image), w, h, reach);
+        let wide = global.bw.enabled.then(|| wide_lab_at(image, &local, reach));
         (local, wide)
     });
     let (reference, wide) = match reference {

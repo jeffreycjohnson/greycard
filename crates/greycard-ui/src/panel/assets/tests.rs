@@ -1220,6 +1220,29 @@ fn the_lens_picker_lists_the_options_and_keeps_the_choice() {
     assert_eq!(app.get_lens_profile(), "Canon RF 50mm F1.8 STM");
     assert!(app.get_lens_available());
 
+    // The camera's own tables, with and without a database beside them:
+    // the button that fetches one goes by the database alone.
+    for database in [false, true] {
+        let camera = LensReport::Camera {
+            lens: "XF 18-55mm".into(),
+            carries: greycard_engine::lens::Carries::ALL,
+            matched: Box::new(if database {
+                found.clone()
+            } else {
+                LensReport::NoDatabase
+            }),
+        };
+        show_lens(&camera, &options, &LensChoice::FromFile, &app);
+        assert_eq!(app.get_lens_database(), database);
+        assert!(app.get_lens_available());
+        assert_eq!(app.get_lens_source(), "camera");
+        // An edit made before the tables were read has the database's.
+        let old = greycard_edit::Lens::default();
+        show_lens(camera.under(&old), &options, &old.chosen, &app);
+        assert_eq!(app.get_lens_available(), database);
+        assert_eq!(app.get_lens_source(), if database { "lensfun" } else { "" });
+    }
+
     let picked = LensChoice::Lcp("hand.lcp".into());
     show_lens(&LensReport::NoLensName, &options, &picked, &app);
     assert_eq!(app.get_lens_choice_index(), 2);

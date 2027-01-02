@@ -117,8 +117,9 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// CA fitted as a lens, the finish's guide at an edge, a mask's Refine
 /// edge under a Light section off, a Heal along the slope around it, the
 /// lens's and the straighten's resample held to the pixels round it,
-/// and noise in clumps read at the clumps' strength, by
-/// the engine's recipes (0x8027 and 0x8028; 0x801b to 0x8026 as each
+/// noise in clumps read at the clumps' strength, and the black and
+/// white's wide mean over every pixel, by
+/// the engine's recipes (0x8029 and 0x802a; 0x801b to 0x8028 as each
 /// came), as at 7: the CA, the lens, and the denoise are before the masks'
 /// tap, and the finish is past it; and a picture file's grey profile, by
 /// `picture-decode-1`, and its profiled denoise, by `picture-decode-2`;

@@ -256,9 +256,13 @@ impl Section {
             Section::Tint => onto.tint = from.tint,
             Section::Look => onto.look_lut = from.look_lut.clone(),
             // With the lens's squeeze, which the geometry holds since
-            // that is where it acts.
+            // that is where it acts. Whether the camera's tables come
+            // first is each frame's own.
             Section::Lens => {
-                onto.lens = from.lens.clone();
+                onto.lens = crate::Lens {
+                    camera_tables: onto.lens.camera_tables,
+                    ..from.lens.clone()
+                };
                 onto.geometry.desqueeze = from.geometry.desqueeze;
             }
             Section::Vignette => onto.vignette = from.vignette,
@@ -339,7 +343,15 @@ impl Section {
             Section::Grading => a.grading == b.grading,
             Section::Tint => a.tint == b.tint,
             Section::Look => a.look_lut == b.look_lut,
-            Section::Lens => a.lens == b.lens && a.geometry.desqueeze == b.geometry.desqueeze,
+            // As `copy` lays it, the camera's tables each frame's own.
+            Section::Lens => {
+                a.lens
+                    == crate::Lens {
+                        camera_tables: a.lens.camera_tables,
+                        ..b.lens.clone()
+                    }
+                    && a.geometry.desqueeze == b.geometry.desqueeze
+            }
             Section::Vignette => a.vignette == b.vignette,
             Section::Grain => a.grain == b.grain,
             Section::Bloom => a.effects.bloom == b.effects.bloom,
@@ -2383,6 +2395,27 @@ mod tests {
         let d = std::env::temp_dir().join(format!("greycard-preset-{tag}-{}", std::process::id()));
         greycard_core::testing::remove_dir_retry(&d);
         d
+    }
+
+    /// Whether the camera's own tables correct the lens stays each
+    /// frame's, whichever of the two a section is copied from.
+    #[test]
+    fn a_copied_lens_section_leaves_each_frames_tables() {
+        let old = Edit::default();
+        let mut new = Edit::default();
+        new.lens.camera_tables = true;
+        assert!(Section::Lens.same(&old, &new));
+        for (from, onto) in [(&old, &new), (&new, &old)] {
+            let mut from = from.clone();
+            from.lens.vignetting = false;
+            let preset = Preset::from_edit("Lens", &from, &[Section::Lens]);
+            let mut pasted = onto.clone();
+            Section::Lens.copy(&from, &mut pasted);
+            for laid in [preset.applied(onto), pasted] {
+                assert!(!laid.lens.vignetting);
+                assert_eq!(laid.lens.camera_tables, onto.lens.camera_tables);
+            }
+        }
     }
 
     /// A lens picked by hand goes with the profile's part and with the

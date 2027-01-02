@@ -39,6 +39,64 @@ use rayon::prelude::*;
 use crate::image::WorkingImage;
 use crate::raw::Orientation;
 
+/// The points of a [`Table`].
+pub const TABLE_POINTS: usize = 11;
+
+/// A curve over the radius from the center, 0, to the corner, 1, at
+/// evenly spaced points.
+pub type Table = [f32; TABLE_POINTS];
+
+/// How far past its last point a table goes on, in steps, before it
+/// holds: the corner of a barrel pulled in shows a little past it.
+const TABLE_PAST: f32 = 2.0;
+
+/// A table at radius `r`: Catmull-Rom through its points, so the
+/// picture's geometry has no kink at one, straight on past the last.
+#[inline]
+pub(crate) fn table_at(table: &Table, r: f32) -> f32 {
+    const LAST: usize = TABLE_POINTS - 1;
+    let t = r * LAST as f32;
+    if t >= LAST as f32 {
+        let past = (t - LAST as f32).min(TABLE_PAST);
+        return table[LAST] + (table[LAST] - table[LAST - 1]) * past;
+    }
+    let i = t as usize;
+    let (b, c) = (table[i], table[i + 1]);
+    let a = if i > 0 { table[i - 1] } else { 2.0 * b - c };
+    let d = if i + 2 <= LAST {
+        table[i + 2]
+    } else {
+        2.0 * c - b
+    };
+    let w = weights(t - i as f32);
+    a * w[0] + b * w[1] + c * w[2] + d * w[3]
+}
+
+/// [`table_at`] in f64.
+fn table_at_f64(table: &Table, r: f64) -> f64 {
+    const LAST: usize = TABLE_POINTS - 1;
+    let at = |i: usize| f64::from(table[i]);
+    let t = r * LAST as f64;
+    if t >= LAST as f64 {
+        let past = (t - LAST as f64).min(f64::from(TABLE_PAST));
+        return at(LAST) + (at(LAST) - at(LAST - 1)) * past;
+    }
+    let i = t as usize;
+    let (b, c) = (at(i), at(i + 1));
+    let a = if i > 0 { at(i - 1) } else { 2.0 * b - c };
+    let d = if i + 2 <= LAST {
+        at(i + 2)
+    } else {
+        2.0 * c - b
+    };
+    let t = t - i as f64;
+    let (t2, t3) = (t * t, t * t * t);
+    0.5 * (a * (-t3 + 2.0 * t2 - t)
+        + b * (3.0 * t3 - 5.0 * t2 + 2.0)
+        + c * (-3.0 * t3 + 4.0 * t2 + t)
+        + d * (t3 - t2))
+}
+
 /// A distortion model: the distorted radius (where the light landed)
 /// for an undistorted one (where it should have), radii in half
 /// shorter sides unless the model says otherwise.
@@ -57,6 +115,9 @@ pub enum Distortion {
     /// half shorter sides of the picture into focal lengths: half the
     /// sensor's shorter side in millimeters over the real focal length.
     Acm { k: [f32; 5], focal_scale: f32 },
+    /// A camera's own table (`crate::lens_tables`): `r_d = r (1 + at)`,
+    /// `reach` the radius of the table's last point.
+    Table { at: Table, reach: f32 },
 }
 
 impl Distortion {
@@ -87,6 +148,10 @@ impl Distortion {
                 let xd = xf * radial + xf * tangent + k[4] * r2;
                 let yd = yf * radial + yf * tangent + k[3] * r2;
                 (xd / focal_scale, yd / focal_scale)
+            }
+            Distortion::Table { ref at, reach } => {
+                let f = 1.0 + table_at(at, r2.sqrt() / reach);
+                (x * f, y * f)
             }
         }
     }
@@ -122,6 +187,10 @@ impl Distortion {
                 let yd = yf * radial + yf * tangent + k[3] * r2;
                 (xd / s, yd / s)
             }
+            Distortion::Table { ref at, reach } => {
+                let g = 1.0 + table_at_f64(at, r2.sqrt() / f(reach));
+                (x * g, y * g)
+            }
         }
     }
 
@@ -132,6 +201,7 @@ impl Distortion {
             Distortion::Poly5 { k1, k2 } => k1 == 0.0 && k2 == 0.0,
             Distortion::Ptlens { a, b, c } => a == 0.0 && b == 0.0 && c == 0.0,
             Distortion::Acm { k, .. } => k.iter().all(|v| *v == 0.0),
+            Distortion::Table { at, .. } => at.iter().all(|v| *v == 0.0),
         }
     }
 }
@@ -187,9 +257,12 @@ impl ChromaticAberration {
 /// Vignetting: the light that reached the sensor as a fraction of what
 /// left the lens, `1 + k1 r² + k2 r⁴ + k3 r⁶`, `r` in half diagonals
 /// of the sensor the calibration was made on.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Vignetting {
     pub k: [f32; 3],
+    /// A camera's own fall-off (`crate::lens_tables`), in place of the
+    /// polynomial.
+    pub table: Option<Table>,
 }
 
 impl Vignetting {
@@ -207,12 +280,18 @@ impl Vignetting {
     #[inline]
     pub fn falloff(&self, r: f32) -> f32 {
         let r = r.min(Self::CALIBRATED_RADIUS);
+        if let Some(table) = &self.table {
+            return table_at(table, r);
+        }
         let r2 = r * r;
         1.0 + self.k[0] * r2 + self.k[1] * r2 * r2 + self.k[2] * r2 * r2 * r2
     }
 
     pub fn is_identity(&self) -> bool {
-        self.k == [0.0; 3]
+        match &self.table {
+            Some(table) => table.iter().all(|v| *v == 1.0),
+            None => self.k == [0.0; 3],
+        }
     }
 }
 
@@ -601,6 +680,10 @@ mod tests {
     #[test]
     fn the_green_in_f64_is_the_green_in_f32() {
         let models = [
+            Distortion::Table {
+                at: std::array::from_fn(|i| -0.0006 * (i * i) as f32),
+                reach: 1.6,
+            },
             Distortion::Poly3 { k1: -0.03 },
             Distortion::Poly5 {
                 k1: 0.02,
@@ -744,7 +827,7 @@ mod tests {
         let sizes = [(1, 1), (7, 3), (64, 48), (333, 17), (1024, 1), (3, 701)];
         for k in sets {
             let c = LensCorrection {
-                vignetting: Some(Vignetting { k }),
+                vignetting: Some(Vignetting { k, table: None }),
                 ..Default::default()
             };
             assert!(!c.moves() && !c.is_identity());
@@ -781,6 +864,7 @@ mod tests {
         let c = LensCorrection {
             vignetting: Some(Vignetting {
                 k: [-0.3100, -0.1997, 0.2306],
+                table: None,
             }),
             ..Default::default()
         };
@@ -797,6 +881,7 @@ mod tests {
             distortion: Some(Distortion::Poly3 { k1: -0.05 }),
             vignetting: Some(Vignetting {
                 k: [-0.3100, -0.1997, 0.2306],
+                table: None,
             }),
             ..Default::default()
         };
@@ -825,7 +910,10 @@ mod tests {
                 c: 0.0,
             }),
             chromatic_aberration: Some(ChromaticAberration::IDENTITY),
-            vignetting: Some(Vignetting { k: [0.0; 3] }),
+            vignetting: Some(Vignetting {
+                k: [0.0; 3],
+                table: None,
+            }),
             ..Default::default()
         };
         assert!(zero.is_identity());
@@ -873,6 +961,7 @@ mod tests {
         // Vignetting: dark corners, nothing at the center.
         let v = Vignetting {
             k: [-0.5, 0.0, 0.0],
+            table: None,
         };
         assert_eq!(v.falloff(0.0), 1.0);
         assert!((v.falloff(1.0) - 0.5).abs() < 1e-6);
@@ -884,6 +973,7 @@ mod tests {
         let c = LensCorrection {
             vignetting: Some(Vignetting {
                 k: [-0.5, 0.0, 0.0],
+                table: None,
             }),
             ..Default::default()
         };
@@ -918,7 +1008,7 @@ mod tests {
         // calibration, on a GFX 100S II: the picture's corner is 1.27
         // of the calibration's half diagonal.
         let k = [-0.3879, -0.0701, 0.1637];
-        let v = Vignetting { k };
+        let v = Vignetting { k, table: None };
         let poly = |r: f32| {
             let s = r * r;
             1.0 + k[0] * s + k[1] * s * s + k[2] * s * s * s

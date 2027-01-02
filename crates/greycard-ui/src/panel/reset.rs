@@ -55,6 +55,9 @@ pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
         if first.lift.is_none() && greycard_core::decode::may_be_dng(path) {
             first.lift = greycard_edit::baseline::lift(start().lift);
         }
+        // Nor did a RAF's edit made before its camera's lens tables were
+        // read: the reset takes them up.
+        first.lens.camera_tables |= st.window.fresh().start(path).lens.camera_tables;
         return Some(first);
     }
     if greycard_core::picture::is_picture_path(path) {
@@ -325,6 +328,32 @@ mod tests {
         assert_eq!(st.sidecars[0].line.state(0).unwrap().lift, None);
         assert!(st.sidecars[0].undo());
         assert_eq!(*st.sidecars[0].current(), exposed(0.7));
+    }
+
+    /// A RAF's edit made before its camera's lens tables were read keeps
+    /// the lens it was made on through the panel's steps; the Lens
+    /// header's reset and Reset to Original each take the tables up.
+    #[test]
+    fn an_old_rafs_resets_take_up_the_cameras_lens_tables() {
+        use crate::panel::section_reset::{reset_section, section_at_reset};
+        let app = window(1);
+        let (state, _worker) = state_for(&app, vec![PathBuf::from("/nowhere/a.raf")]);
+        let mut st = state.borrow_mut();
+        let mut old = Sidecar::default();
+        assert!(old.record(exposed(0.7)));
+        st.sidecars[0] = old;
+        let edit = st.sidecars[0].current().clone();
+        assert!(!read_edit(&app, &edit, None).lens.camera_tables);
+        let original = original_of(&st, 0).unwrap();
+        assert!(original.lens.camera_tables);
+        assert!(read_edit(&app, &original, None).lens.camera_tables);
+        assert!(!section_at_reset(&edit, &original, None, "lens"));
+        let mut reset = edit.clone();
+        assert!(reset_section(&mut reset, &original, None, "lens"));
+        assert!(reset.lens.camera_tables && reset.light == edit.light);
+        assert!(reset_line(&mut st, 0));
+        assert!(st.sidecars[0].current().lens.camera_tables);
+        assert!(at_original(&st, 0));
     }
 
     /// A reset refused, the frame's masks waiting on a shape nothing can

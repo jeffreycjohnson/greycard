@@ -18,7 +18,7 @@
 //! one picture more than a single one does, 12 bytes a pixel, however
 //! many they are.
 
-use greycard_core::develop::lens::{Distortion, LensCorrection, LensStats};
+use greycard_core::develop::lens::{Distortion, LensCorrection, LensStats, Table};
 use greycard_core::image::WorkingImage;
 use rayon::prelude::*;
 
@@ -47,9 +47,18 @@ struct Params {
     red: [f32; 4],
     blue: [f32; 4],
     vig: [f32; 4],
+    dist_table: [[f32; 4]; 3],
+    vig_table: [[f32; 4]; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 128);
+const _: () = assert!(std::mem::size_of::<Params>() == 224);
+
+/// A table four to a vector, as a uniform's array holds it.
+fn packed(table: &Table) -> [[f32; 4]; 3] {
+    let mut out = [[0.0; 4]; 3];
+    out.as_flattened_mut()[..table.len()].copy_from_slice(table);
+    out
+}
 
 impl Params {
     fn new(correction: &LensCorrection, width: u32, height: u32, scale: f32) -> Self {
@@ -82,6 +91,11 @@ impl Params {
                 p.dist2[0] = k[4];
                 p.dist2[1] = focal_scale;
             }
+            Some(Distortion::Table { at, reach }) => {
+                p.distortion = 5;
+                p.dist[0] = reach;
+                p.dist_table = packed(&at);
+            }
         }
         if let Some(ca) = correction.chromatic_aberration {
             p.ca = 1;
@@ -91,6 +105,10 @@ impl Params {
         if let Some(v) = correction.vignetting {
             p.vignetting = 1;
             p.vig[..3].copy_from_slice(&v.k);
+            if let Some(table) = &v.table {
+                p.vignetting = 2;
+                p.vig_table = packed(table);
+            }
         }
         p
     }
@@ -523,6 +541,8 @@ mod tests {
             ("red", offset_of!(Params, red)),
             ("blue", offset_of!(Params, blue)),
             ("vig", offset_of!(Params, vig)),
+            ("dist_table", offset_of!(Params, dist_table)),
+            ("vig_table", offset_of!(Params, vig_table)),
         ] {
             let member = members
                 .iter()

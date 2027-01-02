@@ -99,6 +99,17 @@ pub struct Lens {
     #[serde(skip_serializing_if = "LensChoice::is_from_file")]
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub chosen: LensChoice,
+    /// The file's own lens is corrected by the tables its camera wrote
+    /// (`Shot::lens_tables`) before the database's profile. A new edit
+    /// of a RAF starts with it (`on_disk::Fresh`), so an edit made before
+    /// the tables were read keeps the database's correction it was made
+    /// on; a reset of the section takes the tables up. A fact of the
+    /// frame's start: no preset, paste, or sync carries it
+    /// (`Section::copy`), and it is no develop (`Edit::develops_as`).
+    /// Not written while off, and held by its level in a file
+    /// (`levels.rs`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub camera_tables: bool,
     pub distortion: bool,
     pub chromatic_aberration: bool,
     pub vignetting: bool,
@@ -152,6 +163,7 @@ impl Default for Lens {
             enabled: true,
             profile: true,
             chosen: LensChoice::FromFile,
+            camera_tables: false,
             distortion: true,
             chromatic_aberration: true,
             vignetting: true,
@@ -208,6 +220,13 @@ pub const MAX_MANUAL: f32 = 0.5;
 pub const MAX_MANUAL_CA: f32 = 0.01;
 
 impl Lens {
+    /// Whether the tables the camera wrote correct the lens, where the
+    /// file has them: not for a lens picked by hand, nor on an edit made
+    /// before they were read.
+    pub fn wants_camera_tables(&self) -> bool {
+        self.camera_tables && self.chosen.is_from_file()
+    }
+
     /// Whether the lateral aberration is measured and corrected on the
     /// mosaic, where there is one: unless it is set by hand alone. The
     /// section's own switch has no say, as it never had: the measurement
@@ -427,6 +446,7 @@ mod tests {
             chromatic_aberration: Some(ChromaticAberration::IDENTITY.scaled(1.001, 0.999)),
             vignetting: Some(Vignetting {
                 k: [-0.5, 0.0, 0.0],
+                table: None,
             }),
             ..Default::default()
         };
@@ -482,6 +502,7 @@ mod tests {
             chromatic_aberration: Some(ChromaticAberration::IDENTITY.scaled(1.001, 0.999)),
             vignetting: Some(Vignetting {
                 k: [-0.5, 0.0, 0.0],
+                table: None,
             }),
             ..Default::default()
         };
@@ -511,6 +532,7 @@ mod tests {
             distortion: Some(Distortion::Poly3 { k1: 0.02 }),
             vignetting: Some(Vignetting {
                 k: [-0.5, 0.0, 0.0],
+                table: None,
             }),
             ..Default::default()
         };

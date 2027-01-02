@@ -34,6 +34,7 @@ design note behind it.
 
 ### Develop
 
+- Black & White's color filters no longer weave a fine pattern into pale blues and other soft colors, most visible on Fujifilm X-Trans raws (issue 1258, [§1177](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1177-a-red-filter-on-x-trans.md)).
 - Midtones, Highlights, and Whites now work on a converted negative whose scan shows the film holder. Thanks to @LocalToasty (PR 1207, [§1176](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1176-a-converted-negatives-tone-range.md))!
 - Profiled noise reduction now works on JPEG, PNG, TIFF, and JPEG XL pictures, measuring the noise from the picture itself. Thanks to @jeffreycjohnson (PR 1206, [§1155](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1155-the-profiled-denoise-on-a-picture.md))!
 - A change you undid no longer comes back as a history step after a second undo and another move. Thanks to @cyberspeck (PR 1232)!

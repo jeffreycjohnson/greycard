@@ -1,6 +1,6 @@
 //! The black and white's wide mean (`finish::wide_lab_at`) drawn once
 //! into a texture of the source's size, so a slider dragged reads it
-//! with one load a pixel rather than the mean's fifty: drawn once the
+//! with one load a pixel rather than the mean's 426: drawn once the
 //! source and the preview's white have rested, while the black and
 //! white is on, and let go of when it is off.
 //!
@@ -31,6 +31,12 @@ pub(super) const FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba16Float;
 /// of the whole source each.
 const QUIET: Duration = Duration::from_millis(250);
 
+/// The most texels one submission draws the mean of. A driver resets a
+/// GPU whose one submission runs too long, two seconds on Windows (§412),
+/// and a texel is 426 loads: the whole of a 45 MP source in one would be
+/// seconds on a slow integrated GPU, and this many a fortieth of that.
+const BAND: u32 = 1 << 20;
+
 /// What the texture was drawn for: the full size of the source it was
 /// drawn of, and the preview's white. Which source is not kept, so the
 /// texture of one replaced is not held up by it: what the mean holds
@@ -58,6 +64,8 @@ pub(super) struct WideMean {
     refused: bool,
     /// How long the source and the white rest before it is drawn.
     pub quiet: Duration,
+    /// The most texels a submission draws, in whole rows, one at least.
+    pub band: u32,
     /// A texel of nothing, bound while there is no mean to read.
     pub none: gpu::Texture,
     /// How many times it was drawn, for the tests.
@@ -73,6 +81,8 @@ impl WideMean {
     pub(super) fn new(device: &gpu::Device, shader: &gpu::ShaderModule) -> Self {
         // Its own layout, of the bindings `fs_wide` reads: the parameters,
         // the source, and the strips past its edge, which it never does.
+        // No sampler: a mean that filtered its taps would differ by card
+        // (`wide_pair` in the shader), and its bind group would not fit.
         let pipeline = device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
             label: Some("wide mean"),
             layout: None,
@@ -102,6 +112,7 @@ impl WideMean {
             waiting: None,
             refused: false,
             quiet: QUIET,
+            band: BAND,
             none: Self::texture(device, 1, 1),
             #[cfg(test)]
             draws: 0,
@@ -122,7 +133,14 @@ impl WideMean {
             sample_count: 1,
             dimension: gpu::TextureDimension::D2,
             format: FORMAT,
-            usage: gpu::TextureUsages::RENDER_ATTACHMENT | gpu::TextureUsages::TEXTURE_BINDING,
+            usage: gpu::TextureUsages::RENDER_ATTACHMENT
+                | gpu::TextureUsages::TEXTURE_BINDING
+                // Read back by the tests.
+                | if cfg!(test) {
+                    gpu::TextureUsages::COPY_SRC
+                } else {
+                    gpu::TextureUsages::empty()
+                },
             view_formats: &[],
         })
     }
@@ -226,8 +244,9 @@ pub(super) fn held_box(v: &View, image: [f32; 2], k: u32, size: (u32, u32)) -> [
     let corners = [[0.5, 0.5], [f[0], 0.5], [0.5, f[1]], f].map(source_of);
     let limit = [size.0 as i64 - 1, size.1 as i64 - 1];
     use greycard_edit::{bw, mixer};
-    let step = bw::wide_step(if k > 1 { 1.0 / k as f32 } else { 1.0 });
-    let reach = i64::from((bw::WIDE_TAPS * step).max(mixer::MEAN_RADIUS as i32)) + 1;
+    let scale = if k > 1 { 1.0 / k as f32 } else { 1.0 };
+    let taps = bw::wide_offsets(scale).into_iter().max().unwrap_or(0) + 1;
+    let reach = i64::from(taps.max(mixer::MEAN_RADIUS as i32)) + 1;
     let [x, y] = [0, 1].map(|axis| {
         let (low, high) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), c| {
             (a.min(c[axis]), b.max(c[axis]))
@@ -280,7 +299,9 @@ impl Renderer {
         self.fill_wide(&source, key);
     }
 
-    /// Draw the mean of `source` for `key`, under scopes that take what
+    /// Draw the mean of `source` for `key`, in bands of rows, each its
+    /// own submission ([`BAND`]): a texel reads the source alone, so the
+    /// bands hold what one draw of the whole would, to the bit. Under scopes that take what
     /// the card refuses, a texture it has no memory for above all,
     /// rather than the device's handler, which ends the program: then
     /// it is said once, and the source's mean is worked out where it is
@@ -337,20 +358,25 @@ impl Renderer {
                 },
             ],
         });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&gpu::CommandEncoderDescriptor {
-                label: Some("wide mean"),
-            });
-        {
-            let view = target.create_view(&Default::default());
+        let view = target.create_view(&Default::default());
+        let rows = (self.wide_mean.band / w.max(1)).max(1);
+        for y in (0..h).step_by(rows as usize) {
+            let mut encoder = self
+                .device
+                .create_command_encoder(&gpu::CommandEncoderDescriptor {
+                    label: Some("wide mean"),
+                });
             let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
                 label: Some("wide mean"),
                 color_attachments: &[Some(gpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
                     ops: gpu::Operations {
-                        load: gpu::LoadOp::Clear(gpu::Color::TRANSPARENT),
+                        load: if y == 0 {
+                            gpu::LoadOp::Clear(gpu::Color::TRANSPARENT)
+                        } else {
+                            gpu::LoadOp::Load
+                        },
                         store: gpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -359,9 +385,11 @@ impl Renderer {
             });
             pass.set_pipeline(&self.wide_mean.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
+            pass.set_scissor_rect(0, y, w, rows.min(h - y));
             pass.draw(0..3, 0..1);
+            drop(pass);
+            self.queue.submit(Some(encoder.finish()));
         }
-        self.queue.submit(Some(encoder.finish()));
         // Scopes pop in the reverse of their pushes.
         let refused = [
             pollster::block_on(memory.pop()),

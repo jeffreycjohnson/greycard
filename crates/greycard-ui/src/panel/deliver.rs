@@ -25,9 +25,7 @@ use crate::panel::history::show_history;
 use crate::panel::startup::remember_last_file;
 use crate::panel::viewport::picking_hint;
 use crate::sheet::{self, ExportPreset, Sheet};
-use crate::worker::{
-    Developed, Job, LearnedReport, LensReport, Outcome, SourceKind, WhiteBase, Worker,
-};
+use crate::worker::{Developed, Job, LearnedReport, Outcome, SourceKind, WhiteBase, Worker};
 use crate::{
     App, STATE, Shared, State, WORKER, chooser, export, export_name, finish, grid, queue, settings,
 };
@@ -919,16 +917,19 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // Another frame than the last: the lens filter is
             // cleared and the Maker row follows the edit's lens.
             let another = another_lens_frame(&mut st);
-            let chosen = &st.develop.edit.lens.chosen;
-            show_lens_opened(&lens, &lens_options, chosen, app, another);
+            let of_edit = &st.develop.edit.lens;
+            let report = lens.under(of_edit);
+            show_lens_opened(report, &lens_options, &of_edit.chosen, app, another);
+            let misses_database = report.misses_database();
             st.develop.lens_options = lens_options;
             st.develop.lens_options_held = None;
-            // No database on the machine: the first time a picture
-            // is up, the download is offered without being asked for.
+            // No database on the machine, and the frame wants one: the
+            // first time such a picture is up, the download is offered
+            // without being asked for.
             // Every model at once is offered first, once ever; the
             // lens offer then waits for a later picture.
             crate::panel::models::offer_once(&mut st, app);
-            if matches!(lens, LensReport::NoDatabase) {
+            if misses_database {
                 offer_lenses_once(&mut st, app);
             }
             st.develop.lens = lens;
@@ -2148,7 +2149,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             st.develop.lens_options = options;
             let d = &st.develop;
-            crate::panel::assets::show_lens(&d.lens, &d.lens_options, &d.edit.lens.chosen, app);
+            crate::panel::assets::show_lens(
+                d.lens.under(&d.edit.lens),
+                &d.lens_options,
+                &d.edit.lens.chosen,
+                app,
+            );
         }
         Outcome::LensesFetched => {
             let mut st = state.borrow_mut();

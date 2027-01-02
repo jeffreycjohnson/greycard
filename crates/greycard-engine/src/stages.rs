@@ -1667,7 +1667,8 @@ pub fn stages(
     if facts.identity.shot.merged && lens.chosen == greycard_edit::LensChoice::FromFile {
         lens.profile = false;
     }
-    if !lens.is_identity(lenses.is_some()) {
+    let own = lens.wants_camera_tables() && facts.identity.shot.lens_tables.is_some();
+    if !lens.is_identity(lenses.is_some() || own) {
         s.op(Stage::Lens(corrections(w, h, facts, &lens, lenses)));
     }
     // The negative's conversion into a positive, after the whole
@@ -4260,6 +4261,44 @@ mod tests {
         assert!(c.distortion.is_some() && c.vignetting.is_some());
     }
 
+    /// On a file with the camera's own lens tables, an edit made before
+    /// they were read is corrected by the database as it was, and by
+    /// nothing where there is none; a new one by the tables, with or
+    /// without a database.
+    #[test]
+    fn an_older_edit_keeps_the_databases_lens() {
+        let (db, mut shot) = rf50();
+        let lens = |edit: &Edit, shot: &Shot, db: Option<&greycard_lens::Database>| {
+            let mut facts = raw(0);
+            facts.identity.shot = shot.clone();
+            stages(edit, &Purpose::Viewport, &facts, db)
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Lens(c) => c.first().copied(),
+                    _ => None,
+                })
+        };
+        let old = Edit::default();
+        let mut new = old.clone();
+        new.lens.camera_tables = true;
+        let before = lens(&old, &shot, Some(&db)).expect("the database's");
+        shot.lens_tables = greycard_core::lens_tables::LensTables::fujifilm(
+            &[1.0, 0.5, 1.0, 1.0, 2.0],
+            &[1.0, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0],
+            &[1.0, 0.5, 1.0, 90.0, 60.0],
+        );
+        assert!(shot.lens_tables.is_some());
+        assert_eq!(lens(&old, &shot, Some(&db)), Some(before));
+        assert_eq!(lens(&old, &shot, None), None);
+        for db in [Some(&db), None] {
+            let c = lens(&new, &shot, db).expect("the camera's");
+            assert!(matches!(
+                c.distortion,
+                Some(greycard_core::develop::lens::Distortion::Table { .. })
+            ));
+        }
+    }
+
     /// A monochrome raw's three channels are one: its profile's lateral
     /// aberration and one set by hand stand down, and the rest of the
     /// profile runs.
@@ -4744,6 +4783,7 @@ mod tests {
         let vignetting = LensCorrection {
             vignetting: Some(greycard_core::develop::lens::Vignetting {
                 k: [-0.4, 0.0, 0.0],
+                table: None,
             }),
             ..Default::default()
         };

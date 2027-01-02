@@ -491,6 +491,9 @@ fn greycard_edit_lens(
     all_hues: bool,
 ) -> greycard_edit::Lens {
     let mut lens = greycard_edit::Lens {
+        // As a new edit in the editor has it: a file with no tables is
+        // the database's either way.
+        camera_tables: true,
         profile,
         manual,
         ca_red,
@@ -1085,10 +1088,14 @@ fn profile_path(name: &str, dir: Option<&std::path::Path>) -> Result<PathBuf> {
     }
 }
 
-/// The lens database a run wants, read before anything long happens,
-/// so a machine without one hears about it at once and not after a
-/// develop it is going to throw away.
-fn lens_database(lens: &greycard_edit::Lens) -> Result<Option<greycard_lens::Database>> {
+/// The lens database a run wants for a file of `shot`, read before
+/// anything long happens, so a machine without one hears about it once
+/// the file is decoded and not after a develop it is going to throw
+/// away. A file with its own lens tables goes without.
+fn lens_database(
+    lens: &greycard_edit::Lens,
+    shot: &greycard_core::raw::Shot,
+) -> Result<Option<greycard_lens::Database>> {
     if !lens.wants_profile() {
         return Ok(None);
     }
@@ -1103,13 +1110,20 @@ fn lens_database(lens: &greycard_edit::Lens) -> Result<Option<greycard_lens::Dat
             .and_then(|s| s.load())
             .map(|(db, _)| db));
     }
-    let store = greycard_lens::Store::user().context("finding the lens database")?;
-    let (db, from) = store.load().with_context(|| {
-        format!(
+    let own = lens.wants_camera_tables() && shot.lens_tables.is_some();
+    let store = match greycard_lens::Store::user() {
+        Err(_) if own => return Ok(None),
+        store => store.context("finding the lens database")?,
+    };
+    let Some((db, from)) = store.load() else {
+        anyhow::ensure!(
+            own,
             "no lens database in {} or lensfun's own places; run `greycard lenses --fetch` to get it",
             store.dir().display()
-        )
-    })?;
+        );
+        tracing::info!("no lens database: the file's own lens tables alone");
+        return Ok(None);
+    };
     tracing::info!(
         "lens database from {} ({} lenses, {} cameras)",
         from.display(),
@@ -1175,8 +1189,12 @@ fn correct_lens(
     lens: &greycard_edit::Lens,
     db: Option<&greycard_lens::Database>,
 ) -> Result<()> {
+    let own = lens.wants_camera_tables() && shot.lens_tables.is_some();
+    if own && lens.wants_profile() {
+        tracing::info!("lens corrected by the file's own tables");
+    }
     // What the database makes of the file, for the log.
-    let _ = db.filter(|_| lens.chosen.is_from_file()).and_then(|db| {
+    let _ = db.filter(|_| lens.chosen.is_from_file() && !own).and_then(|db| {
         let l = db.lookup_shot(make, model, shot, raw);
         match (l.lens, l.camera) {
             (Some(lens), camera) => {
@@ -1226,7 +1244,10 @@ fn correct_lens(
     });
     let path;
     let pick = match &lens.chosen {
-        greycard_edit::LensChoice::FromFile => greycard_lens::Pick::FromFile,
+        greycard_edit::LensChoice::FromFile if lens.wants_camera_tables() => {
+            greycard_lens::Pick::FromFile
+        }
+        greycard_edit::LensChoice::FromFile => greycard_lens::Pick::Matched,
         greycard_edit::LensChoice::Database(name) => greycard_lens::Pick::Named(name),
         greycard_edit::LensChoice::Lcp(file) => {
             path = lcp_path(file, greycard_edit_io::profiles::store_dir().as_deref())?;
@@ -1317,7 +1338,7 @@ fn correct_lens(
 /// on the mosaic, would no longer be the picture's. So it runs here,
 /// where the worker has it.
 ///
-/// `db` is the lens database [`lens_database`] read before the decode,
+/// `db` is the lens database [`lens_database`] read before the develop,
 /// or none when no profile is asked for.
 // The picture, its camera, the lens, each op's options, and what was measured.
 #[allow(clippy::too_many_arguments)]
@@ -1608,10 +1629,10 @@ fn run_develop(
     if targets.nothing() {
         return Ok(());
     }
-    let db = lens_database(lens)?;
     let (frame, mut metadata) = RawlerDecoder
         .decode_path_with_metadata(file)
         .with_context(|| format!("decoding {}", file.display()))?;
+    let db = lens_database(lens, &frame.shot)?;
     // The outputs name the body as the camera wrote it, and the lens
     // where the file names none.
     greycard_core::exif::name_camera(&mut metadata, frame.shot.camera.as_ref());
@@ -1900,12 +1921,12 @@ fn run_develop_picture(
     if targets.nothing() {
         return Ok(());
     }
-    let db = lens_database(lens)?;
     let mut p = greycard_core::picture::decode_picture_path_for(
         file,
         greycard_core::picture::Opened::ByHand,
     )
     .with_context(|| format!("decoding {}", file.display()))?;
+    let db = lens_database(lens, &p.shot)?;
     tracing::info!(
         "{}-bit picture taken as {}; {}x{}",
         p.bits,

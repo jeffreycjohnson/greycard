@@ -966,6 +966,11 @@ mod tests {
             denoised: false,
             headroom_stops: 1.0,
             lens_corrected: false,
+            lens_tables: crate::lens_tables::LensTables::fujifilm(
+                &[1.0, 0.5, 1.0, -1.0, -4.3],
+                &[1.0, 0.5, 1.0, 1e-4, 2e-4, 0.0, 0.0],
+                &[1.0, 0.5, 1.0, 90.0, 60.0],
+            ),
             heads: vec![None, None],
             wholes: vec![None, None],
             unread: None,
@@ -994,6 +999,9 @@ mod tests {
             (&SensorLayout::Monochrome, 1)
         );
         assert_eq!(back.levels.white.values, vec![1.0]);
+        // The reference's lens tables, for the merge's own correction.
+        assert!(tag.lens_tables.is_some());
+        assert_eq!(back.shot.lens_tables, tag.lens_tables);
         for (got, px) in back.samples.to_f32().iter().zip(out.image.pixels()) {
             assert_eq!(*got, to_half(px[1] / 2.0));
         }
@@ -1022,6 +1030,7 @@ mod tests {
             denoised: false,
             headroom_stops: 3.0,
             lens_corrected: true,
+            lens_tables: None,
             heads: vec![Some("ab".repeat(32)), None],
             wholes: vec![None, None],
             unread: None,

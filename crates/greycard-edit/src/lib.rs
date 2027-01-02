@@ -268,7 +268,10 @@ pub const VERSION: u32 = 10;
 /// nothing, which left a Subtract or an inversion of it masking more,
 /// 2026-12-31; and a converted negative's Highlights, Midtones, and
 /// Whites are placed by the range of the picture alone, inside the crop
-/// or the holder, where a holder's light took them off it, 2027-01-01.
+/// or the holder, where a holder's light took them off it, 2027-01-01;
+/// and the mean a Black & White weight reads a pixel's hue from takes in
+/// every pixel of its square, where taps four apart wove a pattern into
+/// a pale blue, 2026-12-31.
 /// A picture whose aberration is not measured on a Bayer mosaic, and
 /// whose edit leaves Highlights, Midtones, Shadows, and Whites at zero,
 /// globally and in every mask, and has no refined mask under a Light
@@ -277,7 +280,8 @@ pub const VERSION: u32 = 10;
 /// render, and is no picture file under the profiled denoise, and no
 /// denoised raw with such clumps, and whose lens correction moves no
 /// pixel, and with no straighten or perspective, and whose masks are
-/// all made, renders as at 17.
+/// all made, and with no Black & White with a weight set, renders as
+/// at 17.
 pub const PROCESS: u32 = 18;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a

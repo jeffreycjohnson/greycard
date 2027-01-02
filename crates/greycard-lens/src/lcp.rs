@@ -465,7 +465,7 @@ impl Lcp {
                 interpolate_nearest_distance(&points, focal, distance, shot.f_number.map(stops))
             })
             .flatten()
-            .map(|k| Vignetting { k });
+            .map(|k| Vignetting { k, table: None });
 
         LensCorrection {
             distortion,
